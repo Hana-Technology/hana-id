@@ -5,6 +5,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // Fresh throwaway keys per run: tests never touch a real account (all RPC is mocked).
 const relayerKeys = [KeyPair.fromRandom('ed25519').toString(), KeyPair.fromRandom('ed25519').toString()];
@@ -37,6 +38,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          outboundService: refuseOutbound,
           bindings: {
             NEAR_RPC: 'https://rpc.test.invalid',
             SIGNER_ACCOUNT: 'signer.test.near',

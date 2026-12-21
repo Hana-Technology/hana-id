@@ -3,6 +3,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // The per-env wrangler.jsonc is generated and gitignored, so the tests use their own, generated from a fixed test
 // manifest by the same generator. Tests never reach a real RPC, Google, Slack, SendGrid, a paging app or a heartbeat
@@ -18,6 +19,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          outboundService: refuseOutbound,
           bindings: { TEST_MIGRATIONS: migrations },
           d1Databases: { DB: 'hana-id-watchdog-test' },
         },

@@ -1,0 +1,3 @@
+# Verified on 2026-12-21: `fix/test-network-isolation`
+
+- `docs/operations.md`: "CI and git", the new "No live network in the unit tests" line checked against scripts/vitest-network.mjs and every vitest config, by a full unit run of all 27 packages under a Node preload that refused and logged non-loopback hosts (none reached from Node), the API's workerd suite with refuseOutbound (Google's JWKS and rpc.test.invalid were the only outbound calls), one Playwright spec (mainnet-demo, chromium, nothing unrouted) and a near-sandbox init config (no boot nodes, no telemetry) (not merged, not deployed)

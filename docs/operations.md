@@ -15164,6 +15164,17 @@ What follows is the original checklist; where it disagrees with the state above,
     `promisify`, or `spawn`): `scripts/test/contract-test-only.test.ts` runs its real cargo checks (about a minute of
     cargo, 85 s at load 30) in a process of its own, `scripts/test/sources-read-child.ts`. vitest 4 (the other
     packages) has no such timeout.
+  - **No live network in the unit tests (2026-12-21).** Every vitest config loads `scripts/vitest-network.mjs`: in
+    a Node pool it is the first `setupFiles` entry (`NETWORK_GUARD`), which makes `fetch`, `net` and `tls` connections,
+    `http(s).request` and `dns.lookup` refuse every host but the loopback; in a workerd pool each Worker's miniflare
+    options name `outboundService: refuseOutbound`, so a fetch no test stubbed ends there with a 502 that names the
+    guard. A refused call fails with "no live network in tests" and the host; `HANA_TEST_NETWORK_LOG=<file>` also
+    writes each refusal there (host, method, origin and path, never a query). The only opt-out is `NETWORK_ALLOWED` in
+    that file, one test file per entry with its reason; it is empty: no test needs a network. Child processes a test
+    starts are not covered, and neither are the Playwright browsers (their routes answer the stack's hosts) nor the
+    Rust sandbox lanes (a local `near-sandbox` with no boot nodes or telemetry, the pinned binary, nothing downloaded).
+    Why: on 2026-12-21 dRPC's free tier rate-limited the office IP, and the check that followed found one unit test
+    reaching a live host (Google's JWKS, from apps/api) and none reaching dRPC.
   - **Playwright's stacks and ports (D942).** Each browser runs against a stack of its own, built for its own ports
     into `apps/e2e/.build/base-<base>/`: the default tier runs Chromium on the base (`HANA_E2E_PORT_BASE`, else the
     checkout's default: 4410 in the main checkout, a hashed one in a worktree); `--full` runs Chromium on the base,

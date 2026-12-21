@@ -5,6 +5,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // Throwaway keys per run: the signing key (primary) and a standby that stays off the Worker, the three HMAC keys and the
 // seal key.
@@ -53,6 +54,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          outboundService: refuseOutbound,
           bindings: {
             TEST_MIGRATIONS: migrations,
             TEST_API_MIGRATIONS: apiMigrations,
@@ -78,6 +81,7 @@ export default defineConfig(async () => {
               // The API Worker, serving IssuerRpc on its own D1 (the database API_TEST_DB names). Nothing else of it
               // runs here: no route reaches its fetch and its NEAR RPC is an invalid host.
               name: TEST_MANIFEST.cloudflare.workerName,
+              outboundService: refuseOutbound,
               modules: true,
               scriptPath: apiScript,
               compatibilityDate: COMPATIBILITY_DATE,

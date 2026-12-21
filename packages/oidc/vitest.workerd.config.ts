@@ -3,9 +3,10 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 export default defineConfig({
-  plugins: [cloudflareTest({ miniflare: { compatibilityDate: '2026-10-01' } })],
+  plugins: [cloudflareTest({ miniflare: { compatibilityDate: '2026-10-01', outboundService: refuseOutbound } })],
   test: {
     // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
     ...verifyRetry(),

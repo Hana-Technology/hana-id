@@ -3,11 +3,14 @@
 // a real Postgres when USAGE_TEST_DATABASE_URL is set (apps/api/test-usage/db.ts). Never Neon.
 import { defineConfig } from 'vitest/config';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { NETWORK_GUARD } from '../../scripts/vitest-network.mjs';
 
 export default defineConfig({
   test: {
     // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
     ...verifyRetry(),
+    // No live network: every host but the loopback is refused (scripts/vitest-network.mjs, docs/testing.md).
+    setupFiles: [NETWORK_GUARD],
     include: ['test-ops/**/*.test.ts'],
     environment: 'node',
     testTimeout: 30_000,

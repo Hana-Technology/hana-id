@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { NETWORK_GUARD } from '../../scripts/vitest-network.mjs';
 
 // Unit tests of the e2e stack itself (test/): the mocks must behave as the real services do for the suite to mean
 // anything. The Playwright specs are in tests/ and run with `pnpm e2e`.
@@ -11,6 +12,8 @@ export default defineConfig({
   test: {
     // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
     ...verifyRetry(),
+    // No live network: every host but the loopback is refused (scripts/vitest-network.mjs, docs/testing.md).
+    setupFiles: [NETWORK_GUARD],
     include: ['test/**/*.test.ts'],
     environment: 'node',
     // The stack's tests load apps/api's and the issuer's Workers in-process and make RSA keys: real work that outran

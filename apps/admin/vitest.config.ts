@@ -8,6 +8,7 @@ import { TEST_MANIFEST as ISSUER_MANIFEST } from '../email-issuer/scripts/gen-wr
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { DIRECTORY_TEST_STAFF } from './test/directory-staff.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // The admin Worker under test runs from its generated config (bindings, assets, cron), without Hyperdrive: the tests
 // swap in an in-memory ops store (src/ops.ts `opsSource`), and test-ops/ runs the store's SQL on PGlite. Its `API` and
@@ -69,11 +70,14 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          outboundService: refuseOutbound,
           bindings: { TEST_API_MIGRATIONS: apiMigrations, TEST_CONSOLE_MIGRATIONS: consoleMigrations, TEST_ISSUER_MIGRATIONS: issuerMigrations, TEST_ACCESS_JWK: JSON.stringify(accessKey.private), ...TEST_KEYS },
           d1Databases: { HOT_DB: HOT_DB_ID, CONSOLE_TEST_DB: CONSOLE_DB_ID, ISSUER_TEST_DB: ISSUER_DB_ID },
           workers: [
             {
               name: TEST_MANIFEST.cloudflare.workerName,
+              outboundService: refuseOutbound,
               modules: true,
               scriptPath: apiScript,
               compatibilityDate: COMPATIBILITY_DATE,
@@ -99,6 +103,7 @@ export default defineConfig(async () => {
             },
             {
               name: CONSOLE_MANIFEST.console!.workerName,
+              outboundService: refuseOutbound,
               modules: true,
               scriptPath: consoleScript,
               compatibilityDate: COMPATIBILITY_DATE,
@@ -135,6 +140,7 @@ export default defineConfig(async () => {
             },
             {
               name: ACCESS_WORKER,
+              outboundService: refuseOutbound,
               modules: true,
               scriptPath: here('./test/fake-access.js'),
               compatibilityDate: COMPATIBILITY_DATE,

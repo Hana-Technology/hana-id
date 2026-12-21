@@ -1483,6 +1483,11 @@ describe('R12 bounded and private: the build’s providers only, over a recordin
     expect(windowPreviewSource(PREVIEW_ENV, 11155111, f)?.name).toBe(`agree(${RPC_A}, ${RPC_B})`);
     expect(windowPreviewSource(ENV, 84532, f)).toBeNull();
     expect(windowPreviewSource(PREVIEW_ENV, 8453, f)).toBeNull();
+    // A build naming the staff mainnet demo's chains (the build refuses that first) still gives no source: the window
+    // never asks the engine for a mainnet-demo chain.
+    const demo = { evmPreview: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' }, '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } };
+    expect(windowPreviewSource(demo, 8453, f)).toBeNull();
+    expect(windowPreviewSource(demo, 146, f)).toBeNull();
     // A URL the engine refuses gives no source (the build refuses it first: gen-envs previewProblems).
     expect(windowPreviewSource({ evmPreview: { '84532': { rpc: 'http://example.com', rpcFallback: RPC_B } } }, 84532, f)).toBeNull();
     expect(f).not.toHaveBeenCalled();

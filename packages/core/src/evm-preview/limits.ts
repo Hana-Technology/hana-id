@@ -30,6 +30,12 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // 2026-12-21): the engine's own limit, Sepolia's 2^24, keeps a whole round's gas limits under that (PROVIDER_GAS_CAPS;
   // no call is charged more than its limit).
   14601: 16_777_216n,
+  // Base mainnet (OP Stack; the staff mainnet demo's table, PREVIEW_MAINNET_DEMO_CHAINS): the same 2^24 as Base Sepolia.
+  // Both keyless providers (Coinbase's and PublicNode's, the same reth build) gave a simulated call all of the gas it
+  // asked for up to 30,000,000, and refused 45,000,000 with an error ("Block gas limit exceeded": the block's
+  // 40,000,000) rather than capping it (measured 2026-12-21). A whole round asks for at most 30.2 million, under the
+  // block's limit, which the source's room check holds it to.
+  8453: 16_777_216n,
 });
 
 /**
@@ -127,6 +133,24 @@ export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = 
 
 /** Whether the probe may try this chain before the preview runs there. */
 export const isPreviewCandidateChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, chainId);
+
+/**
+ * The staff mainnet demo's chains: mainnets the engine may run on only for the demo's window and the provider probe,
+ * each asking for it by name (`previewSource`'s `mainnetDemo`). Apart from PREVIEW_CHAINS on purpose: PREVIEW_CHAINS and
+ * `isPreviewChain` stay test networks only, so every "test networks only" check (the window's `previewWanted`, the
+ * manifest's `evm.preview`, the build's checks) keeps meaning it, and none of them takes a chain from here. Nothing
+ * switches the preview on for a chain here yet: no manifest block can name one, and each chain's Permit2 pin awaits the
+ * Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD). A chain is added in a reviewed change after a person's probe
+ * run on its two providers (docs/operations.md "Adding a chain to the preview").
+ */
+export const PREVIEW_MAINNET_DEMO_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
+  // Base mainnet: as Base Sepolia to the engine (measured 2026-12-21 on Coinbase's and PublicNode's endpoints): 2 s
+  // blocks, the `time` override honoured (+2 and +7 asked, given), a plain call charged 21,000 gas; Ethereum's family.
+  8453: previewChain(2, 8453),
+});
+
+/** Whether this is one of the staff mainnet demo's chains (never a test network: see PREVIEW_MAINNET_DEMO_CHAINS). */
+export const isPreviewMainnetDemoChain = (chainId: number): boolean => Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, chainId);
 
 /** JSON-RPC calls to one endpoint in one run: its latest block, the common base block, and two simulation rounds. */
 export const MAX_CALLS_PER_ENDPOINT = 4;

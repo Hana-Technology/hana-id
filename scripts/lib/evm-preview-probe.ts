@@ -1,6 +1,7 @@
 // evm-preview-probe.ts's body: checks, once and by hand, whether two public test-network endpoints answer the EVM
 // preview's simulation the way the engine needs (D976: decisions 1 and 6; a free-tier account only if this shows a
-// gap). A person runs it; nothing schedules it.
+// gap), or two endpoints of one of the staff mainnet demo's chains (core's PREVIEW_MAINNET_DEMO_CHAINS: read-only
+// there too, the same requests; every other mainnet is refused). A person runs it; nothing schedules it.
 //
 // What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address,
 // `eth_getCode` of Permit2's public address (D976 phase 3, review of PR 270: the preview trusts Permit2's own logs and
@@ -48,16 +49,20 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
-/** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
-const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Object.keys(PREVIEW_CANDIDATE_CHAINS).join(', ')}`;
+/**
+ * The chains the probe takes: the preview's own, then the candidates, then the staff mainnet demo's (a person probes
+ * one before it can be switched on).
+ */
+const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Object.keys(PREVIEW_CANDIDATE_CHAINS).join(', ')}; mainnet demo ${Object.keys(PREVIEW_MAINNET_DEMO_CHAINS).join(', ')}`;
 
 export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
   Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia;
-  candidates not switched on yet: 11155420 OP Sepolia, 421614 Arbitrum Sepolia, 14601 Sonic testnet): each alone,
-  then both together.
+  candidates not switched on yet: 11155420 OP Sepolia, 421614 Arbitrum Sepolia, 14601 Sonic testnet), or of a staff
+  mainnet demo chain (8453 Base mainnet; read-only, as everywhere): each alone, then both together. Any other mainnet
+  is refused.
   Sends only zero-value calls from the burn address 0x…dEaD to itself (no fee, the base fee, a tip, some data).
   Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;
@@ -555,10 +560,13 @@ function isBareOrigin(v: string): boolean {
 
 /** Runs the probe; returns the exit code. */
 export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
-  // A candidate (phase 6) is probed before it can be switched on: the engine runs on it for the probe only.
+  // A candidate (phase 6) is probed before it can be switched on: the engine runs on it for the probe only. A staff
+  // mainnet demo chain likewise, and only those mainnets: the engine runs on one for the demo's window and the probe.
   const candidate = !isPreviewChain(o.chainId) && isPreviewCandidateChain(o.chainId);
-  if (!isPreviewChain(o.chainId) && !candidate) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers or may try (${PROBE_CHAINS})`);
+  const mainnetDemo = !isPreviewChain(o.chainId) && !candidate && isPreviewMainnetDemoChain(o.chainId);
+  if (!isPreviewChain(o.chainId) && !candidate && !mainnetDemo) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers or may try (${PROBE_CHAINS})`);
   if (candidate) o.log(`chain ${o.chainId} is a candidate: the preview doesn't run there yet; a pass here is one of the steps to switch it on (docs/operations.md)`);
+  if (mainnetDemo) o.log(`chain ${o.chainId} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent; a pass here is one of the steps to switch it on (docs/operations.md)`);
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
@@ -653,7 +661,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   // D1102's gas-cap case, per endpoint: a call asking for the chain's MAX_TX_GAS must get all of it and start as a real
   // send would (the engine refuses a transaction asking for more), and the engine's whole round must fit in one
   // request's gas. Then real plain transfers replayed: the provider's intrinsic gas must be the chain's.
-  const { maxTxGas, blockSeconds, family } = (candidate ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
+  const { maxTxGas, blockSeconds, family } = (candidate ? PREVIEW_CANDIDATE_CHAINS : mainnetDemo ? PREVIEW_MAINNET_DEMO_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
   const arbitrum = family === 'arbitrum';
   // A full read on this chain (more on Arbitrum: ArbSys and the L1 data fee).
   const fullRead = maxReaderGas(family);
@@ -848,7 +856,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     ];
     for (const [label, endpoints] of runs) {
       const started = Date.now();
-      const run = await previewSource({ chainId: o.chainId, endpoints, ...(candidate ? { probeCandidate: true } : {}) }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
+      const run = await previewSource({ chainId: o.chainId, endpoints, ...(candidate ? { probeCandidate: true } : {}), ...(mainnetDemo ? { mainnetDemo: true } : {}) }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
       const r = describe(run);
       o.log(`${what}, ${label}: ${r.line} (${Date.now() - started} ms)`);
       if (!r.ok) failures++;
@@ -856,11 +864,11 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   }
   if (feeCap === null) o.log(`base fee: not tried (${notTried})`);
   for (const what of owed) o.log(`${what}: not tried (the burn address holds too little coin on this chain to pay it)`);
-  // A candidate (phase 6) can't pass with a fee check owed: they are the checks that would show a provider charging a
-  // fee in the simulation that the engine doesn't count (an L1 data fee apart from the gas), or not collecting a tip it
-  // counts (security review of PR 455).
-  if ((feeCap === null || owed.length > 0) && candidate) {
-    o.log(`base fee: required on a candidate chain, with its tip and data runs (it stays out until they run and pass)`);
+  // A candidate (phase 6), or a mainnet demo chain, can't pass with a fee check owed: they are the checks that would
+  // show a provider charging a fee in the simulation that the engine doesn't count (an L1 data fee apart from the gas),
+  // or not collecting a tip it counts (security review of PR 455).
+  if ((feeCap === null || owed.length > 0) && (candidate || mainnetDemo)) {
+    o.log(`base fee: required on a ${candidate ? 'candidate' : 'mainnet demo'} chain, with its tip and data runs (it stays out until they run and pass)`);
     failures++;
   }
   if (o.record) {

@@ -7,15 +7,17 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
-import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
 import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
+import { KNOWN_EVM_MAINNETS } from '@hana-id/core';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
 const BASE_SEPOLIA = 84532;
 const SEPOLIA = 11155111;
 /** Phase 6's candidate: the probe may try it; the preview doesn't run there. */
 const OP_SEPOLIA = 11155420;
+const BASE_MAINNET = 8453;
 /** A candidate of the Sonic family: no `time` sent, a tenth of the unused gas charged; no Permit2 deployed there yet. */
 const SONIC_TESTNET = 14601;
 /** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
@@ -30,7 +32,7 @@ const TOKEN_CODE = (JSON.parse(readFileSync(new URL('../../packages/core/test-an
 describe('evm-preview-probe: arguments', () => {
   it('refuses a chain the preview doesn\'t cover, one endpoint, the same origin twice, plain http off the loopback', async () => {
     const log = () => undefined;
-    await expect(evmPreviewProbeCli(['--chain', '8453', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(CliError);
+    await expect(evmPreviewProbeCli(['--chain', '1', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(CliError);
     await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example'], log)).rejects.toThrow(/exactly two/u);
     await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example/x', '--rpc', 'https://a.example/y', '--origin', ORIGIN], log)).rejects.toThrow(/different origins/u);
     await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'http://a.example', '--rpc', 'https://b.example', '--origin', ORIGIN], log)).rejects.toThrow(/https/u);
@@ -38,6 +40,23 @@ describe('evm-preview-probe: arguments', () => {
     // The window's origin is required, and must be a bare origin.
     await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example'], log)).rejects.toThrow(/origin/u);
     for (const bad of ['https://auth.example/', 'https://auth.example/x', 'http://auth.example', 'auth.example']) await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', bad], log)).rejects.toThrow(/--origin/u);
+  });
+
+  it('a mainnet: only the staff mainnet demo’s (Base mainnet) is taken; every other known mainnet is refused before any call, Sonic mainnet too until it joins the table', async () => {
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
+    expect(EVM_PREVIEW_PROBE_USAGE).toContain('8453 Base mainnet');
+    const others = Object.keys(KNOWN_EVM_MAINNETS).filter((id) => !Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id));
+    expect(others).toContain('146');
+    expect(others).toContain('1');
+    const sent: string[] = [];
+    const fetchImpl: typeof fetch = async (url) => {
+      sent.push(String(url));
+      throw new Error('no call expected');
+    };
+    for (const id of others) {
+      await expect(evmPreviewProbe({ chainId: Number(id), rpcs: ['https://a.example', 'https://b.example'], origin: ORIGIN, fetchImpl, log: () => undefined }), id).rejects.toThrow(/is not a chain the preview covers or may try/u);
+    }
+    expect(sent).toEqual([]);
   });
 
   it('its transactions: zero value, the burn address to itself; no fee, the base fee and no tip, a tip, or data', () => {
@@ -384,17 +403,22 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeLargestGasLimit(0n, 0, 16_777_216n)).toBe('gas limits, for information: no transaction read');
   });
 
-  it('the Permit2 pins (2026-12-15; Arbitrum Sepolia’s candidate pin 2026-12-16): one per chain the preview covers, and the candidate’s, each the keccak-256 of the code read from the network', () => {
+  it('the Permit2 pins (2026-12-15; Arbitrum Sepolia’s candidate pin 2026-12-16; the mainnet demo’s 2026-12-21): one per chain the preview covers, the candidate’s and the mainnet demo’s, each the keccak-256 of the code read from the network', () => {
     expect(PERMIT2_CODE_HASHES).toEqual({
       11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751',
       84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe',
       // A candidate's (probe only), awaiting the Tech Lead's re-derive (docs/operations.md).
       421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
+      // The staff mainnet demo's Base and Sonic mainnet, awaiting the Tech Lead's re-derive (docs/operations.md).
+      8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed',
+      146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c',
     });
     expect(Object.isFrozen(PERMIT2_CODE_HASHES)).toBe(true);
-    // Every chain the preview covers has one; any other pin is a candidate's.
+    // Every chain the preview covers has one; any other pin is a candidate's or the mainnet demo's (Sonic mainnet's
+    // ahead of its place in the table), and those all await the Tech Lead.
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
-    for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id), id).toBe(true);
+    for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id) || Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id) || id === '146', id).toBe(true);
+    for (const id of [...Object.keys(PREVIEW_MAINNET_DEMO_CHAINS), '146']) expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).toContain(Number(id));
     for (const [chain, pin] of Object.entries(PERMIT2_CODE_HASHES)) {
       expect(pin).toMatch(/^0x[0-9a-f]{64}$/u);
       const code = PERMIT2_CODE[Number(chain)]!;
@@ -424,6 +448,9 @@ describe('evm-preview-probe: arguments', () => {
     expect(blanked(SEPOLIA)).toBe(blanked(BASE_SEPOLIA));
     // Arbitrum Sepolia's (the candidate pin's code): the same Permit2, its own chain id and domain separator.
     expect(blanked(421614)).toBe(blanked(BASE_SEPOLIA));
+    // The mainnet demo's Base and Sonic mainnet: the same again.
+    expect(blanked(8453)).toBe(blanked(BASE_SEPOLIA));
+    expect(blanked(146)).toBe(blanked(BASE_SEPOLIA));
   });
 
   it('a pin awaiting the Tech Lead’s re-derive (Arbitrum Sepolia’s): the code matching it passes, and the line says it awaits, never "the known code"', () => {
@@ -660,6 +687,44 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       const pinned: string[] = [];
       expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: OP_SEPOLIA, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => pinned.push(l), permit2Hashes: { [OP_SEPOLIA]: hash } })).toBe(0);
       expect(pinned.at(-1), pinned.join('\n')).toBe('result: both endpoints support the preview on this chain');
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
+    }
+  });
+
+  it('the staff mainnet demo’s Base mainnet, on two local nodes as chain 8453 (nothing reaches a network): said to be a mainnet for the demo only; its awaiting pin is said to await; the fee checks are required; funded, it passes', async () => {
+    const c = await startAnvil({ chainId: BASE_MAINNET, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: BASE_MAINNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      // Base mainnet's listed USDC and EURC (core known-tokens.ts) and its real Permit2 code (the fixture), on both.
+      for (const node of [c, d]) {
+        for (const t of ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42']) await node.rpc('anvil_setCode', [t, TOKEN_CODE]);
+        await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_MAINNET]]);
+      }
+      const pin = PERMIT2_CODE_HASHES[BASE_MAINNET]!;
+      // Unfunded: the fee checks can't run, and a mainnet demo chain can't pass without them.
+      const owed: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => owed.push(l) })).toBe(1);
+      const text = owed.join('\n');
+      expect(text).toContain(`chain ${BASE_MAINNET} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent`);
+      expect(text).toContain(`Permit2: the pinned code (${pin}), awaiting the Tech Lead's re-derive`);
+      // The engine's own rounds ran on it (asked for as the mainnet demo's).
+      expect(text).toContain('no fee, both together: ok');
+      expect(text).toContain('base fee: required on a mainnet demo chain');
+      expect(owed.at(-1)).toBe('result: 1 check(s) failed: see above');
+      for (const node of [c, d]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
+      const funded: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => funded.push(l) })).toBe(0);
+      expect(funded.at(-1), funded.join('\n')).toBe('result: both endpoints support the preview on this chain');
+      // Other Permit2 code there fails: Base Sepolia's is not Base mainnet's.
+      for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_SEPOLIA]]);
+      const wrong: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
+      expect(wrong.join('\n')).toContain(`expected ${pin}: not the known Permit2`);
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }

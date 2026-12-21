@@ -37,14 +37,14 @@ import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
 import { type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
 import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
-import { ARBITRUM_SEQUENCER, type ChainFamily, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, maxReaderGas, roundFitsProviders } from './limits.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxReaderGas, roundFitsProviders } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
 import { AnswerTooLarge, type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
 import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
 import type { PreviewRequest, PreviewRun, PreviewSource, PreviewTransport, PreviewUnavailableWhy } from './types.ts';
 
 export interface PreviewSourceOptions {
-  /** The one chain this source answers for: one of PREVIEW_CHAINS. */
+  /** The one chain this source answers for: one of PREVIEW_CHAINS (others only as `probeCandidate` and `mainnetDemo` say). */
   readonly chainId: number;
   /** Two providers, run by different companies (checked where they are configured); different origins here. */
   readonly endpoints: readonly [PreviewTransport, PreviewTransport];
@@ -59,6 +59,11 @@ export interface PreviewSourceOptions {
    * PREVIEW_CANDIDATE_CHAINS, a chain the preview doesn't run on yet.
    */
   readonly probeCandidate?: boolean;
+  /**
+   * The staff mainnet demo's window and the provider probe only: `chainId` may also be one of
+   * PREVIEW_MAINNET_DEMO_CHAINS, a mainnet. Every other caller leaves it out, and the engine then refuses a mainnet.
+   */
+  readonly mainnetDemo?: boolean;
 }
 
 /**
@@ -220,13 +225,16 @@ const defaultRandom = (n: number): Uint8Array => globalThis.crypto.getRandomValu
 /** The preview source over two providers. Throws (at once, not in `run`) if the options are wrong. */
 export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   const [ta, tb] = opts.endpoints;
-  // A candidate chain (phase 6) only for the probe, which asks for it by name.
-  const covered = (id: number): boolean => isPreviewChain(id) || (opts.probeCandidate === true && isPreviewCandidateChain(id));
+  // A candidate chain (phase 6) only for the probe, and a mainnet-demo chain only for the demo's window and the probe,
+  // each asking for it by name.
+  const candidate = (id: number): boolean => opts.probeCandidate === true && isPreviewCandidateChain(id);
+  const mainnetDemo = (id: number): boolean => opts.mainnetDemo === true && isPreviewMainnetDemoChain(id);
+  const covered = (id: number): boolean => isPreviewChain(id) || candidate(id) || mainnetDemo(id);
   if (!covered(opts.chainId)) throw new TypeError('evm-preview: chain not covered');
   if (opts.endpoints.length !== 2 || !ta || !tb || ta.name === tb.name) throw new TypeError('evm-preview: two different endpoints are needed');
   const random = opts.randomBytes ?? defaultRandom;
   const listed = listedTokens(opts.chainId, opts.tokens);
-  const profile = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : PREVIEW_CANDIDATE_CHAINS)[opts.chainId] as PreviewChain;
+  const profile = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : candidate(opts.chainId) ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_MAINNET_DEMO_CHAINS)[opts.chainId] as PreviewChain;
   const { blockSeconds, maxTxGas, family } = profile;
   // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee, limits.ts).
   const maxRead = maxReaderGas(family);
@@ -262,7 +270,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
     // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4;
     // 8.8 million each on Arbitrum) beside the user's call. The app chose the gas limit, and both providers reported
-    // this block: the transaction's own doing (phase 5).
+    // this block: the transaction's own doing (phase 5). On Base mainnet the block's 40,000,000 is the round's real
+    // bound (a provider refuses a round over it with an error rather than capping it), so it is checked here first.
     if (tx.gasLimit + 2n * maxRead > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
     const user = req.from.toLowerCase();
     // The simulated block's fee recipient: the base block's, on Arbitrum always the sequencer (request.ts).

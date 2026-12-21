@@ -10,10 +10,12 @@ import { repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = join(repoRoot, 'scripts', 'ci-changes.mjs');
-type Classification = { rust: boolean; web: boolean };
-type Decision = { rust: boolean; web: boolean; evm: boolean; reason: string; files: string[] | null };
+type Classification = { rust: boolean; web: boolean; e2e: boolean };
+type Decision = { rust: boolean; web: boolean; e2e: boolean; evm: boolean; reason: string; files: string[] | null };
+type Reach = { reach: Set<string>; pkgs: { name: string; dir: string }[] };
 const script = (await import(pathToFileURL(SCRIPT).href)) as {
-  classify(f: string[]): Classification;
+  classify(f: string[], e2e?: Reach): Classification;
+  checkoutReach(root?: string): Reach;
   evmChanged(f: string[]): boolean;
   EVM_DIR: string;
   decide(o: { event: string; ref: string; base: string | undefined; cwd: string }): Decision;
@@ -33,27 +35,27 @@ function classifyCli(...files: string[]): Classification {
 describe('path rules', () => {
   it('the command line prints the same classification as the rules', () => {
     const files = ['contracts/hana-signer/src/lib.rs', 'docs/a.md'];
-    expect(classifyCli(...files)).toEqual({ rust: true, web: false });
-    expect(classify(...files)).toEqual({ rust: true, web: false });
+    expect(classifyCli(...files)).toEqual({ rust: true, web: false, e2e: false });
+    expect(classify(...files)).toEqual({ rust: true, web: false, e2e: false });
   });
 
   it('docs only: neither the Rust jobs nor the web jobs', () => {
-    expect(classify('docs/operations.md', 'docs/decisions.md', 'README.md', 'apps/e2e/README.md')).toEqual({ rust: false, web: false });
+    expect(classify('docs/operations.md', 'docs/decisions.md', 'README.md', 'apps/e2e/README.md')).toEqual({ rust: false, web: false, e2e: false });
   });
 
-  it('a package README ships in the tarball, so it runs the pack check', () => {
-    expect(classify('packages/web/README.md')).toEqual({ rust: false, web: true });
+  it('a package README ships in the tarball, so it runs the pack check (and Playwright: not a skipped kind)', () => {
+    expect(classify('packages/web/README.md')).toEqual({ rust: false, web: true, e2e: true });
   });
 
   it('contracts only: the Rust jobs, not the web jobs (any file under contracts/, markdown included)', () => {
-    expect(classify('contracts/hana-signer/src/lib.rs')).toEqual({ rust: true, web: false });
-    expect(classify('contracts/hana-signer/rust-toolchain.toml')).toEqual({ rust: true, web: false });
-    expect(classify('contracts/integration-tests/README.md')).toEqual({ rust: true, web: false });
+    expect(classify('contracts/hana-signer/src/lib.rs')).toEqual({ rust: true, web: false, e2e: false });
+    expect(classify('contracts/hana-signer/rust-toolchain.toml')).toEqual({ rust: true, web: false, e2e: false });
+    expect(classify('contracts/integration-tests/README.md')).toEqual({ rust: true, web: false, e2e: false });
   });
 
   it('the EVM delegate (Foundry, D841): neither the Rust jobs nor the web jobs; verify runs its own step', () => {
-    expect(classify('contracts/evm-delegate/src/HanaDelegateExecutor.sol')).toEqual({ rust: false, web: false });
-    expect(classify('contracts/evm-delegate/README.md', 'contracts/evm-delegate/artifacts/CheckIn.json')).toEqual({ rust: false, web: false });
+    expect(classify('contracts/evm-delegate/src/HanaDelegateExecutor.sol')).toEqual({ rust: false, web: false, e2e: false });
+    expect(classify('contracts/evm-delegate/README.md', 'contracts/evm-delegate/artifacts/CheckIn.json')).toEqual({ rust: false, web: false, e2e: false });
     const { evmChanged, EVM_DIR } = script;
     expect(EVM_DIR).toBe('contracts/evm-delegate');
     expect(evmChanged(['contracts/evm-delegate/foundry.toml'])).toBe(true);
@@ -64,25 +66,68 @@ describe('path rules', () => {
     expect(evmChanged(['contracts/evm-delegatex/a.sol'])).toBe(false);
   });
 
-  it('app or package code: the web jobs, not the Rust jobs', () => {
-    expect(classify('apps/api/src/login.ts')).toEqual({ rust: false, web: true });
-    expect(classify('packages/core/src/index.ts')).toEqual({ rust: false, web: true });
-    expect(classify('pnpm-lock.yaml')).toEqual({ rust: false, web: true });
+  it('the delegate artifact the stack serves runs Playwright, though it is under contracts/', () => {
+    expect(classify('contracts/evm-delegate/artifacts/HanaDelegateExecutor.json')).toEqual({ rust: false, web: false, e2e: true });
   });
 
-  it('the files the Rust tests read outside contracts/: both', () => {
-    for (const f of ['scripts/lib/contract.ts', 'apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts', 'packages/core/test/vectors/wallet-fingerprint-v1.json']) {
-      expect(classify(f), f).toEqual({ rust: true, web: true });
-    }
+  it('app or package code: the web jobs, not the Rust jobs', () => {
+    expect(classify('apps/api/src/login.ts')).toEqual({ rust: false, web: true, e2e: true });
+    expect(classify('packages/core/src/index.ts')).toEqual({ rust: false, web: true, e2e: true });
+    expect(classify('pnpm-lock.yaml')).toEqual({ rust: false, web: true, e2e: true });
+  });
+
+  it('the files the Rust tests read outside contracts/: both (Playwright for those its stack reaches)', () => {
+    for (const f of ['apps/api/src/gas.ts', 'apps/api/src/relayer-config.ts']) expect(classify(f), f).toEqual({ rust: true, web: true, e2e: true });
+    expect(classify('scripts/lib/contract.ts')).toEqual({ rust: true, web: true, e2e: false });
+    expect(classify('packages/core/test/vectors/wallet-fingerprint-v1.json')).toEqual({ rust: true, web: true, e2e: false });
   });
 
   it('the CI definition itself: everything', () => {
-    expect(classify('.github/workflows/ci.yml')).toEqual({ rust: true, web: true });
-    expect(classify('scripts/ci-changes.mjs')).toEqual({ rust: true, web: true });
+    for (const f of ['.github/workflows/ci.yml', 'scripts/ci-changes.mjs', 'scripts/change-reach.mjs']) expect(classify(f), f).toEqual({ rust: true, web: true, e2e: true });
   });
 
   it('no files: nothing', () => {
-    expect(classify()).toEqual({ rust: false, web: false });
+    expect(classify()).toEqual({ rust: false, web: false, e2e: false });
+  });
+});
+
+describe('Playwright: only a change that can reach its stack', () => {
+  const reachOf = script.checkoutReach();
+  const e2e = (...files: string[]) => script.classify(files, reachOf).e2e;
+
+  it('the stack reaches what apps/e2e starts and imports: its server, the apps it loads, the packages they import', () => {
+    for (const f of ['apps/e2e/src/server/main.ts', 'apps/e2e/tests/login.spec.ts', 'apps/e2e/playwright.config.ts', 'apps/api/src/index.ts', 'apps/admin/src/index.ts', 'apps/console/web/index.html', 'apps/demo/src/main.ts', 'packages/web/scripts/build-vault.ts', 'packages/core/src/index.ts', 'packages/env/src/index.ts', 'packages/playbooks/src/index.ts']) {
+      expect(reachOf.reach.has(f), f).toBe(true);
+    }
+    // Test helpers and fixtures the specs import, and the delegate's artifact the mocked chain serves.
+    for (const f of ['packages/core/test/helpers.ts', 'contracts/hana-signer/src/test_fixture.json', 'contracts/evm-delegate/artifacts/HanaDelegateExecutor.json']) expect(reachOf.reach.has(f), f).toBe(true);
+  });
+
+  it('the stack reaches no script, no deploy console, no watchdog, and no unit test of its own', () => {
+    expect([...reachOf.reach].filter((f) => f.startsWith('scripts/'))).toEqual([]);
+    expect([...reachOf.reach].filter((f) => /^apps\/(?:deploy-console|watchdog)\//u.test(f))).toEqual([]);
+    expect([...reachOf.reach].filter((f) => f.startsWith('apps/e2e/test/') || f === 'apps/e2e/vitest.config.ts')).toEqual([]);
+  });
+
+  it('skips Playwright for scripts, unit tests, the deploy console, the watchdog and contract sources', () => {
+    for (const f of ['scripts/deploy-env.ts', 'scripts/sdk-build.ts', 'scripts/lib/secrets.ts', 'scripts/test/verify.test.ts', 'packages/core/test/derivation.test.ts', 'packages/web/test/vault/vault.test.ts', 'apps/api/test/login.test.ts', 'apps/api/vitest.config.ts', 'apps/e2e/test/no-retry.test.ts', 'apps/e2e/vitest.config.ts', 'apps/deploy-console/src/server.ts', 'apps/watchdog/src/index.ts', 'contracts/hana-signer/src/lib.rs', 'contracts/hana-stamps/src/lib.rs', 'contracts/evm-delegate/src/HanaDelegateExecutor.sol']) {
+      expect(e2e(f), f).toBe(false);
+    }
+  });
+
+  it('runs Playwright for any file the stack uses, a test helper or fixture included, and for anything not in a skipped kind', () => {
+    for (const f of ['apps/e2e/tests/instant-signin.spec.ts', 'apps/e2e/tests/fixtures.ts', 'apps/e2e/src/build.ts', 'packages/core/test/helpers.ts', 'contracts/hana-signer/src/test_fixture.json', 'apps/api/src/login.ts', 'apps/api/migrations/0001_init.sql', 'packages/react/src/index.ts', 'envs/sandbox-dev.json', 'package.json', 'pnpm-lock.yaml', 'tsconfig.base.json']) {
+      expect(e2e(f), f).toBe(true);
+    }
+  });
+
+  it("batch 616 (core and vault code with their tests) runs it; batch 617 (a script, its tests, docs) doesn't", () => {
+    const b616 = ['docs/architecture.md', 'docs/security.md', 'docs/verified/2026-12-21-fix-sodax-deadline-lower-bound.md', 'packages/core/src/reviewed-programs.ts', 'packages/core/src/sodax-deposit.ts', 'packages/core/test/deadline-floor.ts', 'packages/core/test/mainnet-demo-min-output.test.ts', 'packages/core/test/mainnet-demo.test.ts', 'packages/core/test/sodax-deposit.test.ts', 'packages/core/test/sodax-f1-differential.test.ts', 'packages/core/test/sodax-m5b-differential.test.ts', 'packages/core/test/sodax-m6b-differential.test.ts', 'packages/core/test/sodax-solana-deposit.test.ts', 'packages/core/test/sodax-sui-deposit.test.ts', 'packages/web/src/auth/approve-page.ts', 'packages/web/src/vault/vault.ts', 'packages/web/test/auth/reviewed-programs.test.ts', 'packages/web/test/vault/chains.ts', 'packages/web/test/vault/mainnet-demo.test.ts', 'packages/web/test/vault/solana-sodax-signer.test.ts', 'packages/web/test/vault/solana-sodax-vault.test.ts', 'packages/web/test/vault/sui-sodax-vault.test.ts'];
+    expect(e2e(...b616)).toBe(true);
+    // Its tests alone would not: the code is what reaches the stack.
+    expect(e2e(...b616.filter((f) => f.includes('/test/') || f.startsWith('docs/')))).toBe(false);
+    const b617 = ['docs/operations.md', 'docs/verified/2026-12-21-chore-watch-record-nits.md', 'scripts/lib/reviewed-programs-check.ts', 'scripts/test/reviewed-programs-check.test.ts', 'scripts/test/reviewed-programs-solana.test.ts', 'scripts/test/reviewed-programs-sui.test.ts'];
+    expect(e2e(...b617)).toBe(false);
   });
 });
 
@@ -132,7 +177,7 @@ describe('base commit', { timeout: 30_000 }, () => {
     const good = repo();
     commit('contracts/hana-signer/src/lib.rs'); // its run was cancelled by the next push
     commit('docs/b.md');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_args: '' });
   });
 
   it('the command line (CI_EVENT, CI_REF, CI_BASE in; $GITHUB_OUTPUT and the log out) gives the decision’s outputs', () => {
@@ -141,15 +186,15 @@ describe('base commit', { timeout: 30_000 }, () => {
     commit('docs/b.md');
     const env = { CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: good };
     const cli = runCli(env);
-    expect(cli.outputs).toEqual({ rust: 'true', web: 'false', evm: 'false', playwright_args: '--project chromium' });
+    expect(cli.outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_args: '--project chromium' });
     expect(run(env).outputs).toEqual(cli.outputs);
-    expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\nevm=false\nplaywright_args=--project chromium\n`);
+    expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\ne2e=false\nevm=false\nplaywright_args=--project chromium\n`);
   });
 
   it('a develop push of docs only, measured from the last good run, skips both', () => {
     const good = repo();
     commit('docs/b.md');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_args: '' });
   });
 
   it('runs everything with no base, a malformed one, an unknown one, or one that is not an ancestor', () => {
@@ -159,7 +204,7 @@ describe('base commit', { timeout: 30_000 }, () => {
     commit('docs/c.md');
     for (const base of ['', 'HEAD~1', 'f'.repeat(40), side]) {
       const { outputs, log } = run({ ...push, CI_BASE: base });
-      expect(outputs, base).toEqual({ rust: 'true', web: 'true', evm: 'true', playwright_args: '' });
+      expect(outputs, base).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
       expect(log).toMatch(/everything runs/u);
     }
   });
@@ -167,8 +212,8 @@ describe('base commit', { timeout: 30_000 }, () => {
   it('main and a manual run: everything, all three browsers', () => {
     const good = repo();
     commit('docs/b.md');
-    expect(run({ CI_EVENT: 'push', CI_REF: 'refs/heads/main', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', evm: 'true', playwright_args: '' });
-    expect(run({ CI_EVENT: 'workflow_dispatch', CI_REF: 'refs/heads/develop', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', evm: 'true', playwright_args: '' });
+    expect(run({ CI_EVENT: 'push', CI_REF: 'refs/heads/main', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
+    expect(run({ CI_EVENT: 'workflow_dispatch', CI_REF: 'refs/heads/develop', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
   });
 
   it('a PR is measured from where it branched, not from its base branch’s newer commits', () => {
@@ -179,32 +224,32 @@ describe('base commit', { timeout: 30_000 }, () => {
     git('checkout', '-q', 'develop');
     const baseHead = commit('contracts/x.rs'); // on develop after the fork, not part of the PR
     git('checkout', '-q', 'feature');
-    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: baseHead }).outputs).toEqual({ rust: 'false', web: 'false', evm: 'false', playwright_args: '--project chromium' });
+    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: baseHead }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_args: '--project chromium' });
     expect(fork).toMatch(/^[0-9a-f]{40}$/u);
   });
 
   it('a change to the wallet fingerprint vectors alone runs the Rust jobs (the contract’s unit tests read the file) and the web jobs', () => {
     const good = repo();
     commit('packages/core/test/vectors/wallet-fingerprint-v1.json');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'false', playwright_args: '' });
   });
 
   it('a push to next measures from its own last good run; all three browsers after a merge, Chromium on a PR (D857)', () => {
     const good = repo();
     commit('apps/api/src/login.ts');
     const next = { CI_EVENT: 'push', CI_REF: 'refs/heads/next' };
-    expect(run({ ...next, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', evm: 'false', playwright_args: '' });
-    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/2/merge', CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', evm: 'false', playwright_args: '--project chromium' });
+    expect(run({ ...next, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_args: '' });
+    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/2/merge', CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_args: '--project chromium' });
   });
 
   it('the EVM delegate job: a change under contracts/evm-delegate/ or one of its outside inputs, measured like the rest', () => {
     const good = repo();
     commit('contracts/evm-delegate/src/HanaDelegateExecutor.sol');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', evm: 'true', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'true', playwright_args: '' });
     const after = commit('docs/d.md');
     expect(run({ ...push, CI_BASE: after }).outputs.evm).toBe('false');
     commit('packages/core/test/vectors/evm-sponsor-v1.json');
-    expect(run({ ...push, CI_BASE: after }).outputs).toEqual({ rust: 'false', web: 'true', evm: 'true', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: after }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
   });
 });
 
@@ -267,9 +312,11 @@ describe('.github/workflows/ci.yml', () => {
     return next < 0 ? yml.slice(start) : yml.slice(start, start + 1 + next);
   };
 
-  it('gates the Rust jobs on `rust`, the web jobs on `web` and the EVM delegate job on `evm`', () => {
+  it('gates the Rust jobs on `rust`, the pack check on `web`, Playwright on `e2e` and the EVM delegate job on `evm`', () => {
     for (const id of ['contract', 'e2e']) expect(job(id), id).toContain("needs.changes.outputs.rust == 'true'");
-    for (const id of ['playwright', 'packages']) expect(job(id), id).toContain("needs.changes.outputs.web == 'true'");
+    expect(job('packages')).toContain("needs.changes.outputs.web == 'true'");
+    expect(job('playwright')).toContain("needs.changes.outputs.e2e == 'true'");
+    expect(job('changes')).toContain('e2e: ${{ steps.changes.outputs.e2e }}');
     expect(job('evm')).toContain("needs.changes.outputs.evm == 'true'");
     expect(job('changes')).toContain('evm: ${{ steps.changes.outputs.evm }}');
   });

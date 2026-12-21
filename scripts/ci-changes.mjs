@@ -3,7 +3,8 @@
 // runs it and the other jobs read its outputs:
 //
 //   rust             the Rust jobs (contract: cargo test + wasm; sandbox e2e) run
-//   web              the Playwright suite and the SDK pack check run
+//   web              the SDK pack check runs
+//   e2e              the Playwright suite runs (e2eChanged: only a change that can reach its stack)
 //   evm              the EVM delegate job (forge fmt, forge test, the artifacts check; D841) runs
 //   playwright_args  the Playwright projects for this event ('' = all three browsers)
 //
@@ -23,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { E2E_DIR, e2eReach, fileGraph, isE2eUnitTest, isPackageTest } from './change-reach.mjs';
 
 /** Files outside contracts/ that the Rust tests read (contracts/integration-tests/tests/common/mod.rs; the wallet
  * fingerprint vectors, contracts/hana-signer/src/tests/email/fingerprints.rs; the passkey verifier's shared vectors,
@@ -45,7 +47,7 @@ export const RUST_EXTERNAL_INPUTS = [
 ];
 
 /** A change to these runs every job: they decide what CI runs. */
-export const CI_FILES = ['.github/workflows/ci.yml', 'scripts/ci-changes.mjs'];
+export const CI_FILES = ['.github/workflows/ci.yml', 'scripts/ci-changes.mjs', 'scripts/change-reach.mjs'];
 
 /** Docs that no Rust job, Playwright test or package tarball reads. Package READMEs ship in the tarballs. */
 export function isDocOnly(file) {
@@ -66,12 +68,55 @@ export function evmChanged(files) {
   return files.some((f) => CI_FILES.includes(f) || f.startsWith(`${EVM_DIR}/`) || EVM_EXTERNAL_INPUTS.includes(f));
 }
 
-/** @param {string[]} files changed paths, relative to the repo root */
-export function classify(files) {
+/** Folders the Playwright stack never starts or imports (traced: e2eReach reaches none of their files): the deploy
+ * console and the watchdog, each a Worker of its own. */
+export const NOT_E2E_DIRS = ['apps/deploy-console', 'apps/watchdog'];
+
+/** Contract sources and builds the stack can't load (it has no Rust or Solidity toolchain): core names some of them as
+ * labels (the reviewed calls' sources). What it loads from contracts/ is JSON: the delegate's artifact, fixtures. */
+const NOT_LOADABLE = /^contracts\/.*\.(?:rs|sol|toml|lock)$/u;
+
+/**
+ * Whether one changed file can change what the Playwright suite tests. Every file its stack reaches does (e2eReach:
+ * apps/e2e's specs, fixtures, server and builds, and every file they import, build, serve or read); of the rest, these
+ * don't: scripts/ (deploys, the admin CLI, the checks: run by people and by verify, never by the stack), contracts/
+ * (the Rust and Solidity sources; the sandbox lanes test them), apps/deploy-console and apps/watchdog, and a package's
+ * unit tests and test configs (apps/e2e's own included: test/, vitest.config.ts). Anything else does, reached or not:
+ * root config, envs/, every other app's and package's code.
+ *
+ * @param {Set<string>} reach e2eReach of the checkout
+ * @param {{ name: string, dir: string }[]} pkgs the workspace's packages (for what is a unit test)
+ */
+export function reachesE2e(file, reach, pkgs) {
+  if (CI_FILES.includes(file)) return true;
+  if (isDocOnly(file)) return false;
+  if (reach.has(file) && !NOT_LOADABLE.test(file)) return true;
+  if (file.startsWith('scripts/') || file.startsWith('contracts/')) return false;
+  if (NOT_E2E_DIRS.some((d) => file.startsWith(`${d}/`))) return false;
+  if (file.startsWith(`${E2E_DIR}/`)) return !isE2eUnitTest(file);
+  return !isPackageTest(file, pkgs);
+}
+
+/** The reach of the checkout at `root` (default: this script's), memoised: the graph reads every file once. */
+const reachOf = new Map();
+export function checkoutReach(root = resolve(fileURLToPath(new URL('..', import.meta.url)))) {
+  if (!reachOf.has(root)) {
+    const graph = fileGraph({ root });
+    reachOf.set(root, { reach: e2eReach(graph), pkgs: graph.pkgs });
+  }
+  return reachOf.get(root);
+}
+
+/**
+ * @param {string[]} files changed paths, relative to the repo root
+ * @param {{ reach: Set<string>, pkgs: { name: string, dir: string }[] }} [e2e] the checkout's e2e reach (checkoutReach)
+ */
+export function classify(files, e2e = checkoutReach()) {
   const ci = files.some((f) => CI_FILES.includes(f));
   const rust = ci || files.some((f) => (f.startsWith('contracts/') && !f.startsWith(`${EVM_DIR}/`)) || RUST_EXTERNAL_INPUTS.includes(f));
   const web = ci || files.some((f) => !isDocOnly(f) && !f.startsWith('contracts/'));
-  return { rust, web };
+  const e2eRuns = ci || files.some((f) => reachesE2e(f, e2e.reach, e2e.pkgs));
+  return { rust, web, e2e: e2eRuns };
 }
 
 /** The Playwright projects per event: Chromium on a PR; all three on a push (after a merge into `next`, `develop` or
@@ -87,7 +132,7 @@ function git(args, cwd) {
 /** The decision for one CI run, in the repository at `cwd` (default: this process's). `files` is null when everything
  * must run. */
 export function decide({ event, ref, base, cwd }) {
-  const all = { rust: true, web: true, evm: true };
+  const all = { rust: true, web: true, e2e: true, evm: true };
   if (event === 'workflow_dispatch' || ref === 'refs/heads/main') return { ...all, reason: `${event} on ${ref}: everything runs`, files: null };
   if (!/^[0-9a-f]{40}$/u.test(base ?? '')) return { ...all, reason: 'no base commit (first run of its kind): everything runs', files: null };
   if (git(['cat-file', '-e', `${base}^{commit}`], cwd).status !== 0) return { ...all, reason: `base ${base} is not in this clone: everything runs`, files: null };
@@ -99,12 +144,12 @@ export function decide({ event, ref, base, cwd }) {
   const diff = git(['diff', '--name-only', '--no-renames', from, 'HEAD'], cwd);
   if (diff.status !== 0 || !from) return { ...all, reason: `git diff from ${base} failed: everything runs`, files: null };
   const files = diff.stdout.split('\n').filter(Boolean);
-  return { ...classify(files), evm: evmChanged(files), reason: `${files.length} file(s) changed since ${base}`, files };
+  return { ...classify(files, checkoutReach(cwd ? resolve(cwd) : undefined)), evm: evmChanged(files), reason: `${files.length} file(s) changed since ${base}`, files };
 }
 
 /** The job outputs for a decision, as CI's `changes` job writes them to $GITHUB_OUTPUT. */
 export function outputsOf(event, d) {
-  return { rust: String(d.rust), web: String(d.web), evm: String(d.evm), playwright_args: playwrightArgs(event) };
+  return { rust: String(d.rust), web: String(d.web), e2e: String(d.e2e), evm: String(d.evm), playwright_args: playwrightArgs(event) };
 }
 
 function main() {

@@ -646,7 +646,8 @@ names and `performance.now()` only), and the vault's `hana-early:start` to `:loo
 window, D1009), on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
-the early display never comes.
+the early display never comes. It runs only with `HANA_E2E_TIMING=1` (as the screenshot specs need `HANA_SHOTS_DIR`):
+`HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts`; `pnpm verify` skips it.
 
 `tests/quiet-signin-card.spec.ts` (quiet sign-in piece 3, D1009; Chromium, never retried) runs Journear's card (the
 vault frame's button, 320 × 72 px) after the sign-in window closed. The quiet page is the stack's own SDK once the packages

@@ -13,7 +13,7 @@ import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
-type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
+type Reads = Map<string, { code: Set<string>; test: Set<string>; run?: Set<string> }>;
 type Selection = { all: true; reason: string } | { all: false; names: string[]; reason: string };
 type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string>; retry?: 'vitest' | 'playwright' | 'cargo' };
 type Stack = { browser: string; base: number; ports: number[] };
@@ -24,7 +24,7 @@ type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?:
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
 type Run = { done: Promise<StepOut>; stop: (o?: { now?: boolean }) => void };
 type FailureRecord = { step: string; title: string; run: string; tests: string[]; log: string | null; evidence: string | null; refuses: string | null };
-type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
+type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; e2e: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
 type CarriedPart = { fingerprint: string; startedAt: string; finishedAt: string; run: string; flaky: string[] };
 type State = { head: string; tree: string; clean: boolean; dir: string };
 type Mode = 'quick' | 'default' | 'full';
@@ -268,7 +268,19 @@ describe('package selection (synthetic workspace)', () => {
     expect(sel('packages/base/src/a.ts')).toEqual(['base', 'mid', 'top', 'builder', 'after-builder', 'tester']);
     expect(sel('packages/mid/src/a.ts')).toEqual(['mid', 'top', 'builder', 'after-builder']);
     expect(sel('apps/top/src/a.ts')).toEqual(['top']);
-    expect(sel('apps/tester/test/a.test.ts')).toEqual(['tester', 'after-tester']);
+    // A change to a package's tests runs that package only: nothing imports a test.
+    expect(sel('apps/tester/test/a.test.ts')).toEqual(['tester']);
+    expect(sel('packages/base/test/a.test.ts')).toEqual(['base']);
+    // A test file another package's tests name runs that package too.
+    expect(sel('packages/base/test/helpers.ts')).toEqual(['base', 'tester']);
+  });
+
+  it("a path a package's script names reaches that path only, not the package it is in", () => {
+    const withRun = new Map([...reads].map(([n, r]) => [n, { ...r, run: new Set<string>() }]));
+    withRun.get('top')!.run.add('packages/loner/build.ts');
+    const s = (...files: string[]) => names(V.selectPackages(files, pkgs, withRun));
+    expect(s('packages/loner/build.ts')).toEqual(['top', 'loner']);
+    expect(s('packages/loner/other.ts')).toEqual(['loner']);
   });
 
   it('a doc outside the packages: the packages that name it or a dir above it, nothing transitive', () => {
@@ -434,7 +446,7 @@ describe('the plan', () => {
   it('a change to the verify or CI definitions runs every job', () => {
     for (const f of ['scripts/verify.mjs', '.githooks/pre-push', '.github/workflows/ci.yml']) {
       const p = plan('default', [f]);
-      expect(p.jobs, f).toEqual({ rust: true, web: true, evm: true });
+      expect(p.jobs, f).toEqual({ rust: true, web: true, e2e: true, evm: true });
       expect(p.selection.all, f).toBe(true);
     }
   });

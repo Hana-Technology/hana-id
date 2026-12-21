@@ -1,0 +1,4 @@
+# Verified on 2026-12-21: `chore/verify-faster`
+
+- `docs/operations.md`: the CI and git section against `scripts/verify.mjs`, `scripts/ci-changes.mjs`, `scripts/change-reach.mjs`, `scripts/verify-stamp.mjs` and `.github/workflows/ci.yml` (Playwright workers sized at each stack's start, at least 4 under the lock; Playwright only for changes that reach its stack; file-by-file package selection; a routine pass carried for the same tree; the CI Playwright job on `e2e`), checked with `--plan --files` for docs, a script, a unit test, core and API changes and batches 616 and 617, and the timing spec's `HANA_E2E_TIMING` lines against `apps/e2e/tests/instant-signin-timing.spec.ts` (not merged, not deployed)
+- `apps/e2e/README.md`: the timing spec's `HANA_E2E_TIMING=1` flag against `apps/e2e/tests/instant-signin-timing.spec.ts` (not merged, not deployed)

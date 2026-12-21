@@ -643,13 +643,16 @@ function checkSwapDestination(items: readonly AbiValue[], listing: SodaxAssetLis
  * by ownRecipient's EVM rule (exactly 20 bytes, the user's one EVM address), and the output S (the zero address) or a
  * token `hub` lists, by its own address on Sonic. Never by hub asset: a hub asset named for Sonic matches nothing here,
  * as a Sonic token or S named for another network matches nothing there (outputAsset). The same words as a spoke
- * payout's refusals.
+ * payout's refusals; and never the token the intent spends.
  */
 function sonicDestination(items: readonly AbiValue[], hub: SodaxHubListing, receivers: SodaxReceivers): SwapDestination {
   const recipient = ownRecipient(bytesOf(items[11]), 'evm', receivers);
   const token = addressOf(items[3]);
   const output = eq(token, ZERO_ADDRESS) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, token))?.[1];
   if (!output) return unknownCall('a swap into an asset the demo doesn’t list');
+  // On Sonic a swap's input and output are both tokens there: one into the very token it spends is no swap (S into S
+  // included). A deposit's input is a hub asset, which no Sonic token is; the check holds for every reader all the same.
+  if (eq(addressOf(items[2]), token)) return unknownCall('a swap into the asset it spends');
   return { dst: SODAX_HUB_DESTINATION, recipient, output, outputToken: checksumEvmAddress(from0xHex(token)) };
 }
 

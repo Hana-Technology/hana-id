@@ -252,6 +252,15 @@ describe('the intent’s terms on a payout on Sonic: the same as on every networ
     for (const c of [BASE_USDC_TO_USDC, STELLAR_USDC_TO_USDC]) expect(readWith(c, change, o), c.name).toEqual(refusal);
   });
 
+  it('a swap into the very token it spends is refused (S into S included)', () => {
+    // A deposit spends a hub asset, which no Sonic token is: a listing that names one as a Sonic token shows the rule.
+    const hubUsdc = MAINNET_DEMO.evm[8453]!.tokens['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913']!.sodaxHubAsset as Hex;
+    const odd: SodaxAssetListing = { ...MAINNET_DEMO, hub: { native: SODAX_SONIC_TOKENS.native, tokens: { ...SODAX_SONIC_TOKENS.tokens, [hubUsdc]: { symbol: 'USDC', decimals: 6 } } } };
+    for (const spelling of [hubUsdc, hubUsdc.toLowerCase() as Hex]) expect(readWith(BASE_USDC_TO_USDC, (i) => ({ ...i, outputToken: spelling }), { listing: odd }), spelling).toEqual(unread('unknown_call', 'a swap into the asset it spends'));
+    // The same listing still reads the payout into another token.
+    expect(readWith(BASE_USDC_TO_USDC, (i) => i, { listing: odd }).kind).toBe('swap');
+  });
+
   it('a payout whose recipient can’t be checked (no receivers) is refused before its destination is read', () => {
     const s = subjectOf(BASE_USDC_TO_USDC);
     expect(readSodaxDeposit(decodeApprovalRequest(s), s.address, { listing: LISTING, nowMs: NOW })).toEqual(unread('unknown_call', 'a swap whose recipient can’t be checked'));
@@ -278,6 +287,17 @@ describe('the demo’s swap floor on a Sonic output', () => {
     }
     // S by the zero address: the hub's `native` entry.
     expect(sonicSwapFloor(terms(ZERO, 10n ** 18n), book, HUB)).toMatchObject({ below: false });
+  });
+
+  it('values the output at the book’s price, never at the listing entry’s own', () => {
+    const book = live();
+    const usdc = BigInt(book.assets.USDC.usdMicros);
+    // The entry's own price far above the book's: at the book's, 0.7 USDC for 1 USDC is under the floor.
+    const dear: SodaxHubListing<DemoAsset> = { native: HUB.native, tokens: { '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': priced('USDC', 6, 10) } };
+    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 700_000n), book, dear)).toMatchObject({ below: true, inputUsdMicros: usdc, minimumUsdMicros: (usdc * 7n) / 10n });
+    // Far below it: at the book's, 0.9 USDC for 1 USDC is above the floor.
+    const cheap: SodaxHubListing<DemoAsset> = { native: HUB.native, tokens: { '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': priced('USDC', 6, 0.1) } };
+    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 900_000n), book, cheap)).toMatchObject({ below: false, minimumUsdMicros: (usdc * 9n) / 10n });
   });
 
   it('values nothing it can’t find: an unlisted token, no hub listing (the demo’s today), an asset the book doesn’t price', () => {

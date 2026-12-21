@@ -4954,7 +4954,7 @@ chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET
   address; `'shown'` reads it without binding, as everywhere), and the output S (the zero address) or a token of the
   member by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
   output by hub asset among that network's own assets; a hub asset named for Sonic, or a Sonic token or S named for
-  another network, matches nothing. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
+  another network, matches nothing; nor may the output be the token the intent spends. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
   same for every destination.
 - **The reading.** `SodaxSwap` is `SodaxSpokeSwap` (as before, `outputHubAsset`) or `SodaxSonicSwap` (`toChain:
   'Sonic'`, `outputToken`, EIP-55, the zero address for S; `outputSymbol` and `minimumOutput` from the member's entry);

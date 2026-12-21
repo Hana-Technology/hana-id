@@ -383,7 +383,7 @@ export function mainnetDemoWithSonic(hub: SodaxHubListing<DemoAsset> = mainnetDe
 export const MAINNET_DEMO_WITH_SONIC: MainnetDemoConfig = mainnetDemoWithSonic();
 
 /** What the window calls the signer's own Sodax router wallet on Sonic wherever it is the spender. */
-export const SONIC_OWN_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
+export const SODAX_SONIC_OWN_WALLET_NAME = 'your Sodax wallet on Sonic';
 
 /**
  * The tokens the demo lets the signer approve to their own router wallet on Sonic (the approval before a bridge from
@@ -420,7 +420,7 @@ export function sonicOwnRouterWalletSpender(signer: string, demo: MainnetDemoCon
   } catch {
     return null;
   }
-  return Object.freeze({ chainId: MAINNET_DEMO_SONIC_CHAIN_ID, address, name: SONIC_OWN_ROUTER_WALLET_NAME, tokens: Object.freeze([...tokens]) });
+  return Object.freeze({ chainId: MAINNET_DEMO_SONIC_CHAIN_ID, address, name: SODAX_SONIC_OWN_WALLET_NAME, tokens: Object.freeze([...tokens]) });
 }
 
 /**

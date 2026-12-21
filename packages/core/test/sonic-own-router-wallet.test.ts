@@ -14,7 +14,7 @@ import { type OwnSpender, summarizeApproval, summaryString } from '../src/decode
 import {
   MAINNET_DEMO,
   MAINNET_DEMO_WITH_SONIC,
-  SONIC_OWN_ROUTER_WALLET_NAME,
+  SODAX_SONIC_OWN_WALLET_NAME,
   assessMainnetDemo,
   fixedMainnetDemoPrices,
   mainnetDemoSonicListing,
@@ -54,8 +54,8 @@ const spendText = (s: ApprovalSubject, ownSpender?: OwnSpender | null): string =
 
 describe('sonicOwnRouterWalletSpender: the address from the signer alone, under the pin', () => {
   it('is the signer’s own router wallet on 146, named with the window’s words, for Sonic’s USDC', () => {
-    expect(sonicOwnRouterWalletSpender(USER, FULL)).toEqual({ chainId: 146, address: OWN, name: SONIC_OWN_ROUTER_WALLET_NAME, tokens: [USDC] });
-    expect(SONIC_OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
+    expect(sonicOwnRouterWalletSpender(USER, FULL)).toEqual({ chainId: 146, address: OWN, name: SODAX_SONIC_OWN_WALLET_NAME, tokens: [USDC] });
+    expect(SODAX_SONIC_OWN_WALLET_NAME).toBe('your Sodax wallet on Sonic');
     // Another signer, another wallet: it is never one fixed address.
     expect(sonicOwnRouterWalletSpender(OTHER, FULL)?.address).toBe(sodaxSonicRouterWallet(OTHER));
     expect(sodaxSonicRouterWallet(OTHER)).not.toBe(OWN);
@@ -150,7 +150,7 @@ describe('the summary with the signer’s own spender', () => {
     expect(more).toContain(`Your Sodax wallet on Sonic (${OWN}, checked by Journear) can take a further`);
     // The short line mid-sentence keeps the name as it is.
     const s = summarizeApproval(decodeApprovalRequest(subject(146, USDC, call('approve', OWN))), { address: USER, ownSpender: own });
-    expect(summaryString(s.warnings.find((w) => w.code === 'spend_permission')!.short, 'App')).toMatch(new RegExp(`^Lets your Sodax wallet on Sonic \\(${OWN}\\) take up to `, 'u'));
+    expect(summaryString(s.warnings.find((w) => w.code === 'spend_permission')!.short ?? [], 'App')).toMatch(new RegExp(`^Lets your Sodax wallet on Sonic \\(${OWN}\\) take up to `, 'u'));
   });
 
   it('without it (the window’s switch off), the same approval reads as before', () => {

@@ -614,8 +614,6 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
   });
 
   // The wait is in real time (the early part's limits don't follow the vault's test clock): about 3 s.
-  // Its own limit: it waits out the real report wait (3 s), so most of vitest’s default 5 s is gone before a slow
-  // machine has done any of the work around it. The wait is what is tested; there is nothing to split.
   it('the refusal waits at most EARLY_REPORT_WAIT_MS for reports the API never answers', { timeout: 15_000 }, async () => {
     const outcomes: EarlyOutcome[] = [];
     const { b } = returning({ app: BOTH, recorded: { ...KEY, evm: WRONG.evm } });
@@ -630,7 +628,7 @@ describe('the env switch and the app setting (D988 point 1); a mismatch with and
     const waited = Date.now() - from;
     expect(waited).toBeGreaterThan(EARLY_REPORT_WAIT_MS - 500);
     expect(waited).toBeLessThan(EARLY_REPORT_WAIT_MS + 2000);
-  }, 15_000);
+  });
 
   it('a revocation that fails is tried once more in the background; the sign-in still ends `wallet_check_failed`', async () => {
     for (const failures of [1, 5]) {

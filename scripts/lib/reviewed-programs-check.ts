@@ -68,6 +68,7 @@ import {
   type EvmPointedCodeRecord,
   type EvmProxyRecord,
   type EvmStorageRecord,
+  type EvmKeyRecord,
   type ProgramNetwork,
   type ProgramNetworkRecord,
   type ProgramProvider,
@@ -146,6 +147,8 @@ interface EvmReader {
   codeHash(address: string): Promise<string>;
   /** The runtime code itself, never empty (as `codeHash` refuses it). */
   code(address: string): Promise<string>;
+  /** The code hash, or `'none'` for no code (a plain key's address). */
+  codeOrNone(address: string): Promise<string>;
 }
 
 function evmReader(io: ProgramIo, url: string, block: number): EvmReader {
@@ -180,6 +183,16 @@ function evmReader(io: ProgramIo, url: string, block: number): EvmReader {
     },
     async code(address) {
       return (await code(address)).code;
+    },
+    async codeOrNone(address) {
+      const v = await rpc(io, url, 'eth_getCode', [address, at]);
+      if (v === '0x') return 'none';
+      if (typeof v !== 'string') throw new ProgramReadError(`${label} eth_getCode ${address}: malformed code`);
+      try {
+        return codeHash(v, address);
+      } catch (e) {
+        throw new ProgramReadError(`${label} eth_getCode ${address}: ${(e as Error).message}`);
+      }
     },
   };
 }
@@ -741,7 +754,7 @@ async function evmBlock(io: ProgramIo, url: string, at: 'latest' | number): Prom
 type Clock = () => number;
 const clockOf = (now: (() => Date) | undefined): Clock => () => Math.floor((now ?? (() => new Date()))().getTime() / 1000);
 
-type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord;
+type EvmProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | EvmKeyRecord;
 
 async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNetworkRecord, programs: readonly EvmProgramRecord[], io: ProgramIo, clock: Clock): Promise<void> {
   const problem = providersProblem(net);
@@ -841,6 +854,10 @@ async function checkEvmNetwork(out: CheckState, key: ProgramNetwork, net: EvmNet
         } else if (p.kind === 'evm-storage') {
           const v = await readStorageWords(r, p);
           out.lines.push(`  ${TAG}  ${p.name} ${p.contract} on ${net.name} via ${h.label} at block ${block}: ${Object.entries(v).map(([k, w]) => `${k} ${w}`).join(', ')}`);
+          reads.push({ label: h.label, read: v });
+        } else if (p.kind === 'evm-key') {
+          const v = { code: await r.codeOrNone(p.address) };
+          out.lines.push(`  ${TAG}  ${p.name} ${p.address} on ${net.name} via ${h.label} at block ${block}: code ${v.code}`);
           reads.push({ label: h.label, read: v });
         } else {
           const v = await readSafe(r, p);
@@ -1680,6 +1697,7 @@ function recordAddressOf(p: ReviewedProgramRecord['programs'][number]): string {
     case 'evm-proxy':
       return p.proxy;
     case 'evm-safe':
+    case 'evm-key':
     case 'sui-multisig':
     case 'solana-account':
       return p.address;
@@ -1748,6 +1766,12 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
   // Each network's rate-limit state is found by the address its asset manager's config names (Solana's
   // `rateLimitConfig`, Sui's `rate_limit_state_id`), never by its recorded layout or type. A config or state not
   // recorded fails in the network row's own rules.
+  // Each plain key the hub names (the hub manager's owner, each rate-limit state's signers) is watched for code
+  // appearing at it: an evm-key record on Sonic.
+  const keyed = (id: string, what: string, address: string): void => {
+    if (!record.programs.some((p) => p.kind === 'evm-key' && p.network === HUB.key && p.address.toLowerCase() === address)) problems.push(`${TAG} ${id}: ${what} ${address} has no evm-key record on Sonic (no code at it, watched)`);
+  };
+  if (manager) keyed(PLAIN_KEY_OWNER.id, 'its owner', manager.owner.toLowerCase());
   for (const n of networks) {
     if (n.kind !== 'solana' || !Object.hasOwn(record.networks, n.id)) continue;
     const accounts = record.programs.filter((p): p is SolanaAccountRecord => p.kind === 'solana-account' && p.network === n.id);
@@ -1758,6 +1782,7 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
     const state = config ? accounts.find((a) => a.address === named) : undefined;
     if (!state) continue;
     tie(state.id, { hubManager: String(state.fields.hubManager ?? 'missing').toLowerCase(), hubAdmin: String(state.fields.hubAdmin ?? 'missing').toLowerCase() }, { hubManager: 'hubManager', hubAdmin: 'hubAdmin' });
+    keyed(state.id, 'its hubSigners', String(state.fields.hubSigners ?? 'missing').toLowerCase());
   }
   for (const n of networks) {
     if (n.kind !== 'sui' || !Object.hasOwn(record.networks, n.id)) continue;
@@ -1769,6 +1794,8 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
     if (!state) continue;
     const f = state.fields as Record<string, unknown>;
     tie(state.id, { hubManager: hexOfBase64(f.hub_manager), hubAdmin: hexOfBase64(f.hub_admin) }, { hubManager: 'hub_manager', hubAdmin: 'hub_admin' });
+    const signers = Array.isArray(f.hub_signers) ? f.hub_signers : [f.hub_signers];
+    for (const s of signers) keyed(state.id, 'its hub_signers entry', hexOfBase64(s));
   }
   // The hub manager's slot 0 (the message layer it sends through), pinned raw: recorded, on the hub manager, as the
   // message layer the hub asset manager's settings name.
@@ -2055,6 +2082,12 @@ export function recordNetworkProblems(
   for (const p of record.programs) {
     if (p.kind === 'evm-storage' && !proxyOn(p.network, p.contract)) problems.push(`${TAG} ${p.id}: ${p.contract} is no recorded proxy on ${JSON.stringify(p.network)}`);
     if (p.kind === 'evm-pointed-code' && !proxyOn(p.network, p.holder)) problems.push(`${TAG} ${p.id}: ${p.holder} is no recorded proxy on ${JSON.stringify(p.network)}`);
+  }
+  for (const p of record.programs) {
+    if (p.kind !== 'evm-key') continue;
+    // A key on a network the record doesn't hold fails in the network rules.
+    if (!Object.hasOwn(record.networks, p.network)) continue;
+    if (record.networks[p.network]?.kind !== 'evm' || !/^0x[0-9a-f]{40}$/u.test(p.address) || p.code !== 'none') problems.push(`${TAG} ${p.id}: a plain key is recorded as a lowercase address on an EVM network, with code 'none'`);
   }
   const safes = record.programs.filter((p): p is SafeRecord => p.kind === 'evm-safe');
   const safeOn = (network: ProgramNetwork, address: string) => safes.some((f) => f.network === network && f.address.toLowerCase() === address.toLowerCase());

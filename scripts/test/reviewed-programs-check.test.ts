@@ -1481,7 +1481,7 @@ describe('an empty answer is a loud failure, never a value', () => {
     }
     const word0x = await check(world(both([SONIC_A, SONIC_B], (m) => (m === 'eth_getStorageAt' ? empty('0x') : undefined))));
     expect(word0x.failures.some((f) => /eth_getStorageAt 0x[0-9a-f]{40} 0x[0-9a-f]+: an empty answer/u.test(f))).toBe(true);
-    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(RECORD.programs.filter((p) => p.network === 'sonic').length);
+    expect(word0x.failures.filter((f) => /only 0 of the 2 providers answered/u.test(f)).length).toBe(RECORD.programs.filter((p) => p.network === 'sonic' && p.kind !== 'evm-key').length);
     const noBlock = await check(world(both([BASE_B], (m) => (m === 'eth_getBlockByNumber' ? empty(null) : undefined))));
     expect(noBlock.failures).toContain(`reviewed-programs Base: ${BASE_B} eth_getBlockByNumber: an empty answer`);
     const noHealth = await check(world(both([XLM_A], (m) => (m === 'getHealth' ? empty({}) : undefined))));
@@ -1833,7 +1833,8 @@ describe('the record', () => {
     for (const p of R.programs) {
       // Sui's package and Solana's asset manager are on the verified list (below); their objects, accounts, caps,
       // multisigs and the other Solana programs are no program a user calls.
-      if (p.kind === 'evm-safe' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
+      // A plain key (evm-key) is no program at all.
+      if (p.kind === 'evm-safe' || p.kind === 'evm-key' || p.kind === 'evm-pointed-code' || p.kind === 'evm-storage' || p.kind.startsWith('sui-') || p.kind.startsWith('solana-') || inner(p)) continue;
       const on = VERIFIED_CONTRACTS.find((v) =>
         p.kind === 'evm-proxy' ? v.chain.kind === 'evm' && v.chain.chainId === chainId[p.network as keyof typeof chainId] && v.address.toLowerCase() === p.proxy : p.kind === 'stellar-contract' && v.chain.kind === 'stellar' && v.chain.networkPassphrase === STELLAR_MAINNET_PASSPHRASE && v.address === p.contract,
       );
@@ -3079,6 +3080,45 @@ describe('the hub manager on Sonic: watched like any proxy, its plain-key owner 
     expect(recordNetworkProblems({ ...RECORD, programs: [...RECORD.programs, twin] })).toContain(`reviewed-programs twin-hub-manager: sodax-hub-manager is already a evm-proxy record of ${twin.proxy} on "sonic"`);
     // A record of another kind at the same address is no duplicate: the hub manager's proxy and its slot 0 share one.
     expect(recordNetworkProblems(RECORD)).toEqual([]);
+  });
+
+  it('hubAdmin and hubSigners: no code at either, read live; code appearing (a contract or a delegation) is exit 1', async () => {
+    const SIGNERS = '0x8fef11ba874bc63f39df816369bf72ac414eea89';
+    expect(RECORD.programs.filter((p) => p.kind === 'evm-key')).toEqual([
+      { kind: 'evm-key', id: 'sodax-hub-admin-key', name: 'Sodax hubAdmin (the hub manager’s owner)', network: 'sonic', address: HUB_ADMIN, code: 'none' },
+      { kind: 'evm-key', id: 'sodax-hub-signers-key', name: 'Sodax hubSigners', network: 'sonic', address: SIGNERS, code: 'none' },
+    ]);
+    for (const e of REVIEWED_PROGRAMS) for (const id of ['sodax-hub-admin-key', 'sodax-hub-signers-key']) expect(e.code, e.id).toContain(id);
+    const ok = await check(world());
+    expect(ok.failures).toEqual([]);
+    for (const h of SONIC) for (const a of [HUB_ADMIN, SIGNERS]) expect(ok.lines.some((l) => l.includes(` ${a} on Sonic via ${h} `) && l.endsWith('code none')), `${a} ${h}`).toBe(true);
+    // An EIP-7702 delegation appearing at hubSigners on both providers: exit 1, naming every entry.
+    const delegated = await run((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(SIGNERS, `0xef0100${'11'.repeat(20)}`);
+    });
+    expect(delegated.r.failures.some((f) => f.startsWith(`reviewed-programs sodax-hub-signers-key: code is 0x`) && f.endsWith(`on ${SONIC_A}, the record says none`))).toBe(true);
+    expect(delegated.r.affects).toEqual([`sodax-hub-signers-key differs or wasn’t read: it carries ${ALL_IDS.join(', ')}`]);
+    expect(delegated.code).toBe(1);
+    // Code at hubAdmin on one provider only: they disagree, exit 1.
+    const split = await run((h) => h[SONIC_B]!.evm!.code.set(HUB_ADMIN, '0x6001600055'));
+    expect(split.r.failures.some((f) => f.startsWith('reviewed-programs sodax-hub-admin-key: the two providers disagree (code: none on '))).toBe(true);
+    expect(split.code).toBe(1);
+  });
+
+  it('every plain key the hub names has an evm-key record; a key record is a lowercase address with no code', () => {
+    const SIGNERS = '0x8fef11ba874bc63f39df816369bf72ac414eea89';
+    const without = (id: string) => recordNetworkProblems(withPrograms((p) => (p.id === id ? null : p)));
+    expect(without('sodax-hub-admin-key')).toEqual([`reviewed-programs sodax-hub-manager: its owner ${HUB_ADMIN} has no evm-key record on Sonic (no code at it, watched)`]);
+    expect(without('sodax-hub-signers-key').sort()).toEqual([
+      `reviewed-programs sodax-solana-rate-limit-state: its hubSigners ${SIGNERS} has no evm-key record on Sonic (no code at it, watched)`,
+      `reviewed-programs sodax-sui-rate-limits-state: its hub_signers entry ${SIGNERS} has no evm-key record on Sonic (no code at it, watched)`,
+    ]);
+    // On another network, it doesn't count for Sonic.
+    const onBase = recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? { ...p, network: 'base' } : p)));
+    expect(onBase).toContain(`reviewed-programs sodax-hub-manager: its owner ${HUB_ADMIN} has no evm-key record on Sonic (no code at it, watched)`);
+    const shape = `reviewed-programs sodax-hub-admin-key: a plain key is recorded as a lowercase address on an EVM network, with code 'none'`;
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? ({ ...p, code: '0xabc' } as unknown as typeof p) : p)))).toEqual([shape]);
+    expect(recordNetworkProblems(withPrograms((p) => (p.id === 'sodax-hub-admin-key' && p.kind === 'evm-key' ? { ...p, network: 'stellar' } : p)))).toContain(shape);
   });
 
   it('a Sui rate_limits::Config no asset manager Config names fails', () => {

@@ -297,7 +297,7 @@ describe('the entries as the build pins them', () => {
       'sodax-solana-rate-limit-interface',
     ];
     const SPOKE: Record<string, string[]> = Object.fromEntries(Object.keys(ASSETS).map((n) => [n, n === 'stellar' ? ['sodax-asset-manager-stellar'] : n === 'sui' ? suiSpoke : n === 'solana' ? solanaSpoke : evmSpoke(n)]));
-    const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic', 'sodax-hub-manager', 'sodax-hub-manager-settings'];
+    const hub = ['sodax-hub-asset-manager', 'sodax-hub-asset-manager-settings', 'sodax-hub-wallet-factory', 'sodax-hub-wallet', 'sodax-message-layer-sonic', 'sodax-message-validators-sonic', 'sodax-owner-safe-sonic', 'sodax-hub-manager', 'sodax-hub-manager-settings', 'sodax-hub-admin-key', 'sodax-hub-signers-key'];
     for (const e of REVIEWED_PROGRAMS) {
       // One entry per source network, delivering on every other network: for a swap each network with tokens, for a
       // bridge each network with a vault member (BNB Chain has none, so no bridge reaches it).

@@ -6299,7 +6299,17 @@ call, so it rests on gates that all fail closed:
   two runs (the rate-limit state would differ only in between). Tests: `scripts/test/reviewed-programs-check.test.ts`
   ("the hub manager on Sonic"): each change (slot 0's re-point included), a provider disagreeing, a provider down
   (exit 2, or 1 with a change), the exception's reach, the owning-proxy rule, slot 0's record rules and the tie by id;
-  and 26 mutations of the new rules (13 at first, 13 in the review's fix round), each caught.
+  and 26 mutations of the new rules (13 at first, 13 in the review's fix round), each caught. The record check also
+  finds the hub asset manager's settings by id everywhere it uses them, fails on a repeated id or a second record of a
+  kind at one address, and fails on a rate-limit state or Sui `rate_limits::Config` that no config names (17 more
+  mutations, each caught).
+- **`hubSigners`, the rate limits' signer key on Sonic (a known risk, next to `hubAdmin`).** The Solana and Sui rate-limit
+  states name `hubSigners` `0x8fef…ea89`, an ordinary account on Sonic. What it may sign there isn't read; the worst case
+  assumed is that it can loosen or pause Solana's and Sui's payout limits (not move what the vaults hold). The watch holds
+  it in both states and, since 2026-12-21, reads its address live (`sodax-hub-signers-key`, and `sodax-hub-admin-key` for
+  `hubAdmin`, kind `evm-key`): no code at either, so a contract or an EIP-7702 delegation appearing there fails (exit 1).
+  Every plain key the hub names must have such a record. Its nonce isn't watched: a busy key's counter moves all the time,
+  and a moved counter says nothing about what was signed.
 - **A Sodax deposit signed on Solana (pieces M6f to M6h; every entry unsigned, so nothing is signed).** The transaction rule, the request
   decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
   no option every Solana request reads exactly as before (a test compares every plain send and every built and real

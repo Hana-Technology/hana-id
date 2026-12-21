@@ -10794,7 +10794,12 @@ the Solana config's `rateLimitConfig` names, whatever its layout), and Sui's `hu
 in base64, on the object the Sui Config's `rate_limit_state_id` names, whatever its type), must be the hub manager's
 proxy and its recorded owner. Its slot 0's record must exist, sit on the hub manager, hold one word at `0x0` labelled
 `hub manager slot 0 (message layer)` (never `connection`), and equal the `connection` of the hub asset manager's
-settings (found by their id, `sodax-hub-asset-manager-settings`). A
+settings (found by their id, `sodax-hub-asset-manager-settings`, as everywhere the check uses them: the Sui and Solana
+configs' hub asset manager, the hub validators and the settings rule; missing, each fails). Each record is there once: a
+repeated id, or a second record of a kind at one address on one network, fails. A Solana rate-limit state or a Sui
+`rate_limits::Config` that no asset manager config names fails. Each plain key the hub names (the hub manager's owner,
+each state's `hubSigners`) needs an `evm-key` record on Sonic: `sodax-hub-admin-key` and `sodax-hub-signers-key`, read
+live for no code at the address (a contract or delegation appearing there is exit 1; the nonce isn't read). A
 failure names the record, which is then affected. Each network's owner Safe is
 its own record (`safe(network, { nonce, singleton })`: its transaction counter as last accepted, and a network whose
 Safe runs another singleton records that one), and each proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
@@ -11095,7 +11100,8 @@ fields move together in one reviewed PR.
 **Not watched on Solana yet:** who holds the rate-limit state's `authority` (`4u62…GpU`, an ordinary account, not
 the multisig: what it can change is to be read with the review; any change to the state itself fails the check). The
 state's `hubSigners` `0x8fef…ea89` (Sui's `hub_signers` the same) is compared, so a change fails, but it is an
-ordinary account on Sonic (no code, read 2026-12-21) that no Sonic record holds. Its `hubManager` and `hubAdmin` are
+ordinary account on Sonic, held since 2026-12-21 only as `sodax-hub-signers-key` (no code at it, read live; what it
+may sign isn't read, a known risk in `security.md`). Its `hubManager` and `hubAdmin` are
 the hub manager's record and owner (above). Since Sodax's Solana entries (piece M6d) every Solana record
 is in Solana's two entries and in every entry that delivers on Solana, so a Solana failure names them all (while
 `REVIEWED_SODAX_SOLANA_PAYOUTS` is on; off, only Solana's own two).

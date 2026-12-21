@@ -11,6 +11,17 @@ import { HOME_UNNAMED_APP, type HomeIdentity, type HomeScope, homeProfileApi, ho
 import { HOME_NAME_REMOVE_CONFIRM, HOME_NAME_TEXT, HOME_NAME_TITLE, type HomeProfileSection, checkNameDraft, fullName, shareLabel, startHomeProfile } from '../../src/auth/home-profile.ts';
 import { ENV, FakeWindow, pageText, resetDom } from './helpers.ts';
 
+/**
+ * Waits for `cond` turn by turn, at most 3 s of real time (2026-12-21: a bound in turns ran out first on GitHub's
+ * slower runner; the release that followed then answered nothing, and the idle wait ran into the test's 5 s).
+ */
+async function turnsUntil(cond: () => boolean, what: string): Promise<void> {
+  for (const end = Date.now() + 3_000; !cond(); ) {
+    if (Date.now() > end) throw new Error(`never ${what}`);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 const T0 = 1_800_000_000_000;
 const XSS_APP = '<img src=x onerror="__pwned=1"><script>__pwned=1</script>';
 /** A name that is valid under the rule (it is display-safe, one line, under 50) but is markup if ever parsed as HTML. */
@@ -827,7 +838,7 @@ describe('D897 after review', () => {
     };
     (document.getElementById('home-profile-title') as HTMLElement).focus();
     h.section.openFront();
-    for (let i = 0; i < 200 && !sent; i++) await new Promise((r) => setImmediate(r));
+    await turnsUntil(() => sent, 'the read sent');
     const elsewhere = document.createElement('button');
     document.body.append(elsewhere);
     elsewhere.focus();

@@ -4951,8 +4951,9 @@ source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAdd
 module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
 refused. A destination of Sonic itself is read by the shared check (a swap from Sonic to Sonic: "Sodax on Sonic
 itself: paying out there", below), never into the token the intent spends. `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
-and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
-now also names "the Sonic-start swap reading". Nothing calls the reader: the demo's EVM path doesn't reach it, and
+and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose note
+now also names "the Sonic-start swap reading" (every Sodax record is a trusted partner's since D1215: a change in one
+is a "Note (trusted partner)", never a failure; `docs/operations.md` "Sodax upgrade watch"). Nothing calls the reader: the demo's EVM path doesn't reach it, and
 the demo still refuses every Sonic request.
 
 Fixtures: `packages/core/test/fixtures/sodax-sonic-sdk-built.json`, five swaps built offline by the installed SDK in

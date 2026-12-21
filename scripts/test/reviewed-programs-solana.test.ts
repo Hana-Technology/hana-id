@@ -15,11 +15,13 @@ import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM
 import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
 import { ProviderDownError, rpc } from '../lib/program-rpc.ts';
 import { SOLANA_FIXTURE, type SolanaRaw, type SolanaStubState, solanaReplay, solanaTestRecord, standInCode } from './solana-programs-fixture.ts';
+import { untrusted } from './untrusted-record.ts';
 
 /** The reading of a bridge from Sonic (piece D3) rests on every vault member network's own records, Solana's among them. */
 const SONIC_BRIDGE = 'the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)';
 
-const R = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+// With no program trusted (untrusted-record.ts): every difference below fails, as a record of anyone but Sodax would.
+const R = solanaTestRecord(untrusted(REVIEWED_PROGRAM_RECORD));
 const [PN, SF] = R.networks.solana.providers.map((p) => new URL(p.url).origin) as [string, string];
 const HOST = (o: string) => new URL(o).host;
 const NOW_S = Math.max(...Object.values(SOLANA_FIXTURE.providers).map((p) => p.blockTime)) + 1_000;
@@ -41,7 +43,7 @@ const LIMIT_USDC = acct('sodax-solana-rate-limit-usdc');
 const FEE = acct('sodax-solana-usdc-account-fee');
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MS = sol.find((p): p is SolanaSquadsRecord => p.kind === 'solana-squads')!;
-const SQUADS = prog('sodax-solana-squads-program');
+const SQUADS = prog('squads-v4-program');
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSolanaNetwork => n.kind === 'solana')!;
 const OTHER_KEY = 'So11111111111111111111111111111111111111112';
 
@@ -149,6 +151,30 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(gone.failures).toContain(`reviewed-programs ${CONN.id}: ${HOST(SF)}: ${CONN.program}: no such account`);
     const owner = await run(and(fresh, (s) => s[PN]!.accounts.set(LIMIT.programData, { ...s[PN]!.accounts.get(LIMIT.programData)!, owner: OTHER_KEY })));
     expect(owner.failures.some((f) => f.startsWith(`reviewed-programs ${LIMIT.id}: ${HOST(PN)}: ${LIMIT.programData}: not a program-data account`))).toBe(true);
+  });
+
+  it("on Sodax's trusted records the same upgrade is a note (exit 0); a disagreement still fails", async () => {
+    const trusted = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+    const r = await run(and(fresh, slotPlus(AM.programData)), undefined, trusted);
+    expect(r.verdict).toBe('ok');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(0);
+    expect(r.trustedNotes).toContain(`reviewed-programs ${AM.id}: lastDeploySlot is ${AM.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${AM.lastDeploySlot}`);
+    expect(r.passed).toContain('solana');
+    const one = await run(and(fresh, slotPlus(AM.programData, [SF])), undefined, trusted);
+    expect(one.verdict).toBe('failed');
+    expect(one.failures).toContain(`reviewed-programs ${AM.id}: the two providers disagree (lastDeploySlot: ${AM.lastDeploySlot} on ${HOST(PN)}, ${AM.lastDeploySlot + 1} on ${HOST(SF)})`);
+    expect(one.passed).not.toContain('solana');
+  });
+
+  it("the Squads v4 program isn't Sodax's: on the real record a change to it still fails, never a note", async () => {
+    const trusted = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+    expect(trusted.programs.find((p) => p.id === SQUADS.id)?.trusted).toBeUndefined();
+    const r = await run(and(fresh, slotPlus(SQUADS.programData)), undefined, trusted);
+    expect(r.verdict).toBe('failed');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    expect(r.failures).toContain(`reviewed-programs squads-v4-program: lastDeploySlot is ${SQUADS.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${SQUADS.lastDeploySlot}`);
+    expect(r.trustedNotes).toEqual([]);
+    expect(r.passed).not.toContain('solana');
   });
 
   it('the two providers disagree (one shows an upgrade): fails, exit 1, even though one matches the record', async () => {

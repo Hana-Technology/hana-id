@@ -53,13 +53,14 @@ const SOLANA_RECORDS = [
   'sodax-solana-vault-usdc',
   'sodax-solana-usdc-account-fee',
   'sodax-solana-multisig',
-  'sodax-solana-squads-program',
+  'squads-v4-program',
   'sodax-solana-asset-manager-interface',
   'sodax-solana-connection-interface',
   'sodax-solana-rate-limit-interface',
 ];
 const SOLANA_HUB_ASSETS = ['sodax-hub-asset-solana-sol', 'sodax-hub-asset-solana-usdc'];
-const isSolanaRecord = (id: string) => id.startsWith('sodax-solana-');
+// Solana's records by the list, not the id: the Squads v4 program's (`squads-v4-program`) has no `sodax-solana-` prefix.
+const isSolanaRecord = (id: string) => (SOLANA_RECORDS as readonly string[]).includes(id);
 
 const TEST_DATE = '2026-12-15';
 const TEST_HASH = 'ab'.repeat(32);

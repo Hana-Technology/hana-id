@@ -226,7 +226,9 @@ An upgrade in place behind the same address is the one change a pinned list cann
 (piece E), with a group of the same name in deploy-check, reads each recorded program's implementation,
 code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
 the `code` record. A difference fails the check and names what the program carries (`affected:` the entries whose
-`code` names it, and the partner fee row for the intents contract): re-review it or remove it.
+`code` names it, and the partner fee row for the intents contract): re-review it or remove it. A trusted partner's
+program is the exception (D1215: every Sodax record): a difference there is a "Note (trusted partner)" naming the
+same entries, never a failure, and needs no re-review of Sodax's code (`docs/operations.md` "Sodax upgrade watch").
 
 An entry's `code` names **every contract the entry relies on**, not only the program the user's transaction goes to:
 the asset manager that delivers on the other chain, the hub programs, the hub wallet's own code, each hub asset token
@@ -311,7 +313,8 @@ decision 5); like piece 3's switch it is built into the auth pages, so turning i
 
 Remove an entry when:
 
-- `scripts/check-reviewed-programs.ts` finds a code identity or owner that differs from the record;
+- `scripts/check-reviewed-programs.ts` finds a code identity or owner that differs from the record (a program that
+  isn't a trusted partner's: a Sodax one is a note, D1215);
 - either of its two sources drops or changes the address;
 - a Sodax SDK version bump changes the call's shape, or its re-review is not done before the bump merges;
 - the partner reports an incident or leaves.

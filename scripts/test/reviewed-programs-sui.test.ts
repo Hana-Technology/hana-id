@@ -24,9 +24,11 @@ import {
   suiMultisigAddress,
   suiStringKey,
 } from '../lib/sui-program-read.ts';
+import { untrusted } from './untrusted-record.ts';
 import { SUI_FIXTURE, type SuiTweak, askedOf, grpcWebResponse, encodeDynamicFieldsPage, encodeHead, encodeJson, encodeObject, listingAskedOf, recordedHead, recordedListing, recordedObject, suiReplay } from './sui-programs-fixture.ts';
 
-const R = REVIEWED_PROGRAM_RECORD;
+// With no program trusted (untrusted-record.ts): every difference below fails, as a record of anyone but Sodax would.
+const R = untrusted(REVIEWED_PROGRAM_RECORD);
 const [MYSTEN, SUISCAN] = R.networks.sui.providers.map((p) => new URL(p.url).origin) as [string, string];
 const HOST = (o: string) => new URL(o).host;
 const NOW_S = recordedHead(MYSTEN).timestampS + 30;

@@ -43,7 +43,9 @@
 //                                     under the recorded owner, both providers agreeing (Sonic and Base: the EIP-1967
 //                                     implementation, code hashes, the owning Safe; Stellar: the Wasm hash and Admin).
 //                                     The Safe's nonce and the Stellar instance's last-change ledger print a NOTICE
-//                                     when they move (D1140), never a failure. Mainnet reads, the same for every env;
+//                                     when they move (D1140), never a failure; so does a change in a trusted
+//                                     partner's record (every Sodax record): a "Note (trusted partner)" and a
+//                                     warning, never a failure. Mainnet reads, the same for every env;
 //                                     only with `--only reviewed-programs`
 //
 // The admin's origin is behind Cloudflare Access, which this script can't (and mustn't) pass, and the watchdog serves
@@ -82,7 +84,7 @@ import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { type IntegrityResult, checkPageIntegrity, checkVaultIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
-import { type LastPassStore, checkReviewedPrograms, fileLastPassStore, noticeLines, outageLimit, unavailableSummary } from './reviewed-programs-check.ts';
+import { type LastPassStore, checkReviewedPrograms, fileLastPassStore, noticeLines, outageLimit, trustedNoteLines, unavailableSummary } from './reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord } from './reviewed-programs-record.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
@@ -823,6 +825,9 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
     const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.programRecord ? { record: deps.programRecord } : {}), ...(deps.programPause ? { pause: deps.programPause } : {}) });
     for (const l of r.lines) log(l);
     for (const a of r.affects) log(`  reviewed-programs  affected: ${a}`);
+    // A trusted partner's change (Sodax's): for a person to read, never a failure, so it never blocks the deploy.
+    for (const l of trustedNoteLines(r, '  reviewed-programs  ')) log(l);
+    if (r.trustedNotes.length > 0) warnings.push(`reviewed-programs: ${r.trustedNotes.length} trusted-partner note${r.trustedNotes.length === 1 ? '' : 's'} above (Sodax's; not failures: docs/operations.md "Sodax upgrade watch", "A trusted partner's note")`);
     // A watched counter that moved (D1140): for a person to read, never a failure.
     for (const n of r.notices) for (const l of noticeLines(n, '  reviewed-programs  ')) log(l);
     if (r.notices.length > 0) warnings.push(`reviewed-programs: ${r.notices.length} notice${r.notices.length === 1 ? '' : 's'} above for a person to read (not failures; docs/operations.md "Sodax upgrade watch", "A notice")`);

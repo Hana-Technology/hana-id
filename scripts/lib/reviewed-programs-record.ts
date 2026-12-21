@@ -27,9 +27,12 @@
 // the multisig, and the Squads v4 program the multisig runs on (frozen: its code and its lack of an authority are
 // compared); the asset manager's and the connection's heads and the config's hash are gate 1's pins too.
 //
-// Updating the record is a re-review, never a way to make the check pass: change a value here only after the two
-// people of the program review (docs/program-review.md, once piece C adds it) have read what changed, in the same PR as
-// their note. docs/operations.md "Sodax upgrade watch" says what to do when the check fails.
+// Sodax is a trusted partner (decided 2026-12-21): every record here carries `trusted: 'sodax'`, so a difference in
+// one is a "Note (trusted partner)" for a person to read, never a failure, and Sodax's code gets no security review of
+// its own. Bringing a Sodax value up to date is then a plain record edit once a person has seen the note (the value
+// it now has, read from the chain). A record of anyone else (none today) is untrusted: changing one of its values is
+// a re-review, never a way to make the check pass. docs/operations.md "Sodax upgrade watch" says what to do with a
+// note and with a failure.
 //
 // Besides the programs a user's transaction names, the record holds the code those programs run the deposit through
 // on the hub (added 2026-12-16 after a draft review found it unwatched): the hub wallet's code (`WalletFactory`'s
@@ -487,7 +490,21 @@ export interface SolanaSquadsRecord {
 
 export type SolanaRecord = SolanaProgramRecord | SolanaAccountRecord | SolanaSquadsRecord;
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | EvmKeyRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord;
+/**
+ * A partner the Tech Lead trusts with its own code (decided 2026-12-21): its programs, SDK and contracts get no security
+ * review of their own. A record that names one is still read and compared as any other, but a difference in it (an
+ * upgrade, other code, a new owner, a settings change) is a note for a person to read ("Note (trusted partner)"),
+ * never a failure: it doesn't fail the check, block a deploy or alert. A record that names none (Circle's or Tether's
+ * tokens, Permit2, NEAR, Journear's own contracts, anyone else's program) fails on any difference, as before.
+ */
+export type TrustedPartner = 'sodax';
+
+/** Who the record trusts with this program, when anyone: absent, a difference fails the check. */
+export interface TrustField {
+  readonly trusted?: TrustedPartner;
+}
+
+export type ProgramRecord = (EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | EvmKeyRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord) & TrustField;
 
 export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord | SolanaNetworkRecord;
 
@@ -838,9 +855,18 @@ const NETWORKS = {
   },
 } satisfies Readonly<Record<ProgramNetwork, ProgramNetworkRecord>>;
 
+/**
+ * Each of `records`, marked as owned by `partner` (its `trusted` field): every record in the list Sodax owns below.
+ * A record of anyone else (a Circle or Tether token, Permit2) goes outside it, unmarked, so that it keeps failing on
+ * any difference; test/reviewed-programs-trusted.test.ts holds every `sodax-` id marked and no other.
+ */
+const ownedBy = (partner: TrustedPartner, records: readonly ProgramRecord[]): ProgramRecord[] => records.map((r) => ({ ...r, trusted: partner }));
+
 export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
   networks: NETWORKS,
-  programs: [
+  // Every program below is Sodax's (or, for the Squads v4 program, the multisig program Sodax chose to hold its Solana
+  // keys): all of them trusted.
+  programs: ownedBy('sodax', [
     proxy({
       id: 'sodax-intents',
       name: 'Sodax Intents',
@@ -1799,7 +1825,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     idl({ id: 'sodax-solana-asset-manager-interface', name: 'Sodax Solana asset manager published interface', address: '2bLSKgpPTS4r5YSzCYFUfdzDn7pG4nVxRiMKPWFJjpHC', owner: SOLANA_AM, size: 4004, length: 2139, sha256: '97e7381ae61a0471668185c0f5658eb5f5f3bf9518f8b529fa0f9a16b1463323' }),
     idl({ id: 'sodax-solana-connection-interface', name: 'Sodax Solana connection published interface', address: 'BY4FjDeH6F2D1JAGNiJpqmp1fgBiUyXrKnrrU7EkLEzB', owner: SOLANA_CONNECTION, size: 2206, length: 1081, sha256: 'fdb0514fb79c66325c8926c3f5693ec1f3b4e308200e1dc10551f1c5ee227ae3' }),
     idl({ id: 'sodax-solana-rate-limit-interface', name: 'Sodax Solana rate limit published interface', address: 'AzK8Wn9R1rQHsQZ4kX58hP8tVpGoqrrx3t5izPUhqq4D', owner: SOLANA_RATE_LIMIT, size: 4014, length: 1985, sha256: '709838295f76c2e2d9566f1c92861961d1a2b1544fde168fddfcf59fc219a756' }),
-  ],
+  ]),
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub
   // assets, the hub asset manager's settings and the message layer with its validators were added; again when Arbitrum

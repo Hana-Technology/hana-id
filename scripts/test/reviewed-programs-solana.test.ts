@@ -15,11 +15,13 @@ import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM
 import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
 import { ProviderDownError, rpc } from '../lib/program-rpc.ts';
 import { SOLANA_FIXTURE, type SolanaRaw, type SolanaStubState, solanaReplay, solanaTestRecord, standInCode } from './solana-programs-fixture.ts';
+import { untrusted } from './untrusted-record.ts';
 
 /** The reading of a bridge from Sonic (piece D3) rests on every vault member network's own records, Solana's among them. */
 const SONIC_BRIDGE = 'the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)';
 
-const R = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+// With no program trusted (untrusted-record.ts): every difference below fails, as a record of anyone but Sodax would.
+const R = solanaTestRecord(untrusted(REVIEWED_PROGRAM_RECORD));
 const [PN, SF] = R.networks.solana.providers.map((p) => new URL(p.url).origin) as [string, string];
 const HOST = (o: string) => new URL(o).host;
 const NOW_S = Math.max(...Object.values(SOLANA_FIXTURE.providers).map((p) => p.blockTime)) + 1_000;

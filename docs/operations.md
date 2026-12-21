@@ -947,7 +947,7 @@ migrations list … --remote`), so they need the account's credentials and read 
 | `watchdog` | watchdog Worker | the same, on `watchdog.cloudflare.accountId`; **only with `--only watchdog`** | `pnpm --filter @hana-id/watchdog run deploy` |
 | `evm` | EVM sponsorship (only with the manifest's `evm.sponsor`; nothing new for an env without it) | JSON-RPC to each chain's `rpc` and `rpcFallback` (D849): `eth_chainId`, the delegate's code hash against `contracts/evm-delegate/artifacts` and core's pinned table, the relayer's balance (a failure below one transaction's worst execution cost, doubled on an OP Stack chain for the L1 data fee, which is extra; a warning below `lowBalanceEth`), each allowlisted target's code; and, through `wrangler secret list --name <API Worker> --format json` from `apps/api` (secret **names** only: Cloudflare never returns a value), that the API Worker has each chain's `EVM_SPONSOR_RPC_<chainId>`, a failure without it (D851 as amended) | `deploy-evm-delegate`, its follow-up PR, `evm-relay-keys`, the read endpoint's `wrangler secret put` ("EVM sponsorship relay (not live)" step 9) |
 | `near-reviewed` | Journear's reviewed NEAR contracts (only for an env core's `REVIEWED_NEAR_DEPLOYS` records; **only with `--only near-reviewed`**: it reads a chain, not a build) | `status`, `view_account` and `view_access_key_list` on the manifest's `rpc` and `rpcFallback` (D885): no access key, the recorded code hash, no global contract, both endpoints agreeing; the same as `check-reviewed-near <env>` | nothing: the contracts are locked |
-| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe (Sodax's wallet router on Sonic among them), the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the Sonic router wallet's code the same way (the router's slot 0) and the router's pending owner, the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
+| `reviewed-programs` | Sodax's programs on mainnet (every env: one record; **only with `--only reviewed-programs`**: it reads chains, not a build) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getStorageAt` and `eth_getCode` on two public providers each of Sonic, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum, `getNetwork`, `getHealth` and `getLedgerEntries` on two Soroban RPC providers: each program's implementation, code hashes, owner and the owning Safe (Sodax's wallet router on Sonic among them), the hub wallet's code (the factory's slot 0, its code hash, no upgrade opcode), the Sonic router wallet's code the same way (the router's slot 0) and the router's pending owner, the sodaUSDC vault, the seventeen hub asset tokens, the hub asset manager's settings (MPC relay switch, token map, spoke asset managers), each spoke asset manager's own settings (its message layer and rate limit) and its rate-limit contract, the message layer and its validator sets, the Stellar asset manager's Wasm hash and admin, and on two Sui gRPC-web providers (`GetServiceInfo`, `GetObject`, `ListDynamicFields`) Sodax's Sui package, its `UpgradeCap`, Config, connection State, rate limits, every dynamic field of the three shared objects and the admin caps, against `scripts/lib/reviewed-programs-record.ts`, both providers agreeing; the owner Safe's `nonce` and the Stellar instance's last change print a `NOTICE` when they move, never a failure (D1140); a Sodax record that differs prints a "Note (trusted partner)" and a warning, never a failure (D1215); the same as `check-reviewed-programs <env>` ("Sodax upgrade watch"); when only providers didn't answer, the group still fails (deploy-check exits 1) and prints the check's `UNAVAILABLE` line instead of meaning "switch off" | nothing: Sodax deploys them |
 | `--d1` | each D1 of the groups read | `wrangler d1 migrations list <db> --remote` from `apps/api` (`cloudflare.d1Name`), `apps/email-issuer` (`emailIssuer.cloudflare.d1Name`), `apps/console` (`console.d1Name`), `apps/watchdog` (`watchdog.cloudflare.d1Name`) | needs each `wrangler.jsonc` generated for `<env>` (`gen`) |
 
 **The usage ledger's binding** (`deploy-check <env> --usage-binding`, D924, after PR 151's review; only this check):
@@ -10716,6 +10716,11 @@ open issue (u)). The approval window can't see that: it reads the request's byte
 check tells a person when the code, or who can change it, is no longer what was reviewed. It is read-only, run by a
 person, and never part of the approval window.
 
+**Sodax is trusted (D1215, 2026-12-21).** Every Sodax record carries `trusted: 'sodax'` (every record in the file
+today). A change in one is a **note, not a blocker**: "A trusted partner's note" below. Records of anyone else
+(Circle's USDC, Tether's USDT, Permit2, NEAR, our own contracts, a non-Sodax Solana or Sui program) still fail on any
+difference, as described here.
+
 What it reads, for every program in `scripts/lib/reviewed-programs-record.ts` (one record for every env: Sodax runs
 on mainnet only), on **two public providers per network** that must both answer and agree (an EVM network may record
 a third: then at least two must answer and all that answer agree, "Three providers" below, D1188):
@@ -10873,16 +10878,39 @@ What to do with one:
    also unread, the check has failed on that already.
 
 **When to run it:** before every deploy of the vault and sign-in pages that carries reviewed Sodax calls (piece C; built, off in every env), and at least daily while any is switched on (a network with no
-full check for more than 2 days is switched off, "The 2-day limit" below). Until then, before each mainnet demo session. Keep the
+full check for more than 2 days is switched off, "The 2-day limit" below). Until then, before each mainnet demo session
+(Sonic's included). A trusted partner's note never stops the session or the deploy: exit 0 goes ahead. Keep the
 output with the deploy's notes.
 
+**A trusted partner's note (D1215).** When a Sodax record differs (an upgrade, other code, a new owner or signer, a
+settings change), the check reads and compares it as before, but prints it under one heading instead of `FAIL`:
+
+```
+Note (trusted partner): N values of a trusted partner's programs (Sodax's) differ from the record or can't be read as recorded. Not a failure: …
+  NOTE reviewed-programs <program>: <value> is X on <provider>, the record says Y
+  noted: <program> (trusted: sodax) differs: it carries <the readings>
+OK: nothing that blocks differs, on both providers; what differs is Sodax's, a trusted partner's; N trusted-partner notes above (not failures)
+```
+
+The exit code is 0 unless something that blocks also fails (then 1, with the `FAIL` lines and the note both shown).
+deploy-check's `reviewed-programs` group prints the same lines under its name, with a warning, and passes. The
+network still counts as fully checked for the 2-day limit. No watchdog or cron runs the check, so nothing alerts. What
+to do: nothing at once. Don't switch the reviewed calls off, and don't review Sodax's code. When convenient, bring the
+record up to date with the values the note names, in a PR of its own, with the new block and date in `read`. A new
+`sodax-intents` implementation or code hash moves `SODAX_FEE_READING` in the same PR (a core test holds the two equal).
+
+Three things still fail on a Sodax record, as for any other: a provider that doesn't answer (exit 2), a network's own
+problem (a provider behind, stuck, on another chain), and a problem in the record file itself (found before any
+provider is asked). Trust comes only from a record's `trusted` field, never its id.
+`scripts/test/reviewed-programs-trusted.test.ts` holds every `sodax-` record trusted and no other.
+
 **Three outcomes, three exit codes.** Both failures block a deploy: never deploy reviewed Sodax calls on anything
-but exit 0.
+but exit 0. A trusted partner's note is exit 0.
 
 | Exit | Last line | When | What to do |
 |---|---|---|---|
-| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`) | nothing |
-| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs, the providers disagree, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
+| 0 | `OK: …` | every value matches the record on both providers (on a network with three, `Sonic: on all 3` or `Sonic: on 2 of 3 providers`), or only a trusted partner's (Sodax's) records differ (`OK: nothing that blocks differs, …`, "A trusted partner's note" above) | nothing (for a note, as above) |
+| 1 | `FAILED: … (switch the reviewed calls off)` | anything differs in a record that isn't a trusted partner's, the providers disagree on one, a record problem, or a provider on another chain, stuck, behind, naming another block, or answering empty; **even if a provider was also down** | "What a failure means" below |
 | 2 | `UNAVAILABLE: the check couldn’t run: no answer from <host> (<network>) …` | every failure is a provider not answering (a timeout, unreachable, an answer that stopped arriving part-way, `… while answering`, an HTTP error, a JSON-RPC refusal, or on Sui a gRPC status 8 (RESOURCE_EXHAUSTED, a rate limit) or 14 (UNAVAILABLE), each after its one retry) and the programs it left with fewer than two answers; nothing read differs | run it again later (item 3 below); deploys stay blocked until it passes |
 
 On Sui, a provider not answering is a call with no answer in 10 s, an HTTP error or a provider not reached (no retry
@@ -10952,7 +10980,8 @@ and both owner Safes; so every record carries at least one reading.
 
 **What a failure means and what to do:**
 
-1. `FAIL reviewed-programs <program>: <value> is X on <both providers>, the record says Y`: Sodax changed the program
+1. `FAIL reviewed-programs <program>: <value> is X on <both providers>, the record says Y` (a record that isn't a
+   trusted partner's: a Sodax one prints a `NOTE` instead, above): its owner changed the program
    or who controls it (an upgrade, a new owner or signer set, a module, a new Wasm, a new admin, the factory naming
    new hub wallet code, an upgrade opcode in that code, the MPC relay switched on, a token re-pointed, another
    validator set or threshold). What was reviewed no
@@ -10974,8 +11003,9 @@ and both owner Safes; so every record carries at least one reading.
    though nothing was found changed. Keep running the check (an hour apart, then daily); switch them back on only
    after a run in which that network fully passes, and say which run in the deploy's notes.
 
-**Never edit the record to make the check pass.** (The two watched counters above are the one exception: they never
-fail it, and a person accepts one with its one-line edit after reading what moved it.) A new value goes in only with a
+**Never edit the record to make the check pass.** (The two watched counters above are one exception: they never
+fail it, and a person accepts one with its one-line edit after reading what moved it. A trusted partner's note is the
+other: it never fails the check, and its record is brought up to date with no review, D1215.) A new value goes in only with a
 re-review signed by the Tech Lead (the program review), in the same PR as its note, with the new block, ledger and date
 in `read`. A new `sodax-intents` implementation or code hash also changes `SODAX_FEE_READING` in
 `packages/core/src/reviewed-programs.ts` in that PR (a core test holds the two equal), after the Tech Lead has read
@@ -11164,7 +11194,9 @@ Sodax's pinned Config or connection State is refused with "Sodax changed this pr
 are unsigned and still wait on M5f in the build (the vault and window part, now built: the wait is lifted when an
 entry is signed). The offline check can
 only compare the package named in the transaction. It cannot detect an upgrade if a caller still targets the
-old package. The watch reports an upgrade with `FAIL reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...` (and later, once Sodax switches
+old package. The watch reports an upgrade with `NOTE reviewed-programs sodax-sui-asset-manager-upgrade-cap: version is 12 ...`
+under "Note (trusted partner)" (a note since D1215: Sodax is trusted, so it neither fails the check nor blocks a deploy; the offline rule above
+still refuses deposits to the new package, so the steps below still apply when Sui deposits are wanted) (and later, once Sodax switches
 it, the Config's `latest_package_id`). Then:
 
 1. Tell the Tech Lead. Keep Sui deposits off until a new review is pinned and released. Never retarget a

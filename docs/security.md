@@ -6104,13 +6104,13 @@ call, so it rests on gates that all fail closed:
   **Accepted gap (an upgrade that keeps the old package callable).** The offline rules can refuse only a call into a
   package other than the pinned one. If Sodax publishes a new version but leaves `Config.version` at 7, a deposit
   built against the old, pinned package still passes every check here and still runs on chain. The control is the
-  upgrade watch (M5c, `check-reviewed-programs`, docs/operations.md "Sodax upgrade watch": before each deploy and daily while an entry is live): it fails on
+  upgrade watch (M5c, `check-reviewed-programs`, docs/operations.md "Sodax upgrade watch": before each deploy and daily while an entry is live): it names, as a trusted partner's note since D1215 (never a failure: open issue (u)),
   the package's `UpgradeCap` version, the Config's fields (`latest_package_id`, `version`, `hub_asset_manager`,
   `hub_nid`, `owner`), the connection State's fields (validators and threshold), the rate limits' state and each
-  recorded dynamic field (the executor, each token's limit), and then a release pulls the entry (docs/operations.md
-  "When Sodax upgrades its Sui package"). Since PR 587 the watch also lists every dynamic field of each shared object
+  recorded dynamic field (the executor, each token's limit); a release pulling the entry (docs/operations.md
+  "When Sodax upgrades its Sui package") is now the Tech Lead's call, not a rule. Since PR 587 the watch also lists every dynamic field of each shared object
   (Config, connection State, rate limits' state) on both providers and compares it with the record, so a new one (a
-  second executor, say), a removed one or a changed one fails the check; for the Config's executor, the asset
+  second executor, say), a removed one or a changed one is named (a note, D1215); for the Config's executor, the asset
   manager's `AdminCap` moving (`moveFails`) stays the backstop (the upgrade watch's paragraph has the details).
   Tests: `packages/web/test/vault/sui-sodax-vault.test.ts` (the vault through the port,
   with a test list making the entries live), `approvals-takes.test.ts`, `sui-sodax-gates.test.ts` (each gate on its own), `packages/web/test/auth/approve-sui-sodax.test.ts`,
@@ -9284,9 +9284,20 @@ $9.99 through per transaction (by the ratio). Review them against a live source 
 
 **(t) The `key_exported` row is best effort. Open, decision needed before mainnet (readiness 1.23, D781).** The export window's `/v1/login` and a Home derive write it with `inBackground` after the answer is built (`waitUntil`, errors swallowed): the key can reach the page before the row exists; a failed insert, or an env missing `USER_ID_KEY` or `IDENTITY_SUB_KEY`, is logged `key_export_unrecorded` (warn, request id only) and never retried; and when the API's answer is lost or it fails after the relay, the page recovers the outcome from NEAR (D581) and shows the key while the API wrote no row. So staff's "Key exports" list can miss an export; it is never written for a derive that didn't happen. The same for every chain; older than NEAR. Options: await the insert before the 200 (a D1 outage then fails exports), or keep best effort and alert on `key_export_unrecorded`.
 
-**(u) Sodax can change its programs at any time, with no notice. Open (Sodax's design; watched by a person-run check,
-not prevented).** Read from the chain on 2026-12-15 by `check-reviewed-programs`, two public providers per network
+**(u) Sodax can change its programs at any time, with no notice. Accepted (D1215: Sodax is trusted; Sodax's design;
+noted by a person-run check, not prevented).** Read from the chain on 2026-12-15 by `check-reviewed-programs`, two public providers per network
 agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.md` "Sodax upgrade watch"):
+- **Since D1215 (2026-12-21) Sodax is trusted, and this risk is accepted.** Sodax, its SDK and its contracts get no
+  security review from Journear. Every Sodax record on the watch carries `trusted: 'sodax'`. A change Sodax makes
+  (an upgrade, other code, a new owner or signer, a settings change) is still read, compared and named, with the
+  readings it carries. It is printed as a "Note (trusted partner)" and never fails the check, blocks a deploy or
+  deploy-check, stops a demo session or alerts. The reviewed calls stay on through it: what Sodax runs is taken on
+  trust, not on the review. What the watch still guards, as before: a record that isn't a trusted partner's (Circle's
+  USDC, Tether's USDT, Permit2, NEAR, Journear's own contracts, a non-Sodax Solana or Sui program; none on the watch
+  today) fails on any difference. On Sodax's records too, a provider that doesn't answer, a network's own problem
+  (behind, stuck, another chain) and a problem in the record file still fail. Trust comes only from each record's
+  explicit field, never from its id; a load-time test holds every `sodax-` record trusted and no other. The text
+  below describes what the watch reads. Where it says a Sodax value "fails", read "is a note".
 - Sonic's Intents, Hub Asset Manager and Hub Wallet Factory and Base's Asset Manager, the programs every Sodax deposit
   the mainnet demo signs goes through, are upgradeable proxies (UUPS). Their owner is a Safe (v1.4.1) needing **3 of
   4** signatures, the same four signers on Sonic and on every EVM spoke (read 2026-12-16: Base, Arbitrum, Optimism,

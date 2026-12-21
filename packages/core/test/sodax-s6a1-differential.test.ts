@@ -109,6 +109,78 @@ describe('a swap with two of its intent’s fields broken at once reads the same
   });
 });
 
+// The three terms checks the pairs above never reach (a fee-free swap has no fee to exceed its approval, and one clock
+// is inside every deadline's hour): the fee above its approval, alone and with each other broken field, and the clock at
+// both ends of the deadline's hour. Each case is first shown to be the refusal or the swap it is meant to be, so the
+// comparison is of the check itself and not of two readings that never got there.
+describe('a swap’s fee and deadline limits read the same before and after piece A1', () => {
+  const FEE_ABOVE = 'an intent and its fee above their approval';
+  const DEADLINE = 'a swap with no deadline, a past one, or one more than an hour away';
+  /** One unit more input: the intent and its fee are then one above the approval (the fixtures' fees fill it exactly). */
+  const oneAbove = (i: HubIntent): HubIntent => ({ ...i, inputAmount: i.inputAmount + 1n });
+  const OTHER: readonly (readonly [string, (i: HubIntent) => HubIntent])[] = [
+    ['creator', (i) => ({ ...i, creator: OTHER_EVM })],
+    ['srcChain', (i) => ({ ...i, srcChain: 1n })],
+    ['srcAddress', (i) => ({ ...i, srcAddress: `0x${'11'.repeat(20)}` })],
+    ['dstChain', (i) => ({ ...i, dstChain: 999n })],
+    ['dstAddress', (i) => ({ ...i, dstAddress: `0x${'22'.repeat(20)}` })],
+    ['outputToken', (i) => ({ ...i, outputToken: OTHER_EVM })],
+    ['solver', (i) => ({ ...i, solver: OTHER_EVM })],
+    ['allowPartialFill', (i) => ({ ...i, allowPartialFill: true })],
+    ['deadline', (i) => ({ ...i, deadline: 0n })],
+  ];
+  const withFee = SDK_FIXTURES.swaps.filter((c) => c.fee === 'percentage' || c.fee === 'amount');
+  const feeSwaps = [...(['percentage', 'amount'] as const).flatMap((fee) => [...withFee.filter((c) => c.chain === 'base' && c.fee === fee).slice(0, 2), ...withFee.filter((c) => c.chain === 'stellar' && c.fee === fee).slice(0, 1)])];
+  const subject = (c: Captured, change: (i: HubIntent) => HubIntent) => (c.chain === 'stellar' ? stellarSubject([stellarSwapWith(c, change)]) : evmSubject(baseSwapWith(c, change)));
+  const read = (s: ReturnType<typeof subjectOf>, o: Parameters<typeof readSodaxDeposit>[2]) => readSodaxDeposit(decodeApprovalRequest(s), s.address, o);
+
+  it('has fee-carrying Base and Stellar swaps, of both fee kinds', () => {
+    expect(feeSwaps.map((c) => `${c.chain}/${c.fee}`)).toEqual(['base/percentage', 'base/percentage', 'stellar/percentage', 'base/amount', 'base/amount', 'stellar/amount']);
+  });
+
+  it.each(feeSwaps.map((c) => [`${c.name} (${c.fee})`, c] as const))('%s: an approval one below the intent plus its fee', { timeout: 120_000 }, (_n, c) => {
+    const o = { listing: MAINNET_DEMO, nowMs: NOW, receivers: { wallets: WALLETS }, fees: 'read' as const };
+    // As captured it is a swap; one unit more input and it is the refusal, by exactly that one unit.
+    expect(read(subjectOf(c), o)).toMatchObject({ kind: 'swap' });
+    expect(read(subject(c, oneAbove), o)).toMatchObject({ kind: 'unread', why: FEE_ABOVE });
+    for (const [name, other] of [['alone', (i: HubIntent) => i] as const, ...OTHER]) {
+      const s = subject(c, (i) => other(oneAbove(i)));
+      const decoded = decodeApprovalRequest(s);
+      for (const listing of LISTINGS)
+        for (const receivers of RECEIVERS)
+          for (const fees of [undefined, 'read'] as const) {
+            const opts = { listing, nowMs: NOW, ...(receivers ? { receivers } : {}), ...(fees ? { fees } : {}) };
+            expect(readSodaxDeposit(decoded, s.address, opts), `fee above approval + ${name}`).toStrictEqual(readBefore(decoded, s.address, opts));
+          }
+    }
+    // With a partly fillable intent the fee comes first: the order of the two checks is part of what is compared.
+    expect(read(subject(c, (i) => ({ ...oneAbove(i), allowPartialFill: true })), o)).toMatchObject({ kind: 'unread', why: FEE_ABOVE });
+  });
+
+  const clockSwaps = [...SDK_FIXTURES.swaps.filter((c) => c.chain === 'base').slice(0, 3), ...SDK_FIXTURES.swaps.filter((c) => c.chain === 'stellar').slice(0, 2), ...feeSwaps];
+  it.each(clockSwaps.map((c, n) => [`${n} ${c.name} (${c.fee})`, c] as const))('%s: the clock an hour and a second before the deadline, an hour before, a second before, and at it', (_n, c) => {
+    const s = subjectOf(c);
+    const decoded = decodeApprovalRequest(s);
+    const shown = readSodaxDeposit(decoded, s.address, { listing: MAINNET_DEMO, nowMs: NOW, receivers: 'shown', fees: 'read' });
+    if (shown.kind !== 'swap') throw new Error(`${c.name} is no swap`);
+    const deadline = Number(shown.swap.deadline);
+    const at = (seconds: number) => read(s, { listing: MAINNET_DEMO, nowMs: seconds * 1000, receivers: { wallets: WALLETS }, fees: 'read' });
+    // More than an hour away by one second: refused. Exactly an hour away, and a second before it: a swap. At it: refused.
+    expect(at(deadline - 3601)).toMatchObject({ kind: 'unread', why: DEADLINE });
+    expect(at(deadline - 3600)).toMatchObject({ kind: 'swap' });
+    expect(at(deadline - 1)).toMatchObject({ kind: 'swap' });
+    expect(at(deadline)).toMatchObject({ kind: 'unread', why: DEADLINE });
+    for (const seconds of [deadline - 3601, deadline - 3600, deadline - 1, deadline, deadline + 1])
+      for (const nowMs of [seconds * 1000, seconds * 1000 + 999])
+        for (const listing of LISTINGS)
+          for (const receivers of RECEIVERS)
+            for (const fees of [undefined, 'read'] as const) {
+              const opts = { listing, nowMs, ...(receivers ? { receivers } : {}), ...(fees ? { fees } : {}) };
+              expect(readSodaxDeposit(decoded, s.address, opts), `clock ${seconds - deadline} s from the deadline`).toStrictEqual(readBefore(decoded, s.address, opts));
+            }
+  });
+});
+
 describe('every recorded and SDK-built Sui deposit reads the same before and after piece A1', () => {
   const SUI_ALL = [...REAL_SUI.transactions.map((t) => [t.digest, t.transactionData] as const), ...BUILT_SUI.transactions.map((t) => [t.name, t.transactionData] as const)];
   const suiReceivers: readonly (SodaxReceivers | undefined)[] = [undefined, 'shown', { wallets: { evm: BUILT_SUI.evmUser, stellar: BUILT_SUI.stellarUser, sui: BUILT_SUI.user } }];

@@ -765,3 +765,133 @@ there as before; in Firefox without `location.ancestorOrigins` any script on the
 with one inner frame), and the windows keep the widget's address as the site asking and add "Shown inside a page at
 {partner page}." where the browser names the page around the frame, and "Shown inside another page. Check your
 browser's address bar shows a site you trust." where it doesn't.
+
+## 13. Sodax's wallet router on Sonic, read (for the Tech Lead's sign-off)
+
+Read 2026-12-21 at Sonic block 84,401,945 (Sonic Labs and PublicNode, agreeing). Piece D2 of the Sonic swaps plan: no
+product behaviour, nothing signed or sent on Sonic. The reading is recorded in
+`packages/core/test/fixtures/sodax-sonic-router-read.json`; `packages/core/test/sodax-sonic-router-read.test.ts` and
+`scripts/test/reviewed-programs-check.test.ts` hold it.
+
+**In short.** `route` is "run these calls from my own Sodax wallet on Sonic", and it is all or nothing. Only two
+parties can make a user's wallet run calls they choose: the user (through `route`) and the router's owner, Sodax's
+Safe (3 of 4). The Safe's power is complete: it can move a wallet's tokens today and change every wallet's code in one
+transaction. No relayer and no other caller can. One function is open to anyone, and it is fixed: see 13.3.
+
+### 13.1 How it was read
+
+- **The source.** SonicScan answered this time. It shows both contracts as an exact match: `SonicRouterWalletFactory`
+  (the router's implementation `0x6325cdcb…d435fa`) and `SonicWallet` (the wallet code `0x213de7fa…513071fa`), both
+  solc 0.8.28, 200 optimiser runs. Sourcify has neither. No public Sodax repository on GitHub was found holding them.
+- **Matched against the chain, not trusted.** The compiler input from those pages was compiled again here. The wallet
+  code is byte for byte the deployed 1,304 bytes, apart from its `factory` value (the router). The router's is the
+  deployed 7,595 bytes apart from its own address (three copies, fixed at deployment) and two 32-byte metadata hashes
+  that never run. The 379-byte proxy a wallet really is (`MinimalWalletProxy`) matches the same way. What that
+  proves: the executable code is the published source's. What it does not: the metadata hashes differ, so the
+  published text and settings are not shown byte for byte the ones Sodax compiled (a comment or a path could
+  differ); nothing that runs could.
+- **The dispatch tables** were read from the deployed code as well: 20 functions on the router, 3 in the wallet code,
+  and one the wallet's proxy answers itself (`beacon()`, a view naming the router), every one accounted for in the
+  fixture.
+- **Calls** were run on a local copy of that block (anvil), from throwaway senders and, to see its powers, as the Safe.
+
+### 13.2 What `route(calls)` does (question 1)
+
+Anyone the owner has not blocked may call it. It takes the wallet from the sender's address alone
+(`salt = keccak256(router ‖ msg.sender)`), makes the wallet if it has no code yet, and hands it the calls and any S
+sent. Nothing in the calls or the calldata can name another wallet. Run from two senders with a helper that records
+its caller: each saw that sender's own wallet, the address derived offline; a second `route` from the first sender
+used the same wallet.
+
+### 13.3 Who can drive a wallet (question 3)
+
+| Who | What they can make a user's wallet do |
+|---|---|
+| The user | anything, through `route` |
+| Sodax's Safe (the owner) | anything: `sweepTokens` (send a wallet's whole balance of any token to the Safe), `repayAndWithdraw` (approve and call addresses it names), `updateWalletImplementation` and `upgradeToAndCall` (new code) |
+| Anyone else | **one fixed call**: `registerMe()` on a wallet makes it call Sonic's fee registry (`0xDC2B…0830`, `selfRegister(158)`, no value). The target, the data and the value are fixed in the code; the caller chooses nothing. It moves no token and gives no allowance. It signs the wallet up to Sodax's fee-sharing project on Sonic. |
+| Anyone else | pay S into a wallet (a plain payment is accepted) |
+
+Everything else failed when tried: a stranger, the user and the Safe each calling a wallet's `executeCalls` directly
+("Only the factory contract can execute calls": only the router may); one user's `route` aimed at another user's
+wallet; `deploy` (only the router itself); every owner function from a stranger; `initialize` through the proxy. The
+wallet's code has no delegatecall, no self-destruct and writes no storage. A wallet's proxy answers `beacon()` itself
+(a view: the router) and delegates every other call with data only to the code the router names, which only the
+owner sets.
+
+**`registerMe()`: accepted as harmless by the Tech Lead on 2026-12-21.** It is a public function on every wallet, so
+it is named here rather than passed over. The reading is that it does not let anyone drive a wallet: it cannot be aimed, it carries no value,
+and the fee registry gains nothing over the wallet's tokens from being called by it. The registry is itself an
+upgradeable contract run by Sonic.
+
+One more thing seen: the router's bare implementation contract was never initialised, so anyone can make themselves
+its owner. That gives nothing: its upgrade function only works through the proxy, and its storage and the wallets it
+would derive are not the real router's.
+
+### 13.4 How a wallet's address is derived (question 2)
+
+`salt = keccak256(router ‖ user)`, then CREATE3 with the router as deployer: the same steps as
+`sodaxSonicRouterWallet` (`packages/core/src/sodax-sonic.ts`). The source says so, and the offline derivation equals
+the router's own `getDeployedAddress` for the three addresses simulated here (on top of the six pinned earlier). The
+wallet deployed in the simulation landed at the derived address.
+
+### 13.5 A failed call undoes the whole route (question 4)
+
+Yes. The wallet requires every call to succeed ("External call failed") and the router does not catch it, so the
+transaction reverts whole. Simulated: a `route` of two calls whose second fails left no trace of the first.
+
+**"Fails" means reverts, and only that.** A call to an address with no code succeeds and does nothing. A token whose
+`transfer` or `approve` answers `false` without reverting is not caught: the wallet never reads what a call returns.
+**For the `route` reader (piece D3):** every call's target must be a pinned contract whose calls revert on failure
+(Sonic's USDC, the vault, the hub asset manager), so that "all or nothing" holds for the calls it lets through.
+
+### 13.6 What the owner can do (question 5)
+
+| Function | What it changes | Do wallets already made follow? |
+|---|---|---|
+| `updateWalletImplementation(address)` | the router's slot 0: the code every wallet runs | **yes, all at once**: each wallet asks the router for its code on every call (a beacon). Simulated: a wallet made before the change ran the new code on its next call |
+| `upgradeToAndCall` | the router's own code (UUPS) | yes: new router code can do anything with every wallet |
+| `sweepTokens(user, tokens)` | sends that user's wallet's whole balance of each token to the owner | acts on existing wallets directly, no code change |
+| `repayAndWithdraw(user, pool, asset, …, recipient)` | the wallet approves `pool` on `asset`, then calls `repay` and `withdraw` on `pool`, to a recipient the owner names | the same |
+| `setBlocked(user, bool)` | bars a user from `route` | the user's wallet and what it holds stay, out of the user's reach until unblocked |
+| `transferOwnership` then `acceptOwnership` | a new owner, in two steps | |
+| `renounceOwnership` | no owner: no more upgrades, sweeps or blocks | |
+
+**What this means for a user.** Whatever sits in a user's router wallet, and any allowance the user has given it, is
+in the Safe's hands as well as the user's. The bridge from Sonic is built to leave nothing there: the user approves
+the exact amount, and the same `route` pulls exactly that and sends it on. So what the Safe could reach is the
+approved USDC, between the approval and the `route` that follows it, at most $9.99 in the demo. Being blocked in that
+gap would leave the allowance standing, which the user can set back to 0.
+
+### 13.7 The owner (question 6)
+
+`0x36bb43be…4fdbfd6f`: Sodax's Safe on Sonic, the one the watch already records (`sodax-owner-safe-sonic`). Read
+again with the router: 3 signatures of 4 owners (`0x0a3b…8bb2`, `0x749b…f030`, `0x7e9b…e5d8`, `0x9920…18ce`), no
+module, no guard, Safe v1.4.1 (L2), transaction counter 449. No pending owner on the router. No time lock: three
+signers can do any of 13.6 in one transaction.
+
+### 13.8 What the watch now sees
+
+| Record | What a change means |
+|---|---|
+| `sodax-sonic-wallet-router` (since piece A1) | the router's code or owner changed |
+| `sodax-sonic-router-wallet` (new) | the code every wallet runs changed (the router's slot 0, or the code at that address), or gained a delegatecall or self-destruct |
+| `sodax-sonic-wallet-router-settings` (new) | a pending owner was named |
+| `sodax-owner-safe-sonic` | the Safe's signers, threshold, modules or guard changed; its counter moving is a notice to read what it did |
+
+Not seen by the watch: `sweepTokens`, `repayAndWithdraw` and `setBlocked` change no recorded value. Each is a Safe
+transaction, so the Safe's counter moves and the watch prints its notice, which names these calls to look for
+(`docs/operations.md` "Sodax upgrade watch", "A notice"). Anything the Safe does and undoes between two runs (new
+wallet code set and set back, a user blocked and unblocked) also shows only as the counter. The watch runs when a
+person runs it: a sweep is seen after the fact, never prevented.
+
+### 13.9 To sign off
+
+- [x] `registerMe()` on a wallet, open to anyone, is accepted as harmless: it does not drive the wallet (13.3). **The
+  Tech Lead's decision of 2026-12-21**, which also places the owner Safe's sweep within "owner allowed, written down
+  and watched".
+- [ ] The Safe's powers over a user's router wallet (13.6) are accepted for the demo, with the records of 13.8.
+- [ ] `sweepTokens`, `repayAndWithdraw` and `setBlocked` being visible only as the Safe's counter notice is accepted,
+  as is anything the Safe does and undoes between two runs; a sweep is seen after the fact, never prevented.
+
+Signed: (the Tech Lead, date)

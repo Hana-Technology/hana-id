@@ -16,6 +16,9 @@ import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
 import { ProviderDownError, rpc } from '../lib/program-rpc.ts';
 import { SOLANA_FIXTURE, type SolanaRaw, type SolanaStubState, solanaReplay, solanaTestRecord, standInCode } from './solana-programs-fixture.ts';
 
+/** The reading of a bridge from Sonic (piece D3) rests on every vault member network's own records, Solana's among them. */
+const SONIC_BRIDGE = 'the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)';
+
 const R = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
 const [PN, SF] = R.networks.solana.providers.map((p) => new URL(p.url).origin) as [string, string];
 const HOST = (o: string) => new URL(o).host;
@@ -112,8 +115,9 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(r.verdict).toBe('failed');
     expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
     expect(r.failures).toContain(`reviewed-programs ${AM.id}: lastDeploySlot is ${AM.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${AM.lastDeploySlot}`);
-    // Since Solana's entries (piece M6d) it carries every entry: Solana's own two, and every one that delivers there.
-    expect(r.affects).toContain(`${AM.id} differs or wasn’t read: it carries ${REVIEWED_PROGRAMS.map((e) => e.id).join(', ')}`);
+    // Since Solana's entries (piece M6d) it carries every entry: Solana's own two, and every one that delivers there;
+    // and the reading of a bridge from Sonic (piece D3), which may deliver there too.
+    expect(r.affects).toContain(`${AM.id} differs or wasn’t read: it carries ${[...REVIEWED_PROGRAMS.map((e) => e.id), SONIC_BRIDGE].join(', ')}`);
   });
 
   it('a new upgrade authority (SetAuthority) fails; so does a frozen program (no authority)', async () => {
@@ -371,7 +375,7 @@ describe('solana-program: the Squads v4 program the multisig runs on (frozen)', 
     const down = await run(and(fresh, (s) => (s[PN]!.down = true)));
     expect(PROGRAMS_EXIT[down.verdict]).toBe(2);
     expect(down.failures).toContain(`reviewed-programs ${SQUADS.id}: only 1 of the 2 providers answered: the check needs both`);
-    expect(down.affects).toContain(`${SQUADS.id} wasn’t checked: a provider didn’t answer: it carries ${REVIEWED_PROGRAMS.filter((e) => e.code.includes(SQUADS.id)).map((e) => e.id).join(', ')}`);
+    expect(down.affects).toContain(`${SQUADS.id} wasn’t checked: a provider didn’t answer: it carries ${[...REVIEWED_PROGRAMS.filter((e) => e.code.includes(SQUADS.id)).map((e) => e.id), SONIC_BRIDGE].join(', ')}`);
     const both = await run(and(fresh, (s) => (s[PN]!.down = true), unfrozen([SF])));
     expect(PROGRAMS_EXIT[both.verdict]).toBe(1);
   });

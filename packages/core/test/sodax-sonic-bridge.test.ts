@@ -599,7 +599,9 @@ describe('nothing switches on', () => {
     const paths = Object.values(pkg.exports).filter((p) => p.endsWith('.ts'));
     expect(paths.length).toBe(Object.keys(pkg.exports).length);
     expect(paths).toContain('./src/decode/index.ts');
-    const entries = await Promise.all(paths.map(async (p) => [p, (await import(new URL(`../${p.slice(2)}`, import.meta.url).href)) as object] as const));
+    // One entry at a time: nothing here runs side by side.
+    const entries: (readonly [string, object])[] = [];
+    for (const p of paths) entries.push([p, (await import(new URL(`../${p.slice(2)}`, import.meta.url).href)) as object]);
     const names = ['readSodaxSonicBridge', 'SODAX_SONIC_USDC', 'checkBridgeVaultCalls', 'bridgeAddressOf', 'bridgeBytesOf', 'bridgeDecodeOr', 'bridgeReading', 'bridgeTokenOf', 'bridgeUintOf', 'bridgeUnknownCall', 'bridgeWrongDestination'];
     for (const [p, e] of entries) for (const name of names) expect(Object.hasOwn(e, name), `${p} ${name}`).toBe(false);
   });

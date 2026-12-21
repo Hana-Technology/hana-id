@@ -4060,7 +4060,9 @@ Lead's own step.
 12. **To switch it off again.** Two secrets are involved, and only one of them is an off switch:
     - **At once, every chain of the env:** **TL** the off switch above,
       `corepack pnpm --dir apps/api exec wrangler secret delete EVM_RELAY_KEYS` (the relayer's key). The API answers
-      unconfigured and the relayer signs nothing new; what it already sent is still checked on the chain and settled.
+      unconfigured and the relayer signs nothing new; what it already sent is still checked on the chain, but the API's
+      cron stops too, so the D1 rows of those sends and their reservations settle only once the key is back (step 9's
+      upload).
       This is the way when 14601 is the env's only sponsored chain (the `evm.sponsor` block must stay once a deploy has
       created the relayer, and it needs at least one chain).
     - **14601 alone, while the env sponsors another chain too:** first wait until the tile **Gas sponsorship (Sonic

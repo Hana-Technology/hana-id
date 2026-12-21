@@ -2,7 +2,7 @@
 // its own in the product: it clicks what a person clicks and types what a person types.
 //
 //   1. Refuses if anything records: a context created with `recordVideo` or `recordHar`, a page with a video, or
-//      debug logging (any `DEBUG`, or `PWDEBUG` / `DEBUG_FILE` set), which can print what `fill` types. A trace or a screencast
+//      debug logging (any `DEBUG`, or `PWDEBUG` / `DEBUG_FILE` / `NODE_DEBUG` set), which can print what `fill` types. A trace or a screencast
 //      can't be detected, so the runner never starts one; any trace is discarded (`tracing.stop()`, no path) before
 //      each value is typed.
 //   2. Reads the inbox secret (0600, this user's, a regular file in a private folder) and reads the inbox once: a
@@ -88,8 +88,8 @@ function assertNoRecorder(page: SignInPage, ctx: CoreContext): void {
   if (o.recordVideo !== undefined) throw new Stop('ours', 'recording-on', 'refused: the browser context records video (recordVideo)');
   if (o.recordHar !== undefined) throw new Stop('ours', 'recording-on', 'refused: the browser context records a HAR file (recordHar)');
   if (page.video()) throw new Stop('ours', 'recording-on', 'refused: the page records video');
-  // Any DEBUG value at all (wildcards such as `*` or `pw*` turn Playwright's logging on too), and PWDEBUG or DEBUG_FILE
-  // when set: the runner applies the same rule.
+  // Any DEBUG value at all (wildcards such as `*` or `pw*` turn Playwright's logging on too), and PWDEBUG, DEBUG_FILE or
+  // NODE_DEBUG (Node's own debug logging) when set: the runner applies the same rule.
   const env = ctx.env ?? process.env;
   for (const name of DEBUG_SWITCHES) {
     if (env[name] !== undefined && (name !== 'DEBUG' || env[name] !== '')) throw new Stop('ours', 'recording-on', `refused: ${name} is set, and debug logging can print typed values`);
@@ -97,7 +97,7 @@ function assertNoRecorder(page: SignInPage, ctx: CoreContext): void {
 }
 
 /** The environment switches that can make Playwright log what `fill` types. */
-export const DEBUG_SWITCHES = ['DEBUG', 'PWDEBUG', 'DEBUG_FILE'] as const;
+export const DEBUG_SWITCHES = ['DEBUG', 'PWDEBUG', 'DEBUG_FILE', 'NODE_DEBUG'] as const;
 
 /** The second guard: drops any trace in progress unsaved (Playwright's `stop()` with no path never throws). */
 const discardTrace = (page: SignInPage): Promise<void> => page.context().tracing.stop().catch(() => undefined);

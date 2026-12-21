@@ -97,4 +97,36 @@ describe('the request ledger', () => {
     for (const t of ['Too Many Requests', 'daily quota used', 'rate-limited', 'request limit for free tier', 'credits exhausted']) expect(LIMIT_ERROR_RE.test(t), t).toBe(true);
     for (const t of ['gas limit exceeded', 'execution reverted', 'out of gas']) expect(LIMIT_ERROR_RE.test(t), t).toBe(false);
   });
+
+  it('never reads the answer of a host that is not inspected (ours), even a JSON 200', async () => {
+    let reads = 0;
+    const ledger = new RequestLedger({ sink: new Budget(new Map()), inspectHosts: new Set(['sep-two.test']) });
+    const ctx = new EventEmitter();
+    ledger.attach(ctx as unknown as LedgerContext);
+    const req: LedgerRequest = {
+      url: () => 'https://vault.ours.test/v1/unlock',
+      failure: () => null,
+      response: async () => ({ status: () => 200, headerValue: async () => 'application/json', text: async () => (reads++, '{"error":"rate limit"}') }),
+    };
+    ctx.emit('request', req);
+    ctx.emit('requestfinished', req);
+    await flush();
+    await flush();
+    expect(reads).toBe(0);
+    expect(ledger.hosts()[0]?.limitErrors).toBe(0);
+  });
+
+  it('a provider 403 is a refusal: the budget stops that host', async () => {
+    const budget = new Budget(new Map([['sep-two.test', 10]]));
+    const ledger = new RequestLedger({ sink: budget, inspectHosts: new Set(['sep-two.test']) });
+    const ctx = new EventEmitter();
+    ledger.attach(ctx as unknown as LedgerContext);
+    const req = fakeRequest('https://sep-two.test/', { status: 403 });
+    ctx.emit('request', req);
+    ctx.emit('requestfinished', req);
+    await flush();
+    expect(budget.refusedOf('sep-two.test')).toBe('HTTP 403');
+    expect(budget.deny({ 'sep-two.test': 1 })).toMatchObject({ why: 'refused' });
+    expect(budget.take('sep-two.test')).toBe(false);
+  });
 });

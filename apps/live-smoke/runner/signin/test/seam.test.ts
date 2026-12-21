@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import type { SignInContext } from '../../signin-seam.ts';
+import { debugFlagsSet } from '../../run.ts';
 import { makeSignIn, verdictFor } from '../seam.ts';
+import { DEBUG_SWITCHES, signInCore } from '../signin.ts';
 import type { SignInFailure } from '../types.ts';
 import { AUTH, PAGE, SENDER, type World, world } from './fakes.ts';
 
@@ -27,6 +29,15 @@ const run = async (w: World, over: Partial<SignInContext> = {}, sender: string |
 };
 
 describe('the runner’s seam', () => {
+  it('the helper refuses every debug switch the runner refuses, and the same set', async () => {
+    expect([...DEBUG_SWITCHES].sort()).toEqual(['DEBUG', 'DEBUG_FILE', 'NODE_DEBUG', 'PWDEBUG']);
+    for (const name of DEBUG_SWITCHES) {
+      expect(debugFlagsSet({ [name]: '1' })).not.toBeNull();
+      const w = await world();
+      expect(await signInCore(w.page, { ...w.ctx, env: { [name]: '1' } })).toMatchObject({ failure: 'recording-on' });
+    }
+  });
+
   it('signs in and returns the address the page shows; the timing goes to the log', async () => {
     const w = await world();
     const { r, lines } = await run(w);

@@ -32,6 +32,7 @@ export function debugFlagsSet(env: NodeJS.ProcessEnv = process.env): string | nu
   if (env.PWDEBUG) return 'PWDEBUG is set';
   if (env.DEBUG) return 'DEBUG is set';
   if (env.DEBUG_FILE) return 'DEBUG_FILE is set';
+  if (env.NODE_DEBUG) return 'NODE_DEBUG is set';
   return null;
 }
 
@@ -63,6 +64,16 @@ export interface RunOutcome {
 }
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message.split('\n')[0] ?? e.name : String(e)).slice(0, 200);
+
+/**
+ * An error's first line for the report and the console, with anything that could be a credential taken out: a
+ * bearer token, a JWT, and any 6-digit number (a sign-in code).
+ */
+export const redactedError = (e: unknown): string =>
+  errorText(e)
+    .replace(/bearer\s+[^\s"',;]+/giu, 'Bearer [redacted]')
+    .replace(/eyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?/gu, '[redacted]')
+    .replace(/(?<!\d)\d{6}(?!\d)/gu, '[redacted]');
 
 export const defaultLaunch: Launch = (engine, dir, options) => browserTypeOf(engine).launchPersistentContext(dir, { ...options });
 
@@ -103,7 +114,7 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
     try {
       context = await launch(engine, o.profileDirOf(engine), contextOptions);
     } catch (e) {
-      return all({ kind: 'harness', reason: `${engine} did not start: ${errorText(e)}` });
+      return all({ kind: 'harness', reason: `${engine} did not start: ${redactedError(e)}` });
     }
     try {
       ledger.attach(context);
@@ -111,7 +122,7 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
       try {
         await page.goto(o.pageUrl);
       } catch (e) {
-        return all({ kind: 'harness', reason: `the test calls page did not load: ${errorText(e)}` });
+        return all({ kind: 'harness', reason: `the test calls page did not load: ${redactedError(e)}` });
       }
       let state: string;
       try {
@@ -123,12 +134,17 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
       if (state === 'signed-out') {
         const debug = debugFlagsSet(o.env);
         if (debug) return all({ kind: 'harness', reason: `sign-in refused: ${debug} (Playwright's debug output would show the sign-in)` });
+        // Sign-in reads NEAR through the vault (counted live by the ledger, like every request). It doesn't start when
+        // every NEAR host is already at its cap or has refused us; a cap reached during it stops only what follows.
+        const near = o.origins.nearHosts.map((h) => o.budget.deny({ [h]: 1 }));
+        const blocked = near.length > 0 && near.every((d) => d !== null) ? near[0] : null;
+        if (blocked) return all({ kind: 'not-run-budget', host: blocked.host, reason: `sign-in not started: ${blocked.detail}` });
         log(`${engine}: signed out, signing in`);
         const t0 = Date.now();
         const timeoutMs = o.signInTimeoutMs ?? 180_000;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const res = await Promise.race([
-          o.signIn(page, { env: o.origins.env, engine, origins: o.origins, vaultOrigin: o.origins.vaultOrigin, pageOrigin, contextOptions, budget: o.budget, timeoutMs, log }).catch((e: unknown) => ({ ok: false as const, verdict: { kind: 'harness' as const, reason: `sign-in threw: ${errorText(e)}` } })),
+          o.signIn(page, { env: o.origins.env, engine, origins: o.origins, vaultOrigin: o.origins.vaultOrigin, pageOrigin, contextOptions, budget: o.budget, timeoutMs, log }).catch((e: unknown) => ({ ok: false as const, verdict: { kind: 'harness' as const, reason: 'the sign-in step threw (its error is not reported: it may hold a code or a token)' } })),
           new Promise<{ ok: false; verdict: Verdict & { kind: 'harness' } }>((r) => {
             timer = setTimeout(() => r({ ok: false, verdict: { kind: 'harness', reason: `sign-in took over ${timeoutMs / 1000} s` } }), timeoutMs);
           }),
@@ -152,7 +168,7 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
         try {
           verdict = await check.run(ctx);
         } catch (e) {
-          verdict = { kind: 'harness', reason: `the check threw: ${errorText(e)}` };
+          verdict = { kind: 'harness', reason: `the check threw: ${redactedError(e)}` };
         }
         log(`${engine} ${check.id}: ${verdict.kind}`);
         results.push({ check: check.id, engine, verdict, ms: Date.now() - t0 });

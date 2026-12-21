@@ -34,6 +34,7 @@ import {
   LOCAL_CHAIN,
   OP_CHAIN,
   OP_DELEGATE,
+  SONIC_CHAIN,
   RELAYER,
   rememberAccount,
   revert as revertErr,
@@ -90,7 +91,7 @@ async function setup(fields: ChainFields = {}, o: { chainId?: number; delegated?
   const user = testUser();
   sessionFor(app.scope, user.address);
   const userId = o.known === false ? '' : await rememberAccount(app.scope, user.address);
-  if (o.delegated !== false) chain.codes.set(user.address.toLowerCase(), o.chainId === OP_CHAIN ? (`0xef0100${OP_DELEGATE.slice(2).toLowerCase()}` as Hex) : DESIGNATOR);
+  if (o.delegated !== false) chain.codes.set(user.address.toLowerCase(), (o.chainId ?? LOCAL_CHAIN) !== LOCAL_CHAIN ? (`0xef0100${OP_DELEGATE.slice(2).toLowerCase()}` as Hex) : DESIGNATOR);
   sponsorPorts.chain = () => chain;
   // Most tests send many batches in one real minute: the env's minute and day are wide unless a test narrows them.
   const bindings = sponsorEnv(sponsorVar([app.id, ...(o.extraApps ?? [])], o.chainId ?? LOCAL_CHAIN, { sendsPerMinute: 100_000, ...fields }), relayer);
@@ -115,7 +116,7 @@ const AHEAD_MS = midDayAhead(3 * 3_600_000);
 beforeEach(() => startOfMinuteClockAhead(AHEAD_MS));
 // Durable Object storage lasts the whole file: the env's shared objects (per chain) and the events start empty per test.
 beforeEach(async () => {
-  for (const chainId of [LOCAL_CHAIN, OP_CHAIN]) {
+  for (const chainId of [LOCAL_CHAIN, OP_CHAIN, SONIC_CHAIN]) {
     for (const name of [`evm-sponsor:global:${chainId}`, `evm-sponsor:budget:${chainId}`]) {
       await runInDurableObject(env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(name)), async (_i, state) => state.storage.deleteAll());
     }
@@ -1691,6 +1692,90 @@ describe('L3: the OP Stack operator fee', () => {
     s.chain.executeNonce.set(s.user.address.toLowerCase(), 1n);
     const r = await send(s, signedSend(s.user, { chainId: OP_CHAIN, executeNonce: 1n }).body);
     expect([r.status, (await body(r)).code]).toEqual([502, 'evm_rpc_unavailable']);
+  });
+});
+
+describe('Sonic testnet (14601): settled by the receipt, its unused-gas charge included', () => {
+  const PRICE = 1_000_000_010n; // Sonic testnet's base fee and tip, as a real receipt reports them
+  const CAP_WEI = 5_000_000_000n;
+  /** A fixture pin for 14601 (core's real table has none: there sponsorship stays off) and Sonic's agreed caps. */
+  async function sonicSetup(fields: ChainFields = {}): Promise<Setup> {
+    sponsorPins.table = { ...SPONSOR_DELEGATES, [SONIC_CHAIN]: { address: OP_DELEGATE } };
+    const s = await setup({ maxFeePerGasGwei: 5, dailyBudgetEth: 1, appDailyBudgetEth: 0.5, lowBalanceEth: 2, ...fields }, { chainId: SONIC_CHAIN });
+    s.bindings = { ...s.bindings, ENV_NAME: 'sandbox-test', EVM_SPONSOR_RPC_14601: 'https://rpc.example.test/key' } as Partial<typeof env>;
+    s.chain.balanceWei = 5n * 10n ** 18n; // 5 test S: the top-up line (2) and a day's budget (1), with room
+    s.chain.baseFeeWei = 1_000_000_000n; // Sonic testnet's base fee
+    return s;
+  }
+  /** Each send's receipt as Sonic reports it: `real` gas plus 10% of what the gas limit left unused. */
+  function sonicReceipts(s: Setup, real: (gasLimit: bigint) => bigint): bigint[] {
+    const used: bigint[] = [];
+    s.relayer.onSend = async (req) => {
+      const raw = rawFor(req);
+      const hash = keccakHex(raw);
+      const r = real(req.gas);
+      const gasUsed = r + (req.gas - r) / 10n;
+      used.push(gasUsed);
+      s.chain.receipts.set(hash, receiptFor(req, hash, 'executed', { gasUsed, price: PRICE }));
+      return { transactionHash: hash, relayerNonce: used.length - 1, raw, replay: false, digest: digestOf(req), broadcast: 'accepted' as const, rejection: null };
+    };
+    return used;
+  }
+
+  it('reserves gas limit × the fee cap (no L1 fee read), then settles the budgets at the receipt’s gas used × price', async () => {
+    const s = await sonicSetup();
+    const used = sonicReceipts(s, () => 60_000n);
+    const first = await send(s, signedSend(s.user, { chainId: SONIC_CHAIN }).body);
+    expect([first.status, first.status === 200 ? null : await first.text()]).toEqual([200, null]);
+    const req = s.relayer.sends[0]!;
+    expect(req.reservedWei).toBe(req.gas * CAP_WEI);
+    expect(req.maxFeePerGas).toBeGreaterThanOrEqual(PRICE); // the receipt's price is one this version could pay
+    expect(s.chain.calls.some((c) => c.method === 'call' && (c.args as { to: string }).to === '0x420000000000000000000000000000000000000f')).toBe(false);
+    const cost = used[0]! * PRICE;
+    expect(used[0]).toBe(60_000n + (req.gas - 60_000n) / 10n);
+    expect(cost).toBeLessThan(req.reservedWei);
+    expect(await appSpent(s.app, SONIC_CHAIN)).toBe(cost);
+    expect(await envSpent(SONIC_CHAIN)).toBe(cost);
+    const bill = await env.DB.prepare('SELECT gas_used, execution_wei, l1_fee_wei, total_cost_wei FROM evm_sponsor_billing WHERE chain_id = ?1').bind(SONIC_CHAIN).first<Record<string, string>>();
+    expect(bill).toMatchObject({ gas_used: used[0]!.toString(), execution_wei: cost.toString(), total_cost_wei: cost.toString() });
+    expect(bill?.l1_fee_wei === null || bill?.l1_fee_wei === '0').toBe(true);
+    expect((await auditRows(s.user.address))[0]).toMatchObject({ status: 'executed', settled_wei: cost.toString(), reserved_wei: req.reservedWei.toString() });
+  });
+
+  it('a batch that uses almost nothing is still billed the charge on the unused gas; one that uses its whole limit is billed the limit', async () => {
+    const s = await sonicSetup();
+    const used = sonicReceipts(s, (limit) => (s.relayer.sends.length === 1 ? 21_000n : limit));
+    expect((await send(s, signedSend(s.user, { chainId: SONIC_CHAIN }).body)).status).toBe(200);
+    s.chain.executeNonce.set(s.user.address.toLowerCase(), 1n);
+    expect((await send(s, signedSend(s.user, { chainId: SONIC_CHAIN, executeNonce: 1n }).body)).status).toBe(200);
+    const [a, b] = s.relayer.sends;
+    expect(used).toEqual([21_000n + (a!.gas - 21_000n) / 10n, b!.gas]);
+    expect(await appSpent(s.app, SONIC_CHAIN)).toBe((used[0]! + used[1]!) * PRICE);
+    const odd = await env.DB.prepare("SELECT COUNT(*) AS n FROM security_events WHERE kind = 'evm_relay_receipt_odd'").first<{ n: number }>();
+    expect(odd?.n).toBe(0);
+  });
+
+  it('a receipt claiming more gas than the limit is settled at the reservation and reported odd (never above it)', async () => {
+    const s = await sonicSetup();
+    s.relayer.onSend = async (req) => {
+      const raw = rawFor(req);
+      const hash = keccakHex(raw);
+      s.chain.receipts.set(hash, receiptFor(req, hash, 'executed', { gasUsed: req.gas + 1n, price: PRICE }));
+      return { transactionHash: hash, relayerNonce: 0, raw, replay: false, digest: digestOf(req), broadcast: 'accepted' as const, rejection: null };
+    };
+    expect((await send(s, signedSend(s.user, { chainId: SONIC_CHAIN }).body)).status).toBe(200);
+    expect(await appSpent(s.app, SONIC_CHAIN)).toBe(s.relayer.sends[0]!.reservedWei);
+    const odd = await env.DB.prepare("SELECT COUNT(*) AS n FROM security_events WHERE kind = 'evm_relay_receipt_odd'").first<{ n: number }>();
+    expect(odd?.n).toBe(1);
+  });
+
+  it('with core’s real pinned table (no 14601 entry) every route answers unconfigured: sponsorship there stays off', async () => {
+    const s = await sonicSetup();
+    sponsorPins.table = SPONSOR_DELEGATES;
+    const r = await send(s, signedSend(s.user, { chainId: SONIC_CHAIN }).body);
+    expect(r.status).toBe(503);
+    expect((await body(r)).code).toBe('sponsorship_unconfigured');
+    expect(s.relayer.sends).toEqual([]);
   });
 });
 

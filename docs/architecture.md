@@ -2376,7 +2376,9 @@ injects requests the vault never builds, to show the popup refuses them).
 ### EVM gas sponsorship: the vault and the SDK (D838, D855, D856; built, not live)
 
 **Not live:** no deployed env has `evm.sponsor` (so no build reports a sponsored chain) and no deployed Worker has the
-relayer; nothing is deployed. The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
+relayer; nothing is deployed. The supported test chains include Base Sepolia (84532, OP Stack) and Sonic testnet
+(14601, not OP Stack, coin S, 10% of unused gas billed): both off, neither has a pinned delegate (`docs/operations.md`
+"Sonic testnet (14601): supported, switched off"). The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
 sponsorship", the session proof checked) and the real relayer object (`EvmRelayer`), which signs with a key the stack
 makes at its first run (`apps/e2e/src/relayer-key.ts`, in `.build/`) and broadcasts to the mocked EVM chain
 (`apps/e2e/src/server/partner.ts` `MockEvm`: it mines each sponsored transaction at once and runs it as the delegate
@@ -2504,7 +2506,7 @@ staff ─Access+CSRF─▶ POST /api/evm-relay/:chain/act {token, tool, slot?, n
 
 `AdminRpc.systemStatus` gains `evmRelay` per sponsored chain when the env has `evm.sponsor` (else nothing is read):
 the relayer object's staff status, today's reservations on the env's day budget (the handlers' RateLimiter, read
-only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"), in
+only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"; on Sonic testnet "Gas sponsorship (Sonic testnet)", amounts in the chain's coin from `EVM_RELAY_CHAINS`: "test S" there, "test ETH" elsewhere, and its SonicScan (testnet) links), in
 plain words (`apps/admin/src/evm-relay.ts`: Working, Paused: needs a person, Paused: needs money and Restarting by
 itself (a pause for money before and after the refill, D890), Low on money, Not set up; why in a sentence and numbered
 steps per halt reason; the code for engineers apart), with its own Check again (`GET /api/status?fresh=1`: past the

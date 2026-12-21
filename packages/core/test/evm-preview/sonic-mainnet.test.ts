@@ -181,6 +181,31 @@ describe('a run on a scripted Sonic mainnet node, as 146', () => {
     expect(await run(eps)).toEqual({ kind: 'disagree' });
   });
 
+  it('both providers dropping the tenth of the unused gas (agreeing on a fee too low): unavailable (malformed); at the floor, a plain call’s charge, complete', async () => {
+    const limit = 1_000_000n;
+    const floor = chargedGas('sonic', 21_000n, limit);
+    expect(floor).toBe(118_900n);
+    const setGas = (g: bigint) => (a: Record<string, unknown>) => {
+      const calls = (a.result as { calls: { gasUsed: string }[] }[] | undefined)?.[0]?.calls;
+      if (calls?.[1]) calls[1].gasUsed = `0x${g.toString(16)}`;
+      return a;
+    };
+    for (const g of [50_000n, floor - 1n]) {
+      const eps = pair();
+      for (const e of eps) e.tamper = setGas(g);
+      expect(await run(eps, tx({ gasLimit: limit })), String(g)).toEqual(MALFORMED);
+    }
+    // One provider alone so: malformed on its side, so no result either.
+    const one = pair();
+    one[1].tamper = setGas(50_000n);
+    expect((await run(one, tx({ gasLimit: limit }))).kind).not.toBe('ok');
+    // A call that really used only 21,000 is charged exactly the floor: complete.
+    const plain = await run(pair({ user: { kind: 'ok', gasUsed: 21_000n, logs: [] } }), tx({ gasLimit: limit }));
+    if (plain.kind !== 'ok') throw new Error(json(plain));
+    expect(plain.gasUsed).toBe(floor);
+    expect(plain.feePaidWei).toBe(floor * BASE_FEE);
+  });
+
   it('a provider that would honour a `time` override changes nothing: none is sent', async () => {
     expect((await run(pair({}, { honoursTime: true }))).kind).toBe('ok');
   });

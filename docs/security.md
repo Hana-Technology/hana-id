@@ -8445,11 +8445,19 @@ asked, the simulated block always the base block's + 12 s), a plain call with a 
 the unused gas), the zero-address miner, `maxTxGas` 2^24 (the engine's own: the chain's blocks allow 5,000,000,000).
 So the engine sends no `time` and requires exactly + 12 s (a provider that starts honouring an override, or gives any
 other time, fails closed), and the fee shown is the gas charged, a tenth of the unused gas in, at the price: what
-leaves the account, as on testnet. Sonic Labs gives a simulated call at most 40,000,000 there, PublicNode 50,000,000,
+leaves the account, as on testnet. A call that ran but reports less gas than a plain call's charge under its limit
+(21,000 plus a tenth of the rest) is malformed from that provider, so two providers that both dropped the unused-gas
+charge can't agree on a fee that is too low. Sonic Labs gives a simulated call at most 40,000,000 there, PublicNode 50,000,000,
 both silently (`PROVIDER_GAS_CAPS`: the round, at most 30.2 million, is held under the lower when the source is made).
-The providers' latest blocks may be 8 apart, the shared gap. What a run there does not prove: everything in Sonic
-testnet's paragraph (the clock a contract reads is + 12 s whatever the real send's, so a time-keyed call can differ by
-seconds either way; the rules rest on one day's measurement and on two node versions, no anvil lane acting as Sonic);
+The providers' latest blocks may be 8 apart, the shared gap (whether that is about 5 s depends on mainnet's cadence,
+which the Tech Lead's probe run records before switch-on). **The + 12 s is a known tell on mainnet.** Sonic mainnet's
+real blocks come far faster than 12 s, and Sonic ignores `time`, so a test run's block is always at least 12 s after
+the last one. A contract that records `block.timestamp` whenever it is touched can therefore tell a test run from the
+real send (a gap of 12 s or more is seen only in the run) and behave well in the run and differently when sent: a
+false clean result that the engine can't detect or prevent. So on 146 the preview must run only for requests whose
+targets the demo has pinned (the switch-on's requirement), and 146 must never move to a general preview table while
+this holds. What a run there does not prove besides: everything in Sonic testnet's paragraph (the rules rest on one
+day's measurement and on two node versions, no anvil lane acting as Sonic);
 **PublicNode is in both mainnet pairs**, Base's and this one; dRPC answered on Sonic but varied between two caps from
 one call to the next (it seems to forward to more than one upstream, perhaps the other two companies' nodes), so it
 is a spare, not a third opinion. **Real money**, as on Base: the window never holds Approve and never changes the

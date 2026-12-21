@@ -4514,7 +4514,8 @@ in the block). Its Sonic mainnet: `sonic-mainnet.test.ts` (the profile, as Sonic
 and every source without `mainnetDemo` refusing it when made; its pin awaiting; the round under 40,000,000; a complete
 run on a scripted Sonic node as 146 with a 50 gwei base fee and no `time` sent; the fee the gas charged, a tenth of the
 unused gas in, at the price; a provider honouring `time` (any simulated time but + 12 s), each header word, a provider
-without the unused-gas charge, another chain id and a block gap, each failing closed; over 2^24 not tried).
+without the unused-gas charge (and both without it: gas used under a plain call's charge is malformed, `measure.ts`),
+another chain id and a block gap, each failing closed; over 2^24 not tried).
 No anvil lane can act as Sonic (anvil honours `time` and has no unused-gas charge): Sonic's semantics rest on the
 2026-12-21 measurements and the probe's real answers. Not built: phase 6's chains beyond the OP Sepolia, Arbitrum Sepolia
 and Sonic testnet candidate entries (the steps to switch it on are in `operations.md` "Adding a chain to the preview"), and the move to the

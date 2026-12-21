@@ -1,7 +1,8 @@
 // The preview's fixed limits and the chains it may run on.
 
 /**
- * The most gas one transaction may ask for, per test network: at or under what the chain itself accepts in one
+ * The most gas one transaction may ask for, per chain the engine may run on (the test networks, the probe's candidates
+ * and the staff mainnet demo's Base and Sonic mainnet): at or under what the chain itself accepts in one
  * transaction, and well under every provider's RPC gas cap measured. Over it the engine doesn't run the transaction
  * (`unavailable`, the transaction's own doing: the amber "couldn't try this out first" line on a double-check window),
  * because some providers silently give a simulated call less gas than it asked for (PublicNode and dRPC cap at
@@ -63,7 +64,11 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
  *     given; a plain call with a 30,000 limit charged 21,900; the zero-address miner. Real testnet blocks come 0 to
  *     13 s apart (600 testnet blocks on 2026-12-21: 87% under 12 s), so the clock a contract sees in a run can differ
  *     from the real send's by seconds, either way: a time-gated call can run clean in the run and revert in a sooner
- *     real block (or the reverse), and a price that falls with time can read lower in the run than the one paid.
+ *     real block (or the reverse), and a price that falls with time can read lower in the run than the one paid. On
+ *     Sonic mainnet the fixed + 12 s is more than that: a known tell. Its real blocks come far faster than 12 s, so a
+ *     contract that records `block.timestamp` whenever it is touched sees a gap of 12 s or more only in a test run,
+ *     and can then behave one way in the run and another in the real send; no override hides it (Sonic ignores
+ *     `time`). Mainnet's preview there is meant only for requests to contracts the demo has pinned.
  */
 export type ChainFamily = 'ethereum' | 'arbitrum' | 'sonic';
 
@@ -263,7 +268,8 @@ export const ARBITRUM_SEQUENCER = '0xa4b000000000000000000073657175656e636572';
 export const LOWEST_PROVIDER_GAS_CAP = 50_000_000n;
 
 /**
- * Chains where a provider was measured to give a simulated call less than LOWEST_PROVIDER_GAS_CAP, with that cap.
+ * Chains where a provider was measured to give a simulated call less than LOWEST_PROVIDER_GAS_CAP, with that cap: on a
+ * test network, a candidate or a staff mainnet demo chain alike (no lower cap was measured on Base mainnet).
  * Sonic testnet: Sonic Labs' own endpoint, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (2026-12-21).
  * Sonic mainnet: Sonic Labs' endpoint, at most 40,000,000 a simulated call, without an error (2026-12-21; PublicNode's
  * 50,000,000).

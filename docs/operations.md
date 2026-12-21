@@ -14768,11 +14768,15 @@ What follows is the original checklist; where it disagrees with the state above,
       files;
     - a package with a test that walks the whole checkout runs for every change but docs: such a guard reads files no
       path names (core's checks that nothing outside its tests passes `allowPlaceholderDelegateInTests` or imports the
-      partner labels, the wallet fingerprint's version texts). A test counts as one when it lists the files with git
-      (`git ls-files`, `--show-toplevel`), names the repo root by `..` parts (`new URL('../../../', import.meta.url)`,
-      `join(here, '..', '..', '..')`, `` `../../../${file}` ``), or walks `repoRoot` or a top folder (`scripts/change-reach.mjs`
-      `scansRepo`); `scripts/test/verify-routine.test.ts` fails if a test in the checkout climbs to the root and isn't
-      counted. About 10 packages have one (core, web, the API, the console, the e2e unit tests, scripts and others).
+      partner labels, the wallet fingerprint's version texts). A test counts as one when it lists or searches the files
+      (`git ls-files`, `git grep`, `rg`, `--show-toplevel`), looks for `pnpm-workspace.yaml`, climbs to the repo root
+      from its own folder or its package's (`new URL('../../../', import.meta.url)`, `join(here, '..', '..', '..')`,
+      `resolve(process.cwd(), '../..')`, since vitest runs in the package's folder; `dirname(dirname(…))`; a folder
+      climbed again through the name it was given), reads `` `../../../${file}` ``, or walks `repoRoot` or a top folder
+      (`scripts/change-reach.mjs` `scansRepo`). `scripts/test/verify-routine.test.ts` fails if a test in the checkout
+      climbs to the root and isn't counted, or if a package that scans nothing has a test with a recursive walk that
+      isn't counted or listed there as walking its own folders. 11 packages have one (core, web, the API, the console,
+      the stamps site, the e2e unit tests, scripts and others).
     A core code change still runs 21 packages; an API change, a script or a batch of scripts about 11; a unit test
     about 10 (its own package and the scanners). `pnpm verify --plan` prints the selection, with how many packages
     scan the whole checkout, and the commands without running them (`--plan --files <path>...` for a list of your own).
@@ -14787,7 +14791,7 @@ What follows is the original checklist; where it disagrees with the state above,
     Rust and Solidity sources: the stack has no toolchain for them; the sandbox lanes test them), `apps/deploy-console`
     and `apps/watchdog`, and unit tests and test configs (`apps/e2e`'s own `test/` and `vitest.config.ts` included).
     Anything else (root config, `envs/`, any other app or package code, reached or not) still runs it, and so does a
-    path the checkout no longer has (deleted, or the old name of a rename), docs apart: whatever named it may still be
+    path the checkout no longer has on disk (deleted, staged or not, or the old name of a rename), docs apart: whatever named it may still be
     in the stack (renaming `contracts/hana-signer/src/test_fixture.json`, which the EVM lane reads). The SDK pack
     check keeps the old rule (anything but docs and contracts). `scripts/test/ci-changes.test.ts` checks the reach and
     real change sets (batches 616 and 617).

@@ -221,7 +221,7 @@ export function scanReads(pkgs, root = ROOT) {
     add(r[isTest ? 'test' : 'code'], pathsNamed(f, bare, ctx));
     // A guard test that walks the whole checkout reads files no path names: its package runs for every change but docs.
     if (isTest && !r.repo) {
-      const how = scansRepo(f, bare);
+      const how = scansRepo(f, bare, owner.dir);
       if (how) r.repo = `${f} ${how}`;
     }
   }

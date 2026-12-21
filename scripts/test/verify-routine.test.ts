@@ -2,7 +2,8 @@
 // as each stack starts; the unit packages a change selects with the checkout's file graph (a script naming one file,
 // a test-only change); and a run skipped when the same tree already passed the same mode, which never touches what
 // deploy:env reads.
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
@@ -46,7 +47,8 @@ const S = await load<{
 }>('verify-stamp.mjs');
 const R = await load<{
   fileGraph(o: { root: string }): unknown;
-  scansRepo(file: string, text: string): string | null;
+  scansRepo(file: string, text: string, pkgDir?: string): string | null;
+  WALKS: RegExp;
   withoutComments(text: string): string;
   isTestFile(rel: string): boolean;
   checkoutFiles(root: string): string[];
@@ -148,7 +150,7 @@ describe('unit packages, with the file graph', () => {
     const s = sel('scripts/sdk-build.ts');
     expect(s.all).toBe(false);
     for (const n of ['@hana-id/scripts', '@hana-id/core', '@hana-id/web', '@hana-id/react', '@hana-id/sodax']) expect(has(s, n), n).toBe(true);
-    for (const n of ['@hana-id/demo', '@hana-id/stamps', '@hana-id/react-on-react18', '@hana-id/console-core']) expect(has(s, n), n).toBe(false);
+    for (const n of ['@hana-id/demo', '@hana-id/react-on-react18', '@hana-id/console-core']) expect(has(s, n), n).toBe(false);
   });
 
   it("another script doesn't run the SDK packages", () => {
@@ -192,6 +194,23 @@ describe('a test that walks the whole checkout runs for every change but docs', 
     expect(R.scansRepo(f, 'const root = repoRoot;')).toMatch(/aliases/u);
     expect(R.scansRepo(f, "readFileSync(new URL(`../../../${row.source}`, import.meta.url))")).toMatch(/computed paths/u);
     expect(R.scansRepo(f, "for (const dir of ['apps', 'packages']) for (const x of readdirSync(join(root, dir), { recursive: true })) read(x);")).toMatch(/top folder/u);
+    // From the package's folder (vitest's cwd): two up from packages/core is the root, one is not.
+    const d = 'packages/core';
+    expect(R.scansRepo(f, "const root = join(process.cwd(), '..', '..'); for (const e of readdirSync(root, { recursive: true })) check(e);", d)).toMatch(/climbs/u);
+    expect(R.scansRepo(f, "const root = resolve(process.cwd(), '../..');", d)).toMatch(/climbs/u);
+    expect(R.scansRepo(f, "const up = resolve(process.cwd(), '..');", d)).toBeNull();
+    expect(R.scansRepo('scripts/test/x.test.ts', "const root = resolve(process.cwd(), '..');", 'scripts')).toMatch(/climbs/u);
+    expect(R.scansRepo(f, 'const root = dirname(dirname(dirname(import.meta.dirname)));', d)).toMatch(/climbs/u);
+    expect(R.scansRepo(f, 'const root = dirname(dirname(dirname(dirname(fileURLToPath(import.meta.url)))));', d)).toMatch(/climbs/u);
+    expect(R.scansRepo(f, 'const pkg = dirname(dirname(fileURLToPath(import.meta.url)));', d)).toBeNull();
+    // Two steps through a name: the package's folder, then two more up.
+    expect(R.scansRepo(f, "const pkgDir = new URL('../', import.meta.url);\nconst root = new URL('../../', pkgDir);", d)).toMatch(/climbs/u);
+    expect(R.scansRepo(f, "const pkgDir = new URL('../', import.meta.url);\nconst src = new URL('src/', pkgDir);", d)).toBeNull();
+    expect(R.scansRepo(f, "let dir = here; while (!existsSync(join(dir, 'pnpm-workspace.yaml'))) dir = dirname(dir);", d)).toMatch(/pnpm-workspace/u);
+    expect(R.scansRepo(f, "execSync('git grep -l allowPlaceholderDelegateInTests')", d)).toMatch(/git grep/u);
+    expect(R.scansRepo(f, "spawnSync('git', ['grep', '-l', 'x'])", d)).toMatch(/git grep/u);
+    expect(R.scansRepo(f, "execSync('rg -l allowPlaceholderDelegateInTests')", d)).toMatch(/rg/u);
+    expect(R.scansRepo(f, "execFileSync('rg', ['-l', 'x'])", d)).toMatch(/rg/u);
     // Its own folder, or a named file under the root: the paths say what it reads.
     expect(R.scansRepo(f, "const src = new URL('../src/', import.meta.url);")).toBeNull();
     expect(R.scansRepo(f, "const root = join(here, '..', '..');")).toBeNull();
@@ -227,6 +246,35 @@ describe('a test that walks the whole checkout runs for every change but docs', 
     expect(missed).toEqual([]);
   });
 
+  // Walk their own package's folders only (its src/, public/), by `new URL(…, import.meta.url)`.
+  const OWN_WALKS: Record<string, string> = {
+    'apps/admin/scripts/test/gen-wrangler.test.ts': "the admin's src/ and public/",
+    'apps/admin/scripts/test/mail-purposes.test.ts': "the admin's src/",
+    'apps/admin/test-spa/ux.test.ts': "the admin's src/",
+    'apps/files/scripts/test/files.test.ts': "the files app's src/",
+  };
+
+  it("a recursive walk in a package that scans nothing is found, or named here as walking that package's own folders", () => {
+    // A guard climbing some way scansRepo can't read would select too little: every such walk outside the scanning
+    // packages is either found (its package then scans) or listed in OWN_WALKS after a look at where it walks.
+    const unknown: string[] = [];
+    for (const f of R.checkoutFiles(repoRoot)) {
+      if (!/\.[cm]?[jt]sx?$/u.test(f) || f.startsWith('legacy/')) continue;
+      const owner = V.ownerOf(f, pkgs);
+      if (!owner || reads.get(owner.name)?.repo || !R.isTestFile(f.slice(owner.dir.length + 1))) continue;
+      let text: string;
+      try {
+        text = R.withoutComments(readFileSync(join(repoRoot, f), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!R.WALKS.test(text) || !/\bprocess\.cwd\b|\bimport\.meta\.(?:dirname|filename|url)\b|\b__(?:dir|file)name\b/u.test(text)) continue;
+      if (!R.scansRepo(f, text, owner.dir) && !OWN_WALKS[f]) unknown.push(f);
+    }
+    expect(unknown).toEqual([]);
+    for (const f of Object.keys(OWN_WALKS)) expect(R.checkoutFiles(repoRoot), `${f} is gone: take it off OWN_WALKS`).toContain(f);
+  });
+
   it('a change outside the guarded module still runs the guard (a test-only option passed in a deploy script)', () => {
     // packages/core/test/evm-sponsor.test.ts lists the files and refuses `allowPlaceholderDelegateInTests` outside tests.
     for (const f of ['scripts/lib/evm-delegate-deploy.ts', 'apps/watchdog/src/x.ts', 'packages/sodax/src/index.ts', 'apps/files/src/index.ts']) {
@@ -234,6 +282,21 @@ describe('a test that walks the whole checkout runs for every change but docs', 
       expect(has(s, '@hana-id/core'), f).toBe(true);
       expect(s.reason, f).toMatch(/scan the whole checkout/u);
     }
+  });
+
+  it('the checkout\'s files are the ones on disk: a deletion not yet staged is gone too', () => {
+    const dir = testTempDir('vr-gone-');
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(join(dir, 'src', 'b.ts'), 'export const b = 1;\n');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: dir, stdio: 'pipe' });
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-q', '-m', 'files');
+    expect(R.checkoutFiles(dir)).toEqual(['src/a.ts', 'src/b.ts']);
+    rmSync(join(dir, 'src', 'b.ts'));
+    writeFileSync(join(dir, 'src', 'c.ts'), 'export const c = 1;\n');
+    expect(R.checkoutFiles(dir)).toEqual(['src/a.ts', 'src/c.ts']);
   });
 
   it('docs alone run no scanner', () => {

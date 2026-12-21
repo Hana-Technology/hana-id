@@ -12,7 +12,7 @@
 // Over-reporting only runs more tests. No dependencies beyond Node's standard library: CI's `changes` job runs it
 // before any install.
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 const RELATIVE = /(?<![\w.$/-])((?:\.\.\/)+[\w.@-]*(?:\/[\w.@-]+)*)/gu;
@@ -79,16 +79,23 @@ export function isTestFile(pathInPackage) {
 
 /**
  * Whether a test reads the whole checkout (a guard that walks every source for an import, a string or an option), and
- * how: it lists the files with git (`git ls-files`, `--show-toplevel`), names the repo root by a path of `..` parts
- * only (`new URL('../../../', import.meta.url)`, `join(dir, '..', '..')`), or walks `repoRoot` itself or joins it with
- * a name it computes (`readdirSync(repoRoot)`, `join(repoRoot, dir)`, `const root = repoRoot`, `` `../../../${file}` ``). Such a test reads files
- * no path names, so its package runs for every change but docs. null when the text shows none of these.
+ * how: it lists or searches the files with git or ripgrep (`git ls-files`, `git grep`, `rg`, `--show-toplevel`),
+ * finds the root by its `pnpm-workspace.yaml`, climbs to the root from its own folder or its package's (`new
+ * URL('../../../', import.meta.url)`, `join(here, '..', '..', '..')`, `resolve(process.cwd(), '../..')`: vitest runs
+ * in the package's folder; `dirname(dirname(import.meta.dirname))`; a folder climbed again through a name it was
+ * given), reads computed paths from the root (`` `../../../${file}` ``), or walks `repoRoot` itself, joins it with a
+ * name it computes (`readdirSync(repoRoot)`, `join(repoRoot, dir)`, `const root = repoRoot`) or walks a top folder.
+ * Such a test reads files no path names, so its package runs for every change but docs. null when the text shows none.
  *
  * @param {string} file the test's repo path
  * @param {string} text its text, comments removed (withoutComments)
+ * @param {string} [pkgDir] its package's folder (where vitest runs it: `process.cwd()`); default: the test's folder
  */
-export function scansRepo(file, text) {
+export function scansRepo(file, text, pkgDir = posix.dirname(file)) {
   if (/\bls-files\b|--show-toplevel/u.test(text)) return 'lists the files with git';
+  if (/\bgit\s+grep\b|(['"`])git\1\s*,\s*\[\s*(['"`])grep\2/u.test(text)) return 'searches the files with git grep';
+  if (/\b(?:exec\w*|spawn\w*)\(\s*(['"`])rg\b/u.test(text)) return 'searches the files with rg';
+  if (/pnpm-workspace\.yaml/u.test(text)) return 'finds the repo root (pnpm-workspace.yaml)';
   for (const m of text.matchAll(/(['"`])((?:\.\.\/)*\.\.\/?)\1/gu)) {
     const at = posix.normalize(posix.join(posix.dirname(file), m[2]));
     if (at === '.' || at === './' || at.startsWith('..')) return `names the repo root (${m[2]})`;
@@ -98,8 +105,10 @@ export function scansRepo(file, text) {
     const at = posix.normalize(posix.join(posix.dirname(file), m[1]));
     if (at === '.' || at === './' || at.startsWith('..')) return `reads computed paths from the repo root (${m[1]}\${…})`;
   }
+  const climb = climbsToRoot(file, text, pkgDir);
+  if (climb) return `climbs to the repo root (${climb})`;
   for (const m of text.matchAll(/(?:(['"])\.\.\1\s*,\s*)+(['"])\.\.\2/gu)) {
-    // `join(here, '..', '..')`, counted from the test's own folder (where `here` mostly is).
+    // `join(here, '..', '..')` from a folder the text doesn't show: counted from the test's own (where `here` mostly is).
     const ups = m[0].split('..').length - 1;
     if (ups >= posix.dirname(file).split('/').length) return `names the repo root (${ups} × '..')`;
   }
@@ -113,14 +122,54 @@ export function scansRepo(file, text) {
   return null;
 }
 
+/**
+ * The statement that climbs to the repo root, or null: statement by statement, how many folders up from the test's
+ * folder (`import.meta.dirname`, `import.meta.url`, `__dirname`) or its package's (`process.cwd()`) a statement lands,
+ * counting `..` parts in whole literals (`'..'`, `'../..'`, `'../'`) and `dirname(` calls; a name a statement assigns
+ * keeps its folder, so `new URL('../../', pkgDir)` climbs on from where `pkgDir` is. A climb to the root followed by
+ * names (`join(here, '..', '..', '..', 'packages', 'brand', 'x.css')`) counts too: pathsNamed doesn't read such joins.
+ */
+function climbsToRoot(file, text, pkgDir) {
+  const depth = (dir) => (dir === '.' || dir === '' ? 0 : dir.split('/').length);
+  const fileDir = depth(posix.dirname(file));
+  const named = new Map();
+  const left = (stmt) => {
+    let base = null;
+    let ofFile = false;
+    if (/\bprocess\.cwd\(\)/u.test(stmt)) base = depth(pkgDir);
+    else if (/\bimport\.meta\.(?:dirname|filename|url)\b|\b__(?:dirname|filename)\b/u.test(stmt)) {
+      base = fileDir;
+      ofFile = /\bimport\.meta\.(?:filename|url)\b|\b__filename\b/u.test(stmt) && !/\bnew URL\(/u.test(stmt);
+    } else {
+      for (const [n, d] of named) if (new RegExp(`(?<![\\w$.])${n.replace(/\$/gu, '\\$')}(?![\\w$])`, 'u').test(stmt) && (base === null || d < base)) base = d;
+    }
+    if (base === null) return null;
+    let ups = 0;
+    for (const m of stmt.matchAll(/(['"`])((?:\.\.\/?)+)\1/gu)) ups += m[2].split('..').length - 1;
+    ups += (stmt.match(/\bdirname\(/gu) ?? []).length;
+    // A file's own path (`fileURLToPath(import.meta.url)`, `__filename`): its first step up is its folder.
+    if (ofFile && ups > 0) ups--;
+    return base - ups;
+  };
+  for (const stmt of text.split(/[;\n]/u)) {
+    const d = left(stmt);
+    if (d === null) continue;
+    if (d <= 0) return stmt.trim().slice(0, 80);
+    const m = /\b(?:const|let|var)\s+([\w$]+)\s*=/u.exec(stmt) ?? /^\s*([\w$]+)\s*=(?!=)/u.exec(stmt);
+    if (m) named.set(m[1], d);
+  }
+  return null;
+}
+
 /** A recursive directory walk (or a listing of every file): what a repo-wide guard does. */
 export const WALKS = /\breaddir(?:Sync)?\b[\s\S]*\b(?:isDirectory|withFileTypes|recursive\s*:)|\bls-files\b/u;
 
-/** The checkout's files: tracked, and untracked ones not ignored (a new file counts before it is committed). */
+/** The checkout's files on disk: tracked, and untracked ones not ignored (a new file counts before it is committed). */
 export function checkoutFiles(root) {
   const ls = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (ls.status !== 0) throw new Error(`git ls-files failed: ${ls.stderr}`);
-  return [...new Set(ls.stdout.split('\0').filter(Boolean))].sort();
+  // A file deleted but not staged is still in the index: it is gone all the same (reachesE2e counts it as gone).
+  return [...new Set(ls.stdout.split('\0').filter(Boolean))].filter((f) => existsSync(join(root, f))).sort();
 }
 
 /** The deepest package dir holding a path, from a list of { name, dir }. */

@@ -5028,6 +5028,48 @@ Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` 
 against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and
 `reviewed-programs.test.ts` (the partner cards: every built payout on Sonic still not read, red W7).
 
+### Sodax on Sonic itself: the USDC bridge there (Sonic swaps piece D1; built, no listing has it, nothing signs on 146)
+
+The shared reader can read a USDC bridge to Sonic itself from every source it reads a bridge from (Base, Arbitrum and
+the other EVM networks with a vault member, Stellar, Sui, Solana), but only for a caller whose listing has a `hub`
+member that lists Sonic's USDC. Neither the demo's listing nor the partner cards' has one, so every caller reads
+exactly as before: such a bridge is "a bridge withdrawal that differs from the deposit". The demo's Sonic piece adds
+the member behind Sonic's one switch. The user signs nothing new and nothing on Sonic: the deposit is today's deposit
+on the source network, and the user's hub wallet runs the hub calls.
+- **The bridge's members.** `sodax-networks.ts` `SODAX_USDC_VAULT_MEMBERS` are the vault's spoke members (one per
+  network, each a network's USDC hub asset and its decimals), as before. `SODAX_USDC_VAULT_HUB_MEMBER` is the vault's
+  member on Sonic itself, kept apart from them: Sonic's own USDC `0x2921…8894` (Circle's), 6 decimals, which the vault
+  holds directly with no hub asset in front of it. `checkedNetworks` refuses a spoke member with the same address.
+  `SODAX.bridge.usdc` (the spoke members with their networks' facts) is unchanged.
+- **The check.** `sodax-deposit.ts` `checkBridgeCalls` finds the source (the deposit's own network's member) and hands
+  the four hub calls to `checkBridgeVaultCalls` (the same order and words as before; the reader of a bridge that starts
+  on Sonic will share it). The first two calls are today's: `approve(vault, amount)` on the source's hub asset and
+  `deposit(that hub asset, amount)` on the vault. If the withdrawal names Sonic's USDC and the listing's own `hub`
+  member lists it (`deliversOnSonic`; never when the source is Sonic's USDC itself), `sonicBridgeDelivery` reads the
+  rest: `withdraw(Sonic's USDC, w)` on the vault with w exactly `amount × 10^(18 − source decimals)`, then a fourth
+  call on exactly Sonic's USDC, value 0, exactly `transfer(address,uint256)` (canonical, nothing trailing), to the
+  user's one EVM address (`ownRecipient`'s EVM rule; `'shown'` reads it without binding), of exactly `w ÷ 10^12`, so
+  a Stellar amount with dust is refused. Anything else in those calls is refused with the spoke bridge's words. Every
+  other withdrawal is read as before.
+- **The reading.** Today's `SodaxBridge`, with `toChain` "Sonic" (`SODAX_HUB_DESTINATION.name`) and the recipient the
+  user's EVM address (EIP-55).
+- **The vault, read 2026-12-21** (both Sonic providers, `packages/core/test/fixtures/sodax-sonic-vault-reads.json`):
+  `tokenInfo(Sonic's USDC)` 6 decimals, no deposit or withdrawal fee, at most 1,000,000 USDC a deposit, supported;
+  the vault held about 37,042 USDC of it. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation
+  `0xda89…e41a`, 11,422 bytes) owned by Sodax's Safe on Sonic. Its source was not read, so its limit for Sonic's USDC
+  is not known, and it is not on the upgrade watch yet. A bridge to Sonic that the vault can't pay (short of USDC, or
+  over a limit) fails on the hub after the source deposit, and the USDC waits in the user's hub wallet, as for any
+  bridge today.
+
+Tests: `packages/core/test/sodax-bridge-to-sonic.test.ts` (the SDK's own bridges to Sonic from Base, Arbitrum,
+Stellar, Sui and Solana, `fixtures/sodax-sonic-bridges.json` built by `capture-sodax-sonic-bridges.mjs`, each read
+as the exact amount to the user's EVM address, and Stellar's with dust refused; each wrong recipient, each amount one
+unit off in each call, the fourth call on another token, on the hub asset manager, with another function, value or
+trailing bytes, and a fifth call, refused; without the member nothing changes; the vault's recorded `tokenInfo`; every
+single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differential.test.ts` (every recorded and
+built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
+only the bridges to Sonic differ, and only with it).
+
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 
 The API side of instant sign-in (`instant-signin-spec.md`; routes in `api.md` "Instant sign-in"; checks in

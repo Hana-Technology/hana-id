@@ -11388,10 +11388,33 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
     wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
     didn't build or port 5176 is taken).
-  - Checks are registered in `runner/checks/index.ts`; today only the example `personal-sign` (approve
-    `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
-    (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
-    with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
+  - Request ledger, continued: a request the browser reports failed after its answer came (the preview cancels the
+    body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a provider's
+    429 or 403 is seen as one.
+  - Checks are registered in `runner/checks/index.ts`, in this order (`--check <id>` picks some):
+    - `personal-sign`: approve `personal_sign`, expect `signed`; no provider call.
+    - The EVM preview, per chain (84532, then 11155111), each in the real approval window (`runner/checks/preview.ts`):
+      - `unknown-call-<chain>` (1 wei into the chain's pinned WETH9): "Checking what this would do…" first, then the
+        "Test run" card, complete, with two rows: "You send less than 0.000001 ETH" and "You get 1 unit of an
+        unlisted token" (WETH9 is on no token list). No line in the card, never "Journear couldn't try this out
+        first.". Approved; must come back `signed`.
+      - `plain-send-<chain>` (0 to yourself): no red or amber line, ever. The window shows the loading line, then the
+        "Test run" card with no row and "In the test run none of your coins or tokens moved, apart from the network
+        fee." Each of the chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back
+        `rejected`.
+      - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
+        A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
+        "ours" verdict naming the host.
+      - Planned calls per provider: 6 for the unknown call (a block read, the `eth_simulateV1` rounds, Approve's
+        re-check), 4 for the plain send. A chain's two windows fit the cap of 12. No retry. On the local stack one
+        window made 3 and 2 POSTs per provider.
+      - An "ours" verdict where both providers answered also lists each provider's answers: count, statuses, bytes
+        and slowest time, never a body.
+  - Tests: `corepack pnpm --filter @hana-id/live-smoke test` (unit) and
+    `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e`. The second runs the runner against the local e2e
+    stack, with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`. Its preview runs route the e2e auth origin to
+    the preview build (port base + 49, `LIVE_SMOKE_PREVIEW_UPSTREAM`) and answer the providers with core's scripted
+    node: a pass on both chains, a provider's 429, a policy missing a provider, and a wrong card.
 - **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
   (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
   into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads

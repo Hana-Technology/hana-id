@@ -1,0 +1,159 @@
+// The preview checks' verdicts (plan section 3, "Telling refusals apart"): each row of the evidence table, in order,
+// and what the window must and must not show for each call.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { PLANNED_CALLS, previewChecks } from '../checks/preview.ts';
+import { defaultChecks } from '../checks/index.ts';
+import { readBudgetFile } from '../budget.ts';
+
+const A = 'rpc-a.example';
+const B = 'rpc-b.example';
+const OURS = 'auth.example';
+const POLICY = `default-src 'none'; script-src 'self'; connect-src 'self' https://${A} https://${B}; frame-ancestors 'none'`;
+
+const card: WindowSnapshot = { states: ['loading', 'result'], card: true, complete: true, rows: [{ dir: 'out', kind: 'native', label: 'Estimate: You send less than 0.000001 ETH' }, { dir: 'in', kind: 'unlisted', label: 'Estimate: You get 1 unit of an unlisted token' }], alerts: [], text: 'Test run Estimate …' };
+
+const evidence = (over: Partial<PreviewEvidence> = {}): PreviewEvidence => ({
+  csp: POLICY,
+  providers: [A, B],
+  consoleLines: [],
+  blockedUris: [],
+  base: { responses: [{ host: A, status: 200 }, { host: B, status: 200 }], failures: [], ourHosts: new Set([OURS]), providerHosts: new Set([A, B]) },
+  expectation: { met: true, expectation: 'the card' },
+  answers: [
+    { host: A, answered: 3, statuses: [200, 200, 200], bytes: 900, maxMs: 120 },
+    { host: B, answered: 3, statuses: [200, 200, 200], bytes: 910, maxMs: 140 },
+  ],
+  ...over,
+});
+
+describe('the /approve policy', () => {
+  it('reads connect-src hosts, ignoring keywords; a provider left out, or no header, is missing', () => {
+    expect(connectSrcHosts(POLICY)).toEqual([A, B]);
+    expect(connectSrcHosts("default-src 'self'")).toEqual([]);
+    expect(connectSrcMissing(POLICY, [A, B])).toEqual([]);
+    expect(connectSrcMissing(`connect-src 'self' https://${A}`, [A, B])).toEqual([B]);
+    expect(connectSrcMissing(null, [A, B])).toEqual([A, B]);
+  });
+
+  it('names the hosts a console line or a securitypolicyviolation refused; other console lines are not CSP', () => {
+    const line = `Refused to connect to 'https://${B}/' because it violates the following Content Security Policy directive: "connect-src 'self'".`;
+    expect(cspBlockedHosts([line, 'Uncaught TypeError: x'], [`https://${A}/`])).toEqual([A, B]);
+    expect(cspBlockedHosts([`Connecting to 'https://${A}/' violates the following Content Security Policy directive: "connect-src 'self'".`], [])).toEqual([A]);
+    expect(cspBlockedHosts([`Fetch API cannot load https://${B}/. Refused to connect because it violates the document's Content Security Policy.`], [])).toEqual([B]);
+    expect(cspBlockedHosts(['Failed to fetch'], [])).toEqual([]);
+  });
+});
+
+describe('the verdict, row by row', () => {
+  it('both providers answered and the window is as expected: passed', () => {
+    expect(previewVerdict(evidence())).toEqual({ kind: 'passed' });
+  });
+
+  it('a console CSP violation is ours, even when the window looks right', () => {
+    const line = `Refused to connect to 'https://${A}/' because it violates the following Content Security Policy directive`;
+    expect(previewVerdict(evidence({ consoleLines: [line] }))).toEqual({ kind: 'ours', reason: `Content Security Policy refused ${A}` });
+  });
+
+  it('connect-src missing a provider is ours, before any provider trouble', () => {
+    const v = previewVerdict(evidence({ csp: `connect-src https://${A}`, base: { ...evidence().base, responses: [{ host: A, status: 429 }] } }));
+    expect(v).toEqual({ kind: 'ours', reason: `Content Security Policy refused ${B}` });
+  });
+
+  it('no window opened: the policy is not judged (nothing was read), the window is', () => {
+    expect(previewVerdict(evidence({ csp: undefined, expectation: { met: false, expectation: 'an approval window' } }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining('an approval window') });
+  });
+
+  it('CORS from a provider: provider, the host named', () => {
+    expect(previewVerdict(evidence({ base: { ...evidence().base, failures: [{ host: B, timedOut: false, cors: true }] } }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
+  });
+
+  it.each([429, 403])('HTTP %i from a provider: provider quota, never retried', (status) => {
+    const v = previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: A, status }, { host: B, status: 200 }] }, expectation: { met: false, expectation: 'the card' } }));
+    expect(v).toMatchObject({ kind: 'provider', host: A, cause: 'quota' });
+  });
+
+  it('a JSON-RPC limit body: provider quota', () => {
+    expect(previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: B, status: 200, limitError: true }] } }))).toMatchObject({ kind: 'provider', host: B, cause: 'quota', reason: expect.stringContaining('a limit error') });
+  });
+
+  it('a timeout or a 5xx from a provider: slow or down, named', () => {
+    expect(previewVerdict(evidence({ base: { ...evidence().base, failures: [{ host: A, timedOut: true }] } }))).toMatchObject({ kind: 'provider', host: A, cause: 'slow-or-down', reason: `${A}: a timeout` });
+    expect(previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: B, status: 502 }] } }))).toMatchObject({ kind: 'provider', host: B, cause: 'slow-or-down', reason: `${B}: HTTP 502` });
+  });
+
+  it('a 5xx from a Worker of ours: ours', () => {
+    expect(previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: OURS, status: 500 }] } }))).toEqual({ kind: 'ours', reason: `${OURS} answered HTTP 500` });
+  });
+
+  it('both answered 200 and the window still disagrees: ours, with each provider’s answers (counts, sizes, times; never bodies)', () => {
+    const v = previewVerdict(evidence({ expectation: { met: false, expectation: 'the card; it said nothing' } }));
+    expect(v).toEqual({ kind: 'ours', reason: `expected the card; it said nothing; providers: ${A} 3× [200] 900 B, max 120 ms; ${B} 3× [200] 910 B, max 140 ms` });
+  });
+});
+
+describe('the unknown call’s window', () => {
+  it('the loading line, then the complete card: the coin leaving, an unlisted token (WETH9) arriving: met', () => {
+    expect(expectUnknownCall(card).met).toBe(true);
+  });
+
+  it.each<[string, Partial<WindowSnapshot>, RegExp]>([
+    ['"couldn’t try this out first"', { states: ['loading', 'unavailable'], card: false, rows: [], text: COULDNT_TRY_TEXT }, /couldn’t try/u],
+    ['the amber "not tried" line', { states: ['loading', 'not-tried'], card: false, rows: [] }, /couldn’t try/u],
+    ['no loading line first', { states: ['result'] }, /loading line/u],
+    ['no card', { states: ['loading', 'none'], card: false, rows: [] }, /no "Test run" card/u],
+    ['a line in the card', { alerts: [{ level: 'warning', code: 'not-measured' }] }, /has a line/u],
+    ['no row', { rows: [] }, /rows: none/u],
+    ['nothing arriving', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }] }, /rows: out native \(/u],
+    ['a listed token arriving instead', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }, { dir: 'in', kind: 'listed', label: 'USDC' }] }, /rows: out native, in listed/u],
+    ['not complete', { complete: false }, /not complete/u],
+  ])('%s: not met', (_name, over, why) => {
+    const e = expectUnknownCall({ ...card, ...over });
+    expect(e.met).toBe(false);
+    expect(e.expectation).toMatch(why);
+  });
+});
+
+describe('the plain send’s window', () => {
+  const nothing: WindowSnapshot = { states: ['loading', 'result'], card: true, complete: true, rows: [], alerts: [], text: `Test run Estimate ${NOTHING_FOUND_TEXT} It can’t see every kind of change.` };
+
+  it('the card with nothing moved, and both providers got eth_simulateV1: met', () => {
+    expect(expectPlainSend(nothing, { [A]: 2, [B]: 2 }, [A, B]).met).toBe(true);
+  });
+
+  it.each<[string, Partial<WindowSnapshot>, Record<string, number>, RegExp]>([
+    ['a provider not asked', {}, { [A]: 2 }, new RegExp(`no eth_simulateV1 POST to ${B.replace('.', '\\.')}`, 'u')],
+    ['an amber line', { states: ['loading', 'not-tried'], card: false, alerts: [{ level: 'warning', code: 'not-tried' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a red line', { alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['"couldn’t try this out first"', { states: ['loading', 'unavailable'], card: false, text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a row', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }] }, { [A]: 1, [B]: 1 }, /has rows: out native/u],
+    ['no card', { states: ['loading'], card: false, text: '' }, { [A]: 1, [B]: 1 }, /no "nothing moved" card/u],
+  ])('%s: not met', (_name, over, posts, why) => {
+    const e = expectPlainSend({ ...nothing, ...over }, posts, [A, B]);
+    expect(e.met).toBe(false);
+    expect(e.expectation).toMatch(why);
+  });
+});
+
+describe('the checks', () => {
+  it('four, per chain the unknown call then the plain send, registered after personal-sign', () => {
+    expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111']);
+    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', ...previewChecks.map((c) => c.id)]);
+  });
+
+  it('each plans its calls on its own chain’s two providers only, and a chain’s two windows fit the cap per provider', () => {
+    const origins = { previewHosts: { '84532': [A, B], '11155111': ['s-a.example', 's-b.example'] } } as never;
+    expect(previewChecks[0]?.uses?.(origins)).toEqual({ [A]: PLANNED_CALLS['unknown-call'], [B]: PLANNED_CALLS['unknown-call'] });
+    expect(previewChecks[3]?.uses?.(origins)).toEqual({ 's-a.example': PLANNED_CALLS['plain-send'], 's-b.example': PLANNED_CALLS['plain-send'] });
+    expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send']).toBeLessThanOrEqual(readBudgetFile().caps.evmPreviewProvider);
+  });
+
+  it('the window’s words it looks for are the window’s own (render-preview.ts)', () => {
+    const src = readFileSync(new URL('../../../../packages/web/src/auth/preview/render-preview.ts', import.meta.url), 'utf8');
+    expect(src).toContain(`loading: '${LOADING_TEXT}'`);
+    expect(COULDNT_TRY_TEXT).toBe('Journear couldn’t try this out first.');
+    expect(src).toContain('couldn’t try this out first.`');
+    expect(src).toContain(`nothingFound: '${NOTHING_FOUND_TEXT}`);
+  });
+});

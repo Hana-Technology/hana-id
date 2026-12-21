@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_SMOKE_PREVIEW_UPSTREAM, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -79,6 +79,14 @@ export async function routeQueueLine(context: RouteTarget): Promise<void> {
  */
 export async function routeReviewedPrograms(context: RouteTarget): Promise<void> {
   await routeAuthPages(context, REVIEWED_PROGRAMS_UPSTREAM);
+}
+
+/**
+ * The EVM preview switched on, in `context` only: as `routeRejectFirst`, to PREVIEW_ENV's auth pages served behind the
+ * e2e auth origin (src/stack.ts LIVE_SMOKE_PREVIEW_UPSTREAM), for the live smoke runner's own test (apps/live-smoke).
+ */
+export async function routeLiveSmokePreview(context: RouteTarget): Promise<void> {
+  await routeAuthPages(context, LIVE_SMOKE_PREVIEW_UPSTREAM);
 }
 
 /** The e2e auth origin's requests to `upstream`, and the origins its pages call to themselves (above). */

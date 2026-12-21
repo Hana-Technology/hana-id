@@ -39,6 +39,21 @@ describe('the request ledger', () => {
     expect(JSON.stringify(hosts)).not.toMatch(/SECRET|unlock|frag|other/u);
   });
 
+  it('a request reported failed after its answer came (a 429 whose body the page cancelled) counts as that answer, and refuses the host', async () => {
+    const budget = new Budget(new Map([['sep-one.test', 10]]));
+    const ledger = new RequestLedger({ sink: budget, inspectHosts: new Set(['sep-one.test']) });
+    const ctx = new EventEmitter();
+    ledger.attach(ctx as unknown as LedgerContext);
+    const cancelled = fakeRequest('https://sep-one.test/', { status: 429 }, 'net::ERR_ABORTED');
+    const m = ledger.mark();
+    ctx.emit('request', cancelled);
+    ctx.emit('requestfailed', cancelled);
+    await flush();
+    expect(m.responses()).toEqual([{ host: 'sep-one.test', status: 429, limitError: false }]);
+    expect(m.failures()).toEqual([]);
+    expect(budget.refusedOf('sep-one.test')).toBe('HTTP 429');
+  });
+
   it('skips what is not an http(s) request', () => {
     const ledger = new RequestLedger();
     expect(ledger.started({}, 'data:text/plain,hi')).toBe(false);

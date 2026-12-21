@@ -15629,7 +15629,10 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
     `apps/api` `test:sandbox` had no `packages/web/src/envs.generated.ts` (it now writes it first when missing, as
     `apps/smoke` does); two `packages/web` tests waited a fixed number of event-loop turns for a request, then
     released nothing and ran into 5 s on the slower runner (they now wait for the request itself, at most 3 s); one
-    vault check read a sign-out's mark a step before it was cleared (it now waits for it). WebKit could also serve the
+    vault check read a sign-out's mark a step before it was cleared (it now waits for it). Run 50845210786 found the
+    last two waits of that kind in `packages/web` `test/auth/home-devices.test.ts` (one timed out at 5 s the same
+    way; fixed in `fix/ci-web-home-devices-focus`): a test that holds an answer back now always waits for the
+    request itself before releasing it, never for a count of turns. WebKit could also serve the
     Safari hand check's Try again load the script failures it kept (`network-change.spec.ts`; seen on Linux CI and
     about 1 run in 11 on macOS under load); `fix/ci-round-3` skipped the steps after Try again on Linux CI's WebKit.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once

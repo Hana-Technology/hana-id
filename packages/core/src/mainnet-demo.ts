@@ -934,7 +934,13 @@ export function assessMainnetDemoDecoded(decoded: DemoDecoded, signer: string, n
       message: `Journear’s mainnet demo signs at most ${formatUsd(cap)} per transaction; this one can move about ${formatUsd(usdMicros)}`,
     };
   }
-  const swapFloor = ctx.swap ? ('outputToken' in ctx.swap ? sonicSwapFloor(ctx.swap, prices) : liveSwapFloor(ctx.swap, prices)) : null;
+  // Valuing the output can refuse (an asset the book doesn't price): a refusal here is the request's, as above.
+  let swapFloor: DemoSwapFloor | null | 'unlisted';
+  try {
+    swapFloor = ctx.swap ? ('outputToken' in ctx.swap ? sonicSwapFloor(ctx.swap, prices) : liveSwapFloor(ctx.swap, prices)) : null;
+  } catch (e) {
+    return failedReading(e, network);
+  }
   if (swapFloor === 'unlisted') return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell what this swap returns, so the mainnet demo won’t sign it' };
   if (swapFloor?.below) {
     // `below` means minimum × 100 < input × 80, so the input is worth more than 0.
@@ -986,24 +992,14 @@ export interface SonicSwapTerms {
 const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_DEMO, 'hub') ? (MAINNET_DEMO as { readonly hub?: SodaxHubListing<DemoAsset> }).hub : undefined;
 
 /**
- * The book's asset `asset` is valued at, as pricedDemoAsset values it: the entry's `priceAsset` where it names one, else
- * its symbol; undefined when the book has no such asset (then nothing values it).
- */
-function bookAssetOf(asset: DemoAsset): MainnetDemoAsset | undefined {
-  const name = (asset as { readonly priceAsset?: string }).priceAsset ?? asset.symbol;
-  return (MAINNET_DEMO_ASSETS as readonly string[]).includes(name) ? (name as MainnetDemoAsset) : undefined;
-}
-
-/**
- * A Sonic payout's floor, as liveSwapFloor's (null when either side's price is the fixed table's): the output is the
- * entry of `hub` (default: the demo's own, none yet) that the intent's token names on Sonic, by its address there (S
- * for the zero address), never by hub asset. `unlisted` (nothing to value it with) is refused.
+ * A Sonic payout's floor, as liveSwapFloor's (null when either side's price asset is on the fixed table): the output is
+ * the entry of `hub` (default: the demo's own, none yet) that the intent's token names on Sonic, by its address there
+ * (S for the zero address), never by hub asset, and is valued at the book's price for its price asset (wS at S's, WETH
+ * at ETH's), never at its own `priceUsdMicros` or by its symbol. `unlisted` (nothing to value it with) is refused.
  */
 export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
   const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, terms.outputToken))?.[1];
-  const outputBook = output === undefined ? undefined : bookAssetOf(output);
-  const inputBook = bookAssetOf(terms.input);
-  if (!output || outputBook === undefined || inputBook === undefined) return 'unlisted';
-  if (prices.assets[inputBook].source !== 'live' || prices.assets[outputBook].source !== 'live') return null;
+  if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
+  if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }

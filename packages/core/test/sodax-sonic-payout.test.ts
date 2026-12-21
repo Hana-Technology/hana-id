@@ -300,12 +300,32 @@ describe('the demo’s swap floor on a Sonic output', () => {
     expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 900_000n), book, cheap)).toMatchObject({ below: false, minimumUsdMicros: (usdc * 9n) / 10n });
   });
 
+  it('values wS at S’s price and Sonic’s WETH at ETH’s (their price assets), never by their symbols', () => {
+    const book = live();
+    const [sPrice, ethPrice, usdc] = [BigInt(book.assets.S.usdMicros), BigInt(book.assets.ETH.usdMicros), BigInt(book.assets.USDC.usdMicros)];
+    const entry = (symbol: string, priceAsset: string): DemoAsset => ({ symbol, priceAsset, decimals: 18, priceUsdMicros: 1n }) as DemoAsset;
+    const hub: SodaxHubListing<DemoAsset> = { native: entry('S', 'S'), tokens: { '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': entry('wS', 'S'), '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': entry('WETH', 'ETH') } };
+    // Just over and just under 80% of the 1 USDC that goes in, at each price asset's book price.
+    for (const [token, price] of [['0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', sPrice], ['0x50c42dEAcD8Fc9773493ED674b675bE577f2634b', ethPrice]] as const) {
+      const atFloor = (usdc * 8n * 10n ** 18n) / (10n * price);
+      const over = sonicSwapFloor(terms(token, atFloor + 1n), book, hub);
+      expect(over, token).toMatchObject({ below: false, minimumUsdMicros: ((atFloor + 1n) * price) / 10n ** 18n });
+      expect(sonicSwapFloor(terms(token, (atFloor * 9n) / 10n), book, hub), token).toMatchObject({ below: true });
+    }
+    // Its price asset on the fixed table: no floor, though the symbol's own would be live.
+    const fixedS = { ...book, assets: { ...book.assets, S: { ...book.assets.S, source: 'fixed' } } } as MainnetDemoPriceBook;
+    expect(sonicSwapFloor(terms('0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', 1n), fixedS, hub)).toBeNull();
+    expect(sonicSwapFloor(terms('0x50c42dEAcD8Fc9773493ED674b675bE577f2634b', 1n), fixedS, hub)).not.toBeNull();
+  });
+
   it('values nothing it can’t find: an unlisted token, no hub listing (the demo’s today), an asset the book doesn’t price', () => {
     const book = live();
     expect(sonicSwapFloor(terms(OTHER_EVM, 1_000_000n), book, HUB)).toBe('unlisted');
     expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book)).toBe('unlisted');
     expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, undefined)).toBe('unlisted');
     expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: priced('SODA', 18, 0.1), tokens: {} })).toBe('unlisted');
+    // An entry with no price asset, or one the book doesn't have, is not valued (and never by its symbol).
+    expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: { symbol: 'USDC', decimals: 6, priceUsdMicros: 1n } as DemoAsset, tokens: {} })).toBe('unlisted');
     // A hub asset is not a Sonic token: never found here, even one the demo lists.
     expect(sonicSwapFloor(terms(USDC.sodaxHubAsset!, 1_000_000n), book, HUB)).toBe('unlisted');
   });

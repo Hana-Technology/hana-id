@@ -62,7 +62,7 @@ Your own Google client is an option for later (guide section 6).
 - **Your app's page** (console, **Apps**): the **App ID** and the **Publishable key** (`pk_test_…`), each with **Copy**,
   and a **Getting started** checklist on its Overview.
 - **The SDK**: four files, `hana-id-core-<version>.tgz`, `hana-id-web-…`, `hana-id-react-…` and `hana-id-sodax-…`, and
-  `SHA256SUMS`. They are a GitHub release (marked pre-release) on `https://github.com/Hana-Technology/hana-id/releases`
+  `SHA256SUMS`. **The GitHub release isn't out yet: until it is, Journear sends you the four files.** They will be a GitHub release (marked pre-release) on `https://github.com/Hana-Technology/hana-id/releases`
   (tag `sdk-v<version>`); Journear may also send the files directly. The packages are not on npm yet, so never install
   them by name (`npm install @hana-id/core`): use the files or the release addresses below. Check the
   files before installing: download them with `SHA256SUMS`, run `shasum -a 256 -c SHA256SUMS` in their folder (every

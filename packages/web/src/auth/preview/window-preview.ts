@@ -371,11 +371,22 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           if (demo && (firstRun === null || demoNeverHolds(firstRun))) return 'go';
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
         }).catch((): 'go' | 'ask' => {
-          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours; in the demo a
-          // fault of ours is a check that couldn't be done: the amber line, and the press goes (demoNeverHolds).
+          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours. In the demo the
+          // answer comes from the first run when it landed (a fault in showing it never turns it: something to read
+          // still asks once more); a fault before any result is a check that couldn't be done: the amber line, and
+          // the press goes (demoNeverHolds).
           clearTimeout(timer);
           busy = false;
           if (demo && !stopped) {
+            const landed = firstRun;
+            if (landed !== null && !demoNeverHolds(landed)) {
+              try {
+                const v = viewOf(landed);
+                return v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
+              } catch {
+                return 'ask';
+              }
+            }
             try {
               showView(s, notTriedView());
             } catch {
@@ -392,19 +403,26 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       const was = shown;
       busy = true;
       s.rechecking();
+      // The press's answer, decided from the run before any side effect (showing, onAdded), so that a fault in one of
+      // those can never turn it: the demo's `.catch` below returns it as decided, and only a fault before any result
+      // (nothing decided) lets the press through there.
+      let decided: 'go' | 'ask' | null = null;
       return runSafely(RECHECK_TIMEOUT_MS).then((r): 'go' | 'ask' => {
         busy = false;
         if (stopped) return 'go';
         if (r === null) {
+          decided = demoNeverHolds(null) ? 'go' : 'ask';
           // Failed closed (runSafely): the amber line, this press held; the next one within 10 s goes through.
           // Nothing changed that we know of, so no "This changed…" lead.
           shown = { ...was, at: deps.now() };
           showView(s, notTriedView());
           deps.onAdded();
-          return demoNeverHolds(null) ? 'go' : 'ask';
+          return decided;
         }
         const { run, view } = r;
         const verdict = recheckVerdict(was, { run, view });
+        const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
+        decided = verdict === 'cannot' || verdict === 'same' || demoNeverHolds(run) ? 'go' : 'ask';
         if (verdict === 'cannot') {
           // No fresh result: the one on show stays, and the press goes through.
           showView(s, was.view);
@@ -420,9 +438,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return 'go';
         }
         // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
-        // with the amber line but without "This changed since you opened it": nothing is known to have changed.
-        const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
-        // The demo: a re-check that couldn't be done shows the amber line and lets the press through.
+        // with the amber line but without "This changed since you opened it": nothing is known to have changed
+        // (`slowOnly`, above). The demo: a re-check that couldn't be done shows the amber line and lets the press through.
         if (demoNeverHolds(run)) {
           showView(s, fresh);
           deps.onAdded();
@@ -433,8 +450,10 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         return 'ask';
       }).catch((): 'go' | 'ask' => {
         busy = false;
-        // In the demo, as above: a fault of ours never holds the press.
+        // In the demo a fault of ours never holds the press by itself: the answer decided from the run stands (a worse
+        // result still asks once more), and with nothing decided yet the amber line is shown and the press goes.
         if (demo && !stopped) {
+          if (decided !== null) return decided;
           try {
             showView(s, notTriedView());
           } catch {

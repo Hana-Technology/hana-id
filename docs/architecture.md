@@ -4699,7 +4699,7 @@ in the mainnet-demo table only (core `previewKind`/`previewView`'s `mainnetDemo`
 other request gets the test networks' path, where a mainnet is never tried. The run and its lines are the test networks', except that a run that can't be done (a provider failing or late, a
 fault of ours) shows the amber "Journear couldn’t try this out first." line, and a press never waits for a run still
 out or a re-check that can't be done (the Tech Lead's answer to A4's review, D1213); a press is still asked once more
-when the result got worse. `/approve`'s `connect-src` adds the table's origins in a
+when the result got worse, decided from the run before anything is shown, so a fault in showing it can't turn that. `/approve`'s `connect-src` adds the table's origins in a
 testnet dev build only (`pages.ts` `previewOrigins`; the auth Worker's `EVM_PREVIEW_ORIGINS` from `pages-wrangler.ts`).
 Tests: `packages/web/test/auth/evm-mainnet-preview.test.ts` (the gate, part by part, and the CSP over every checked-in
 build), `packages/core/test/evm-preview/view-mainnet-demo.test.ts`, `packages/env/src/evm-mainnet-preview.test.ts`, the

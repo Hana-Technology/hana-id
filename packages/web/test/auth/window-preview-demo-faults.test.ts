@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-// The staff mainnet demo's window preview, the Tech Lead's answer "amber, never held": a fault of ours after a run (here
-// the page's hook throwing) never holds Approve in the demo, on a press waiting for the first run and on a re-check
-// alike; the test networks still fail closed and hold it once. Driven on the controller itself.
+// The staff mainnet demo's window preview, the Tech Lead's answer "amber, never held": a fault of ours (here the page's
+// hook throwing) never holds Approve by itself in the demo, on a press waiting for the first run and on a re-check
+// alike. The answer is decided from the run first, so a result that found something worse still asks once more even
+// when showing it throws; the test networks still fail closed and hold it once. Driven on the controller itself.
 import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
 import { type ApprovalSummary, decodeApprovalRequest } from '@hana-id/core/decode';
 import type { PreviewRun, PreviewSource } from '@hana-id/core/evm-preview';
@@ -87,7 +88,18 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
     expect(s.slotState()).toBe('not-tried');
   });
 
-  it('a re-check whose landing throws: the press goes, with the amber line', async () => {
+  it('a press waiting for the first run, which lands worse and whose showing throws: still asked once more', async () => {
+    let land: (r: PreviewRun) => void = () => undefined;
+    const s = setup({ demo: true, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+    s.wp.start();
+    const press = s.wp.beforeApprove();
+    s.fault.on = true;
+    land(MORE);
+    expect(await press).toBe('ask');
+    expect(s.wp.busy).toBe(false);
+  });
+
+  it('a re-check that finds it worse, whose showing throws: the decision stands, asked once more', async () => {
     const s = setup({ demo: true, runs: [HONEST, MORE] });
     s.wp.start();
     await settle();
@@ -95,7 +107,17 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
     s.fault.on = true;
     const press = s.wp.beforeApprove();
     expect(press).not.toBeNull();
-    expect(await press).toBe('go');
+    expect(await press).toBe('ask');
+    expect(s.wp.busy).toBe(false);
+  });
+
+  it('a re-check that couldn’t be done, whose showing throws: the press goes', async () => {
+    const s = setup({ demo: true, runs: [HONEST, { kind: 'unavailable', why: 'unsupported', cause: 'transaction' } as PreviewRun] });
+    s.wp.start();
+    await settle();
+    s.later(RECHECK_AFTER_MS + 1);
+    s.fault.on = true;
+    expect(await s.wp.beforeApprove()).toBe('go');
     expect(s.wp.busy).toBe(false);
     expect(s.slotState()).toBe('not-tried');
   });

@@ -59,15 +59,42 @@ export interface SolanaStubState {
   down?: boolean;
 }
 
-/** The recorded state of `origin`, with its latest block `age` seconds before `nowS`. */
+/**
+ * Each recorded account's bytes, built once per provider and shared by every state made from it: the three programs'
+ * code is 2.7 MB a provider, and building it anew for each of a test's checks (hundreds in a run) was most of what those
+ * tests cost, enough to pass their time limits on a slow, busy machine. So a test that changes an account's bytes sets
+ * a changed copy in its state's map and never writes into these.
+ */
+const recordedBytes = new Map<string, ReadonlyMap<string, Uint8Array>>();
+function bytesOf(origin: string, p: RecordedProvider): ReadonlyMap<string, Uint8Array> {
+  let m = recordedBytes.get(origin);
+  if (!m) {
+    m = new Map(
+      Object.entries(p.accounts).map(([a, r]) => {
+        if (r.data !== undefined) return [a, Uint8Array.from(Buffer.from(r.data, 'base64'))];
+        const head = Buffer.from(r.head!, 'base64');
+        const data = new Uint8Array(r.size!);
+        data.set(head);
+        data.set(standInCode(a, r.size!), head.length);
+        return [a, data];
+      }),
+    );
+    recordedBytes.set(origin, m);
+  }
+  return m;
+}
+
+/** The base64 of an account's bytes, once per array (a program's code is over a megabyte; every check reads it). */
+const b64 = new WeakMap<Uint8Array, string>();
+const base64 = (d: Uint8Array): string => b64.get(d) ?? (b64.set(d, Buffer.from(d).toString('base64')), b64.get(d)!);
+
+/** The recorded state of `origin`, with its latest block `age` seconds before `nowS`. Its accounts' bytes are shared: never write into them. */
 export function solanaState(origin: string, nowS: number, age = 10): SolanaStubState {
   const p = SOLANA_FIXTURE.providers[origin];
   if (!p) throw new Error(`no recorded Solana provider ${origin}`);
+  const bytes = bytesOf(origin, p);
   const accounts = new Map<string, SolanaStubAccount | null>();
-  for (const [a, r] of Object.entries(p.accounts)) {
-    const data = r.data !== undefined ? Uint8Array.from(Buffer.from(r.data, 'base64')) : Uint8Array.from([...Buffer.from(r.head!, 'base64'), ...standInCode(a, r.size!)]);
-    accounts.set(a, { owner: r.owner, executable: r.executable, data });
-  }
+  for (const [a, r] of Object.entries(p.accounts)) accounts.set(a, { owner: r.owner, executable: r.executable, data: bytes.get(a)! });
   return { genesisHash: p.genesisHash, slot: p.slot, blockTime: nowS - age, answerSlot: p.slot, accounts };
 }
 
@@ -81,9 +108,6 @@ export function solanaReplay(nowS: number, tweak: (states: Record<string, Solana
   const states: Record<string, SolanaStubState> = Object.fromEntries(Object.keys(SOLANA_FIXTURE.providers).map((o) => [o, solanaState(o, nowS)]));
   tweak(states);
   const seen: { origin: string; method: string; params: unknown[] }[] = [];
-  // The base64 of each account's bytes, once (a program's code is over a megabyte; the full check reads it often).
-  const b64 = new WeakMap<Uint8Array, string>();
-  const base64 = (d: Uint8Array): string => b64.get(d) ?? (b64.set(d, Buffer.from(d).toString('base64')), b64.get(d)!);
   const serve = (a: SolanaStubAccount | null) => (a === null ? null : { data: [base64(a.data), 'base64'], executable: a.executable, lamports: 1_000_000, owner: a.owner, rentEpoch: 0, space: a.data.length });
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
     const origin = new URL(String(url)).origin;

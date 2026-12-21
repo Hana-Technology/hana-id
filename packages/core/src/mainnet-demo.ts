@@ -44,6 +44,8 @@ import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 import { SODAX_SONIC_BRIDGE_TOKENS, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
+import type { OwnSpender } from './decode/summary.ts';
+import { SODAX_SONIC_BRIDGE_READING } from './reviewed-programs.ts';
 import type { SolanaCheckNetwork } from './solana/codec.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
 import { suiGasRule } from './sui/codec.ts';
@@ -379,6 +381,47 @@ export function mainnetDemoWithSonic(hub: SodaxHubListing<DemoAsset> = mainnetDe
 
 /** The Sonic config, built once from today's token list. */
 export const MAINNET_DEMO_WITH_SONIC: MainnetDemoConfig = mainnetDemoWithSonic();
+
+/** What the window calls the signer's own Sodax router wallet on Sonic wherever it is the spender. */
+export const SODAX_SONIC_OWN_WALLET_NAME = 'your Sodax wallet on Sonic';
+
+/**
+ * The tokens the demo lets the signer approve to their own router wallet on Sonic (the approval before a bridge from
+ * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so off the list awaiting the Tech Lead): Sonic's USDC,
+ * and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
+ */
+export function sonicRouterWalletTokens(demo: MainnetDemoConfig): readonly string[] {
+  const chain = Object.hasOwn(demo.evm, MAINNET_DEMO_SONIC_CHAIN_ID) ? (demo.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as DemoEvmChain) : undefined;
+  if (chain?.sodaxRouter === undefined) return [];
+  return Object.keys(chain.tokens).filter((a) => {
+    const bridged = SODAX_SONIC_BRIDGE_TOKENS.find((t) => eq(a, t.address));
+    return bridged !== undefined && (bridged.vault.symbol === 'USDC' || usdtCleared(demo, MAINNET_DEMO_SONIC_CHAIN_ID));
+  });
+}
+
+/**
+ * The signer's own Sodax router wallet on Sonic as a spender the window names as checked (summary.ts OwnSpender), or
+ * null. Both of these, always:
+ * - the address is derived here from `signer` alone, the user's own address (sodaxSonicRouterWallet, the derivation
+ *   the demo's approval rule uses), never taken from a request;
+ * - the code every router wallet runs is pinned: SODAX_SONIC_BRIDGE_READING.routerWallet, the upgrade watch's
+ *   `sodax-sonic-router-wallet` record (the router's slot 0 and the code there), held equal to it by test. Without
+ *   that pin there is no checked spender.
+ * Only on 146, and only for the tokens the demo lets the signer approve to it (sonicRouterWalletTokens): none, null.
+ */
+export function sonicOwnRouterWalletSpender(signer: string, demo: MainnetDemoConfig): OwnSpender | null {
+  const pin = SODAX_SONIC_BRIDGE_READING.routerWallet as { readonly code?: string; readonly holder?: string } | undefined;
+  if (pin?.code !== 'sodax-sonic-router-wallet' || !SODAX_SONIC_BRIDGE_READING.records.includes(pin.code) || pin.holder === undefined || !eq(pin.holder, SODAX_SONIC.walletRouter)) return null;
+  const tokens = sonicRouterWalletTokens(demo);
+  if (tokens.length === 0) return null;
+  let address: string;
+  try {
+    address = sodaxSonicRouterWallet(signer);
+  } catch {
+    return null;
+  }
+  return Object.freeze({ chainId: MAINNET_DEMO_SONIC_CHAIN_ID, address, name: SODAX_SONIC_OWN_WALLET_NAME, tokens: Object.freeze([...tokens]) });
+}
 
 /**
  * Whether a Sonic request's target is one the demo has pinned, for the window's preview there: Sodax's intents

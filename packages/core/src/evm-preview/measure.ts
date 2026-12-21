@@ -80,7 +80,9 @@ const malformed = (what: string): never => {
  * Arbitrum chain (limits.ts `ChainFamily`) three checks read otherwise, each as strict: the base block's hash is
  * ArbSys's `arbBlockHash(arbBlockNumber() - 1)`; the simulated block's number is ArbSys's `arbBlockNumber()`, and
  * NUMBER must be the base block's `l1BlockNumber` (both providers reported it); PREVRANDAO must be the constant 1. No
- * BLOBBASEFEE check: it can't be read there (a contract can't read it either).
+ * BLOBBASEFEE check: it can't be read there (a contract can't read it either). On a Sonic chain every check is
+ * Ethereum's; the time it requires is the base block's plus SONIC_SIMULATED_BLOCK_SECONDS (request.ts
+ * `simulatedBlock`), the only time Sonic gives a simulated block.
  */
 function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
   const b = simulatedBlock(plan);

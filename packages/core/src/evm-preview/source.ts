@@ -37,7 +37,7 @@ import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
 import { type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
 import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
-import { ARBITRUM_SEQUENCER, type ChainFamily, LOWEST_PROVIDER_GAS_CAP, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, maxReaderGas } from './limits.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, maxReaderGas, roundFitsProviders } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
 import { AnswerTooLarge, type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
 import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
@@ -226,13 +226,16 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   if (opts.endpoints.length !== 2 || !ta || !tb || ta.name === tb.name) throw new TypeError('evm-preview: two different endpoints are needed');
   const random = opts.randomBytes ?? defaultRandom;
   const listed = listedTokens(opts.chainId, opts.tokens);
-  const { blockSeconds, maxTxGas, family } = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : PREVIEW_CANDIDATE_CHAINS)[opts.chainId] as PreviewChain;
+  const profile = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : PREVIEW_CANDIDATE_CHAINS)[opts.chainId] as PreviewChain;
+  const { blockSeconds, maxTxGas, family } = profile;
   // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee, limits.ts).
   const maxRead = maxReaderGas(family);
   // No call of a round asks for more than the chain's limit, and a whole round (the user's call at that limit, both
-  // reads at their largest) fits in the lowest provider gas cap seen: a capping provider and a non-capping one then
-  // give every call the same gas (D1102). Holds for every chain listed; checked here so a new chain can't break it.
-  if (maxRead > maxTxGas || maxTxGas + 2n * maxRead > LOWEST_PROVIDER_GAS_CAP) throw new TypeError('evm-preview: the chain\'s gas limit leaves no room for the reads');
+  // reads at their largest) fits in the lowest provider gas cap seen on the chain (limits.ts providerGasCap: on Sonic
+  // testnet a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, else 50,000,000): a capping provider and a non-capping one then give every
+  // call the same gas.
+  // Holds for every chain listed; checked here so a new chain can't break it.
+  if (!roundFitsProviders(opts.chainId, profile)) throw new TypeError('evm-preview: the chain\'s gas limit leaves no room for the reads');
 
   async function attempt(req: PreviewRequest, signal: AbortSignal): Promise<PreviewRun> {
     const refused = refusal(req, opts.chainId, covered);

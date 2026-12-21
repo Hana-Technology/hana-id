@@ -3636,17 +3636,19 @@ do the relayer object (`EvmRelayer`, D851) and the API's routes (`/v1/evm/sponso
 the `EVM_RELAY_KEYS` secret, they answer `503 sponsorship_unconfigured` and read nothing. No env sets the block.
 Nothing here is deployed, and nothing is to be set up yet: **switching it on is parked** (the Tech Lead, 2026-12-04,
 D963) until the Tech Lead raises it again; what is built stays, switched off. Testnet only;
-Base Sepolia first. Core's pinned delegate table has **no Base Sepolia entry yet** (only the local chain 31337: the
-delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that carries the
-block ("no pinned delegate for chain 84532") until the delegate is deployed and pinned: don't add it to a manifest yet.
+Base Sepolia first; Sonic testnet (14601) is supported too, also off ("Sonic testnet (14601): supported, switched
+off" below). Core's pinned delegate table has **no Base Sepolia or Sonic testnet entry yet** (only the local chain
+31337: the delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that
+carries the block ("no pinned delegate for chain 84532", "… 14601") until the delegate is deployed and pinned: don't
+add it to a manifest yet.
 
-What it will do: a user's EVM wallet, which holds no ETH, sends calls to allowlisted contracts through Journear's own
+What it will do: a user's EVM wallet, which holds no coins, sends calls to allowlisted contracts through Journear's own
 relayer, which pays the network fee within daily budgets. The user signs one batch (and, the first time, an EIP-7702
 authorization naming the pinned delegate); the relayer submits it.
 
 **Manifest** (`evm.sponsor`, every field and bound in `envs/README.md`; schema `packages/env/src/evm-sponsor.ts`):
 `relayerAddress` (the relayer EOA), `chains` by chain ID (endpoints, the pinned `delegate`, `opStack`, fee caps, gas,
-batch and deadline limits, the budgets in ETH, the send limits, `requireKnownAccount`) and `apps` (the staff-only
+batch and deadline limits, the budgets in the chain's own coin (ETH; S on Sonic testnet; the field names say `Eth`), the send limits, `requireKnownAccount`) and `apps` (the staff-only
 allowlist: per app and chain, contract addresses, function selectors, `maxDataBytes` and, for functions whose
 arguments are fixed, `exactCalldata`; calls carry no value). The Tech Lead's numbers
 (D836): 0.02 test ETH per day across the env, 0.01 per app, 30 sends per user per day, 2000 per app, 5000 across the
@@ -3946,7 +3948,9 @@ shown.
    ```
    Without it a non-local env stays off: every sponsorship route answers `503 sponsorship_unconfigured`, the API
    logs `evm_sponsor_config` `evm_sponsor_rpc_missing` with the chain IDs, and step 11's `deploy-check` fails naming
-   the secret; it never falls back to the public `rpc`. Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
+   the secret; the API's routes never fall back to the public `rpc`. (The relayer object does: without the secret it
+   reads the manifest's `rpc` for the transactions it already holds, so deleting it is no off switch; the off switch
+   is `EVM_RELAY_KEYS`, below.) Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
    never read: it only gets copies of the same signed transactions. To change provider later, run the same command
    with the new URL; to go back to `rpc`, `wrangler secret delete EVM_SPONSOR_RPC_84532`.
 10. **Deploy** every piece in the full-deploy order (files, the API, `run deploy:pages`, the email issuer, console,
@@ -3989,6 +3993,86 @@ the delegate keeps working for its own key, and the user's key can remove the de
    key is in. (A new key while
    transactions of the old one are still in flight makes it stop with `key_mismatch`.)
 5. Signed batches name the old relayer, so the new one can't send them: users sign again.
+
+### Sonic testnet (14601): supported, switched off
+
+**Off.** Sonic testnet is one of the chains sponsorship supports, and it stays switched off: core pins no delegate
+for 14601 (`SPONSOR_DELEGATES`), no manifest has `evm.sponsor`, and both generators and the API's parser refuse a
+14601 block ("no pinned delegate for chain 14601"), as they do for Base Sepolia today. Nothing below is to be done
+until the Tech Lead decides to switch it on (switching on is parked, D963).
+
+What is the same as on Base Sepolia: EIP-7702 works there, the deterministic deployment proxy is there, so the
+delegate's and CheckIn's addresses are the same (`0xfC5e59d87a21045E5A480cFD75fcf1b010e8e4AA`,
+`0xa84BBd91a395ae028eE2890DcA0e20570C1Aa39e`), and the same relayer EOA serves it (`relayerAddress` is one per env;
+it needs a balance on each chain it sponsors). What differs:
+
+- **Not OP Stack:** `opStack` must be `false` (the schema and the parser refuse `true`); no L1 data fee is read or
+  reserved, and an `l1Fee` on a receipt is never charged.
+- **The coin is S:** the manifest's field names stay (`dailyBudgetEth`, `appDailyBudgetEth`, `lowBalanceEth`), but on
+  14601 they count S. The admin portal says "test S", its tile is **Gas sponsorship (Sonic testnet)**, and its links go
+  to SonicScan (testnet); `deploy-check` prints amounts in S.
+- **Sonic bills 10% of the unused gas.** A receipt's `gasUsed` is the real use plus a tenth of what the gas limit left
+  over (24,070 used under a 1,000,000 limit reports 121,663). The relayer's accounting needs no change for it: the
+  reservation is the gas limit × the fee cap, and the settlement bills the receipt's own `gasUsed` × its price, which
+  never exceeds the gas limit, so it never exceeds the reservation (a receipt claiming more is settled at the
+  reservation and reported odd). Tested with Sonic-shaped receipts (`apps/api/test/evm-sponsor.test.ts`,
+  `evm-sponsor-units.test.ts`); the first real send confirms it.
+- **Explorer verification** goes through the Etherscan-family verifier (Etherscan's v2 API, `--chain 14601`, the same
+  `ETHERSCAN_API_KEY`); Sonic testnet has no Blockscout.
+
+**The caps** (agreed by the Tech Lead: Base Sepolia's limits, in test S): `dailyBudgetEth` 1, `appDailyBudgetEth`
+0.5, `lowBalanceEth` 2, `maxFeePerGasGwei` 5, `maxPriorityFeePerGasGwei` 0.01, `maxGasPerTx` 300,000, `minGas`
+100,000, `maxCallsPerBatch` 4, `deadlineMaxS` 300, `perUserPerDay` 30, `perAppPerDay` 2,000, `sendsPerDay` 5,000,
+`sendsPerMinute` 60. They are set in no manifest until step 7. Funding: at least `lowBalanceEth` + `dailyBudgetEth`
+(3 test S); 5 is comfortable.
+
+**Switching it on (sandbox-dev shown).** The order of the steps above, with Sonic's values. **TL** marks the Tech
+Lead's own step.
+
+1. **TL. Deployer keystore** (once; skip if it exists from Base Sepolia):
+   `cast wallet new ~/.foundry/keystores hana-evm-deployer`.
+2. **TL. Fund the deployer** with a little test S from `https://testnet.soniclabs.com/account`; check with
+   `cast balance <address> --rpc-url https://rpc.testnet.soniclabs.com --ether`.
+3. **Plan** (reads only; an agent may run it):
+   `corepack pnpm --filter @hana-id/scripts run deploy-evm-delegate sandbox-dev --chain 14601 --rpc https://rpc.testnet.soniclabs.com`.
+   Expect chain 14601, the proxy present, both contracts not deployed, `Dry run: nothing sent.`
+4. **TL. Deploy the delegate and CheckIn:** the same command with `--yes --account hana-evm-deployer` (cast asks for
+   the keystore password twice). The script checks each address's code hash against the artifact.
+5. **TL. Verify on SonicScan testnet** (the commands the run prints; an Etherscan API key in the shell, never in a
+   file). If forge doesn't know chain 14601, add `--verifier-url 'https://api.etherscan.io/v2/api?chainid=14601'`.
+6. **TL. The relayer key** (skip if the env has one): `corepack pnpm --filter @hana-id/scripts run evm-relay-keys sandbox-dev`.
+   **TL. Fund the relayer** with test S from the faucet (about 5).
+7. **The follow-up PR** (an agent builds it, security-reviewed; **TL** merges): the 14601 entry in `SPONSOR_DELEGATES`
+   and `DEMO_CHECK_IN` (address and runtime code hash as step 4 printed them); **the manifest field**: `evm.sponsor` in
+   `envs/sandbox-dev.json`, with `relayerAddress`, `chains."14601"` (`rpc` `https://rpc.testnet.soniclabs.com`,
+   `rpcFallback` `https://sonic-testnet-v2.drpc.org`, `delegate`, `opStack: false`, the caps above; step 4 prints
+   the block with them) and `apps.<app id>."14601"` (the allowlist: CheckIn's address, its selector, `exactCalldata`);
+   the docs; the decision record with both transaction hashes.
+8. **TL. Migrations:** `pnpm deploy:migrate sandbox-dev` (expect nothing to apply if 0022 and its followers are in).
+9. **TL. Secrets:**
+   `corepack pnpm --filter @hana-id/scripts run env-secrets sandbox-dev --worker api --secret EVM_RELAY_KEYS --yes`,
+   then `corepack pnpm --dir apps/api exec wrangler secret put EVM_SPONSOR_RPC_14601` and paste a keyed https URL for
+   Sonic testnet (dRPC and Tenderly serve 14601; which keyed plan to use is checked at that time, inside the free tiers).
+10. **TL. Deploy:** `pnpm deploy:all sandbox-dev` (one summary, one confirmation).
+11. **TL. Check:** `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only evm` (the relayer's
+    balance in S; its floor is one transaction's worst cost, with no L1 margin), then the admin portal's tile **Gas
+    sponsorship (Sonic testnet)**, then one sponsored check-in from the demo.
+12. **To switch it off again.** Two secrets are involved, and only one of them is an off switch:
+    - **At once, every chain of the env:** **TL** the off switch above,
+      `corepack pnpm --dir apps/api exec wrangler secret delete EVM_RELAY_KEYS` (the relayer's key). The API answers
+      unconfigured and the relayer signs nothing new; what it already sent is still checked on the chain, but the API's
+      cron stops too, so the D1 rows of those sends and their reservations settle only once the key is back (step 9's
+      upload).
+      This is the way when 14601 is the env's only sponsored chain (the `evm.sponsor` block must stay once a deploy has
+      created the relayer, and it needs at least one chain).
+    - **14601 alone, while the env sponsors another chain too:** first wait until the tile **Gas sponsorship (Sonic
+      testnet)** shows nothing waiting and nothing being confirmed (removing the chain while the relayer still holds
+      transactions there leaves them, and their reservations, with no relayer to finish them). Then remove
+      `chains."14601"` and the apps' `"14601"` entries from the manifest, `gen` and deploy.
+    - **Not an off switch:** deleting `EVM_SPONSOR_RPC_14601` (the keyed read endpoint) makes the API's routes answer
+      `503 sponsorship_unconfigured` for the whole env, but the relayer object then reads the manifest's public `rpc`
+      and goes on bumping fees and cancelling what it holds there, and the open reservations stay held. Use it only to
+      change provider (step 9).
 
 ### What each failure means
 
@@ -4187,7 +4271,8 @@ words ("The relayer said no. Nothing was changed." and what it means), with the 
 For the Tech Lead or support staff: everything below is in plain words on the pages themselves.
 
 - **Where.** System status, group "Relayer funds", after the NEAR relay tile: one tile per sponsored network, **Gas
-  sponsorship (Base Sepolia)**. Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
+  sponsorship (Base Sepolia)** (on Sonic testnet **Gas sponsorship (Sonic testnet)**, its amounts in test S and its
+  links to SonicScan (testnet)). Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
   numbered steps, the code for engineers small under them); **Low on money** (the relayer wallet under `lowBalanceEth`;
   red below one transaction's worst cost); **Not set up** (no `evm.sponsor`: grey, no issue; the key not loaded: the off
   switch, amber; the read endpoint secret `EVM_SPONSOR_RPC_<chainId>` missing outside `local*` envs: sponsorship is off,
@@ -4551,7 +4636,20 @@ code placed by a state override (one that uses up the gas it is given, one that 
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
-  endpoints 16,777,216).
+  endpoints 16,777,216); `simulated block time, for information: the base block's + <n> s (the engine requires + <m>
+  s)` from the gas-cap answer (`: its runs will fail here` when they differ), per endpoint; and once, `gas limits, for
+  information: the largest in the <n> latest block(s) read was <g> (the engine's limit here: <maxTxGas>)` from the
+  transactions of the blocks the transfer search read (`; a transaction asking for more gets the amber line` when over).
+- on a Sonic chain (Sonic testnet, a candidate): the gas checks send no `time` (Sonic ignores it, as the engine's rounds
+  do), and Sonic charges a call its use plus a tenth of the gas it left unused (rounded down): the gas-cap pass reads
+  `…: overhead 21002 (21000 intrinsic gas, 2 for GAS); charged <n>, its use plus a tenth of the gas left`, and a call
+  charged otherwise fails (`… was charged <n>, not <m> (its use plus a tenth of the gas left, Sonic's rule) …`). The
+  replay counts a transfer as a plain 21,000 one when its receipt shows 21,000 plus a tenth of the rest of its gas
+  limit, and still requires each replay to charge its receipt's gas. Only a transfer charged at least 1 gas for its unused gas (its
+  limit 10 or more over 21,000; 21,001 to 21,009 leaves gas unused but rounds the charge down to 0) holds the charge, and most Sonic transfers use exactly 21,000 of 21,000, so the search
+  reads up to 1,200 blocks there (300 elsewhere) and stops once it has one; a pass needs one such replay to match its
+  receipt (a provider without the charge then fails) and ends `; <n> with gas left over (the unused-gas charge as on
+  the chain)`. Without one it fails `not proven: no transfer replayed left gas unused …: run the probe again later`.
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
 Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
@@ -4573,8 +4671,8 @@ commit it, and the parser's tests then run over every real answer (`parse.test.t
 3 above). Record the outcome and its date under D976.
 `--timeout-ms` (default 15,000) bounds each run. Not run by CI or `pnpm verify`; its tests
 (`scripts/test/evm-preview-probe.test.ts`) run it against a local anvil only. `--chain` also takes phase 6's
-candidates, OP Sepolia (11155420) and Arbitrum Sepolia (421614), which the preview doesn't run on yet: the probe says so first, and fails with no
-Permit2 code there (`a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
+candidates, OP Sepolia (11155420), Arbitrum Sepolia (421614) and Sonic testnet (14601), which the preview doesn't run on yet: the probe says so first, and fails with no
+Permit2 code there (`Permit2 missing: no code at its address on chain <id>: a chain without Permit2 is left out of the preview`), with code no one has pinned, and with a
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
@@ -4651,7 +4749,8 @@ the pin is a check, never the re-derive).
 **Parked (D1161, the Tech Lead 2026-12-17).** Switching on OP Sepolia and Arbitrum Sepolia waits until the Sodax work is done or a
 partner asks (Sodax runs on mainnets, where the preview doesn't run). Nothing below is owed now: not the OP Sepolia probe run
 and pin re-derive, not Arbitrum Sepolia's gates A1 to A4 or its Permit2 re-derive. The steps stay as the way to do it when it is
-unparked; both chains stay probe-only candidates. Polygon Amoy, BNB testnet and Sonic testnet are added only when a partner asks.
+unparked; both chains stay probe-only candidates. Polygon Amoy and BNB testnet are added only when a partner asks. Sonic testnet
+is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; switching it on is a later, reviewed piece.
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
@@ -4694,6 +4793,84 @@ by the Tech Lead's decision:
 | A4, the Permit2 pin | an agent's read | the Tech Lead's re-derive, then 421614 off `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change |
 
 Then steps 5 and 6.
+
+#### Sonic testnet (14601)
+
+A candidate of its own family (`'sonic'` in its profile, `limits.ts` `ChainFamily`): the Ethereum reader and checks,
+but no `time` sent and the simulated block required at exactly the base block's time + 12 s (Sonic's simulation
+ignores the override and always uses that; measured 2026-12-21 on both providers, with and without an override), a
+tenth of the unused gas charged in a run as on the chain, the blocks' `miner` the zero address. `maxTxGas` is the
+engine's own 16,777,216 (Sonic has no such rule; a larger transaction gets the amber line), and the round's room is
+checked against Sonic Labs' endpoint's cap (`PROVIDER_GAS_CAPS`: a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call). **Permit2 is not deployed there**
+(no code at its address from three providers, 2026-12-21), so today the probe's Permit2 line reads `Permit2 missing: …`
+and the run fails: the chain stays out. There is no "without Permit2" mode: the Tech Lead deploys the standard Permit2
+(below), then the pin is read and re-derived as in "Permit2 code hash pins", then steps 2 to 6. The two keyless
+providers with CORS that answered `eth_simulateV1` (2026-12-21): `https://rpc.testnet.soniclabs.com` (Sonic Labs) and
+`https://sonic-testnet-v2.drpc.org` (dRPC). The probe, run by a person with the env's real auth origin:
+
+```
+corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 14601 --origin <the env's authOrigin> \
+  --rpc https://rpc.testnet.soniclabs.com --rpc https://sonic-testnet-v2.drpc.org --record /tmp/evm-preview-14601
+```
+
+A pass there also shows `simulated block time, for information: the base block's + 12 s (the engine requires + 12 s)`
+for both, the Sonic gas-cap line (`charged <n>, its use plus a tenth of the gas left`), and the replay's `with gas left
+over` count. The base-fee, tipped and data runs need test S at the burn address (it held about 75 S on 2026-12-21,
+enough for all three). Nothing in any env switches the preview on for 14601: the
+manifest's list, the build and the window refuse it.
+
+**Deploying the standard Permit2 on Sonic testnet (the Tech Lead; one testnet transaction).** Permit2's address is a
+CREATE2 address: the deterministic deployment proxy `0x4e59b44847b379578588920ca78fbf26c0b4956c` (present on 14601,
+the same 69 bytes as on Sepolia) deploys the same init code with the same salt to the same address on every chain. The
+transaction sends the proxy `salt ++ initCode`, exactly the input of Permit2's own deploy on Sepolia
+(`0x363df5deeead44d8fd38425f3986e3e81946a6c59d8b68fe33926cc700713173`, block 2,356,287), read below from chain data
+by two providers. Anyone may send it; the sender gets no rights over Permit2 (it has no owner or admin). Needs
+Foundry's `cast` and the `hana-evm-deployer` keystore ("EVM sponsorship relay" above, step 1: a testnet-only deployer keystore) holding a little test S (the
+faucet above; about 0.002 S at 1 gwei). Read-only checks first (an agent ran each on 2026-12-21 and got the values
+shown):
+
+```
+SONIC=https://rpc.testnet.soniclabs.com
+P=0x000000000022D473030F116dDEE9F6B43aC78BA3
+D=0x4e59b44847b379578588920ca78fbf26c0b4956c
+TX=0x363df5deeead44d8fd38425f3986e3e81946a6c59d8b68fe33926cc700713173
+IN=$(cast tx "$TX" input --rpc-url https://sepolia.drpc.org)
+[ "$IN" = "$(cast tx "$TX" input --rpc-url https://sepolia.gateway.tenderly.co)" ] && echo 'input: the same from both'
+cast tx "$TX" to --rpc-url https://sepolia.drpc.org     # 0x4e59b44847b379578588920cA78FbF26c0B4956C
+cast keccak "$IN"                                        # 0x2e7b6978f8196f5c26525136117f71034af728bec7cf8dc58b04a80ad5dad67e
+SALT=0x${IN:2:64}; INIT=0x${IN:66}
+echo "$SALT"                                             # 0x0000000000000000000000000000000000000000d3af2663da51c10215000000
+cast keccak "$INIT"                                      # 0xe2be1e05eedf35dacd66c65c862f8150ff9ab4b6b24b9bbe62be71b6b16cf0f8
+cast compute-address "$D" --salt "$SALT" --init-code "$INIT"   # Computed Address: 0x000000000022D473030F116dDEE9F6B43aC78BA3
+cast chain-id --rpc-url "$SONIC"                         # 14601
+cast keccak "$(cast code "$D" --rpc-url "$SONIC")"       # 0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989 (the proxy, as on Sepolia)
+cast code "$P" --rpc-url "$SONIC"                        # 0x (not deployed yet; anything else: stop, it is there already)
+GAS=$(cast estimate "$D" "$IN" --from "$(cast wallet address --account hana-evm-deployer)" --rpc-url "$SONIC"); echo "$GAS"   # about 2,054,774
+```
+
+`cast compute-address` is `keccak256(0xff ++ deployer ++ salt ++ keccak256(initCode))[12:]`. Any line that differs:
+don't send. Then the one transaction (asks for the keystore's password; Sonic charges a tenth of the unused gas, so
+the limit is the estimate, not padded):
+
+```
+cast send "$D" "$IN" --account hana-evm-deployer --chain 14601 --gas-limit "$GAS" --rpc-url "$SONIC"
+```
+
+After it (both providers): `cast code "$P" --rpc-url <each>` is 9,152 bytes, and `cast keccak "$(cast code "$P"
+--rpc-url <each>)"` is `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` on both
+(`https://rpc.testnet.soniclabs.com`, `https://sonic-testnet-v2.drpc.org`). That hash is what both providers'
+simulation of this exact deploy left at the address on 2026-12-21 (read back in the same simulated block), and it is
+also Base Sepolia's pinned code (`0xdcde6555…b9ebe`, 9,152 bytes) with only its two immutables changed: bytes 6,945 to
+6,976 (a `PUSH32`, the chain id: `84532` there, `14601` here; only the last three bytes differ) and bytes 6,983 to
+7,014 (a `PUSH32`, the EIP-712 domain separator `keccak256(abi.encode(keccak256("EIP712Domain(string name,uint256
+chainId,address verifyingContract)"), keccak256("Permit2"), chainId, Permit2's address))`: `0x010f27a9…26592c` there,
+`0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3` here). Permit2 builds both into its code at
+deploy time from `block.chainid` and `address(this)`; nothing else in the code depends on the chain. To see the
+differing bytes yourself, with `B` Base Sepolia's code and `S` Sonic testnet's (`cast code "$P" --rpc-url
+https://sepolia.base.org` and `--rpc-url "$SONIC"`): `cmp -l <(echo "${B:2}" | xxd -r -p) <(echo "${S:2}" | xxd -r -p)`
+lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the two words). Then the pin goes into
+`PERMIT2_CODE_HASHES` in a reviewed change, re-derived by the Tech Lead ("Permit2 code hash pins"), and the probe is run
+(steps 2 and 4).
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 
@@ -14411,7 +14588,9 @@ with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 2
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
-**The GitHub pre-release (D1195, the way a partner gets an SDK now).** After the tag exists and the tarballs are built
+**The GitHub pre-release (D1195, the way a partner gets an SDK; D1202: for 0.10.0 only, so it waits).** The 2026-12-21 release
+tags `sdk-v0.9.0` on the deployed commit but does **not** make a 0.9.0 pre-release: SDK 0.10.0 is held so it ships with Sonic
+(D1202), and the first pre-release is that one; Sodax gets no new SDK until then. After the tag exists and the tarballs are built
 as above (so `pack:check` has passed), the files go on a GitHub pre-release of the public repository
 `Hana-Technology/hana-id`, tag `sdk-v<x>`. The pre-release is a publication on GitHub, so **the Tech Lead approves each
 one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
@@ -14483,8 +14662,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
 **State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
-**public npm under `@hana-id`**, from this one manual workflow, with provenance. CI stays off. Nothing is on npm yet;
-until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above).
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. Nothing is on npm yet;
+until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above), which
+D1202 moved to SDK 0.10.0: no pre-release exists until then. This workflow is manual, so it doesn't depend on hosted CI
+(D1200 turns hosted CI back on after the Tech Lead's settings steps; see "CI and git").
 
 1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
    npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
@@ -14603,7 +14784,12 @@ What follows is the original checklist; where it disagrees with the state above,
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well.
+  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. **D1200 (2026-12-21,
+  amending D985): hosted CI goes back on** once the Tech Lead has changed the three Actions settings and checked the $0
+  budget (`go-live-after-freeze.md` 0.7 and 0.8); not done yet, so until the Tech Lead enables it the paragraph above
+  still holds. D1200 also moves batch checks to the Mac mini over SSH (the laptop as fallback; `verify --full` before a
+  deploy stays on the laptop, where the deploy stamp is); the mini isn't set up yet, so every check runs on the laptop
+  today.
   - **Free only while both hold**: the repository is **public**, and every job runs on a **standard GitHub-hosted
     runner** (`runs-on: ubuntu-latest`). GitHub's billing docs (checked 2026-11-18): "Standard GitHub-hosted runners
     in public repositories" are free and don't use the included minutes; "Larger runners are billed for public

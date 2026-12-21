@@ -7,9 +7,11 @@
 //   - the relayer (`relayerAddress`) holds at least one transaction's worst execution cost (`maxGasPerTx` ×
 //     `maxFeePerGasGwei`), doubled on an OP Stack chain as a margin for the L1 data fee, which comes on top and which
 //     these manifest numbers don't bound (less is a failure: sends would fail), and, as a warning, `lowBalanceEth`;
+//     amounts in the chain's own coin (core's evmChainInfo: "S" on Sonic testnet, else "ETH");
 //   - every allowlisted target on the chain has code.
 //
 // It prints the RPCs by scheme and host only (rpcLabel), addresses, hashes and balances: all public.
+import { evmChainInfo } from '@hana-id/core';
 import { type EvmSponsor, type PinnedSponsorDelegates, sponsorDecimalUnits } from '@hana-id/env';
 import { loadDelegateArtifact, keccakHex } from './evm-delegate-artifacts.ts';
 import { evmRpc } from './evm-rpc.ts';
@@ -23,11 +25,11 @@ export interface EvmCheckResult {
   warnings: string[];
 }
 
-/** wei as ETH, with no trailing zeros (`0.05`, `1`). */
-export function formatEth(wei: bigint): string {
+/** wei as the chain's coin (18 decimals), with no trailing zeros (`0.05 ETH`, `1 S`). */
+export function formatCoin(wei: bigint, symbol: string): string {
   const whole = wei / 10n ** 18n;
   const frac = (wei % 10n ** 18n).toString().padStart(18, '0').replace(/0+$/u, '');
-  return `${whole}${frac ? `.${frac}` : ''} ETH`;
+  return `${whole}${frac ? `.${frac}` : ''} ${symbol}`;
 }
 
 /** The checks of every sponsored chain, one after another. Never throws for what the chain answers: each is a failure. */
@@ -38,6 +40,8 @@ export async function checkEvmSponsor(sponsor: EvmSponsor, opts: { fetch: typeof
     const chainId = Number(id);
     const tag = `evm ${chainId}`;
     const fail = (s: string) => out.failures.push(`${tag}: ${s}`);
+    const symbol = evmChainInfo(chainId)?.nativeSymbol ?? 'ETH';
+    const formatEth = (wei: bigint): string => formatCoin(wei, symbol);
     const rpc = evmRpc(chain.rpc, opts.fetch);
     try {
       const answered = await rpc.chainId();

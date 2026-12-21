@@ -1,7 +1,8 @@
 // Check 1 of the plan, the EVM preview, per chain (Base Sepolia, Sepolia): the unknown call (1 wei into the chain's
-// pinned WETH9) and the plain send (1 wei to the burn address), each in the real approval window. The unknown call shows the
-// "Test run" card with the coin leaving and is approved (it must come back signed); the plain send shows no preview at
-// all (no line, no card) while both providers are asked, and is rejected. Every window also has its `/approve` policy read: `connect-src` must list the
+// pinned WETH9), the plain send (1 wei to the burn address) and the send to yourself (0), each in the real approval
+// window. The unknown call shows the "Test run" card with the coin leaving and is approved (it must come back signed);
+// the plain send shows no preview at all (no line, no card) and the send to yourself the "nothing moved" card, while
+// both providers are asked, and both are rejected. Every window also has its `/approve` policy read: `connect-src` must list the
 // chain's providers. The window's requests are the pages' own: no retry here, and the budget is asked before each
 // window starts (each check plans its calls per provider, `uses`).
 import type { BrowserContext, ConsoleMessage, Page, Request } from '@playwright/test';
@@ -19,6 +20,22 @@ export const PREVIEW_CHAINS = [84532, 11155111] as const;
  * windows of its chain.
  */
 export const PLANNED_CALLS = Object.freeze({ 'unknown-call': 6, 'plain-send': 4, 'self-send': 4 });
+
+type Kind = 'unknown-call' | 'plain-send' | 'self-send';
+
+/** Per kind: the button pressed, the result the page must then show, and what the window must show. */
+export interface KindPlan {
+  decision: 'Approve' | 'Reject';
+  want: 'signed' | 'rejected';
+  expect(s: WindowSnapshot, simulatePosts: Readonly<Record<string, number>>, providers: readonly string[]): Expectation;
+}
+
+/** Only the unknown call is signed (one signature per chain proves it comes back); both sends are rejected. */
+export const KIND_PLANS: Readonly<Record<Kind, KindPlan>> = Object.freeze({
+  'unknown-call': Object.freeze<KindPlan>({ decision: 'Approve', want: 'signed', expect: (s) => expectUnknownCall(s) }),
+  'plain-send': Object.freeze<KindPlan>({ decision: 'Reject', want: 'rejected', expect: expectPlainSend }),
+  'self-send': Object.freeze<KindPlan>({ decision: 'Reject', want: 'rejected', expect: expectSelfSend }),
+});
 
 /** How long the window's test run may take before the check judges what it shows (the window's own limit is 8 s). */
 const RUN_WAIT_MS = 15_000;
@@ -144,7 +161,6 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
 
 // ---- the checks ----
 
-type Kind = 'unknown-call' | 'plain-send' | 'self-send';
 
 /**
  * Waits until the window's test run has said what it says, or RUN_WAIT_MS: the slot past loading; or, for the silent
@@ -197,13 +213,13 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
           const got = await snapshot(popup);
           blocked = got.blocked;
           ctx.log(`${ctx.engine} ${id}: slot ${got.snap.states.join(' → ') || 'never shown'}; card rows ${got.snap.rows.map((r) => r.label).join(' | ') || 'none'}; lines ${got.snap.alerts.map((a) => a.code).join(', ') || 'none'}`);
-          expectation = kind === 'unknown-call' ? expectUnknownCall(got.snap) : kind === 'plain-send' ? expectPlainSend(got.snap, w.simulatePosts(), providers) : expectSelfSend(got.snap, w.simulatePosts(), providers);
-          // Only the unknown call is signed (one signature per chain proves it comes back); the plain send is rejected.
-          await approveWindow(popup, kind === 'unknown-call' ? 'Approve' : 'Reject');
+          const plan = KIND_PLANS[kind];
+          expectation = plan.expect(got.snap, w.simulatePosts(), providers);
+          await approveWindow(popup, plan.decision);
           const { result, code } = await callResult(page, id);
           // The window stays open a moment for the next request; closed here, so the next check opens its own.
           await popup.waitForEvent('close', { timeout: 5_000 }).catch(() => popup.close().catch(() => {}));
-          const want = kind === 'unknown-call' ? 'signed' : 'rejected';
+          const { want } = plan;
           if (expectation.met && result !== want) expectation = { met: false, expectation: `data-result "${want}", got "${result}"${code ? ` (code ${code})` : ''}` };
         }
         const verdict = previewVerdict({

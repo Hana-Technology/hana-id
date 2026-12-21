@@ -42,9 +42,9 @@ const depositWorld = (chainId: number, me: string): World => {
   const weth = (WETH9[chainId] as string).toLowerCase();
   return world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n, [weth]: 1n }, user: { kind: 'ok', gasUsed: 45_000n, logs: [{ address: weth, topics: [DEPOSIT_TOPIC, `0x${word(me)}`], data: `0x${word(1n)}` }] } });
 };
-/** The plain send: 1 wei leaves for the burn address, as its exact card says. */
 /** The send to yourself: nothing moves but the fee. */
 const selfWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
+/** The plain send: 1 wei leaves for the burn address, as its exact card says. */
 const plainWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
 
 /** keccak-256 of `Deposit(address,uint256)`, WETH9's event (copied: only the approval window may import the preview module). */

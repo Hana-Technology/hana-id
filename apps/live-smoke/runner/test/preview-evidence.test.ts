@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, expectSelfSend, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
-import { PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
+import { KIND_PLANS, PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
 import { Budget, readBudgetFile } from '../budget.ts';
 
@@ -205,6 +205,26 @@ describe('the send to yourself’s window', () => {
   });
 });
 
+describe('what each kind presses, and the result it then needs', () => {
+  it('only the unknown call approves and must be signed; both sends reject and must be rejected', () => {
+    expect(Object.fromEntries(Object.entries(KIND_PLANS).map(([k, p]) => [k, [p.decision, p.want]]))).toEqual({
+      'unknown-call': ['Approve', 'signed'],
+      'plain-send': ['Reject', 'rejected'],
+      'self-send': ['Reject', 'rejected'],
+    });
+  });
+
+  it('each kind judges its window with its own expectation', () => {
+    const quiet: WindowSnapshot = { states: ['none'], card: false, complete: false, rows: [], alerts: [], text: '' };
+    const nothing: WindowSnapshot = { states: ['loading', 'result'], card: true, complete: true, rows: [], alerts: [], text: `Test run ${NOTHING_FOUND_TEXT}` };
+    const posts = { [A]: 1, [B]: 1 };
+    // The unknown call's card passes only its own; the plain send's quiet window only its own; the self-send's card only its own.
+    expect([card, quiet, nothing].map((s) => KIND_PLANS['unknown-call'].expect(s, posts, [A, B]).met)).toEqual([true, false, false]);
+    expect([card, quiet, nothing].map((s) => KIND_PLANS['plain-send'].expect(s, posts, [A, B]).met)).toEqual([false, true, false]);
+    expect([card, quiet, nothing].map((s) => KIND_PLANS['self-send'].expect(s, posts, [A, B]).met)).toEqual([false, false, true]);
+  });
+});
+
 describe('the checks', () => {
   it('six, per chain the unknown call, the plain send, then the send to yourself, registered last, after the checks that call no provider', () => {
     expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'self-send-84532', 'unknown-call-11155111', 'plain-send-11155111', 'self-send-11155111']);
@@ -218,10 +238,9 @@ describe('the checks', () => {
     expect(previewChecks[5]?.uses?.(origins)).toEqual({ 's-a.example': PLANNED_CALLS['self-send'], 's-b.example': PLANNED_CALLS['self-send'] });
     const cap = readBudgetFile().caps.evmPreviewProvider;
     expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send']).toBeLessThanOrEqual(cap);
-    // The send to yourself runs last on its chain: its plan fits once the first two used no more than they do in
-    // practice (3 and 2 POSTs a provider on the local stack); if they used their whole plan, it is "not run: budget".
+    // 14 planned for a chain's three windows, over the cap: the send to yourself runs last and the budget gates it on
+    // what was really spent (run.test.ts: at the first two windows' whole plan it is "not run: budget").
     expect(PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send'] + PLANNED_CALLS['self-send']).toBe(14);
-    expect(3 + 2 + PLANNED_CALLS['self-send']).toBeLessThanOrEqual(cap);
   });
 
   it('the window’s words it looks for are the window’s own (render-preview.ts)', () => {

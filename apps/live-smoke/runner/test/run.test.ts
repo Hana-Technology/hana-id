@@ -6,6 +6,7 @@ import type { SmokeCheck } from '../checks.ts';
 import { debugFlagsSet, redactedError, runSmoke, SMOKE_CONTEXT_OPTIONS, type RunOptions } from '../run.ts';
 import { NO_SIGN_IN, type SignIn } from '../signin-seam.ts';
 import { ORIGINS } from './fixtures.ts';
+import { PLANNED_CALLS, previewChecks } from '../checks/preview.ts';
 
 function fakeBrowser(initial: string, after: { state: string; address: string } = { state: 'signed-in', address: '0xabc' }, onWait?: (attrs: { state: string; address: string }) => void) {
   const attrs = { state: initial, address: initial === 'signed-in' ? '0xabc' : '' };
@@ -97,6 +98,22 @@ describe('runSmoke', () => {
     budget.refuse('sep-two.test', 'HTTP 429');
     const again = await runSmoke(opts({ budget, launch: async () => fakeBrowser('signed-in').context, checks: [passing('small', { uses: () => ({ 'sep-two.test': 0 }) })] }));
     expect(again.results[0]?.verdict).toMatchObject({ kind: 'not-run-budget', reason: expect.stringContaining('refused') });
+  });
+
+  it('the send to yourself, after its chain’s first two windows used their whole plan, is not run and opens no window', async () => {
+    const real = previewChecks.find((c) => c.id === 'self-send-11155111')!;
+    const hosts = ORIGINS.previewHosts['11155111']!;
+    const budget = new Budget(new Map(hosts.map((h) => [h, 12])));
+    for (const h of hosts) for (let i = 0; i < PLANNED_CALLS['unknown-call'] + PLANNED_CALLS['plain-send']; i++) budget.spend(h);
+    let opened = 0;
+    const spy: SmokeCheck = { ...real, run: async (ctx) => (opened++, real.run(ctx)) };
+    const out = await runSmoke(opts({ budget, launch: async () => fakeBrowser('signed-in').context, checks: [spy] }));
+    expect(out.results[0]?.verdict).toMatchObject({ kind: 'not-run-budget', host: hosts[0], reason: expect.stringContaining('10 of 12 calls spent, this check needs 4') });
+    expect(opened).toBe(0);
+    // With what the first two really used on the local stack (3 and 2 a provider), it runs.
+    const light = new Budget(new Map(hosts.map((h) => [h, 12])));
+    for (const h of hosts) for (let i = 0; i < 5; i++) light.spend(h);
+    expect(light.deny(real.uses!(ORIGINS))).toBeNull();
   });
 
   it('a check that throws is the harness\'s, and the run goes on', async () => {

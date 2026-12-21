@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeCadence, CADENCE_BLOCKS, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { KNOWN_EVM_MAINNETS } from '@hana-id/core';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
@@ -145,6 +145,14 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeGap([[10n, 12n], [15n, 14n]])).toBe(`block gap, for information: at most 2 block(s) between the two endpoints' latest in 2 reads (the engine allows ${MAX_BLOCK_GAP})`);
     expect(describeGap([[10n, 10n + MAX_BLOCK_GAP + 1n]])).toMatch(/: over it, runs on these two would often be stale \(no estimate\)$/u);
     expect(describeGap([])).toBe('block gap, for information: not read');
+    // A chain with its own gap (Base mainnet's 25): judged against it.
+    expect(describeGap([[10n, 30n]], 25n)).toBe(`block gap, for information: at most 20 block(s) between the two endpoints' latest in 1 reads (the engine allows 25)`);
+    expect(describeGap([[10n, 36n]], 25n)).toMatch(/\(the engine allows 25\): over it/u);
+    // The cadence line, for information.
+    expect(CADENCE_BLOCKS).toBe(1_000n);
+    expect(describeCadence(1_000n, 200n, 1)).toBe("block cadence, for information: 1000 blocks in 200 s (about 0.20 s a block); the engine's simulated block is the base block's + 1 s");
+    expect(describeCadence(1_000n, 12_000n, 12)).toBe("block cadence, for information: 1000 blocks in 12000 s (about 12.00 s a block); the engine's simulated block is the base block's + 12 s");
+    expect(describeCadence(0n, 0n, 2)).toBe('block cadence, for information: not read');
     expect(GAP_SAMPLES).toBe(5);
     expect(describeMiner(ARBITRUM_SEQUENCER.toUpperCase().replace('0X', '0x'))).toMatch(/is the sequencer/u);
     expect(describeMiner('0x5555555555555555555555555555555555555555')).toMatch(/not the sequencer .*a block made from a delayed message/u);
@@ -715,6 +723,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       // The engine's own rounds ran on it (asked for as the mainnet demo's).
       expect(text).toContain('no fee, both together: ok');
       expect(text).toContain('base fee: required on a mainnet demo chain');
+      // For information: the cadence beside the simulated block's + 1 s, and the gap against Base mainnet's 25.
+      expect(text).toMatch(/block cadence, for information: \d+ blocks in \d+ s \(about [\d.]+ s a block\); the engine's simulated block is the base block's \+ 1 s/u);
+      expect(text).toContain('(the engine allows 25)');
       expect(owed.at(-1)).toBe('result: 1 check(s) failed: see above');
       for (const node of [c, d]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
       const funded: string[] = [];

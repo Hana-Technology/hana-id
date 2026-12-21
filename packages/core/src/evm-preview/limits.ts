@@ -100,12 +100,16 @@ export const previewChain = (blockSeconds: number, id: number, family: ChainFami
 };
 
 /**
- * The only chains the engine runs on: test networks (decision 1 of D976: test networks only, decided again before
- * any mainnet), each with its block time and its MAX_TX_GAS.
+ * The test networks the engine runs on for every caller, each with its block time and its MAX_TX_GAS. Test networks
+ * only: the other chains it may run on are the probe's candidates (PREVIEW_CANDIDATE_CHAINS) and the staff mainnet
+ * demo's (PREVIEW_MAINNET_DEMO_CHAINS), each only for a caller that asks for it by name.
  */
 export const PREVIEW_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
   11155111: previewChain(12, 11155111), // Ethereum Sepolia
-  84532: previewChain(2, 84532), // Base Sepolia
+  // Base Sepolia: blocks come about 0.2 s apart, not 2 s (4,000 blocks spanned 800 s on both of its providers on
+  // 2026-12-21, and 3 to 5 blocks in a row share one whole-second timestamp: the next block's is the base block's or one
+  // more). The simulated block's +2 s is kept as it is live; it deserves the same look as Base mainnet's 1 s below.
+  84532: previewChain(2, 84532),
 });
 
 /** Whether the engine runs on this chain. */
@@ -144,9 +148,13 @@ export const isPreviewCandidateChain = (chainId: number): boolean => Object.hasO
  * run on its two providers (docs/operations.md "Adding a chain to the preview").
  */
 export const PREVIEW_MAINNET_DEMO_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
-  // Base mainnet: as Base Sepolia to the engine (measured 2026-12-21 on Coinbase's and PublicNode's endpoints): 2 s
-  // blocks, the `time` override honoured (+2 and +7 asked, given), a plain call charged 21,000 gas; Ethereum's family.
-  8453: previewChain(2, 8453),
+  // Base mainnet: as Base Sepolia to the engine (measured 2026-12-21 on Coinbase's and PublicNode's endpoints): the
+  // `time` override honoured (+0, +1, +2 and +7 asked, given), a plain call charged 21,000 gas; Ethereum's family. Its
+  // blocks come about 0.2 s apart (4,000 blocks spanned 800 s on both; of 59 consecutive steps, 47 were +0 s and 12
+  // were +1 s: timestamps are whole seconds, 3 to 5 blocks to a second), so 1 s, as Arbitrum's: the next block's time
+  // is the base block's or one more, and +1 is the nearest that is always later than the base block's (+0 was accepted
+  // by both providers, but a simulated block at its parent's time is refused by other node builds).
+  8453: previewChain(1, 8453),
 });
 
 /** Whether this is one of the staff mainnet demo's chains (never a test network: see PREVIEW_MAINNET_DEMO_CHAINS). */
@@ -176,6 +184,19 @@ export const PERMIT2_ADDRESS = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 export const MAX_ANSWER_BYTES = 512 * 1024;
 /** The furthest apart the two providers' latest blocks may be (the lower one is used). */
 export const MAX_BLOCK_GAP = 8n;
+
+/**
+ * Chains whose blocks come so fast that MAX_BLOCK_GAP would leave a provider almost no lag, with their own gap (in
+ * blocks). Base mainnet: about 5 blocks a second, so 8 blocks would be 1.6 s; 25 is about 5 s, room for a provider a
+ * few seconds behind (the two keyless providers' latest blocks were 0 or 1 apart in 8 reads on 2026-12-21) while the
+ * state a run starts from stays at most about 5 s old. Over it, as everywhere, the run is stale (no estimate).
+ */
+export const MAX_BLOCK_GAPS: Readonly<Record<number, bigint>> = Object.freeze({
+  8453: 25n,
+});
+
+/** The furthest apart the two providers' latest blocks may be on `chainId`: MAX_BLOCK_GAPS's, or MAX_BLOCK_GAP. */
+export const maxBlockGap = (chainId: number): bigint => (Object.hasOwn(MAX_BLOCK_GAPS, chainId) ? (MAX_BLOCK_GAPS[chainId] as bigint) : MAX_BLOCK_GAP);
 /**
  * Gas one read may use (a token's `balanceOf`, an `allowance`, `isApprovedForAll`, Permit2's `allowance`, an item's
  * `ownerOf`, `balanceOf(user, id)` or `getApproved`). A read that needs more fails (an item left out: the run partial).

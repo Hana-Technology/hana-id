@@ -1,7 +1,7 @@
 // The preview source over two JSON-RPC providers that must agree (decisions 1 and 3 of D976). Per provider, at most
 // MAX_CALLS_PER_ENDPOINT calls:
 //
-//   1. its latest block. The lower of the two numbers is the base block N (more than MAX_BLOCK_GAP apart: nothing)
+//   1. its latest block. The lower of the two numbers is the base block N (more than the chain's maxBlockGap apart: nothing)
 //   2. block N, only from the provider that was ahead. Both must report exactly the same block N, else "stale": a
 //      reorganisation or a lagging provider is ordinary, and one provider can always cause it, so it is quiet
 //   3. round 1: in one simulated block on N, the reader (the coin and Journear's listed tokens for the chain), the
@@ -37,7 +37,7 @@ import { KNOWN_TOKENS, type KnownTokenList } from '../known-tokens.ts';
 import { agreeRuns } from './agree.ts';
 import { type HarmlessNote, harmlessNotesOn } from './harmless-notes.ts';
 import { type ItemQuery, type PermissionQuery, itemKey, permissionKey } from './discover.ts';
-import { ARBITRUM_SEQUENCER, type ChainFamily, MAX_BLOCK_GAP, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxReaderGas, roundFitsProviders } from './limits.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, MAX_CALLS_PER_ENDPOINT, MAX_ITEMS, MAX_PERMISSIONS, MAX_TOKENS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxBlockGap, maxReaderGas, roundFitsProviders } from './limits.ts';
 import { classifyError, readRound, type RoundOutcome, roundQueries } from './measure.ts';
 import { AnswerTooLarge, type BlockHeader, Malformed, parseEnvelope, parseHeader, parseSimulation, quantity } from './parse.ts';
 import { balanceBody, blockBody, feeCap, type RoundPlan, roundBody, roundGasLimits } from './request.ts';
@@ -227,8 +227,10 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   const [ta, tb] = opts.endpoints;
   // A candidate chain (phase 6) only for the probe, and a mainnet-demo chain only for the demo's window and the probe,
   // each asking for it by name.
-  const candidate = (id: number): boolean => opts.probeCandidate === true && isPreviewCandidateChain(id);
-  const mainnetDemo = (id: number): boolean => opts.mainnetDemo === true && isPreviewMainnetDemoChain(id);
+  // Read as the options' own fields only: a polluted Object.prototype can't ask for either.
+  const asked = (k: 'probeCandidate' | 'mainnetDemo'): boolean => Object.hasOwn(opts, k) && opts[k] === true;
+  const candidate = (id: number): boolean => asked('probeCandidate') && isPreviewCandidateChain(id);
+  const mainnetDemo = (id: number): boolean => asked('mainnetDemo') && isPreviewMainnetDemoChain(id);
   const covered = (id: number): boolean => isPreviewChain(id) || candidate(id) || mainnetDemo(id);
   if (!covered(opts.chainId)) throw new TypeError('evm-preview: chain not covered');
   if (opts.endpoints.length !== 2 || !ta || !tb || ta.name === tb.name) throw new TypeError('evm-preview: two different endpoints are needed');
@@ -259,7 +261,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const latest = await both(eps, (e) => e.header('latest', signal));
     const [la, lb] = latest;
     const gap = la.number > lb.number ? la.number - lb.number : lb.number - la.number;
-    if (gap > MAX_BLOCK_GAP) return { kind: 'unavailable', why: 'stale' };
+    if (gap > maxBlockGap(opts.chainId)) return { kind: 'unavailable', why: 'stale' };
     const n = la.number < lb.number ? la.number : lb.number;
     const [ha, hb] = await both(eps, (e) => {
       const own = latest[eps.indexOf(e)] as BlockHeader;

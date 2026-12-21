@@ -1,4 +1,4 @@
-// evm-preview-probe.ts's body: checks, once and by hand, whether two public test-network endpoints answer the EVM
+// evm-preview-probe.ts's body: checks, once and by hand, whether two public endpoints of a test network answer the EVM
 // preview's simulation the way the engine needs (D976: decisions 1 and 6; a free-tier account only if this shows a
 // gap), or two endpoints of one of the staff mainnet demo's chains (core's PREVIEW_MAINNET_DEMO_CHAINS: read-only
 // there too, the same requests; every other mainnet is refused). A person runs it; nothing schedules it.
@@ -20,6 +20,7 @@
 // plus a tip of as much again (the chain must collect the tip, as the engine counts it); and one paying the base fee
 // with PROBE_DATA_BYTES bytes of data (a fee that grows with the transaction's size, an L1 data fee, must still be
 // what the engine counts). On every chain: `eth_blockNumber` of both endpoints a few times (the gap between them, for
+// information), and the first endpoint's latest block and the one CADENCE_BLOCKS before it (the block cadence, for
 // information). On an Arbitrum chain also an `eth_call` of ArbGasInfo's `getL1BaseFeeEstimate()` (the L1 data price:
 // zero means the fee runs could not exercise the L1 data fee, and the probe says so). On a Sonic chain (limits.ts
 // `ChainFamily` 'sonic') the gas checks send no `time` (Sonic ignores it, as the engine's rounds do) and expect each
@@ -49,7 +50,7 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxBlockGap, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 /**
@@ -201,13 +202,29 @@ export function describeL1Price(answers: readonly [string, string]): { ok: boole
 /** How many times the gap line reads both endpoints' latest block. */
 export const GAP_SAMPLES = 5;
 
-/** The gap between the two endpoints' latest blocks, sampled: the largest, against MAX_BLOCK_GAP (for information). */
-export function describeGap(samples: readonly (readonly [bigint, bigint])[]): string {
+/**
+ * The gap between the two endpoints' latest blocks, sampled: the largest, against the chain's allowed gap (core's
+ * `maxBlockGap`, default MAX_BLOCK_GAP), for information.
+ */
+export function describeGap(samples: readonly (readonly [bigint, bigint])[], allowed: bigint = MAX_BLOCK_GAP): string {
   if (samples.length === 0) return 'block gap, for information: not read';
   const gaps = samples.map(([x, y]) => (x > y ? x - y : y - x));
   const most = gaps.reduce((m, g) => (g > m ? g : m), 0n);
-  const over = most > MAX_BLOCK_GAP ? `: over it, runs on these two would often be stale (no estimate)` : '';
-  return `block gap, for information: at most ${most} block(s) between the two endpoints' latest in ${samples.length} reads (the engine allows ${MAX_BLOCK_GAP})${over}`;
+  const over = most > allowed ? `: over it, runs on these two would often be stale (no estimate)` : '';
+  return `block gap, for information: at most ${most} block(s) between the two endpoints' latest in ${samples.length} reads (the engine allows ${allowed})${over}`;
+}
+
+/** How many blocks back the cadence line reads, from the first endpoint's latest. */
+export const CADENCE_BLOCKS = 1_000n;
+
+/**
+ * The chain's block cadence, for information: `blocks` blocks took `seconds` (the timestamps of the latest block and
+ * the one CADENCE_BLOCKS before it), beside the engine's simulated block time for the chain.
+ */
+export function describeCadence(blocks: bigint, seconds: bigint, blockSeconds: number): string {
+  if (blocks <= 0n || seconds < 0n) return 'block cadence, for information: not read';
+  const perBlock = Number(seconds) / Number(blocks);
+  return `block cadence, for information: ${blocks} blocks in ${seconds} s (about ${perBlock.toFixed(2)} s a block); the engine's simulated block is the base block's + ${blockSeconds} s`;
 }
 
 /** An Arbitrum chain's latest block's fee recipient, for information: the sequencer, or not (a block made from a delayed message). */
@@ -786,7 +803,17 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     failures++;
   }
 
-  // For information: how far apart the two endpoints' latest blocks are (a fast chain leaves MAX_BLOCK_GAP less time).
+  // For information: the chain's block cadence (from the first endpoint), beside the simulated block's time.
+  try {
+    const top = await ask<{ number: string; timestamp: string }>(o.rpcs[0], 'eth_getBlockByNumber', ['latest', false]);
+    const back = BigInt(top.number) > CADENCE_BLOCKS ? CADENCE_BLOCKS : BigInt(top.number);
+    const old = await ask<{ timestamp: string }>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(BigInt(top.number) - back), false]);
+    o.log(describeCadence(back, BigInt(top.timestamp) - BigInt(old.timestamp), family === 'sonic' ? SONIC_SIMULATED_BLOCK_SECONDS : blockSeconds));
+  } catch (e) {
+    o.log(`block cadence, for information: not read (${(e as Error).message})`);
+  }
+
+  // For information: how far apart the two endpoints' latest blocks are (a fast chain leaves the gap less time).
   const gaps: [bigint, bigint][] = [];
   for (let i = 0; i < GAP_SAMPLES; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, o.gapIntervalMs ?? 300));
@@ -797,7 +824,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
       // A sample not read is left out (for information only).
     }
   }
-  o.log(describeGap(gaps));
+  o.log(describeGap(gaps, maxBlockGap(o.chainId)));
 
   // On an Arbitrum chain: the L1 data price, so that a pass never reads as "the L1 data fee was checked" when the
   // price is 0 and the fee runs could not show it.

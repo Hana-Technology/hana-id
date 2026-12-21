@@ -1,6 +1,6 @@
 // The staff mainnet demo's table (limits.ts PREVIEW_MAINNET_DEMO_CHAINS): Base mainnet (8453), which the engine runs on
 // only when the demo's window or the probe asks for it by name (`previewSource`'s `mainnetDemo`). To the engine it is
-// Base Sepolia again (Ethereum's family, 2 s blocks, the `time` override honoured, 2^24 gas a transaction), so a
+// Base Sepolia again (Ethereum's family, the `time` override honoured, 2^24 gas a transaction; a simulated block 1 s on, since blocks come about 0.2 s apart; a 25-block gap), so a
 // scripted Base node (fake-node.ts `world`, as chain 8453, with Base mainnet's 40,000,000 block gas limit) runs the
 // same checks, each failing closed when one thing is a lie. And the test-network paths still refuse it: PREVIEW_CHAINS,
 // `isPreviewChain`, the window's `previewWanted` and a source made without `mainnetDemo`. Nothing here touches a network.
@@ -16,6 +16,9 @@ import {
   isPreviewCandidateChain,
   isPreviewChain,
   isPreviewMainnetDemoChain,
+  MAX_BLOCK_GAP,
+  MAX_BLOCK_GAPS,
+  maxBlockGap,
   maxReaderGas,
   roundFitsProviders,
 } from '../../src/evm-preview/limits.ts';
@@ -47,14 +50,21 @@ type Sim = { method: string; params: [{ blockStateCalls: { blockOverrides: Recor
 const sims = (e: FakeEndpoint): Sim[] => e.bodies.map((b) => JSON.parse(b) as Sim).filter((b) => b.method === 'eth_simulateV1');
 
 describe('the mainnet demo’s table', () => {
-  it('Base mainnet only: Ethereum’s family, 2 s blocks, 2^24 gas a transaction; a known mainnet, never a test network', () => {
+  it('Base mainnet only: Ethereum’s family, a simulated block 1 s on, 2^24 gas a transaction, a 25-block gap; a known mainnet, never a test network', () => {
     expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
-    expect(PREVIEW_MAINNET_DEMO_CHAINS[BASE]).toEqual({ blockSeconds: 2, maxTxGas: 16_777_216n, family: 'ethereum' });
+    expect(PREVIEW_MAINNET_DEMO_CHAINS[BASE]).toEqual({ blockSeconds: 1, maxTxGas: 16_777_216n, family: 'ethereum' });
     expect(MAX_TX_GAS[BASE]).toBe(1n << 24n);
     expect(Object.isFrozen(PREVIEW_MAINNET_DEMO_CHAINS)).toBe(true);
     expect(Object.isFrozen(PREVIEW_MAINNET_DEMO_CHAINS[BASE])).toBe(true);
     // As Base Sepolia's profile, the chain id apart.
-    expect(PREVIEW_MAINNET_DEMO_CHAINS[BASE]).toEqual(PREVIEW_CHAINS[84532]);
+    // As Base Sepolia's profile but for the simulated block's time (Base Sepolia's +2 s is unchanged, being live).
+    expect({ ...PREVIEW_MAINNET_DEMO_CHAINS[BASE], blockSeconds: 2 }).toEqual(PREVIEW_CHAINS[84532]);
+    // The gap: 25 blocks on Base mainnet (about 5 s at 0.2 s a block), the shared 8 everywhere else.
+    expect(MAX_BLOCK_GAPS).toEqual({ [BASE]: 25n });
+    expect(Object.isFrozen(MAX_BLOCK_GAPS)).toBe(true);
+    expect(maxBlockGap(BASE)).toBe(25n);
+    for (const id of [84532, 11155111, 11155420, 421614, 14601, 146]) expect(maxBlockGap(id), String(id)).toBe(MAX_BLOCK_GAP);
+    expect(MAX_BLOCK_GAP).toBe(8n);
     for (const id of Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)) {
       expect(Object.hasOwn(KNOWN_EVM_MAINNETS, id), id).toBe(true);
       expect(Object.hasOwn(TEST_EVM_CHAINS, id), id).toBe(false);
@@ -113,6 +123,22 @@ describe('only the mainnet demo’s caller gets a mainnet source', () => {
     expect(() => previewSource({ chainId: BASE, endpoints: eps, mainnetDemo: true })).not.toThrow();
   });
 
+  it('`mainnetDemo` and `probeCandidate` count only as the options’ own fields: a polluted Object.prototype makes no source', () => {
+    const eps = pair();
+    const proto = Object.prototype as Record<string, unknown>;
+    try {
+      proto.mainnetDemo = true;
+      proto.probeCandidate = true;
+      expect(() => previewSource({ chainId: BASE, endpoints: eps })).toThrow('chain not covered');
+      expect(() => previewSource({ chainId: 11155420, endpoints: eps })).toThrow('chain not covered');
+      expect(() => previewSource(Object.create({ mainnetDemo: true }, { chainId: { value: BASE, enumerable: true }, endpoints: { value: eps, enumerable: true } }))).toThrow('chain not covered');
+    } finally {
+      delete proto.mainnetDemo;
+      delete proto.probeCandidate;
+    }
+    expect(eps.flatMap((e) => e.bodies)).toEqual([]);
+  });
+
   it('a source answers only for its own chain: a Base Sepolia source gets no Base mainnet run, and the reverse', async () => {
     const eps = pair();
     const testnet = previewSource({ chainId: 84532, endpoints: eps, randomBytes: seededRandom(), mainnetDemo: true });
@@ -125,7 +151,7 @@ describe('only the mainnet demo’s caller gets a mainnet source', () => {
 });
 
 describe('a run on a scripted Base mainnet node', () => {
-  it('is complete: the coin and the listed tokens read, the fee gas × price, the base block plus 2 s, the block’s gas limit as sent', async () => {
+  it('is complete: the coin and the listed tokens read, the fee gas × price, the base block plus 1 s, the block’s gas limit as sent', async () => {
     const swap: Partial<World> = {
       change: { native: -5n, [BASE_USDC]: -25_000_000n },
       user: { kind: 'ok', gasUsed: 120_000n, logs: [transferLog(BASE_USDC, USER, TO, 25_000_000n)] },
@@ -144,8 +170,8 @@ describe('a run on a scripted Base mainnet node', () => {
     for (const e of eps) {
       const [first] = sims(e);
       const o = first!.params[0].blockStateCalls[0]!.blockOverrides;
-      // Ethereum's family: the time override is sent (Base honours it), as the base block's + 2.
-      expect(BigInt(o.time!)).toBe(baseHeader(1000n).timestamp + 2n);
+      // Ethereum's family: the time override is sent (Base honours it), as the base block's + 1.
+      expect(BigInt(o.time!)).toBe(baseHeader(1000n).timestamp + 1n);
       expect(BigInt(o.number!)).toBe(1001n);
       expect(BigInt(o.gasLimit!)).toBe(BASE_BLOCK_GAS);
       expect(first!.params[1]).toBe('0x3e8');
@@ -170,7 +196,7 @@ describe('a run on a scripted Base mainnet node', () => {
   it.each([
     ['the parent hash is not the base block’s', 1, () => 'cd'.repeat(32)],
     ['NUMBER is not N + 1', 2, (x: string) => w(BigInt(`0x${x}`) + 1n)],
-    ['TIMESTAMP is not the base block’s + 2', 3, (x: string) => w(BigInt(`0x${x}`) + 1n)],
+    ['TIMESTAMP is not the base block’s + 1', 3, (x: string) => w(BigInt(`0x${x}`) + 1n)],
     ['COINBASE is not the base block’s miner', 5, () => w(1n)],
     ['PREVRANDAO is not the randomness sent', 6, () => w(1n)],
     ['the block gas limit is not the one sent', 7, (x: string) => w(BigInt(`0x${x}`) - 1n)],
@@ -195,9 +221,16 @@ describe('a run on a scripted Base mainnet node', () => {
     expect(await run(pair({ change: { native: -5n } }, { change: { native: -6n } }))).toEqual({ kind: 'disagree' });
   });
 
-  it('latest blocks more than 8 apart: stale; a different block N (another chain view): stale', async () => {
-    const ahead = baseHeaders(1009n);
-    expect(await run(pair({}, { latest: 1009n, headers: ahead }))).toEqual({ kind: 'unavailable', why: 'stale' });
+  it('latest blocks up to 25 apart run on the lower; 26 apart: stale; a different block N (another chain view): stale', async () => {
+    const wide = (latest: bigint) => new Map(Array.from({ length: 40 }, (_, i) => [latest - BigInt(i), baseHeader(latest - BigInt(i))]));
+    const ok = await run(pair({ headers: wide(1025n) }, { latest: 1025n, headers: wide(1025n) }));
+    expect(ok.kind).toBe('ok');
+    if (ok.kind === 'ok') expect(ok.baseBlock).toBe(1000n);
+    expect(await run(pair({ headers: wide(1026n) }, { latest: 1026n, headers: wide(1026n) }))).toEqual({ kind: 'unavailable', why: 'stale' });
+    // Base Sepolia keeps the shared 8: 9 apart is stale there.
+    const sepolia = (latest: bigint) => new Map(Array.from({ length: 20 }, (_, i) => [latest - BigInt(i), header(latest - BigInt(i))]));
+    const eps: [FakeEndpoint, FakeEndpoint] = [fakeEndpoint('https://a.example', world({ headers: sepolia(1009n) })), fakeEndpoint('https://b.example', world({ latest: 1009n, headers: sepolia(1009n) }))];
+    expect(await previewSource({ chainId: 84532, endpoints: eps, randomBytes: seededRandom() }).run({ chainId: 84532, from: USER, tx: txOf() }, signal())).toEqual({ kind: 'unavailable', why: 'stale' });
     expect(await run(pair({}, { headers: baseHeaders(1000n, 'c') }))).toEqual({ kind: 'unavailable', why: 'stale' });
   });
 

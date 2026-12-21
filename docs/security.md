@@ -6269,7 +6269,8 @@ call, so it rests on gates that all fail closed:
   mainnet check, under the staff switch). Gate 1 (`checkSodaxSolanaUpgrade`: every mainnet provider proves mainnet by
   its genesis hash, reads the two programs, their code's head and size, and the asset manager's config exactly as
   pinned, read with `minContextSlot` at its own finalized slot, which it first proves fresh (that block's time within
-  30 s; a node behind the minimum is asked once more after 800 ms, then unavailable); no slot-gap rule between the
+  30 s; a node behind the minimum, or any JSON-RPC error answer, is asked once more after 800 ms, then unavailable; a
+  failure with no JSON-RPC answer, or an answer out of shape, is unavailable at once); no slot-gap rule between the
   two providers, as each is held to its own fresh finalized slot) runs after the blockhash check and before any popup,
   and again after the popup as the last wait before the key (after the blockhash re-check and the staff switch's
   fresh read, so the time and prices the signer uses are read before it): a change is 4100 `solana_sodax_changed` ("Sodax changed this

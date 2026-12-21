@@ -251,6 +251,24 @@ requests a second by its own page. `rpc.testnet.near.org` is run by FastNear, as
 proof of a different operator. That dRPC is another operator than FastNear is assumed, not verified: dRPC routes each
 request to one of several node providers.
 
+`rpcFallbackSpares` (optional, D1209): 1 or 2 more second providers after `rpcFallback`, `https` only (http only for
+a loopback host in `local*` envs). A read that must come from two providers (a linked identity's path, the passkey
+check, a partner label's code hash, a test app's block and key reads) asks `rpc` and `rpcFallback`, each alone; only
+when `rpcFallback`'s read FAILS (a network error, HTTP 429 or 5xx, an error answer, no answer in time) is the next
+spare asked, alone, and so on. An answer ends the list whatever it says: a disagreeing or malformed one is never
+skipped past, and `rpc` is never replaced. The whole list shares that read's one limit (8 s), so a sign-in waits no
+longer than with `rpcFallback` alone. Each spare stands in for `rpcFallback`, so the schema holds it to the same
+rules: not `rpc`'s host and, outside `local*` envs, not `rpc`'s registrable domain; no host twice in the list
+(`rpcFallback` included); refused without `rpcFallback`. Its host must be a plain DNS name under a registrable domain
+(or loopback): no wildcard (`*.zan.top`), no `;` or other punctuation that would widen or split the pages'
+`connect-src`, no IP, and no user name or password in the URL; `rpc` and `rpcFallback` get the same host rule
+(`nearHostProblem`). The plain fallback, the warm-up, the API's own list and the
+operators' scripts don't read it. It is built into the pages and their CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change
+needs a page build and a redeploy of the API and both page Workers (`pnpm deploy:env`). sandbox-dev:
+`https://api.zan.top/near-testnet` (ZAN, Ant Group's node service, another operator than FastNear), after dRPC.
+`rpcFallbackSpareOperators` names who runs each spare, in order: optional on testnet; on a production network
+required, and none may be `rpcOperator`'s (`nearOperatorProblems`, `deploy-check`).
+
 `rpcOperator`, `rpcFallbackOperator` (optional on testnet, required on a production network; D903): who runs `rpc` and
 `rpcFallback`, the company or project operating each endpoint as its own terms name it ("FastNear"), not the domain;
 trimmed, 1 to 64 characters with a letter or digit and no control, bidi, zero-width or other invisible character. The pages' "both providers agree" checks (a member's path, D263; a
@@ -328,7 +346,8 @@ it may sit here; a `pk_test_` key only, and only with `near.demoStamps`. sandbox
 (`docs/operations.md` "Hosted stamps demo").
 
 `evm.sponsor` (optional, D834–D836; **not live**: no env sets it, and the API has no sponsored route yet). Core's
-pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) yet**, only the local
+pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) or Sonic testnet (14601)
+yet**, only the local
 chain 31337 (the delegate's deterministic deployment, which only `local*` envs may use), so today the API's `gen` and
 the page build refuse any non-local env that carries the block (until the delegate is deployed and pinned): don't add
 it to a manifest yet. EVM gas sponsorship, where Journear's own
@@ -383,7 +402,8 @@ with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything 
   and `maxCallsPerBatch` × the largest target `maxDataBytes` on the chain at most 30 720 bytes, the relayer's calldata
   limit for a batch's calls), `deadlineMaxS` (60 to 300: a user's action is cancelled at its deadline, so a short one
   frees the relayer sooner); `dailyBudgetEth` and `appDailyBudgetEth` (above 0, at most 1, to 1 gwei; the app's below the env's) and
-  `lowBalanceEth` (at most 10); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
+  `lowBalanceEth` (at most 10), all three in the chain's own coin whatever their names say (ETH; S on Sonic testnet,
+14601, where `opStack` is `false`); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
   `sendsPerDay` (to 10 000 000), `sendsPerMinute` (to 100 000). One transaction's worst case, `maxGasPerTx` ×
   `maxFeePerGasGwei`, must fit in `appDailyBudgetEth`. `requireKnownAccount` (default true): sponsor only accounts the
   wallet directory holds for the app's users; `false` only in `local*` envs (the relayer would otherwise pay for

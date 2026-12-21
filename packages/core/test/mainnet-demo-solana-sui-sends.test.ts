@@ -59,6 +59,8 @@ const LIVE: MainnetDemoPriceBook = {
     EURC: { usdMicros: '1165500', source: 'live' },
     SOL: { usdMicros: '56112000', source: 'live' },
     SUI: { usdMicros: '1617000', source: 'live' },
+    S: { usdMicros: '25935', source: 'live' },
+    USDT: { usdMicros: '1049790', source: 'live' },
   },
 };
 const withLive = (live: readonly string[]): MainnetDemoPriceBook => ({

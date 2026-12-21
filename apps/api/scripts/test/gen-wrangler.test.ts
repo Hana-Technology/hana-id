@@ -201,6 +201,7 @@ describe('wrangler.jsonc', () => {
     expect(config.vars).toEqual({
       NEAR_RPC: manifest.rpc,
       ...(manifest.rpcFallback ? { NEAR_RPC_FALLBACK: manifest.rpcFallback } : {}),
+      ...(manifest.rpcFallbackSpares ? { NEAR_RPC_FALLBACK_SPARES: JSON.stringify(manifest.rpcFallbackSpares) } : {}),
       NEAR_RPC_FALLBACKS: JSON.stringify(manifest.apiRpcFallbacks),
       SHARED_GOOGLE_CLIENTS: JSON.stringify(manifest.sharedGoogleClientIds),
       SIGNER_ACCOUNT: manifest.signer,
@@ -242,8 +243,16 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(manifest, LOCAL_D1_ID) as { observability: unknown }).observability).toEqual({ enabled: true, logs: { invocation_logs: false } });
   });
 
+  it('passes rpcFallbackSpares as NEAR_RPC_FALLBACK_SPARES (a JSON array, in order) only when the manifest sets them', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(JSON.parse(vars(manifest).NEAR_RPC_FALLBACK_SPARES!)).toEqual(['https://api.zan.top/near-testnet']);
+    expect(JSON.parse(vars({ ...manifest, rpcFallbackSpares: ['https://rpc.b.example', 'https://rpc.a.example'] }).NEAR_RPC_FALLBACK_SPARES!)).toEqual(['https://rpc.b.example', 'https://rpc.a.example']);
+    const { rpcFallbackSpares: _, ...none } = manifest;
+    expect(vars(none)).not.toHaveProperty('NEAR_RPC_FALLBACK_SPARES');
+  });
+
   it('passes rpcFallback as NEAR_RPC_FALLBACK only when the manifest sets it', () => {
-    const { rpcFallback: _, ...noFallback } = manifest;
+    const { rpcFallback: _, rpcFallbackSpares: _spares, ...noFallback } = manifest;
     expect((wranglerConfig(manifestSchema.parse(noFallback), LOCAL_D1_ID) as { vars: Record<string, string> }).vars).not.toHaveProperty('NEAR_RPC_FALLBACK');
     const withFallback = manifestSchema.parse({ ...manifest, rpcFallback: 'https://rpc.fallback.example' });
     expect((wranglerConfig(withFallback, LOCAL_D1_ID) as { vars: Record<string, string> }).vars.NEAR_RPC_FALLBACK).toBe('https://rpc.fallback.example');
@@ -379,7 +388,7 @@ describe('wrangler.jsonc', () => {
 
   it('writes the API’s failover list as NEAR_RPC_FALLBACKS: apiRpcFallbacks in order, else rpcFallback, else nothing (D435)', () => {
     const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
-    const { apiRpcFallbacks: _a, rpcFallback: _f, ...neither } = manifest;
+    const { apiRpcFallbacks: _a, rpcFallback: _f, rpcFallbackSpares: _s, ...neither } = manifest;
     expect(vars({ ...neither, apiRpcFallbacks: ['https://rpc.two.example', 'https://rpc.one.example'] }).NEAR_RPC_FALLBACKS).toBe(JSON.stringify(['https://rpc.two.example', 'https://rpc.one.example']));
     expect(vars({ ...neither, rpcFallback: 'https://rpc.fallback.example' }).NEAR_RPC_FALLBACKS).toBe(JSON.stringify(['https://rpc.fallback.example']));
     expect(vars(neither)).not.toHaveProperty('NEAR_RPC_FALLBACKS');

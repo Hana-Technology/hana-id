@@ -193,8 +193,15 @@ export const SODAX_SOLANA_UPGRADE_PINS = Object.freeze({
 
 /** A network a swap or bridge may deliver to: every Sodax network (Solana was a payout-only network before piece M6b). */
 export type SodaxDestination = SodaxNetwork;
-/** A destination's name ("On {name}", "Receiver on {name}"). */
-export type SodaxDestinationName = SodaxNetworkName;
+/**
+ * Sodax's hub, Sonic mainnet, as the network a swap pays out on (a payout on Sonic itself): not a spoke network, so not
+ * in the table. An intent names it by the hub's own id, 146 (also Sonic's chain id), and the Intents contract pays such
+ * an output straight to the address on Sonic. A reader takes it only for a caller whose listing has a `hub` member
+ * (sodax-deposit.ts); for any other caller 146 is a chain it doesn't list.
+ */
+export const SODAX_HUB_DESTINATION = Object.freeze({ name: 'Sonic', relayChainId: 146 } as const);
+/** A destination's name ("On {name}", "Receiver on {name}"): a spoke network's, or Sonic, the hub's own. */
+export type SodaxDestinationName = SodaxNetworkName | typeof SODAX_HUB_DESTINATION.name;
 
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
 export interface SodaxUsdcVaultMember {

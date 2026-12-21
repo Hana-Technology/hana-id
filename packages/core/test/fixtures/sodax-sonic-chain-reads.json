@@ -1,0 +1,81 @@
+{
+  "_about": "Read-only JSON-RPC reads on Sonic mainnet (146), 2026-12-21, for piece A1 of the Sonic swaps plan: nothing was signed or sent. Both providers answered every read below identically (each at its own latest block). Used by test/sodax-sonic.test.ts.",
+  "read": "2026-12-21",
+  "providers": [
+    {
+      "url": "https://rpc.soniclabs.com",
+      "operator": "Sonic Labs",
+      "block": 84401151,
+      "blockHash": "0x20b0824fd6eb306629e30ac9da4d70d438625cdb5ad8b3310b884aeac05856d2"
+    },
+    {
+      "url": "https://sonic-rpc.publicnode.com",
+      "operator": "Allnodes (PublicNode)",
+      "block": 84401159,
+      "blockHash": "0x23aa03afaa2ac0c07230492afb0954474c00faa5b979d55cba66f8a054dcf6c2"
+    }
+  ],
+  "chainId": 146,
+  "walletRouter": {
+    "proxy": "0xc67c3e55c665e78b25dc9829b3aa5af47d914733",
+    "proxyCodeHash": "0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2",
+    "proxyBytes": 163,
+    "implementation": "0x6325cdcbfa700ce5bf662e273a65a54ad1d435fa",
+    "implementationCodeHash": "0x6f46bfb818e45977e78368d44c3226b475fe66d97a1d8b4c8bc70beb7a53f7d2",
+    "implementationBytes": 7595,
+    "eip1967Admin": "0x0000000000000000000000000000000000000000",
+    "eip1967Beacon": "0x0000000000000000000000000000000000000000",
+    "ownerSlot": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f",
+    "owner()": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f",
+    "getDeployedAddress": {
+      "0x000000000000000000000000000000000000dEaD": "0x0b4a15790669ba6cf49142a10e68ff66b77df3bf",
+      "0x0000000000000000000000000000000000000001": "0xfdaf30ce8eff5974cc195e7d7990165635dabba4",
+      "0x1111111111111111111111111111111111111111": "0x421cc9466f8fcbed49ec5865ae99dbee2eca2cb2",
+      "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045": "0xcd4707e6ce8e0f61d660aff7516f0b7c67be09fc",
+      "0xffffffffffffffffffffffffffffffffffffffff": "0x8d503592d6b7f33863d2d674c0c8c9c10870b1c3",
+      "0x29219dd400f2Bf60E5a23d13Be72B486D4038894": "0x29065a8cb0eaa1f4e602857ee28aa0d23c2ae822"
+    }
+  },
+  "tokens": {
+    "wS": {
+      "address": "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38",
+      "symbol": "wS",
+      "name": "Wrapped Sonic",
+      "decimals": 18,
+      "codeBytes": 2636,
+      "eip1967Implementation": "0x0000000000000000000000000000000000000000"
+    },
+    "USDC": {
+      "address": "0x29219dd400f2Bf60E5a23d13Be72B486D4038894",
+      "symbol": "USDC",
+      "name": "USDC",
+      "decimals": 6,
+      "codeBytes": 1798,
+      "eip1967Implementation": "0x0000000000000000000000000000000000000000",
+      "proxy": {
+        "_about": "Circle's FiatTokenProxy keeps its implementation and admin in the older slots (keccak256 of `org.zeppelinos.proxy.implementation` and `org.zeppelinos.proxy.admin`), so the EIP-1967 slot above is empty though the token is an upgradeable proxy. Read 2026-12-21 at blocks 84,402,807 (Sonic Labs) and 84,402,810 (PublicNode), agreeing; `implementation()` answered the same address.",
+        "implementationSlot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+        "implementation": "0x229e64252e2901a424600e22c28a722404d92dcc",
+        "adminSlot": "0x10d6a54a4754c8869d6886b5f5d7fbfa5b4522237ea5c60d11bc4e7a1ff9390b",
+        "admin": "0xfa2a429e094a927c4401c80a1be6f9ce6f4896e6"
+      }
+    },
+    "USDT": {
+      "address": "0x6047828dc181963ba44974801FF68e538dA5eaF9",
+      "symbol": "USDT",
+      "name": "Tether USD",
+      "decimals": 6,
+      "codeBytes": 2227,
+      "eip1967Implementation": "0xc80268ce098296e0e75d925d0d485e7bb4252fad",
+      "eip1967Admin": "0x90409d5b57e77ca394167b781cfc79a2a0874be3"
+    },
+    "WETH": {
+      "address": "0x50c42dEAcD8Fc9773493ED674b675bE577f2634b",
+      "symbol": "WETH",
+      "name": "Wrapped Ether on Sonic",
+      "decimals": 18,
+      "codeBytes": 163,
+      "eip1967Implementation": "0x9605cc161d148f665b6d4796131f8f6814abf386"
+    }
+  }
+}

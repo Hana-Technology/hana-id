@@ -19,6 +19,7 @@ const SEPOLIA = 11155111;
 const BASE_SEPOLIA = 84532;
 const OP_SEPOLIA = 11155420;
 const ARBITRUM_SEPOLIA = 421614;
+const SONIC_TESTNET = 14601;
 const OTHER = '0x4444444444444444444444444444444444444444';
 const REFUSED = { kind: 'unavailable', why: 'unsupported', cause: 'transaction' } as const;
 
@@ -37,15 +38,15 @@ const simCalls = (eps: readonly FakeEndpoint[]): SimCall[][] =>
     .map((b) => b.params[0].blockStateCalls.flatMap((blk) => blk.calls));
 
 describe('each chain’s per-transaction gas limit (MAX_TX_GAS)', () => {
-  it('the values and their sources: Sepolia 2^24 (EIP-7825), Base Sepolia and OP Sepolia the same, Arbitrum Sepolia 32,000,000 (Nitro)', () => {
-    expect(MAX_TX_GAS).toEqual({ [SEPOLIA]: 16_777_216n, [BASE_SEPOLIA]: 16_777_216n, [OP_SEPOLIA]: 16_777_216n, [ARBITRUM_SEPOLIA]: 32_000_000n });
+  it('the values and their sources: Sepolia 2^24 (EIP-7825), Base Sepolia and OP Sepolia the same, Arbitrum Sepolia 32,000,000 (Nitro), Sonic testnet the engine’s own 2^24, Base mainnet (the mainnet demo’s) as Base Sepolia', () => {
+    expect(MAX_TX_GAS).toEqual({ [SEPOLIA]: 16_777_216n, [BASE_SEPOLIA]: 16_777_216n, [OP_SEPOLIA]: 16_777_216n, [ARBITRUM_SEPOLIA]: 32_000_000n, [SONIC_TESTNET]: 16_777_216n, 8453: 16_777_216n });
     expect(16_777_216n).toBe(1n << 24n);
     expect(Object.isFrozen(MAX_TX_GAS)).toBe(true);
   });
 
-  it('every chain the engine runs on, and every candidate, carries its own value; Arbitrum Sepolia is a candidate', () => {
+  it('every chain the engine runs on, and every candidate, carries its own value; Arbitrum Sepolia and Sonic testnet are candidates', () => {
     const profiles = { ...PREVIEW_CHAINS, ...PREVIEW_CANDIDATE_CHAINS };
-    expect(Object.keys(profiles).map(Number).sort()).toEqual([BASE_SEPOLIA, SEPOLIA, OP_SEPOLIA, ARBITRUM_SEPOLIA].sort());
+    expect(Object.keys(profiles).map(Number).sort()).toEqual([BASE_SEPOLIA, SEPOLIA, OP_SEPOLIA, ARBITRUM_SEPOLIA, SONIC_TESTNET].sort());
     for (const [id, p] of Object.entries(profiles)) {
       expect(p.maxTxGas, id).toBe(MAX_TX_GAS[Number(id)]);
       expect(Object.isFrozen(p), id).toBe(true);
@@ -55,7 +56,9 @@ describe('each chain’s per-transaction gas limit (MAX_TX_GAS)', () => {
     expect(PREVIEW_CHAINS[BASE_SEPOLIA]?.blockSeconds).toBe(2);
     expect(PREVIEW_CANDIDATE_CHAINS[OP_SEPOLIA]?.blockSeconds).toBe(2);
     expect(PREVIEW_CANDIDATE_CHAINS[ARBITRUM_SEPOLIA]?.blockSeconds).toBe(1);
+    expect(PREVIEW_CANDIDATE_CHAINS[SONIC_TESTNET]?.blockSeconds).toBe(12);
     expect(Object.hasOwn(PREVIEW_CHAINS, ARBITRUM_SEPOLIA)).toBe(false);
+    expect(Object.hasOwn(PREVIEW_CHAINS, SONIC_TESTNET)).toBe(false);
   });
 
   it('every value leaves room: a read at its largest is under it, and a whole round (the user’s call at the limit, both reads at their largest) fits in the lowest provider cap seen', () => {

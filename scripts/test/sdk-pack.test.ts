@@ -318,9 +318,17 @@ describe('sdk-version', () => {
     expect(() => withPackageVersion('{\n  "name": "x"\n}\n', '0.2.0')).toThrow(/no top-level "version"/u);
   });
 
-  // The six-asset price check ships only at or above its gate: the release step refuses a lower version from this source.
+  // A check ships only at or above its gate: the release step refuses a lower version from a source that carries it.
+  it('holds both 0.10.0 gates until sdk-v0.10.0 is tagged: SOL and SUI’s book, and Sonic', () => {
+    expect(UNRELEASED_SDK_MINIMUMS).toEqual({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0', MAINNET_DEMO_SONIC_SDK_MIN: '0.10.0' });
+    for (const v of ['0.9.0', '0.9.9', '0.10.0-rc.1', '0.1.0']) expect(() => checkSdkMinimums(v), v).toThrow(/is below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
+    const sonicOnly = { MAINNET_DEMO_SONIC_SDK_MIN: UNRELEASED_SDK_MINIMUMS.MAINNET_DEMO_SONIC_SDK_MIN! };
+    for (const v of ['0.9.0', '0.9.9', '0.10.0-rc.1', '0.10.0-beta.1']) expect(() => checkSdkMinimums(v, sonicOnly), v).toThrow(/is below MAINNET_DEMO_SONIC_SDK_MIN \(0\.10\.0\)/u);
+    for (const v of ['0.10.0', '0.10.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v), v).not.toThrow();
+  });
+
   it('refuses a version below an unreleased SDK minimum (the SOL and SUI price gate, 0.10.0)', () => {
-    // Each entry names a real minimum (the list empties in the release PR that reaches them).
+    // Each entry names a real minimum.
     for (const [name, min] of Object.entries(UNRELEASED_SDK_MINIMUMS)) expect(() => checkVersion(min), name).not.toThrow();
     const gate = { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0' };
     for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1', '0.10.0-rc.1']) expect(() => checkSdkMinimums(v, gate), v).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);

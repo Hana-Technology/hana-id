@@ -693,9 +693,9 @@ const NETWORKS = {
       { url: 'https://rpc.soniclabs.com', operator: 'Sonic Labs' },
       { url: 'https://sonic-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
       // A third, so Sonic stays checked when Sonic Labs' own RPC can't be reached from here: at least two of the three
-      // must answer and every answer agree. dRPC aggregates (it may route to PublicNode), so it is a spare, not a
-      // replacement for Sonic Labs. Read 2026-12-18: chain 146, the same block hash and intents code as PublicNode.
-      { url: 'https://sonic.drpc.org', operator: 'dRPC' },
+      // must answer and every answer agree. Tenderly's public gateway since 2026-12-21 (dRPC before, off dRPC once its
+      // free tier rate-limited the office IP): read that day, chain 146 and the same block hash as PublicNode.
+      { url: 'https://sonic.gateway.tenderly.co', operator: 'Tenderly' },
     ],
   },
   base: {
@@ -750,10 +750,12 @@ const NETWORKS = {
     kind: 'evm',
     name: 'Polygon',
     chainId: 137,
-    // Polygon: about 1.5 s a block (10,913 blocks in about 4.6 hours). dRPC is the second operator (D1131 point 5).
+    // Polygon: about 1.5 s a block (10,913 blocks in about 4.6 hours). Tenderly is the second operator since 2026-12-21
+    // (dRPC before, D1131 point 5): read that day, the same block hash, Asset Manager code and implementation slot as
+    // PublicNode. polygon-rpc.com refused (its backing key disabled).
     maxHeightGap: 80,
     providers: [
-      { url: 'https://polygon.drpc.org', operator: 'dRPC' },
+      { url: 'https://polygon.gateway.tenderly.co', operator: 'Tenderly' },
       { url: 'https://polygon-bor-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
     ],
   },
@@ -786,11 +788,12 @@ const NETWORKS = {
     kind: 'evm',
     name: 'Ethereum',
     chainId: 1,
-    // Ethereum: 12 s a block. dRPC is the second operator (D1131 point 5).
+    // Ethereum: 12 s a block. Tenderly is the second operator since 2026-12-21 (dRPC before, D1131 point 5): read that
+    // day, the same block hash, Asset Manager code and implementation slot as PublicNode.
     maxHeightGap: 10,
     providers: [
       { url: 'https://ethereum-rpc.publicnode.com', operator: 'Allnodes (PublicNode)' },
-      { url: 'https://eth.drpc.org', operator: 'dRPC' },
+      { url: 'https://mainnet.gateway.tenderly.co', operator: 'Tenderly' },
     ],
   },
   // Piece M5c: Sui mainnet, read over gRPC-web (M2's pair: Mysten and Suiscan, docs/operations.md "Switch-on step for
@@ -832,6 +835,48 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementation: '0x6695855f185e917b593d29b49fffeca02df6b512',
       implementationCodeHash: '0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd',
     }),
+    // The router a Sonic user's own Sodax wallet derives from (sodaxSonicRouterWallet, SODAX_SONIC_ROUTER_READING):
+    // read 2026-12-21 at Sonic blocks 84,401,151 (Sonic Labs) and 84,401,159 (PublicNode), agreeing. A changed
+    // implementation could change that derivation, so a Sonic-start swap rests on it.
+    proxy({
+      id: 'sodax-sonic-wallet-router',
+      name: 'Sodax Sonic Router',
+      network: 'sonic',
+      proxy: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0x6325cdcbfa700ce5bf662e273a65a54ad1d435fa',
+      implementationCodeHash: '0x6f46bfb818e45977e78368d44c3226b475fe66d97a1d8b4c8bc70beb7a53f7d2',
+    }),
+    // The code every Sonic user's router wallet runs. Each wallet is a 379-byte proxy (`MinimalWalletProxy`) with the
+    // router fixed in its code as its beacon: on every call it asks the router's `implementation()` (slot 0) and
+    // delegates to the answer. So the owner Safe's `updateWalletImplementation` changes what every wallet does, the
+    // ones already made included, in one transaction and with no upgrade of the router; this record is what sees it.
+    {
+      kind: 'evm-pointed-code',
+      id: 'sodax-sonic-router-wallet',
+      name: 'Sodax Sonic router wallet code',
+      network: 'sonic',
+      holder: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733',
+      slot: '0x0',
+      implementation: '0x213de7fa4f664c3551bb040a8bdafab4513071fa',
+      implementationCodeHash: '0xadefa2f090b587abfc8d4454a2cb35eb2eef3249cf2bc5a943b29a96249e94b2',
+      upgradeOpcodes: [],
+      immutable:
+        'Read 2026-12-21 at Sonic block 84,401,945 from both providers: the 1,304-byte runtime code (`SonicWallet`, solc 0.8.28; the source SonicScan shows as an exact match compiles to these bytes, the `factory` immutable apart) has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2 and writes no storage. Its three functions: `executeCalls` (only the router may call it), `factory()` (the router) and `registerMe()` (anyone: one fixed call to Sonic’s fee registry, no value). The 379-byte proxy in front of it answers `beacon()` (the router) itself and delegates every other call with data.',
+    },
+    // Who is about to own the router (OpenZeppelin v5 Ownable2Step): the owner names a pending owner in one
+    // transaction (`transferOwnership`) and that address takes over with a second (`acceptOwnership`). The proxy
+    // record above compares the owner; this word shows the step before it.
+    {
+      kind: 'evm-storage',
+      id: 'sodax-sonic-wallet-router-settings',
+      name: 'Sodax Sonic Router settings',
+      network: 'sonic',
+      contract: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733',
+      layout:
+        'SonicRouterWalletFactory (solc 0.8.28; the source SonicScan shows as an exact match compiles to the deployed code, metadata hashes apart): OpenZeppelin v5’s bases keep their state in namespaced slots, so its own variables start at slot 0 (`implementation`, the wallet code: the `sodax-sonic-router-wallet` record) and slot 1 (`blocked`, a mapping of addresses the owner bars from `route`: not watched, a key at a time is all a read can see). `pendingOwner` is the first word of Ownable2Step’s namespace, keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.Ownable2Step")) - 1)) & ~bytes32(uint256(0xff)); it equals `pendingOwner()` at the block read (eth_call, 2026-12-21, block 84,401,945, both providers).',
+      words: [{ label: 'pendingOwner', slot: '0x237e158222e3e6968b72b9db0d8043aacf074ad9f650f0d1606b4d82ee432c00', value: `0x${'0'.repeat(64)}` }],
+    },
     proxy({
       id: 'sodax-hub-asset-manager',
       name: 'Sodax Hub Asset Manager',

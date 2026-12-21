@@ -150,7 +150,7 @@ describe('the reviewed config', () => {
     expect(MAINNET_DEMO.txCapUsdMicros).toBe(9_990_000n);
     expect(MAINNET_DEMO.balanceWarnUsdMicros).toBe(10_000_000n);
     expect(MAINNET_DEMO.validUntilMs - Date.parse(`${MAINNET_DEMO.reviewedAt}T00:00:00Z`)).toBe(45 * 86_400_000);
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
+    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {
@@ -159,7 +159,8 @@ describe('the reviewed config', () => {
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
     expect(event(state)).not.toBeNull();
     expect(event(null)).not.toBeNull();
-    for (const bad of [{ ...state, evmChains: [8453, 1] }, { ...state, evmChains: [146] }, { ...state, evmChains: [8453, 8453] }, { ...state, stellarNetworkPassphrase: 'Test SDF Network ; September 2015' }, { ...state, txCapUsdMicros: 9990000 }, { ...state, extra: 1 }]) {
+    // Sonic (146) is taken from SDK 0.10.0 on, though the vault names it to no SDK yet (mainnet-demo-sonic-prices.test.ts).
+    for (const bad of [{ ...state, evmChains: [8453, 1] }, { ...state, evmChains: [10] }, { ...state, evmChains: [8453, 8453] }, { ...state, stellarNetworkPassphrase: 'Test SDF Network ; September 2015' }, { ...state, txCapUsdMicros: 9990000 }, { ...state, extra: 1 }]) {
       expect(event(bad), JSON.stringify(bad)).toBeNull();
     }
   });
@@ -831,6 +832,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
           ['data: one byte', { data: '0x01' as Hex }, UNKNOWN],
           ['allowPartialFill: true', { allowPartialFill: true }, UNKNOWN],
           ['deadline: zero', { deadline: 0n }, UNKNOWN],
+          ['deadline: already past', { deadline: NOW_SECONDS - 60n }, ['mainnet_demo_unknown_call', 'ok']],
+          ['deadline: exactly now', { deadline: NOW_SECONDS }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: one second past the hour', { deadline: NOW_SECONDS + 3_601n }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: far future', { deadline: 2n ** 255n }, ['mainnet_demo_unknown_call', 'ok']],
         ] as const)('Base → Stellar: %s', (_name, over, expected) => {
@@ -861,6 +864,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
           ['data: one byte', { data: '0x01' as Hex }, UNKNOWN],
           ['allowPartialFill: true', { allowPartialFill: true }, UNKNOWN],
           ['deadline: zero', { deadline: 0n }, UNKNOWN],
+          ['deadline: already past', { deadline: NOW_SECONDS - 60n }, ['mainnet_demo_unknown_call', 'ok']],
+          ['deadline: exactly now', { deadline: NOW_SECONDS }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: one second past the hour', { deadline: NOW_SECONDS + 3_601n }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: far future', { deadline: 2n ** 255n }, ['mainnet_demo_unknown_call', 'ok']],
         ] as const)('Stellar → Base: %s', (_name, over, expected) => {
@@ -871,7 +876,6 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
         it.each([
           ['exactly an hour out', NOW_SECONDS + 3_600n],
           ['one second out', NOW_SECONDS + 1n],
-          ['already past (the intent just can’t be filled)', NOW_SECONDS - 60n],
         ] as const)('accepts a deadline %s, in both directions and modes', (_name, deadline) => {
           expect(reasons(() => baseIntent({ deadline }))).toEqual(['ok', 'ok']);
           expect(reasons(() => stellarIntent({ deadline }))).toEqual(['ok', 'ok']);

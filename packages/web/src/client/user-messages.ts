@@ -1,15 +1,16 @@
-// D861: a plain sentence for the partner's user, beside the developer's `message`. Partners show errors to people who
-// may never have used a wallet (D853); `message` stays developer-facing (it names the CSP, origins, keys and reasons a
+// A plain sentence for the partner's user, beside the developer's `message`. Partners show errors to people who
+// may never have used a wallet; `message` stays developer-facing (it names the CSP, origins, keys and reasons a
 // developer needs, and partners may log or match it), and `userMessage` is the one to show. It is worked out here, in
 // the SDK, from the error's `code` and `data.reason` only: never from `message` or any other text the vault, the API or
 // the network sent, so nothing a page receives can put words in front of the user. Each sentence says what happened,
-// whether anything was done, and what to do (D853 rule 7); no code, key or chain word.
+// whether anything was done, and what to do; no code, key or chain word.
 import { ErrorCode, SOLANA_MAINNET_OFF, SUI_MAINNET_OFF } from '@hana-id/core';
 
 const P = 'Journear Passport';
 
 const NOTHING_SIGNED = 'Nothing was signed.';
 const WALLET_NOT_OPENED = 'We couldn’t open your wallet. Try again.';
+const NOT_APPROVED = `You rejected this in ${P}, or closed it. Nothing was approved.`;
 const CHECK_STOP = `This didn’t pass ${P}’s safety check, so it was stopped. Nothing was signed. Try again.`;
 const TEST_APP = `This app is a test version, so ${P} lets it use only test networks. ${NOTHING_SIGNED}`;
 const TEST_APP_KIND = `This app is a test version, and ${P} doesn’t sign this kind of request for it. ${NOTHING_SIGNED}`;
@@ -19,7 +20,8 @@ const APP_SETUP = `This app isn’t set up correctly with ${P}, so nothing was s
 
 /** The sentence for a code, when `data.reason` doesn't pick a closer one. */
 const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
-  [ErrorCode.userRejected]: `You rejected this in ${P}, or closed it. Nothing was approved.`,
+  // A 4001 without a known `data.reason` (an Approve that didn't match, an older vault): only what is always true.
+  [ErrorCode.userRejected]: 'Not signed. Try again.',
   // Only what is always true: a 4100 can also answer an action that was signed or sent (a sponsored action's refusal).
   [ErrorCode.unauthorized]: `${P} didn’t allow this. You may need to sign in again.`,
   [ErrorCode.unsupportedMethod]: `${P} can’t do this kind of request. ${NOTHING_SIGNED}`,
@@ -58,7 +60,7 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
   login_method_unavailable: 'This way of signing in isn’t available for this app. Choose another one.',
   code_invalid: 'The code was wrong. Sign in again to get a new one.',
   challenge_expired: 'The code expired. Sign in again to get a new one.',
-  // D864: true for whoever made the link and for the email's holder who didn't (the window offers to cancel it); D881:
+  // True for whoever made the link and for the email's holder who didn't (the window offers to cancel it);
   // a waiting Google account gets it too, so it names the sign-in, not the email.
   link_pending: `This sign-in is waiting to be linked to a wallet, so it can’t open one yet. Sign in again and follow the steps in the ${P} window.`,
   link_refused: 'These sign-in methods can’t be linked. Sign in with the one that opened your wallet.',
@@ -67,11 +69,17 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
 
 /** Closer sentences for some `data.reason` values, by code. */
 const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
-  // D865: the user chose to remove this sign-in from the wallet it was linked to; the window finishes the removal (its
+  // The three reasons the SDK keeps on a 4001 (client/errors.ts).
+  [ErrorCode.userRejected]: {
+    rejected: NOT_APPROVED,
+    window_closed: NOT_APPROVED,
+    timed_out: NOT_APPROVED,
+  },
+  // The user chose to remove this sign-in from the wallet it was linked to; the window finishes the removal (its
   // code may still be to come), so the sentence is true either way.
   login_cancelled: {
     link_remove: `You chose to remove this sign-in from that wallet. Finish it in the ${P} window. Then sign in again when you’re ready.`,
-    // D871: the window closed by the user, and a new Google user who didn't share their email address.
+    // The window closed by the user, and a new Google user who didn't share their email address.
     popup_closed: `You closed the ${P} window, so nothing changed. Sign in again when you’re ready.`,
     email_consent_declined: 'You didn’t share your Google email address, so no wallet was opened. Sign in with email instead, or try Google again.',
     google_account_mismatch: 'You picked a different Google account, so nothing changed. Try again with the same account, or sign in with email instead.',
@@ -93,7 +101,7 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     near_network_mismatch: CHECK_STOP,
     near_block_unknown: `${P} couldn’t check this request, so it wasn’t signed. Try again.`,
     near_relayed_delegate: CHECK_STOP,
-    // D871: the vault's other NEAR refusals (before its window, nothing signed).
+    // The vault's other NEAR refusals (before its window, nothing signed).
     near_key_unknown: 'Your account isn’t set up yet, so nothing was signed. Try again in a moment.',
     near_delegate_nonce_used: 'This request was already used, perhaps in another tab. Nothing new was signed. Check whether it went through before you try again.',
     near_delegate_nonce_stale: OUT_OF_DATE_SIGNED,
@@ -101,15 +109,15 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     near_delegate_expiry: OUT_OF_DATE_SIGNED,
     near_delegate_test_app_action: TEST_APP_KIND,
     near_delegate_test_app_receiver: TEST_APP_KIND,
-    // D871: Journear's sandbox mainnet demo (Journear's own app; partner apps never see these).
+    // Journear's sandbox mainnet demo (Journear's own app; partner apps never see these).
     mainnet_demo_over_cap: 'This is over the limit for one payment in this test version. Nothing was signed. Try a smaller amount.',
     mainnet_demo_unknown_call: `${P} can’t tell how much money this could send, so nothing was signed.`,
     mainnet_demo_wrong_destination: 'This would send money to a wallet that isn’t yours, so it was stopped. Nothing was signed.',
     mainnet_demo_unpriced: 'Journear has no price for this token, so nothing was signed.',
     mainnet_demo_prices_stale: 'Journear’s prices for this test version are out of date, so nothing was signed. Try again later.',
-    // M3f (D1174): the Tech Lead's wording, exactly; the values stay in `data` for the developer.
+    // The Tech Lead's wording, exactly; the values stay in `data` for the developer.
     mainnet_demo_low_minimum: 'This swap could return much less than it takes.',
-    // D871: the app's setup with Journear Passport, from any call to Journear's service.
+    // The app's setup with Journear Passport, from any call to Journear's service.
     missing_key: APP_SETUP,
     unknown_app: APP_SETUP,
     scope_conflict: APP_SETUP,
@@ -118,7 +126,7 @@ const BY_REASON: Readonly<Record<string, Readonly<Record<string, string>>>> = Ob
     near_rpc_unavailable: CANT_CHECK,
     near_rpc_single_provider: CANT_CHECK,
     mainnet_demo_unconfirmed: 'Journear couldn’t check this just now, so nothing was signed. Try again in a few seconds.',
-    // D971: Journear's API gave no answer about this device's sign-in (the check before a signature or an identity
+    // Journear's API gave no answer about this device's sign-in (the check before a signature or an identity
     // token, or a quiet tab's unlock). Always raised before anything is signed; the user stays signed in.
     share_unconfirmed: `${P} couldn’t be reached, so nothing was signed. Try again in a few seconds.`,
   },
@@ -222,7 +230,7 @@ const SPONSOR_REASON_TEXT = {
   deadline_out_of_range: SPONSOR.tooSlow,
   session_ended: SPONSOR.signInEnded,
   api_unavailable: SPONSOR.unavailable,
-  // The API's codes for what isn't the user's doing, and the session check's (D856).
+  // The API's codes for what isn't the user's doing, and the session check's.
   paused: SPONSOR.paused,
   sponsorship_paused: SPONSOR.paused,
   gas_price_too_high: SPONSOR.feesHigh,
@@ -249,7 +257,7 @@ const SPONSOR_REASON_TEXT = {
   account_pending: SPONSOR.accountPending,
   account_busy: SPONSOR.busy,
   batch_too_large: SPONSOR.tooBig,
-  // D871: the vault's own refusal of calls it can't use (sponsorPreflight): the vault's words.
+  // The vault's own refusal of calls it can't use (sponsorPreflight): the vault's words.
   invalid_request: SPONSOR.notForThis,
 } satisfies Record<string, string>;
 
@@ -271,7 +279,6 @@ export type SponsorshipReason = KnownSponsorshipReason | (string & {});
 
 const table = (t: object): Readonly<Record<string, string>> => t as Readonly<Record<string, string>>;
 
-// D871. The reasons of Journear Passport's NEAR relay (below).
 /**
  * The reasons of Journear Passport's NEAR relay (`hana.near.relay`, `activate`: the API's codes it passes on as
  * `data.reason` with 4100, `rate_limited` or `api_unavailable`). Some names are also a sponsored action's

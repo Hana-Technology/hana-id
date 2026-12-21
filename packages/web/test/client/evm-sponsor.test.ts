@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HanaError, ProviderRpcError } from '../../src/client/errors.ts';
 import { CALLS_VERSION, EIP5792 } from '../../src/client/ethereum.ts';
-import { HanaEvm, HanaSponsorError, NOT_OFFERED, sponsoredCalls } from '../../src/client/evm-sponsor.ts';
+import { HanaEvm, HanaSponsorError, NONZERO_VALUE_REASON, NOT_OFFERED, sponsoredCalls } from '../../src/client/evm-sponsor.ts';
 import { EVM, LOGGED_IN, LOGGED_OUT, type Setup, flush, rpcFetch, setup } from './harness.ts';
 
 const API = 'https://api.hana.test';
@@ -93,6 +93,12 @@ describe('hana.evm.sendSponsored', () => {
     expect(e.code).toBe(-32602);
     expect(s.vault.seen('evm_sendSponsored')).toEqual([]);
     expect(s.open).not.toHaveBeenCalled();
+  });
+
+  it('a call with a value names the rule for every chain’s coin, not only ETH', () => {
+    expect(NONZERO_VALUE_REASON).toBe('Journear pays network fees only for calls that send no coins');
+    for (const value of [1n, '0x1', '1']) expect(() => sponsoredCalls([{ ...CALL, value }])).toThrow(`calls[0].value must be 0: ${NONZERO_VALUE_REASON}`);
+    expect(() => sponsoredCalls([{ ...CALL, value: '0x0' }])).not.toThrow();
   });
 
   it('chain 0, a chain the vault doesn’t sponsor, or logged out: refused before anything is sent', async () => {

@@ -5,12 +5,14 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { STELLAR_MAINNET_PASSPHRASE, TEST_APP_NETWORK_RULE, identityMessage, mainnetDemoEventPayload } from '@hana-id/core';
 import { functionSelector } from '@hana-id/core/decode';
-import { Asset, Operation } from '@stellar/stellar-base';
+import { Address, Asset, Operation, xdr } from '@stellar/stellar-base';
+import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
+import { invocation, sorobanData, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { parseSolanaAddress, parseSuiAddress } from '@hana-id/core';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { APP_ID, Browser, ENV, type Google, HOUR, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, answerConsent, google, login, makeConfig, openApproval, readyTab, sleepReal, waitLauncher } from './harness.ts';
 import { sdk090TakesMainnetDemoPrices } from '../../../core/test/mainnet-demo-prices-sdk-0.9.ts';
-import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxSwapDeposit, stellarTx } from './chains.ts';
+import { EVM_VAULT, OTHER, SODAX_ASSET_MANAGER_BASE, SODAX_USDC, evmTx, evmTxSigner, sodaxBridgeDeposit, sodaxEmptyDeposit, sodaxEvmSwapDeposit, sodaxStellarSwapCallsFor, sodaxSwapDeposit, stellarTx } from './chains.ts';
 
 let g: Google;
 const tabs: Tab[] = [];
@@ -253,6 +255,59 @@ describe('the mainnet demo in the vault', () => {
     });
   });
 
+  describe('a swap whose deadline comes while the popup is up', () => {
+    const STELLAR_AM = 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3';
+    const STELLAR_USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75';
+    const DEADLINE_WORDS = 'a swap with no deadline, a past one, or one more than an hour away';
+    type S = { evm: string; stellar: string };
+    const base = (s: S, deadline: bigint) => ['eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'base', s.evm, s.evm, deadline) }) }] as const;
+    const stellar = (s: S, deadline: bigint) => {
+      const u128 = (n: bigint) => xdr.ScVal.scvU128(new xdr.UInt128Parts({ hi: xdr.Uint64.fromString('0'), lo: xdr.Uint64.fromString(n.toString()) }));
+      const i128 = (n: bigint) => xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: xdr.Int64.fromString('0'), lo: xdr.Uint64.fromString(n.toString()) }));
+      const bytes = (h: string) => xdr.ScVal.scvBytes(Buffer.from(h.replace(/^0x/u, ''), 'hex'));
+      const addr = (a: string) => new Address(a).toScVal();
+      const args = [addr(s.stellar), addr(STELLAR_USDC_SAC), u128(10_000_000n), bytes(sodaxHubWalletOf('stellar', s.stellar)), bytes(sodaxStellarSwapCallsFor(s.stellar, s.evm, deadline))];
+      const auth = sourceAuth(invocation(STELLAR_AM, 'transfer', args, [invocation(STELLAR_USDC_SAC, 'transfer', [addr(s.stellar), addr(STELLAR_AM), i128(10_000_000n)])]));
+      const tx = txBytes([Operation.invokeContractFunction({ contract: STELLAR_AM, function: 'transfer', args, auth: [auth] })], { source: s.stellar, soroban: sorobanData(), fee: '100000' });
+      return ['stellar_signTransaction', { xdr: Buffer.from(tx).toString('base64'), networkPassphrase: STELLAR_MAINNET_PASSPHRASE }] as const;
+    };
+    const NOW_S = BigInt(NOW / 1000);
+
+    it.each([
+      ['Base', base, { chain: 'evm', chainId: 8453 }],
+      ['Stellar', stellar, { chain: 'stellar' }],
+    ] as const)('H from %s: refused after Approve (the vault assesses again on its fresh clock), nothing signed, no event', async (_n, make, where) => {
+      const s = await session();
+      const [method, params] = make(s, NOW_S + 5n);
+      const reply = s.t.request(method, params);
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      s.t.browser.timers.advance(11_000);
+      answer(s.t, popup, m, true);
+      const error = (await reply).error as { code: number; message: string; data: Record<string, unknown> };
+      expect(error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', ...where } });
+      expect(error.message).toContain(DEADLINE_WORDS);
+      await sleepReal(20);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+
+    it.each([
+      ['Base', base],
+      ['Stellar', stellar],
+    ] as const)('from %s, a deadline still ahead after the popup: signed', async (_n, make) => {
+      const s = await session();
+      const [method, params] = make(s, NOW_S + 600n);
+      const reply = s.t.request(method, params);
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      s.t.browser.timers.advance(11_000);
+      answer(s.t, popup, m, true);
+      expect((await reply).error).toBeUndefined();
+    });
+  });
+
   describe('a Sodax swap or plain deposit (D492)', () => {
     type S = { evm: string; stellar: string };
     const swap = (s: S, hubWallet?: string) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { to: hubWallet }) });
@@ -484,10 +539,11 @@ describe('the mainnet demo in the vault', () => {
       atMs: NOW,
       assets: { ETH: { usdMicros: '2251798500', source: 'live' }, XLM: { usdMicros: '155400', source: 'live' }, USDC: { usdMicros: '1048950', source: 'live' }, EURC: { usdMicros: '1165500', source: 'live' } },
     };
-    /** What the API answers: the six-asset book (SOL and SUI since M3a). The page is told LIVE_PAGE. */
-    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } };
+    /** What the API answers: the eight-asset book (SOL and SUI since M3a; S and USDT for Sonic). The page is told LIVE_PAGE. */
+    const LIVE = { atMs: NOW, assets: { ...LIVE_PAGE.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } };
     const FIXED_PAGE = { atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } };
     const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' };
+    const FIXED_S = { usdMicros: '150000', source: 'fixed' };
     /** 0.002 ETH: $16 at the fixed table, refused; about $4.50 at the market. */
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
@@ -625,11 +681,11 @@ describe('the mainnet demo in the vault', () => {
       expect(pricesOf(s.t)).toHaveLength(told);
     });
 
-    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s six, every time', async () => {
+    it('an SDK 0.9.0 page still gets a book it takes: the four-asset view of the vault’s eight, every time', async () => {
       const browser = new Browser();
       browser.backend.serverNow = () => NOW;
-      // Only SOL and SUI live: the page's view is the fixed table's four, with no time.
-      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI } } };
+      // Only SOL, SUI, S and USDT live: the page's view is the fixed table's four, with no time.
+      browser.backend.app = { ...browser.backend.app, mainnetDemo: true, mainnetDemoPrices: { atMs: NOW, assets: { ...FIXED_PAGE.assets, SOL: LIVE.assets.SOL, SUI: LIVE.assets.SUI, S: LIVE.assets.S, USDT: LIVE.assets.USDT } } };
       const t = await readyTab(browser, { googleJwk: g.jwk, sdk: '0.9.0', config: makeConfig({ serverTimeMs: NOW, settings: { mainnetDemo: true } }) });
       tabs.push(t);
       await t.waitUntil(() => t.events.some((e) => e.event === 'mainnetDemo'), 'the demo’s rules');
@@ -655,12 +711,18 @@ describe('the mainnet demo in the vault', () => {
       await t.waitUntil(() => JSON.stringify(pricesOf(t).at(-1)) === JSON.stringify(LIVE), 'the API’s prices');
       const fixed = pricesOf(t)[0] as { atMs: unknown; assets: object };
       expect(fixed.atMs).toBeNull();
-      expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+      expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
       const told = pricesOf(t).length;
       browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI } } };
       browser.timers.advance(5 * 60_000 + 1);
       await t.waitUntil(() => pricesOf(t).length > told, 'the SUI change');
       expect((pricesOf(t).at(-1) as { assets: { SUI: unknown } }).assets.SUI).toEqual(FIXED_SUI);
+      // A change to S alone is told too.
+      const toldS = pricesOf(t).length;
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI, S: FIXED_S } } };
+      browser.timers.advance(5 * 60_000 + 1);
+      await t.waitUntil(() => pricesOf(t).length > toldS, 'the S change');
+      expect((pricesOf(t).at(-1) as { assets: { S: unknown } }).assets.S).toEqual(FIXED_S);
     });
 
     it.each([['0.9.0'], ['0.10.0-rc.1'], ['0.10']])('an SDK %s page still gets the four-asset view', async (sdk) => {

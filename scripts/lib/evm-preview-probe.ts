@@ -1,6 +1,7 @@
-// evm-preview-probe.ts's body: checks, once and by hand, whether two public test-network endpoints answer the EVM
+// evm-preview-probe.ts's body: checks, once and by hand, whether two public endpoints of a test network answer the EVM
 // preview's simulation the way the engine needs (D976: decisions 1 and 6; a free-tier account only if this shows a
-// gap). A person runs it; nothing schedules it.
+// gap), or two endpoints of one of the staff mainnet demo's chains (core's PREVIEW_MAINNET_DEMO_CHAINS: read-only
+// there too, the same requests; every other mainnet is refused). A person runs it; nothing schedules it.
 //
 // What it sends, and nothing else: `eth_chainId`, `eth_getBlockByNumber`, `eth_getBalance` of the burn address,
 // `eth_getCode` of Permit2's public address (D976 phase 3, review of PR 270: the preview trusts Permit2's own logs and
@@ -19,8 +20,13 @@
 // plus a tip of as much again (the chain must collect the tip, as the engine counts it); and one paying the base fee
 // with PROBE_DATA_BYTES bytes of data (a fee that grows with the transaction's size, an L1 data fee, must still be
 // what the engine counts). On every chain: `eth_blockNumber` of both endpoints a few times (the gap between them, for
+// information), and the first endpoint's latest block and the one CADENCE_BLOCKS before it (the block cadence, for
 // information). On an Arbitrum chain also an `eth_call` of ArbGasInfo's `getL1BaseFeeEstimate()` (the L1 data price:
-// zero means the fee runs could not exercise the L1 data fee, and the probe says so). No key, no project data, no
+// zero means the fee runs could not exercise the L1 data fee, and the probe says so). On a Sonic chain (limits.ts
+// `ChainFamily` 'sonic') the gas checks send no `time` (Sonic ignores it, as the engine's rounds do) and expect each
+// call to be charged a tenth of the gas it left unused, the chain's rule (core's `chargedGas`); the replays then
+// compare that charge with the receipt of a real transfer that left gas unused (searched further back; none: a fail). On every chain, for information: the simulated block's time against its
+// base block's, and the largest gas limit among the transactions of the blocks read. No key, no project data, no
 // user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy. The answers are
 // public chain data.
 //
@@ -44,15 +50,20 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, type PreviewChain, type PreviewRun, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxBlockGap, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
-/** The chains the probe takes: the preview's own, then the candidates (a person probes one before it can be switched on). */
-const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Object.keys(PREVIEW_CANDIDATE_CHAINS).join(', ')}`;
+/**
+ * The chains the probe takes: the preview's own, then the candidates, then the staff mainnet demo's (a person probes
+ * one before it can be switched on).
+ */
+const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Object.keys(PREVIEW_CANDIDATE_CHAINS).join(', ')}; mainnet demo ${Object.keys(PREVIEW_MAINNET_DEMO_CHAINS).join(', ')}`;
 
 export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
   Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia;
-  candidates not switched on yet: 11155420 OP Sepolia, 421614 Arbitrum Sepolia): each alone, then both together.
+  candidates not switched on yet: 11155420 OP Sepolia, 421614 Arbitrum Sepolia, 14601 Sonic testnet), or of a staff
+  mainnet demo chain (8453 Base mainnet; read-only, as everywhere): each alone, then both together. Any other mainnet
+  is refused.
   Sends only zero-value calls from the burn address 0x…dEaD to itself (no fee, the base fee, a tip, some data).
   Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;
@@ -191,13 +202,29 @@ export function describeL1Price(answers: readonly [string, string]): { ok: boole
 /** How many times the gap line reads both endpoints' latest block. */
 export const GAP_SAMPLES = 5;
 
-/** The gap between the two endpoints' latest blocks, sampled: the largest, against MAX_BLOCK_GAP (for information). */
-export function describeGap(samples: readonly (readonly [bigint, bigint])[]): string {
+/**
+ * The gap between the two endpoints' latest blocks, sampled: the largest, against the chain's allowed gap (core's
+ * `maxBlockGap`, default MAX_BLOCK_GAP), for information.
+ */
+export function describeGap(samples: readonly (readonly [bigint, bigint])[], allowed: bigint = MAX_BLOCK_GAP): string {
   if (samples.length === 0) return 'block gap, for information: not read';
   const gaps = samples.map(([x, y]) => (x > y ? x - y : y - x));
   const most = gaps.reduce((m, g) => (g > m ? g : m), 0n);
-  const over = most > MAX_BLOCK_GAP ? `: over it, runs on these two would often be stale (no estimate)` : '';
-  return `block gap, for information: at most ${most} block(s) between the two endpoints' latest in ${samples.length} reads (the engine allows ${MAX_BLOCK_GAP})${over}`;
+  const over = most > allowed ? `: over it, runs on these two would often be stale (no estimate)` : '';
+  return `block gap, for information: at most ${most} block(s) between the two endpoints' latest in ${samples.length} reads (the engine allows ${allowed})${over}`;
+}
+
+/** How many blocks back the cadence line reads, from the first endpoint's latest. */
+export const CADENCE_BLOCKS = 1_000n;
+
+/**
+ * The chain's block cadence, for information: `blocks` blocks took `seconds` (the timestamps of the latest block and
+ * the one CADENCE_BLOCKS before it), beside the engine's simulated block time for the chain.
+ */
+export function describeCadence(blocks: bigint, seconds: bigint, blockSeconds: number): string {
+  if (blocks <= 0n || seconds < 0n) return 'block cadence, for information: not read';
+  const perBlock = Number(seconds) / Number(blocks);
+  return `block cadence, for information: ${blocks} blocks in ${seconds} s (about ${perBlock.toFixed(2)} s a block); the engine's simulated block is the base block's + ${blockSeconds} s`;
 }
 
 /** An Arbitrum chain's latest block's fee recipient, for information: the sequencer, or not (a block made from a delayed message). */
@@ -221,6 +248,14 @@ export const GAS_CAP_STEP = 1_000_000n;
 /** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
 export const REPLAY_BLOCKS = 300;
 /**
+ * On a Sonic chain, the transfer search reads up to this many blocks: it needs a transfer that left gas unused, to
+ * compare Sonic's unused-gas charge with a real receipt, and few do (5 of 354 plain transfers in about 600 Sonic
+ * testnet blocks, 2026-12-21; most wallets give a plain transfer exactly 21,000).
+ */
+export const SONIC_REPLAY_BLOCKS = 1_200;
+/** The blocks the transfer search may read on a chain of `family`. */
+export const replayBlocks = (family: ChainFamily): number => (family === 'sonic' ? SONIC_REPLAY_BLOCKS : REPLAY_BLOCKS);
+/**
  * How far behind the head the search may fall before it starts again from the new head (every REPLAY_HEAD_EVERY blocks
  * read it asks): on a fast chain a search reading blocks one by one falls behind (on Arbitrum Sepolia, about 0.25 s a
  * block, it was some 150 blocks behind after reading 70 on 2026-12-16), past what a provider keeping only recent state
@@ -236,9 +271,28 @@ export const PLAIN_TRANSFER_GAS = 21_000n;
 /** A call's overhead before its first opcode under those old rules (21,000 intrinsic gas, 2 for GAS). */
 export const CLASSIC_OVERHEAD = PLAIN_TRANSFER_GAS + 2n;
 /** Whether a replay set already holds what describeReplay needs: REPLAY_MAX transfers, one of them not PLAIN_TRANSFER_GAS. */
-const replaysEnough = (rs: readonly ReplayTx[]): boolean => rs.length >= REPLAY_MAX && rs.some((r) => r.gasUsed !== PLAIN_TRANSFER_GAS);
-/** The most transfers collected: REPLAY_MAX at 21,000 and REPLAY_MAX at anything else. */
-const keepReplay = (rs: readonly ReplayTx[], gasUsed: bigint): boolean => rs.filter((r) => (r.gasUsed === PLAIN_TRANSFER_GAS) === (gasUsed === PLAIN_TRANSFER_GAS)).length < REPLAY_MAX;
+/**
+ * Whether a transfer's receipt gas is what a plain 21,000 transfer is charged on a chain of `family`: 21,000, and on
+ * Sonic 21,000 plus a tenth of the rest of its gas limit (so a Sonic transfer with a 30,000 limit charged 21,900 is one).
+ */
+export const atPlainTransferGas = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: ChainFamily = 'ethereum'): boolean => {
+  const limit = BigInt(r.tx.gas);
+  return limit >= PLAIN_TRANSFER_GAS && r.gasUsed === chargedGas(family, PLAIN_TRANSFER_GAS, limit);
+};
+/**
+ * On a Sonic chain, whether a plain transfer's replay tests the unused-gas charge: its limit leaves at least
+ * SONIC_UNUSED_GAS_DIVISOR gas over the 21,000 it uses, so the charge (a tenth of that, rounded down) is at least 1.
+ * A limit of 21,001 to 21,009 leaves gas unused but is charged nothing for it: no test of the charge.
+ */
+export const testsUnusedGasCharge = (r: Pick<ReplayTx, 'tx'>): boolean => BigInt(r.tx.gas) - PLAIN_TRANSFER_GAS >= SONIC_UNUSED_GAS_DIVISOR;
+/**
+ * The kind of transfer the search wants at least one of: on a Sonic chain one whose replay tests the unused-gas charge
+ * (testsUnusedGasCharge), elsewhere one not at a plain transfer's gas.
+ */
+export const wantedReplay = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: ChainFamily = 'ethereum'): boolean => (family === 'sonic' ? testsUnusedGasCharge(r) : !atPlainTransferGas(r, family));
+const replaysEnough = (rs: readonly ReplayTx[], family: ChainFamily): boolean => rs.length >= REPLAY_MAX && rs.some((r) => wantedReplay(r, family));
+/** The most transfers collected: REPLAY_MAX of the wanted kind and REPLAY_MAX of the other. */
+const keepReplay = (rs: readonly ReplayTx[], next: ReplayTx, family: ChainFamily): boolean => rs.filter((r) => wantedReplay(r, family) === wantedReplay(next, family)).length < REPLAY_MAX;
 
 const hexQ = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
@@ -258,12 +312,14 @@ export interface GasCapCall {
 
 /**
  * A gas-cap request's `eth_simulateV1` params on block `base`, in the engine's shape (validation on, block N + 1 with
- * N's fee recipient and gas limit), with no fee: from the burn address, `calls` in order (nonces 0, 1, 2…).
+ * N's fee recipient and gas limit; on a Sonic chain no `time`, as the engine sends none there), with no fee: from the
+ * burn address, `calls` in order (nonces 0, 1, 2…).
  */
-export function gasCapParams(base: GasCapBase, blockSeconds: number, calls: readonly GasCapCall[]): unknown[] {
+export function gasCapParams(base: GasCapBase, blockSeconds: number, calls: readonly GasCapCall[], family: ChainFamily = 'ethereum'): unknown[] {
   const burn = BURN_ADDRESS.toLowerCase();
   const sent = calls.map((c, i) => ({ from: burn, to: c.code === 'burn' ? GAS_BURN_ADDRESS : GAS_LEFT_ADDRESS, gas: hexQ(c.gas), maxFeePerGas: '0x0', maxPriorityFeePerGas: '0x0', value: '0x0', nonce: hexQ(i), input: '0x' }));
-  const block = { number: hexQ(base.number + 1n), time: hexQ(base.timestamp + BigInt(blockSeconds)), gasLimit: hexQ(base.gasLimit), feeRecipient: base.miner, baseFeePerGas: '0x0' };
+  const time = family === 'sonic' ? {} : { time: hexQ(base.timestamp + BigInt(blockSeconds)) };
+  const block = { number: hexQ(base.number + 1n), ...time, gasLimit: hexQ(base.gasLimit), feeRecipient: base.miner, baseFeePerGas: '0x0' };
   const overrides = { [GAS_BURN_ADDRESS]: { code: GAS_BURN_CODE }, [GAS_LEFT_ADDRESS]: { code: GAS_LEFT_CODE }, [burn]: { nonce: '0x0' } };
   return [{ blockStateCalls: [{ blockOverrides: block, stateOverrides: overrides, calls: sent }], traceTransfers: true, validation: true, returnFullTransactions: false }, hexQ(base.number)];
 }
@@ -296,16 +352,25 @@ function gasSeen(answer: Answer, count: number): Seen[] | string {
  *   - that call started with exactly `maxTxGas` less the intrinsic gas the provider charged it (its gas used less the
  *     code's own GAS_LEFT_EXECUTION), as a real send does: so a contract comparing `gasleft()` with what a real send
  *     would have sees the same number. `overhead` (`maxTxGas` − what it saw) is printed: on Sepolia 15,002 since its
- *     intrinsic gas changed (a value-0 call is charged 15,000 there), 21,002 on Base and OP Sepolia.
+ *     intrinsic gas changed (a value-0 call is charged 15,000 there), 21,002 on Base and OP Sepolia. On a Sonic chain
+ *     the gas used also holds a tenth of the gas the call left unused (core's `chargedGas`): the intrinsic gas is
+ *     what that rule, run back from the gas seen, must give exactly.
  * Whether the provider's intrinsic gas is the chain's own is the replay's question (describeReplay).
  */
-export function describeGasCap(maxTxGas: bigint, answer: Answer): { ok: boolean; line: string; overhead?: bigint } {
+export function describeGasCap(maxTxGas: bigint, answer: Answer, family: ChainFamily = 'ethereum'): { ok: boolean; line: string; overhead?: bigint } {
   const seen = gasSeen(answer, 3);
   if (typeof seen === 'string') return { ok: false, line: `gas cap: ${seen}` };
   const [, atMax, below] = seen;
   if (!atMax || !below) return { ok: false, line: 'gas cap: a call returning its gas failed' };
   if (atMax.seen - below.seen !== GAS_CAP_STEP) return { ok: false, line: `gas cap: a call asking for ${maxTxGas} saw ${atMax.seen}: this provider lowers a call's gas without saying so` };
   const overhead = maxTxGas - atMax.seen;
+  if (family === 'sonic') {
+    // The call's real use, if it started as a real send: the intrinsic gas (the overhead less 2 for GAS) and the code's.
+    const real = overhead - 2n + GAS_LEFT_EXECUTION;
+    const want = real >= 0n && real <= maxTxGas ? chargedGas('sonic', real, maxTxGas) : -1n;
+    if (atMax.used !== want) return { ok: false, line: `gas cap: a call asking for ${maxTxGas} started with ${atMax.seen + 2n} and was charged ${atMax.used}, not ${want} (its use plus a tenth of the gas left, Sonic's rule): a contract could tell this run from a real send` };
+    return { ok: true, overhead, line: `gas cap: ok, a call asking for ${maxTxGas} (the chain's limit) got all of it, and started as a real send does: overhead ${overhead} (${overhead - 2n} intrinsic gas, 2 for GAS); charged ${atMax.used}, its use plus a tenth of the gas left` };
+  }
   const intrinsic = atMax.used - GAS_LEFT_EXECUTION;
   if (overhead !== intrinsic + 2n) return { ok: false, line: `gas cap: a call asking for ${maxTxGas} started with ${atMax.seen + 2n}, not ${maxTxGas - intrinsic} (the gas asked less the ${intrinsic} charged up front): a contract could tell this run from a real send` };
   return { ok: true, overhead, line: `gas cap: ok, a call asking for ${maxTxGas} (the chain's limit) got all of it, and started as a real send does: overhead ${overhead} (${intrinsic} intrinsic gas, 2 for GAS)` };
@@ -340,6 +405,24 @@ export function describeGasCapInfo(asked: bigint, overhead: bigint, answer: Answ
   return given >= asked ? `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) got all of it` : `gas cap, for information: a call asking for ${asked} (the rest of the block's gas limit) got about ${given}: this endpoint caps a call there`;
 }
 
+/**
+ * For information (never a fail): the simulated block's time in a gas-cap answer against the base block's, beside
+ * the step the engine requires (`want`: the chain's block time; on Sonic the simulation's fixed 12 s), so a person
+ * sees it if a provider's rule changes (the engine's rounds fail closed then).
+ */
+export function describeSimulatedTime(baseTimestamp: bigint, answer: Answer, want: number): string {
+  const t = (answer.result as { timestamp?: unknown }[] | undefined)?.[0]?.timestamp;
+  if (typeof t !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/u.test(t)) return 'simulated block time, for information: not in the answer';
+  const step = BigInt(t) - baseTimestamp;
+  return `simulated block time, for information: the base block's + ${step} s (the engine requires + ${want} s${step === BigInt(want) ? '' : ': its runs will fail here'})`;
+}
+
+/** For information (never a fail): the largest gas limit among the transactions of the blocks read, beside MAX_TX_GAS. */
+export function describeLargestGasLimit(largest: bigint, blocks: number, maxTxGas: bigint): string {
+  if (blocks === 0 || largest === 0n) return 'gas limits, for information: no transaction read';
+  return `gas limits, for information: the largest in the ${blocks} latest block(s) read was ${largest} (the engine's limit here: ${maxTxGas}${largest > maxTxGas ? '; a transaction asking for more gets the amber line' : ''})`;
+}
+
 /** A real plain transfer to replay: its block, its parent and the transaction, as the chain has them, and its receipt's gas. */
 export interface ReplayTx {
   block: { number: string; timestamp: string; gasLimit: string; miner: string; baseFeePerGas?: string };
@@ -365,12 +448,18 @@ export function replayParams(r: ReplayTx): unknown[] {
  * provider runs the chain's current intrinsic gas rules (which on Sepolia now depend on the transfer: 12,000, 15,000,
  * 21,000 or 204,600 in the receipts read 2026-12-16), so describeGasCap's overhead is what a real send has. With
  * `overhead` other than the old rules' 21,002, at least one replay must have cost something other than 21,000 (a
- * value transfer costs that under both), else "not proven", a fail.
+ * value transfer costs that under both), else "not proven", a fail. On a Sonic chain a receipt's gas holds a tenth of
+ * the gas the transfer left unused, and so must the replay's; "a plain transfer's gas" is then 21,000 plus that
+ * (atPlainTransferGas). A pass there also needs a replay that ran of a transfer charged at least 1 gas for its unused
+ * gas (testsUnusedGasCharge: its limit 10 or more over 21,000), the only kind whose receipt shows the charge: else
+ * "not proven", a fail, as the charge was never compared with the chain's.
  */
-export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[], overhead?: bigint): { ok: boolean; line: string } {
-  if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` };
+export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[], overhead?: bigint, family: ChainFamily = 'ethereum'): { ok: boolean; line: string } {
+  if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${replayBlocks(family)} blocks to replay: run the probe again later` };
   const charged: bigint[] = [];
   const skipped: string[] = [];
+  let plain = 0;
+  let withLeftover = 0;
   for (const { r, answer } of replays) {
     const c = (answer.result as { calls?: { gasUsed?: unknown; status?: unknown }[] }[] | undefined)?.[0]?.calls?.[0];
     // An error answer (a rate limit, a refusal) replays nothing: skipped, said. A replay that ran must match.
@@ -381,6 +470,8 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
     const sim = BigInt(c.gasUsed);
     if (sim !== r.gasUsed) return { ok: false, line: `intrinsic gas: ${r.tx.hash} (block ${BigInt(r.block.number)}): the chain charged ${r.gasUsed}, this provider's simulation ${sim}: it doesn't run the chain's current gas rules` };
     charged.push(sim);
+    if (atPlainTransferGas(r, family)) plain++;
+    if (testsUnusedGasCharge(r)) withLeftover++;
   }
   const also = skipped.length === 0 ? '' : `; ${skipped.length} not replayed (${skipped.join('; ')})`;
   // Every replay refused: the provider's own limit (PublicNode's Sepolia endpoint often answers -38026 "Client
@@ -389,10 +480,15 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
   if (charged.length === 0) return { ok: false, line: `intrinsic gas: not checked, this provider refused every replay${also}: it may not simulate on past blocks; run the probe again later` };
   // On a chain whose rules changed (an overhead other than the old 21,002), a value transfer costs 21,000 under the
   // old rules and the new alike: only a transfer the new rules charge differently shows the provider runs them.
-  if (overhead !== undefined && overhead !== CLASSIC_OVERHEAD && charged.every((g) => g === PLAIN_TRANSFER_GAS)) {
+  if (overhead !== undefined && overhead !== CLASSIC_OVERHEAD && plain === charged.length) {
     return { ok: false, line: `intrinsic gas: not proven: every transfer replayed cost ${PLAIN_TRANSFER_GAS}, as under the old rules too, and this chain's overhead is ${overhead}: run the probe again later` };
   }
-  return { ok: true, line: `intrinsic gas: ok, ${charged.length} real transfer(s) replayed, each charged exactly as on the chain (${charged.join(', ')})${also}` };
+  // Sonic: only a transfer that left gas unused shows the unused-gas charge; with none replayed it wasn't compared.
+  if (family === 'sonic' && withLeftover === 0) {
+    return { ok: false, line: `intrinsic gas: not proven: no transfer replayed left gas unused, so Sonic's unused-gas charge was not compared with the chain's${also}: run the probe again later` };
+  }
+  const sonic = family === 'sonic' ? `; ${withLeftover} with gas left over (the unused-gas charge as on the chain)` : '';
+  return { ok: true, line: `intrinsic gas: ok, ${charged.length} real transfer(s) replayed, each charged exactly as on the chain (${charged.join(', ')})${sonic}${also}` };
 }
 
 /** What an endpoint's CORS answers say: whether the window (on `origin`) may call it, and why not. */
@@ -413,8 +509,9 @@ export function describePermit2(chainId: number, codes: readonly [string, string
   const want = Object.hasOwn(pinned, chainId) ? pinned[chainId] : undefined;
   if (a === '0x' || a === undefined) {
     if (want !== undefined) return { ok: false, line: `Permit2: no code at its address, expected ${want}: chain ${chainId} has a pinned Permit2, so these endpoints don't serve its real state` };
-    // D976 phase 6 (D1096 point 8): a candidate chain without Permit2 is left out of the preview.
-    if (isPreviewCandidateChain(chainId)) return { ok: false, line: `Permit2: no code at its address on chain ${chainId}: a chain without Permit2 is left out of the preview` };
+    // A candidate chain without Permit2 is left out of the preview: it stays out until Permit2 is deployed there and its
+    // code hash pinned (no "without Permit2" mode).
+    if (isPreviewCandidateChain(chainId)) return { ok: false, line: `Permit2 missing: no code at its address on chain ${chainId}: a chain without Permit2 is left out of the preview` };
     return { ok: true, line: 'Permit2: no code at its address on this chain (no Permit2 row can show: harmless)' };
   }
   if (!/^0x([0-9a-f]{2})+$/u.test(a)) return { ok: false, line: 'Permit2: the code returned is not hex' };
@@ -480,10 +577,13 @@ function isBareOrigin(v: string): boolean {
 
 /** Runs the probe; returns the exit code. */
 export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
-  // A candidate (phase 6) is probed before it can be switched on: the engine runs on it for the probe only.
+  // A candidate (phase 6) is probed before it can be switched on: the engine runs on it for the probe only. A staff
+  // mainnet demo chain likewise, and only those mainnets: the engine runs on one for the demo's window and the probe.
   const candidate = !isPreviewChain(o.chainId) && isPreviewCandidateChain(o.chainId);
-  if (!isPreviewChain(o.chainId) && !candidate) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers or may try (${PROBE_CHAINS})`);
+  const mainnetDemo = !isPreviewChain(o.chainId) && !candidate && isPreviewMainnetDemoChain(o.chainId);
+  if (!isPreviewChain(o.chainId) && !candidate && !mainnetDemo) throw new CliError(`--chain ${o.chainId} is not a chain the preview covers or may try (${PROBE_CHAINS})`);
   if (candidate) o.log(`chain ${o.chainId} is a candidate: the preview doesn't run there yet; a pass here is one of the steps to switch it on (docs/operations.md)`);
+  if (mainnetDemo) o.log(`chain ${o.chainId} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent; a pass here is one of the steps to switch it on (docs/operations.md)`);
   for (const u of o.rpcs) if (!isEndpointUrl(u)) throw new CliError(`--rpc ${u}: must be https with no credentials (http only on the loopback)`);
   if (new URL(o.rpcs[0]).origin === new URL(o.rpcs[1]).origin) throw new CliError('the two --rpc endpoints must be different origins');
   if (!isBareOrigin(o.origin)) throw new CliError(`--origin ${o.origin}: must be a bare origin (the env's authOrigin, such as https://auth.example)`);
@@ -578,12 +678,14 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   // D1102's gas-cap case, per endpoint: a call asking for the chain's MAX_TX_GAS must get all of it and start as a real
   // send would (the engine refuses a transaction asking for more), and the engine's whole round must fit in one
   // request's gas. Then real plain transfers replayed: the provider's intrinsic gas must be the chain's.
-  const { maxTxGas, blockSeconds, family } = (candidate ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
+  const { maxTxGas, blockSeconds, family } = (candidate ? PREVIEW_CANDIDATE_CHAINS : mainnetDemo ? PREVIEW_MAINNET_DEMO_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
   const arbitrum = family === 'arbitrum';
   // A full read on this chain (more on Arbitrum: ArbSys and the L1 data fee).
   const fullRead = maxReaderGas(family);
   type RawBlock = ReplayTx['block'] & { transactions: { hash: string; type: string; from: string; to: string | null; input: string; value: string; gas: string; nonce: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string; accessList?: unknown[]; authorizationList?: unknown[] }[] };
   const replays: ReplayTx[] = [];
+  // For information: the largest gas limit among the transactions of the blocks read (beside the engine's limit).
+  const gasLimits = { largest: 0n, blocks: 0 };
   // Each endpoint's replays, made as soon as each transfer is found (newest first): a provider that keeps only recent
   // state (PublicNode's Arbitrum Sepolia endpoint simulated on about the latest 128 blocks, 32 s there, on 2026-12-16)
   // can then still replay it. A refusal is retried twice: some providers balance requests over nodes that differ in
@@ -608,7 +710,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     let top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
     let n = top;
     const read = new Set<bigint>();
-    for (let scanned = 0; scanned < REPLAY_BLOCKS && !replaysEnough(replays); scanned++) {
+    for (let scanned = 0; scanned < replayBlocks(family) && !replaysEnough(replays, family); scanned++) {
       if (scanned > 0 && scanned % REPLAY_HEAD_EVERY === 0) {
         const head = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
         if (head > top && head - n > REPLAY_MAX_LAG) [top, n] = [head, head];
@@ -627,14 +729,16 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
       // A transfer whose sender or recipient an earlier transaction of the block touched is skipped: the parent's
       // state isn't the state it ran on.
       const touched = new Set<string>();
+      gasLimits.blocks++;
       for (const t of b.transactions) {
+        if (/^0x[0-9a-fA-F]{1,16}$/u.test(t.gas) && BigInt(t.gas) > gasLimits.largest) gasLimits.largest = BigInt(t.gas);
         const from = t.from.toLowerCase();
         const to = t.to?.toLowerCase() ?? null;
         const plainTx = t.type === '0x2' && to !== null && t.input === '0x' && (t.accessList ?? []).length === 0 && t.authorizationList === undefined && t.maxFeePerGas !== undefined && t.maxPriorityFeePerGas !== undefined;
         const clean = !touched.has(from) && (to === null || !touched.has(to));
         touched.add(from);
         if (to !== null) touched.add(to);
-        if (!plainTx || !clean || replaysEnough(replays)) continue;
+        if (!plainTx || !clean || replaysEnough(replays, family)) continue;
         // A recipient with code would run it: only the intrinsic gas is wanted.
         if ((await ask<string>(o.rpcs[0], 'eth_getCode', [to, hexQ(BigInt(b.number) - 1n)])) !== '0x') continue;
         const receipt = await ask<{ gasUsed: string; status: string; gasUsedForL1?: string }>(o.rpcs[0], 'eth_getTransactionReceipt', [t.hash]);
@@ -643,9 +747,9 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         // replay runs at a zero base fee (Nitro then charges no L1 gas), so only the chain's own gas rules are compared.
         if (arbitrum && (typeof receipt.gasUsedForL1 !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/u.test(receipt.gasUsedForL1))) continue;
         const l2Gas = BigInt(receipt.gasUsed) - (arbitrum ? BigInt(receipt.gasUsedForL1 as string) : 0n);
-        if (receipt.status !== '0x1' || !keepReplay(replays, l2Gas)) continue;
         const baseFee = arbitrum ? { baseFeePerGas: '0x0' } : b.baseFeePerGas === undefined ? {} : { baseFeePerGas: b.baseFeePerGas };
         const r: ReplayTx = { block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...baseFee }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: l2Gas };
+        if (receipt.status !== '0x1' || !keepReplay(replays, r, family)) continue;
         replays.push(r);
         await Promise.all(o.rpcs.map(async (url) => replayed.get(url)?.push({ r, answer: await replayOn(url, r) })));
       }
@@ -654,6 +758,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     o.log(`intrinsic gas: reading recent transfers failed (${(e as Error).message})`);
     failures++;
   }
+  o.log(describeLargestGasLimit(gasLimits.largest, gasLimits.blocks, maxTxGas));
   const overheads: bigint[] = [];
   for (const url of o.rpcs) {
     const origin = new URL(url).origin;
@@ -664,13 +769,15 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
       const h = await ask<{ number: string; timestamp: string; gasLimit: string; miner: string }>(url, 'eth_getBlockByNumber', ['latest', false]);
       // The engine's fee recipient: the block's, on Arbitrum always the sequencer.
       base = { number: BigInt(h.number), timestamp: BigInt(h.timestamp), gasLimit: BigInt(h.gasLimit), miner: arbitrum ? ARBITRUM_SEQUENCER : h.miner.toLowerCase() };
-      const g = describeGasCap(maxTxGas, await simulate(gasCapParams(base, blockSeconds, gasCapCalls(maxTxGas, fullRead))));
+      const capAnswer = await simulate(gasCapParams(base, blockSeconds, gasCapCalls(maxTxGas, fullRead), family));
+      o.log(`${origin}: ${describeSimulatedTime(base.timestamp, capAnswer, family === 'sonic' ? SONIC_SIMULATED_BLOCK_SECONDS : blockSeconds)}`);
+      const g = describeGasCap(maxTxGas, capAnswer, family);
       o.log(`${origin}: ${g.line}`);
       if (!g.ok) failures++;
       overhead = g.overhead;
       if (overhead !== undefined) {
         overheads.push(overhead);
-        const p = describeGasPool(maxTxGas, overhead, await simulate(gasCapParams(base, blockSeconds, gasPoolCalls(maxTxGas, fullRead))), fullRead);
+        const p = describeGasPool(maxTxGas, overhead, await simulate(gasCapParams(base, blockSeconds, gasPoolCalls(maxTxGas, fullRead), family)), fullRead);
         o.log(`${origin}: ${p.line}`);
         if (!p.ok) failures++;
       }
@@ -682,12 +789,12 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     if (base !== null && overhead !== undefined && base.gasLimit > maxTxGas) {
       const asked = base.gasLimit - fullRead;
       try {
-        o.log(`${origin}: ${describeGasCapInfo(asked, overhead, await simulate(gasCapParams(base, blockSeconds, [{ code: 'burn', gas: fullRead }, { code: 'left', gas: asked }])))}`);
+        o.log(`${origin}: ${describeGasCapInfo(asked, overhead, await simulate(gasCapParams(base, blockSeconds, [{ code: 'burn', gas: fullRead }, { code: 'left', gas: asked }], family)))}`);
       } catch (e) {
         o.log(`${origin}: gas cap, for information: not read (${(e as Error).message})`);
       }
     }
-    const d = describeReplay(replayed.get(url) ?? [], overhead);
+    const d = describeReplay(replayed.get(url) ?? [], overhead, family);
     o.log(`${origin}: ${d.line}`);
     if (!d.ok) failures++;
   }
@@ -696,7 +803,17 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     failures++;
   }
 
-  // For information: how far apart the two endpoints' latest blocks are (a fast chain leaves MAX_BLOCK_GAP less time).
+  // For information: the chain's block cadence (from the first endpoint), beside the simulated block's time.
+  try {
+    const top = await ask<{ number: string; timestamp: string }>(o.rpcs[0], 'eth_getBlockByNumber', ['latest', false]);
+    const back = BigInt(top.number) > CADENCE_BLOCKS ? CADENCE_BLOCKS : BigInt(top.number);
+    const old = await ask<{ timestamp: string }>(o.rpcs[0], 'eth_getBlockByNumber', [hexQ(BigInt(top.number) - back), false]);
+    o.log(describeCadence(back, BigInt(top.timestamp) - BigInt(old.timestamp), family === 'sonic' ? SONIC_SIMULATED_BLOCK_SECONDS : blockSeconds));
+  } catch (e) {
+    o.log(`block cadence, for information: not read (${(e as Error).message})`);
+  }
+
+  // For information: how far apart the two endpoints' latest blocks are (a fast chain leaves the gap less time).
   const gaps: [bigint, bigint][] = [];
   for (let i = 0; i < GAP_SAMPLES; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, o.gapIntervalMs ?? 300));
@@ -707,7 +824,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
       // A sample not read is left out (for information only).
     }
   }
-  o.log(describeGap(gaps));
+  o.log(describeGap(gaps, maxBlockGap(o.chainId)));
 
   // On an Arbitrum chain: the L1 data price, so that a pass never reads as "the L1 data fee was checked" when the
   // price is 0 and the fee runs could not show it.
@@ -766,7 +883,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     ];
     for (const [label, endpoints] of runs) {
       const started = Date.now();
-      const run = await previewSource({ chainId: o.chainId, endpoints, ...(candidate ? { probeCandidate: true } : {}) }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
+      const run = await previewSource({ chainId: o.chainId, endpoints, ...(candidate ? { probeCandidate: true } : {}), ...(mainnetDemo ? { mainnetDemo: true } : {}) }).run({ chainId: o.chainId, from: BURN_ADDRESS, tx }, signal());
       const r = describe(run);
       o.log(`${what}, ${label}: ${r.line} (${Date.now() - started} ms)`);
       if (!r.ok) failures++;
@@ -774,11 +891,11 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   }
   if (feeCap === null) o.log(`base fee: not tried (${notTried})`);
   for (const what of owed) o.log(`${what}: not tried (the burn address holds too little coin on this chain to pay it)`);
-  // A candidate (phase 6) can't pass with a fee check owed: they are the checks that would show a provider charging a
-  // fee in the simulation that the engine doesn't count (an L1 data fee apart from the gas), or not collecting a tip it
-  // counts (security review of PR 455).
-  if ((feeCap === null || owed.length > 0) && candidate) {
-    o.log(`base fee: required on a candidate chain, with its tip and data runs (it stays out until they run and pass)`);
+  // A candidate (phase 6), or a mainnet demo chain, can't pass with a fee check owed: they are the checks that would
+  // show a provider charging a fee in the simulation that the engine doesn't count (an L1 data fee apart from the gas),
+  // or not collecting a tip it counts (security review of PR 455).
+  if ((feeCap === null || owed.length > 0) && (candidate || mainnetDemo)) {
+    o.log(`base fee: required on a ${candidate ? 'candidate' : 'mainnet demo'} chain, with its tip and data runs (it stays out until they run and pass)`);
     failures++;
   }
   if (o.record) {

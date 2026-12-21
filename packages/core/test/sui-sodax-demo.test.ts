@@ -9,6 +9,7 @@ import * as reviews from '../src/reviewed-programs.ts';
 import { readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER, SUI_TESTNET_CHAIN_IDENTIFIER, SUI_REFUSALS, decodeSuiTransactionData, suiPlainSend, suiTransactionDigest } from '../src/sui/codec.ts';
 import { signSuiTransfer } from '../src/sui/sign.ts';
+import { liveSuiDeposit, liveSuiRoute } from '../src/sui/sodax.ts';
 import { SUI_TRANSACTION_REFUSALS, suiTokenSend, suiTransaction } from '../src/sui/token.ts';
 import REAL from './fixtures/sodax-sui-deposits.json' with { type: 'json' };
 import BUILT from './fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
@@ -44,6 +45,9 @@ function reviewed(ids: string[], waiting = false) {
     review: { signer: reviews.PROGRAM_SIGNER, date, note: reviews.reviewNotePath(e, date), noteSha256, decision: 'D1', entry: e.id, program: e.program, code: e.code },
   } : e);
 }
+/** Both ends of the Base routes the tests mostly use: the Sui source and Base's own entry of the same reading. */
+const BRIDGE = ['sodax-sui-bridge', 'sodax-base-bridge'];
+const SWAP = ['sodax-sui-swap', 'sodax-base-swap'];
 function enable(ids: string[], waiting = false) {
   const list = reviewed(ids, waiting);
   vi.spyOn(reviews, 'liveReviewedCalls').mockImplementation((chain, program) => gate(chain, program, list, notes));
@@ -85,7 +89,7 @@ describe('the opt-in Sui rule', () => {
       .replaceAll(BUILT.hubWallet.slice(2).toLowerCase(), sodaxHubWalletOf('sui', USER_ADDRESS).slice(2).toLowerCase()));
     const own = { ...sodax, receivers: { wallets: { ...wallets, sui: USER_ADDRESS } } };
     expect(() => signSuiTransfer(USER_SEED, bytes, 'mainnet', { sodax: own })).toThrow(SUI_REFUSALS.sui_move_call);
-    enable(['sodax-sui-bridge']);
+    enable(BRIDGE);
     expect(assessMainnetDemo(subject(bytes, USER_ADDRESS), nowMs, fixed, own.receivers).ok).toBe(true);
     expect(() => signSuiTransfer(USER_SEED, bytes, 'mainnet')).toThrow(SUI_REFUSALS.sui_move_call);
     expect(() => signSuiTransfer(USER_SEED, bytes, 'mainnet', Object.create({ sodax: own }))).toThrow(SUI_REFUSALS.sui_move_call);
@@ -96,7 +100,7 @@ describe('the opt-in Sui rule', () => {
   });
 
   it.each(BUILT.transactions.filter((t) => t.name.includes('whole coin')))('$name needs an independently supplied amount, then the full binding', ({ name }) => {
-    enable(['sodax-sui-bridge']);
+    enable(BRIDGE);
     const s = built(name);
     const tx = decodeSuiTransactionData(s.bytes);
     expect(assess(s)).toMatchObject(refused);
@@ -117,20 +121,117 @@ describe('the opt-in Sui rule', () => {
   });
 });
 
+describe('both ends of the route (liveSuiRoute): the demo and the signer', () => {
+  // The built deposits, rebound to a test key so that the signer can be reached (sender, gas owner and hub wallet).
+  const rebound = (b: Uint8Array) => fromHex(toHex(b).replaceAll(BUILT.user.slice(2), USER_ADDRESS.slice(2))
+    .replaceAll(BUILT.hubWallet.slice(2).toLowerCase(), sodaxHubWalletOf('sui', USER_ADDRESS).slice(2).toLowerCase()));
+  const own = { ...sodax, receivers: { wallets: { ...wallets, sui: USER_ADDRESS } } };
+  const demo = (s: ApprovalSubject) => assessMainnetDemo(subject(rebound(s.bytes), USER_ADDRESS), nowMs, fixed, own.receivers);
+  const sign = (s: ApprovalSubject) => () => signSuiTransfer(USER_SEED, rebound(s.bytes), 'mainnet', { sodax: own });
+  const toArbitrum = built('Sui USDC → Arbitrum USDC (merge, split)');
+  const toStellar = built('Sui USDC → Stellar USDC (split)');
+
+  it('unsigned at merge: no route is live, whatever its destination', () => {
+    for (const reading of ['swap', 'bridge'] as const) for (const to of ['Base', 'Arbitrum', 'Stellar', 'Sui', 'Solana']) expect(liveSuiRoute(reading, to), `${reading} ${to}`).toBe(false);
+    for (const s of [swap, bridge]) expect(sign(s)).toThrow(SUI_REFUSALS.sui_move_call);
+  });
+
+  it('the source entry alone is not enough: the demo and the signer refuse, the Base end missing', () => {
+    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    expect(liveSuiDeposit('swap')).toBe(true);
+    expect(liveSuiDeposit('bridge')).toBe(true);
+    expect(liveSuiRoute('swap', 'Base')).toBe(false);
+    expect(liveSuiRoute('bridge', 'Base')).toBe(false);
+    for (const s of [swap, bridge]) {
+      expect(demo(s)).toMatchObject(noEntry);
+      expect(sign(s)).toThrow(SUI_REFUSALS.sui_move_call);
+    }
+  });
+
+  it('the destination entry alone is not enough', () => {
+    enable(['sodax-base-swap', 'sodax-base-bridge']);
+    for (const s of [swap, bridge]) {
+      expect(demo(s)).toMatchObject(noEntry);
+      expect(sign(s)).toThrow(SUI_REFUSALS.sui_move_call);
+    }
+  });
+
+  it('both ends of the same reading: valued, and the signer reaches the key; the other reading’s end is not enough', () => {
+    enable(SWAP);
+    expect(demo(swap).ok).toBe(true);
+    expect(sign(swap)).toThrow('reached signing primitive');
+    // The bridge's source is not live, and a swap's Base end doesn't cover a bridge.
+    expect(demo(bridge)).toMatchObject(noEntry);
+    expect(sign(bridge)).toThrow(SUI_REFUSALS.sui_move_call);
+    enable(['sodax-sui-bridge', 'sodax-base-swap']);
+    expect(demo(bridge)).toMatchObject(noEntry);
+    expect(sign(bridge)).toThrow(SUI_REFUSALS.sui_move_call);
+    enable(BRIDGE);
+    expect(demo(bridge).ok).toBe(true);
+    expect(sign(bridge)).toThrow('reached signing primitive');
+  });
+
+  it('a destination on another network’s entry doesn’t count: Base’s end covers neither Arbitrum nor Stellar', () => {
+    enable(BRIDGE);
+    for (const s of [toArbitrum, toStellar]) {
+      expect(demo(s)).toMatchObject(noEntry);
+      expect(sign(s)).toThrow(SUI_REFUSALS.sui_move_call);
+    }
+    expect(liveSuiRoute('bridge', 'Arbitrum')).toBe(false);
+    enable(['sodax-sui-bridge', 'sodax-arbitrum-bridge']);
+    expect(demo(toArbitrum).ok).toBe(true);
+    expect(sign(toArbitrum)).toThrow('reached signing primitive');
+    expect(demo(bridge)).toMatchObject(noEntry);
+    expect(demo(toStellar)).toMatchObject(noEntry);
+  });
+
+  it('a destination end still waiting (a signed swap waiting on S1) is not live', () => {
+    enable(['sodax-sui-swap', 'sodax-base-swap'], true);
+    expect(liveSuiRoute('swap', 'Base')).toBe(false);
+    expect(sign(swap)).toThrow(SUI_REFUSALS.sui_move_call);
+  });
+
+  it('paying out on Solana needs Solana’s own entry of the same reading, the payout switch on as built', () => {
+    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    expect(liveSuiRoute('swap', 'Solana')).toBe(false);
+    expect(liveSuiRoute('bridge', 'Solana')).toBe(false);
+    enable(['sodax-sui-swap', 'sodax-sui-bridge', 'sodax-solana-bridge']);
+    expect(liveSuiRoute('swap', 'Solana')).toBe(false);
+    expect(liveSuiRoute('bridge', 'Solana')).toBe(true);
+    enable(['sodax-sui-swap', 'sodax-sui-bridge', 'sodax-solana-swap', 'sodax-solana-bridge']);
+    expect(liveSuiRoute('swap', 'Solana')).toBe(true);
+    expect(liveSuiRoute('bridge', 'Solana')).toBe(true);
+  });
+
+  it('only a network Sodax lists, never the source’s own: an unknown name and Sui itself are never covered', () => {
+    enable(reviews.REVIEWED_PROGRAMS.map((e) => e.id));
+    expect(liveSuiRoute('swap', 'Base')).toBe(true);
+    expect(liveSuiRoute('bridge', 'Stellar')).toBe(true);
+    expect(liveSuiRoute('swap', 'Sui')).toBe(false);
+    expect(liveSuiRoute('bridge', 'Sui')).toBe(false);
+    // BNB Chain has a swap entry but no bridge entry: a bridge there has no destination end at all.
+    expect(liveSuiRoute('swap', 'BNB Chain')).toBe(true);
+    expect(liveSuiRoute('bridge', 'BNB Chain')).toBe(false);
+    expect(liveSuiRoute('swap', 'Sonic')).toBe(false);
+    expect(liveSuiRoute('swap', 'base')).toBe(false);
+    expect(liveSuiRoute('swap', '')).toBe(false);
+  });
+});
+
 describe('demo gate and value', () => {
   it('both actual entries unsigned', () => {
     for (const s of [bridge, swap]) expect(assess(s)).toMatchObject(noEntry);
   });
   it('a signed swap still waiting for S1 and M5f', () => {
-    enable(['sodax-sui-swap'], true);
+    enable(SWAP, true);
     expect(assess(swap)).toMatchObject(noEntry);
   });
   it('a signed bridge still waiting for M5f', () => {
-    enable(['sodax-sui-bridge'], true);
+    enable(BRIDGE, true);
     expect(assess(bridge)).toMatchObject(noEntry);
   });
   it('refuses a deposit off mainnet, both at the network gate and inside the deposit assessment', () => {
-    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    enable([...SWAP, ...BRIDGE]);
     const d = decode(bridge);
     if (d.kind !== 'sui_tx' || d.send !== 'sodax') throw new Error('missing bridge');
     expect(assessMainnetDemoDecoded(d, BUILT.user, nowMs, fixed, receivers).ok).toBe(true);
@@ -142,15 +243,16 @@ describe('demo gate and value', () => {
     expect(reads).toBe(2);
   });
   it('a live bridge cannot authorize a swap or vice versa', () => {
-    enable(['sodax-sui-bridge']);
+    enable(BRIDGE);
     expect(assess(bridge).ok).toBe(true);
     expect(assess(swap)).toMatchObject(noEntry);
-    enable(['sodax-sui-swap']);
+    enable(SWAP);
     expect(assess(bridge)).toMatchObject(noEntry);
     expect(assess(swap).ok).toBe(true);
   });
-  it.each(BUILT.transactions.filter((t) => !t.name.includes('whole coin')))('$name under its own live source entry', ({ name, amount, reading }) => {
-    enable(['sodax-sui-' + reading]);
+  it.each(BUILT.transactions.filter((t) => !t.name.includes('whole coin')))('$name with both ends of its route live', ({ name, amount, reading }) => {
+    const to = name.split('→ ')[1]!.split(' ')[0]!;
+    enable(['sodax-sui-' + reading, `sodax-${to.toLowerCase()}-${reading}`]);
     const s = built(name);
     const native = name.startsWith('Sui SUI');
     const usdMicros = native ? 3_000_000n : 1_050_000n;
@@ -163,7 +265,7 @@ describe('demo gate and value', () => {
     expect(assessMainnetDemo(s, nowMs)).toMatchObject(refused);
   });
   it('a bare deposit has no matching reading, and a supplied amount cannot replace a split', () => {
-    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    enable([...SWAP, ...BRIDGE]);
     const tx = decodeSuiTransactionData(bridge.bytes);
     const coins = tx.inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
     expect(suiTransaction(tx, BUILT.user, 'mainnet', { sodax: { ...sodax, wholeCoin: { coins, amount: 1n } } })).toMatchObject({ ok: true, deposit: { amount: 1_000_000n } });
@@ -172,7 +274,7 @@ describe('demo gate and value', () => {
   });
 
   it('rechecks the sender, destination, gas payment and route even with a passing cached deposit', () => {
-    enable(['sodax-sui-bridge']);
+    enable(BRIDGE);
     const d = decode(bridge);
     if (d.kind !== 'sui_tx' || d.send !== 'sodax') throw new Error('missing bridge');
     expect(() => assessSui(d, BUILT.user, () => 0n)).toThrow();
@@ -194,7 +296,7 @@ describe('demo gate and value', () => {
     }
   });
   it('at the cap, one more MIST, and a stale fixed SUI fee price', () => {
-    enable(['sodax-sui-bridge']);
+    enable(BRIDGE);
     const d = decode(bridge);
     if (d.kind !== 'sui_tx' || d.send !== 'sodax') throw new Error('missing bridge');
     const withBudget = (budget: bigint) => assessMainnetDemoDecoded({ ...d, tx: { ...d.tx, gas: { ...d.tx.gas, budget } } }, BUILT.user, nowMs, fixed, receivers);
@@ -203,7 +305,7 @@ describe('demo gate and value', () => {
     expect(assessMainnetDemo(bridge, MAINNET_DEMO.validUntilMs, fixed, receivers)).toMatchObject({ reason: 'mainnet_demo_prices_stale' });
   });
   it('runs the 80% floor only with live prices on both sides', () => {
-    enable(['sodax-sui-swap']);
+    enable(SWAP);
     const assets = { ...fixed.assets, SUI: { source: 'live', usdMicros: '2000000' } };
     const book = (a: unknown) => {
       const b = parseMainnetDemoPrices({ atMs: nowMs, assets: a }, nowMs);
@@ -213,7 +315,7 @@ describe('demo gate and value', () => {
     expect(assessMainnetDemo(swap, nowMs, book(assets), receivers).ok).toBe(true);
     const live = book({ ...assets, USDC: { source: 'live', usdMicros: '1000000' } });
     const mixed = book({ ...assets, SUI: fixed.assets.SUI, USDC: { source: 'live', usdMicros: '1000000' } });
-    enable(['sodax-sui-swap', 'sodax-sui-bridge']);
+    enable([...SWAP, ...BRIDGE]);
     expect(assessMainnetDemo(bridge, MAINNET_DEMO.validUntilMs, mixed, receivers)).toMatchObject({ reason: 'mainnet_demo_prices_stale' });
     expect(assessMainnetDemo(swap, nowMs, live, receivers)).toMatchObject({ reason: 'mainnet_demo_low_minimum', swapFloor: { inputUsdMicros: 2_000_000n, minimumUsdMicros: 900_000n } });
   });

@@ -27,7 +27,7 @@ const ALL_WALLETS = { ...WALLETS, solana: SDK_FIXTURES.solanaUser, sui: SDK_FIXT
 const RECIPIENTS: DemoBridgeRecipients = { wallets: ALL_WALLETS };
 
 /** Round live prices (each inside its band), so the expected values below are easy to check by hand. */
-const LIVE_PRICES: Record<MainnetDemoAsset, bigint> = { ETH: 2_000_000_000n, XLM: 200_000n, USDC: 1_000_000n, EURC: 1_100_000n, SOL: 100_000_000n, SUI: 1_000_000n };
+const LIVE_PRICES: Record<MainnetDemoAsset, bigint> = { ETH: 2_000_000_000n, XLM: 200_000n, USDC: 1_000_000n, EURC: 1_100_000n, SOL: 100_000_000n, SUI: 1_000_000n, S: 25_000n, USDT: 1_000_000n };
 const book = (fixed: readonly MainnetDemoAsset[] = []): MainnetDemoPriceBook => {
   const table = fixedMainnetDemoPrices();
   const assets = Object.fromEntries(
@@ -45,9 +45,9 @@ const reason = (r: DemoAssessment): string => (r.ok ? 'ok' : r.reason);
 
 type Intent = Parameters<Parameters<typeof baseSwapWith>[1]>[0];
 const CHAIN_IDS: Record<string, number> = { base: 8453, arbitrum: 42161 };
-/** A fixture swap with its minimum output replaced, on its own source network. */
-const withMinimum = (c: Captured, min: bigint): ApprovalSubject => {
-  const change = (i: Intent): Intent => ({ ...i, minOutputAmount: min });
+/** A fixture swap with its minimum output replaced, on its own source network; at `atMs`, with a deadline 10 minutes after it. */
+const withMinimum = (c: Captured, min: bigint, atMs?: number): ApprovalSubject => {
+  const change = (i: Intent): Intent => ({ ...i, minOutputAmount: min, ...(atMs !== undefined ? { deadline: BigInt(Math.floor(atMs / 1000) + 600) } : {}) });
   return c.chain === 'stellar' ? stellarSubject([stellarSwapWith(c, change)]) : evmSubject(baseSwapWith(c, change), CHAIN_IDS[c.chain]);
 };
 
@@ -169,16 +169,16 @@ describe('no floor unless both prices are live', () => {
     const later = NOW + MAINNET_DEMO_LIVE_MAX_AGE_MS + 1;
     const raw = JSON.parse(JSON.stringify(LIVE)) as unknown;
     expect(parseMainnetDemoPrices(raw, later)).toBeNull();
-    expect(reason(assess(withMinimum(c, 0n), parseMainnetDemoPrices(raw, later) ?? fixedMainnetDemoPrices(), later))).toBe('ok');
+    expect(reason(assess(withMinimum(c, 0n, later), parseMainnetDemoPrices(raw, later) ?? fixedMainnetDemoPrices(), later))).toBe('ok');
   });
   it('after the table expires, a swap on live prices still meets the floor; one whose deposit leans on a fixed price is stale', () => {
     const expired = MAINNET_DEMO.validUntilMs;
-    expect(reason(assess(withMinimum(c, 0n), LIVE, expired))).toBe('mainnet_demo_low_minimum');
-    expect(reason(assess(withMinimum(c, leastMinimum(c)), LIVE, expired))).toBe('ok');
-    expect(reason(assess(withMinimum(c, 0n), book(['ETH']), expired))).toBe('mainnet_demo_prices_stale');
+    expect(reason(assess(withMinimum(c, 0n, expired), LIVE, expired))).toBe('mainnet_demo_low_minimum');
+    expect(reason(assess(withMinimum(c, leastMinimum(c), expired), LIVE, expired))).toBe('ok');
+    expect(reason(assess(withMinimum(c, 0n, expired), book(['ETH']), expired))).toBe('mainnet_demo_prices_stale');
     // The output isn't something the request moves (the cap values the deposit and the fee): with its price fixed
     // there is no floor, and nothing is stale.
-    expect(reason(assess(withMinimum(c, 0n), book(['XLM']), expired))).toBe('ok');
+    expect(reason(assess(withMinimum(c, 0n, expired), book(['XLM']), expired))).toBe('ok');
   });
 });
 

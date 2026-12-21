@@ -9,7 +9,7 @@ import { EVM_SPONSOR_BOUNDS as SCHEMA_BOUNDS, isSponsorLoopbackHost as schemaLoo
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FIXTURE_APP, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, fixtureAddress, sponsorFixture } from '../../../../packages/env/src/evm-sponsor.fixture.ts';
+import { FIXTURE_APP, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../../../packages/env/src/evm-sponsor.fixture.ts';
 import { checksumEvmAddress, EVM_SPONSOR_BOUNDS, evmSponsorVar, isSponsorLoopbackHost, LOCAL_EVM_CHAIN_IDS, OP_STACK_TEST_CHAIN_IDS, parseEvmSponsorConfig, sponsorDecimalUnits, sponsorRpcUrlProblem, SPONSOR_TEST_EVM_CHAIN_IDS } from '../../src/evm/sponsor-config.ts';
 import { cli, devVarsContent, EVM_RELAYER_BINDING, EVM_RELAYER_MIGRATION, evmRelayKeysLine, evmSponsorVars, LOCAL_D1_ID, main, TEST_MANIFEST, testWranglerConfig, writeDevVars, writeWranglerConfig, wranglerConfig } from '../gen-wrangler.ts';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
@@ -177,6 +177,17 @@ describe('EVM_SPONSOR (D834)', () => {
     await expect(cli(['sandbox-dev'], { dir: tmp(), loadManifest: () => base as Manifest })).resolves.toBeUndefined();
     expect(() => main(['sandbox-dev'], { dir: tmp(), loadManifest: () => withSponsor() })).toThrow(/no pinned delegate table/u);
     expect(() => main(['sandbox-dev'], { dir: tmp(), loadManifest: () => withSponsor(), sponsorDelegates: FIXTURE_PINNED_DELEGATES })).not.toThrow();
+  });
+
+  it('Sonic testnet (14601): written with a fixture pin, refused with core’s real table (no 14601 entry: sponsorship stays off)', async () => {
+    const v = vars(withSponsor(sonicSponsorFixture()), { sponsorDelegates: FIXTURE_PINNED_DELEGATES_SONIC });
+    expect(JSON.parse(v.EVM_SPONSOR!)).toEqual(sonicSponsorFixture());
+    const parsed = parseEvmSponsorConfig(v.EVM_SPONSOR, { network: v.NETWORK, envName: v.ENV_NAME!, pinnedDelegates: FIXTURE_PINNED_DELEGATES_SONIC });
+    expect(parsed.status === 'configured' && parsed.config.chains['14601']).toMatchObject({ opStack: false, dailyBudgetWei: 10n ** 18n });
+    expect(SPONSOR_DELEGATES[14601]).toBeUndefined();
+    expect(() => vars(withSponsor(sonicSponsorFixture()), { sponsorDelegates: SPONSOR_DELEGATES })).toThrow(/no pinned delegate for chain 14601/u);
+    expect(() => vars(withSponsor(sonicSponsorFixture()), { sponsorDelegates: FIXTURE_PINNED_DELEGATES })).toThrow(/no pinned delegate for chain 14601/u);
+    await expect(cli(['sandbox-dev'], { dir: tmp(), loadManifest: () => withSponsor(sonicSponsorFixture()) })).rejects.toThrow(/no pinned delegate for chain 14601/u);
   });
 
   it('core’s 31337 pin (the delegate’s deterministic deployment, no placeholder) is accepted in a local* env; chain 31337 only there', () => {

@@ -1,5 +1,5 @@
 // Manifest `evm.mainnet.preview`: the approval window's EVM transaction preview on the staff mainnet demo's mainnets
-// (Base mainnet today). Off when absent, and absent from every checked-in manifest: switching it on is a later,
+// (Base and Sonic mainnet). Off when absent, and absent from every checked-in manifest: switching it on is a later,
 // reviewed change, with the Tech Lead's re-derive of each chain's Permit2 pin first. Every case here adds the block to
 // a copy in memory.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -35,8 +35,8 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
     }
   });
 
-  it('the chains are the engine’s mainnet-demo table’s (Base mainnet), never a test network', () => {
-    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453]);
+  it('the chains are the engine’s mainnet-demo table’s (Base and Sonic mainnet), never a test network', () => {
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453, 146]);
     expect(Object.isFrozen(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS)).toBe(true);
     for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(PREVIEW_TEST_EVM_CHAIN_IDS).not.toContain(id);
   });
@@ -59,11 +59,27 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
     for (const n of names) expect(messages(withMainnet(BASE, raw(n))).some((x) => x.startsWith('evm.mainnet.preview: evm.mainnet.preview is the staff mainnet demo')), n).toBe(true);
   });
 
-  it('only the table’s chains: Arbitrum and Ethereum mainnet, Sonic mainnet (until the engine runs there) and every test network refused', () => {
-    for (const id of ['42161', '1', '146', '84532', '11155111', '421614', '14601']) {
-      expect(problems(chain('https://a.example', 'https://b.example.net', id)), id).toEqual([`evm.mainnet.preview.chains: ${id} is not one of the staff mainnet demo's chains the preview covers (8453)`]);
+  it('only the table’s chains: Arbitrum and Ethereum mainnet and every test network refused', () => {
+    for (const id of ['42161', '1', '84532', '11155111', '421614', '14601']) {
+      expect(problems(chain('https://a.example', 'https://b.example.net', id)), id).toEqual([`evm.mainnet.preview.chains: ${id} is not one of the staff mainnet demo's chains the preview covers (8453, 146)`]);
     }
-    expect(problems({ chains: {} })).toEqual(['evm.mainnet.preview.chains has 1 to 1 chain']);
+    expect(problems({ chains: {} })).toEqual(['evm.mainnet.preview.chains has 1 to 2 chains']);
+  });
+
+  it('Sonic mainnet (146): the list names it (the one Sonic switch), so the schema takes a block for it, alone or with Base', () => {
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453, 146]);
+    const sonic = { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' };
+    expect(problems({ chains: { '146': sonic } })).toEqual([]);
+    expect(problems({ chains: { '8453': BASE.chains['8453']!, '146': sonic } })).toEqual([]);
+    // The same rules as Base's: two companies, public keyless URLs, a testnet dev env only.
+    expect(problems({ chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://other.soniclabs.com' } } })).toEqual(['evm.mainnet.preview.chains.146.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are https://soniclabs.com): two companies must agree']);
+    expect(problems({ chains: { '146': sonic } }, 'staging')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet dev env (local*, sandbox*) only: staging is not one"]);
+    expect(problems({ chains: { '146': sonic } }, 'sandbox-dev', 'mainnet')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet env only (network mainnet)"]);
+    // The pin check: 146 awaits the Tech Lead today, so the build, `gen api` and deploy refuse the block.
+    expect(evmMainnetPreviewPinProblems({ name: 'sandbox-dev', network: 'testnet', evm: { mainnet: { preview: { chains: { '146': sonic } } } } }, { 146: PIN }, [421614, 8453, 146])).toEqual([
+      'envs/sandbox-dev.json evm.mainnet.preview.chains.146: the Permit2 pin for chain 146 awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can\'t be switched on for that chain until then',
+    ]);
+    expect(evmMainnetPreviewPinProblems({ name: 'sandbox-dev', network: 'testnet', evm: { mainnet: { preview: { chains: { '146': sonic } } } } }, { 146: PIN }, [])).toEqual([]);
   });
 
   it('two companies: never the same origin, and outside local* envs not the same registrable domain', () => {

@@ -1532,6 +1532,11 @@ export interface WindowMessageMap {
      */
     mainnetDemo?: true;
     /**
+     * With `mainnetDemo`: the vault's one Sonic switch is on (core mainnetDemoSonicOn), so the window reads a Sonic
+     * request with the Sonic config and its lists of networks name Sonic. Absent otherwise.
+     */
+    mainnetDemoSonic?: true;
+    /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
      */
@@ -1681,6 +1686,8 @@ export interface WindowMessageMap {
     testApp?: true;
     /** The mainnet demo is on for it (as in hana:approve-request). */
     mainnetDemo?: true;
+    /** With `mainnetDemo`: the vault's Sonic switch is on (as in hana:approve-request). */
+    mainnetDemoSonic?: true;
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1893,7 +1900,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && (m.own === 2 || m.own === 3),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin', 'sodaxData'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'mainnetDemoSonic', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin', 'sodaxData'])) return false;
     if (!otherAppsFields(m)) return false;
     if (m.suiWholeCoin !== undefined && (m.kind !== 'sui_tx' || m.chain !== 'sui' || m.ownAddresses === undefined || !isSuiWholeCoinField(m.suiWholeCoin))) return false;
     if (m.ownAddresses !== undefined && !isOwnAddresses(m.ownAddresses, m.kind, m.chain, m.address)) return false;
@@ -1903,6 +1910,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
     if (m.partnerLabelFacts !== undefined && (m.partnerLabels === undefined || !isLabelFacts(m.partnerLabelFacts))) return false;
     if (m.mainnetDemo !== undefined && (m.mainnetDemo !== true || m.testApp !== true)) return false;
+    if (m.mainnetDemoSonic !== undefined && (m.mainnetDemoSonic !== true || m.mainnetDemo !== true)) return false;
     if (m.demoPrices !== undefined && !isPlainObject(m.demoPrices)) return false;
     if (m.logoUrl !== undefined && !isLogoUrl(m.logoUrl)) return false;
     if (m.emailShared !== undefined && m.emailShared !== true) return false;
@@ -1945,11 +1953,12 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isWalletChain(m.chain) &&
     isAddressFor(m.chain, m.address),
   'hana:consent-request': (m) =>
-    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'logoUrl', 'otherApps', 'otherAppsUnknown', 'frame']) &&
+    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'mainnetDemoSonic', 'logoUrl', 'otherApps', 'otherAppsUnknown', 'frame']) &&
     otherAppsFields(m) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.testApp === undefined || m.testApp === true) &&
     (m.mainnetDemo === undefined || (m.mainnetDemo === true && m.testApp === true)) &&
+    (m.mainnetDemoSonic === undefined || (m.mainnetDemoSonic === true && m.mainnetDemo === true)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     isRequestId(m.id) &&
     isAppName(m.appName) &&

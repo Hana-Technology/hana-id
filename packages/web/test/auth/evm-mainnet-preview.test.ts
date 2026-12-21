@@ -167,10 +167,11 @@ describe('the window’s gate: a demo request on Base in a build with the block'
     expect(results()[0]).toMatchObject({ t: 'hana:approve-result', approved: true });
   });
 
-  it('a failed run (one provider down: unavailable) adds nothing, and the press goes through at once', async () => {
+  it('a failed run (one provider down: unavailable) shows the amber line (the Tech Lead’s answer to M1), and the press goes through at once', async () => {
     start(MAINNET_ENV, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
     send(request());
     await vi.advanceTimersByTimeAsync(0);
+    expect(slot()?.textContent ?? '').toContain('couldn’t try this out first.');
     arm();
     click(primary());
     await vi.advanceTimersByTimeAsync(0);
@@ -265,6 +266,22 @@ describe('mainnetDemoPreviewWanted: the three-part gate on its own', () => {
       }),
     ).toBe(false);
     for (const chainId of [null, 146, 42161, 84532, 1]) expect(mainnetDemoPreviewWanted(MAINNET_ENV, { ...demo, chainId }), String(chainId)).toBe(false);
+    // Sonic (146) in a build whose block names it: also needs the pinned-target part (core sonicPreviewTarget).
+    const sonicEnv = { ...MAINNET_ENV, evmMainnetPreview: { ...MAINNET_ENV.evmMainnetPreview, '146': { rpc: 'https://sonic-a.example', rpcFallback: 'https://sonic-b.example.net' } } };
+    expect(mainnetDemoPreviewWanted(sonicEnv, { ...demo, chainId: 146, pinnedTarget: () => true })).toBe(true);
+    expect(mainnetDemoPreviewWanted(sonicEnv, { ...demo, chainId: 146 })).toBe(false);
+    expect(mainnetDemoPreviewWanted(sonicEnv, { ...demo, chainId: 146, pinnedTarget: () => false })).toBe(false);
+    expect(
+      mainnetDemoPreviewWanted(sonicEnv, {
+        ...demo,
+        chainId: 146,
+        pinnedTarget: () => {
+          throw new Error('x');
+        },
+      }),
+    ).toBe(false);
+    // Base needs no pinned target.
+    expect(mainnetDemoPreviewWanted(sonicEnv, { ...demo, pinnedTarget: () => false })).toBe(true);
   });
   it('the assessment is asked only once the other parts pass', () => {
     const assessedOk = vi.fn(() => true);

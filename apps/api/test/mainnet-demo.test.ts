@@ -221,6 +221,28 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '42161', address: arbitrum.address, usd_micros: 8000001 })]);
   });
 
+  it('Sonic (146): refused without the env\'s Sonic switch (every checked-in env), taken and stored with it, never with the demo off', async () => {
+    expect(env.MAINNET_DEMO_SONIC).toBeUndefined();
+    const { app, near } = await demoSession();
+    const spk = spentSession(near, app.scope);
+    const sonic = { event: { chain: 'evm', network: '146', kind: 'evm_tx', usdMicros: '8000001' } };
+    expect((await report(app, (await reportBody(app, spk, sonic)).body)).status).toBe(400);
+    // Only exactly "on" is on.
+    for (const v of ['true', 'ON', '1', ' on']) expect((await report(app, (await reportBody(app, spk, sonic)).body, hanaHeaders(app), { MAINNET_DEMO_SONIC: v })).status, v).toBe(400);
+    expect(await rows(app.id)).toEqual([]);
+    const ok = await reportBody(app, spk, sonic);
+    expect((await report(app, ok.body, hanaHeaders(app), { MAINNET_DEMO_SONIC: 'on' })).status).toBe(200);
+    expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '146', address: ok.address, usd_micros: 8000001 })]);
+    // The switch opens 146 alone: another mainnet is still refused; Base still taken.
+    expect((await report(app, (await reportBody(app, spk, { event: { chain: 'evm', network: '1', kind: 'evm_tx', usdMicros: '1' } })).body, hanaHeaders(app), { MAINNET_DEMO_SONIC: 'on' })).status).toBe(400);
+    expect((await report(app, (await reportBody(app, spk)).body, hanaHeaders(app), { MAINNET_DEMO_SONIC: 'on' })).status).toBe(200);
+    // The demo off, or outside a dev testnet env: refused, switch or not.
+    await setDemo(app.id, false);
+    expect((await report(app, (await reportBody(app, spk, sonic)).body, hanaHeaders(app), { MAINNET_DEMO_SONIC: 'on' })).status).toBe(409);
+    await setDemo(app.id, true);
+    expect((await report(app, (await reportBody(app, spk, sonic)).body, hanaHeaders(app), { MAINNET_DEMO_SONIC: 'on', ENV_NAME: 'production' })).status).toBe(409);
+  });
+
   it('accepts exactly its fields, a demo network and a value within the cap', async () => {
     const ev = { chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '8000001' };
     expect(toMainnetDemoEvent(ev)).toEqual({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: 8000001 });
@@ -237,6 +259,9 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
       mutate(b);
       expect(toMainnetDemoReport(b)).toBeNull();
     }
+    // With the Sonic switch: 146 in its one decimal form, and nothing else more.
+    expect(toMainnetDemoEvent({ ...ev, network: '146' }, true)).toEqual({ chain: 'evm', network: '146', kind: 'evm_tx', usdMicros: 8000001 });
+    for (const bad of [{ ...ev, network: '0146' }, { ...ev, network: '14601' }, { ...ev, network: '1' }, { ...ev, network: '146', usdMicros: '9990001' }, { ...ev, network: '146', kind: 'eip712' }]) expect(toMainnetDemoEvent(bad, true), JSON.stringify(bad)).toBeNull();
     expect(MAINNET_DEMO_EVENTS_PER_HOUR).toBe(120);
   });
 });

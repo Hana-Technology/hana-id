@@ -37,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins, suiDevEnvProblem, suiOrigins } from '@hana-id/env';
+import { IDENTITY_SECRET_FILES, identitySealKeyId, type Manifest, type PinnedSponsorDelegates, accountIdFields, apiRpcFallbacksOf, customDomainPlacement, emailIssuerUrl, isDevEnv, evmSponsorDelegateProblems, hanaOwnOrigins, isLocalEnv, isLoopbackHost, loadEnv, longSessionsDevEnvProblem, neonPlanVar, p256Thumbprint, removalAlarmDefaults, repoRoot, solanaDevEnvProblem, solanaOrigins, suiDevEnvProblem, suiOrigins } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { keccak_256 } from '@noble/hashes/sha3';
@@ -137,6 +137,20 @@ export const MAX_VAULT_CHAIN_ORIGINS = 4;
 export function vaultChainOrigins(m: Manifest, name: string, origins: string[]): string[] {
   if (origins.length > MAX_VAULT_CHAIN_ORIGINS) throw new Error(`envs/${m.name}.json gives ${name} ${origins.length} origins; the vault page reads at most ${MAX_VAULT_CHAIN_ORIGINS} (two test-network and two mainnet providers)`);
   return origins;
+}
+
+/**
+ * The API's side of Sonic's one switch in the staff mainnet demo: MAINNET_DEMO_SONIC `"on"` only where the manifest's
+ * `evm.mainnet.preview` names Sonic (146), so POST /v1/mainnet-demo/events takes an event on 146 only in an env whose
+ * build signs there. Empty without it (every manifest today). Refused outside a testnet `local*`/`sandbox*` env, as the
+ * schema does; the block's Permit2 pins are checked before any config is written (main: the pages' configs,
+ * evmMainnetPreviewGenProblem), so `gen api` refuses a 146 block whose pin awaits the Tech Lead.
+ */
+export function mainnetDemoSonicVars(m: Manifest): Record<string, string> {
+  const chains = m.evm?.mainnet?.preview?.chains;
+  if (chains === undefined || !Object.hasOwn(chains, '146')) return {};
+  if (m.network !== 'testnet' || !isDevEnv(m.name)) throw new Error(`envs/${m.name}.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* testnet envs only`);
+  return { MAINNET_DEMO_SONIC: 'on' };
 }
 
 /**
@@ -300,6 +314,8 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       ...evmSponsorVars(m, opts.sponsorDelegates),
       ...solanaVars(m),
       ...suiVars(m),
+      // Sonic in the staff mainnet demo: the API takes its events only with the manifest's 146 preview block.
+      ...mainnetDemoSonicVars(m),
       // D872: the Neon plan's monthly compute allowance (a free plan), only when the manifest sets one: the API notes
       // each ledger wake-up in D1 and raises `neon_compute_high` at 70% and 90% of the estimate.
       ...(m.usage?.neonPlan ? { NEON_PLAN: neonPlanVar(m.usage.neonPlan) } : {}),

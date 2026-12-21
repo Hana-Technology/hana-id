@@ -125,14 +125,16 @@ test.describe('the staff mainnet demo’s EVM preview (PREVIEW_ENV’s `evmMainn
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
   });
 
-  test('one provider fails: nothing is added, and Approve answers at once', async ({ page, context }) => {
+  // In the staff mainnet demo a run that can't be done shows the amber "couldn't try this out first" line (the test
+  // networks stay quiet), and Approve is never held by it.
+  test('one provider fails: the amber line, and Approve answers at once', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = (o) => (o === MAIN.rpc ? baseWorld() : 'fail');
     const popup = await openWindow(page);
     const id = await show(popup);
     await expect.poll(() => new Set(providers.calls).size).toBe(2);
-    await popup.waitForTimeout(500);
-    await expect(popup.locator('.preview-slot .preview-line')).toHaveCount(0);
+    await expect(line(popup, 'not-tried')).toBeVisible();
+    await expect(popup.locator('.preview-slot')).toHaveAttribute('data-state', 'not-tried');
     await arm(popup);
     await approveButton(popup).click();
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved]), { timeout: 1_500 }).toEqual([[id, true]]);

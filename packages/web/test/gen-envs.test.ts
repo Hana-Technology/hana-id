@@ -833,8 +833,9 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
   const awaiting = (id: number) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`;
 
   it('the schema’s mainnet-demo chains are all in the engine’s table (core PREVIEW_MAINNET_DEMO_CHAINS), none a test network', () => {
-    // A subset: the engine may run on a chain before the schema lets a manifest name it (Sonic mainnet: the schema's
-    // list gains 146 only in the reviewed step that makes the block Sonic's single switch).
+    // A subset: the engine may run on a chain before the schema lets a manifest name it. Sonic mainnet (146) is in both
+    // since the step that makes the block Sonic's one switch.
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453, 146]);
     for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), String(id)).toBe(true);
     for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(isPreviewChain(id), String(id)).toBe(false);
   });
@@ -876,6 +877,19 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
     expect(awaitingPinProblems(undefined, [], [on])).toEqual([]);
   });
 
+  it('Sonic (146): with today’s pins its block is refused by the page build and the whole-build check, alone or beside Base', () => {
+    const sonicChains = { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } };
+    const sonic = { ...on, evm: { mainnet: { preview: { chains: sonicChains } } } } as unknown as Manifest;
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(146);
+    expect(mainnetPreviewProblems(sonic)).toEqual([awaiting(146)]);
+    expect(() => envsModule([sonic])).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits/u);
+    expect(awaitingPinProblems(undefined, undefined, [sonic])).toEqual(['chain 146 is in the preview\'s PREVIEW_MAINNET_DEMO_CHAINS and a manifest\'s evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").']);
+    const both = { ...on, evm: { mainnet: { preview: { chains: { ...base.chains, ...sonicChains } } } } } as unknown as Manifest;
+    expect(mainnetPreviewProblems(both)).toEqual([awaiting(146), awaiting(8453)]);
+    // Base's pin re-derived alone: Sonic's still refuses the build.
+    expect(mainnetPreviewProblems(both, { ...PERMIT2_CODE_HASHES }, [146])).toEqual([awaiting(146)]);
+  });
+
   it('with the pin off the awaiting list (the Tech Lead’s later step), the block builds', () => {
     expect(mainnetPreviewProblems(on, { 8453: PIN }, [])).toEqual([]);
     expect(mainnetPreviewProblems(on, {}, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453 (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.']);
@@ -885,12 +899,13 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
     const chains = (c: Record<string, unknown>) => ({ ...on, evm: { mainnet: { preview: { chains: c } } } }) as unknown as Manifest;
     const pins = { 8453: PIN, 42161: PIN, 84532: PIN, 146: PIN };
     expect(mainnetPreviewProblems(chains({ '42161': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.42161: chain 42161 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
-    // Sonic mainnet: whether or not the engine's table has it yet, the schema refuses it (its list has no 146 until the
-    // reviewed step that makes the block Sonic's single switch), and so no manifest can name it.
-    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).not.toContain(146);
-    const sonic = { ...on, evm: { mainnet: { preview: { chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } } } } };
-    expect(manifestSchema.safeParse(sonic).success).toBe(false);
-    expect(mainnetPreviewProblems(chains({ '146': base.chains['8453'] }), pins, [])).toEqual(isPreviewMainnetDemoChain(146) ? [] : ['envs/sandbox-dev.json evm.mainnet.preview.chains.146: chain 146 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    // Sonic mainnet: the schema takes a block for it (the one Sonic switch), and with a pin off the awaiting list the
+    // build would too; with today's awaiting list it is refused (below).
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toContain(146);
+    const sonicChains = { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } };
+    expect(manifestSchema.safeParse({ ...on, evm: { mainnet: { preview: { chains: sonicChains } } } }).success).toBe(true);
+    expect(isPreviewMainnetDemoChain(146)).toBe(true);
+    expect(mainnetPreviewProblems(chains(sonicChains), pins, [])).toEqual([]);
     expect(mainnetPreviewProblems(chains({ '84532': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.84532: chain 84532 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
     expect(mainnetPreviewProblems(chains({ '8453': { rpc: 'http://mainnet.base.org', rpcFallback: base.chains['8453'].rpcFallback } }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453.rpc is not an endpoint the preview\'s engine accepts.']);
     expect(mainnetPreviewProblems({ ...on, name: 'staging' } as Manifest, pins, [])).toEqual([`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one.`]);

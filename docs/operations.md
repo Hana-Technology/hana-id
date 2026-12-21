@@ -15145,6 +15145,9 @@ What follows is the original checklist; where it disagrees with the state above,
     22, the laptop and the Mac mini Node 24, and Node 22's `node:sqlite` won't bind an ArrayBuffer (a label notice's
     cancel hash, a platform key's bytes), which D1 stores as a BLOB. The local stack's D1 (`apps/e2e/src/server/d1.ts`)
     now binds one as its bytes on both.
+    And the admin staff-page tests' teardown (`apps/admin/test-spa/boot.ts` `closeWindow`) now lets the page finish
+    what a test's last step started (a tool's answer and its re-render) before closing the window: on the slower
+    runner that work landed on the closed window, two unhandled rejections that failed the package.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

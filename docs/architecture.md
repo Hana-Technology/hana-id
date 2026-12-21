@@ -2587,8 +2587,8 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    assessment never takes it from there, only from its own parameter.
    In M5e, core's `suiTransaction` accepts a third shape only with a trusted `sodax` option on mainnet. The
    approval decoder's `sodaxSui` option produces `sui_tx` with `send: 'sodax'` for a swap or bridge. The
-   whole-request reader and the demo read the transaction again with their own listings and receivers. Each
-   route needs its own live Sui source entry for the demo and signer. The signer checks the key's address and
+   whole-request reader and the demo read the transaction again with their own listings and receivers. The demo
+   and the signer need both ends of the route reviewed (below, M5f). The signer checks the key's address and
    refuses the window's display-only mode. No change to address derivation.
    In M5f the vault supplies the option only in the staff demo (`SubjectRules.sodaxSui`, set by `suiSodaxRules`: a
    demo build with `sui`, Sui mainnet's view and the Sui mainnet rule, the staff switch on or the decision deferred to
@@ -2603,7 +2603,14 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `sui` equal to its address). The vault sends that wide form only to a window that said so and only beside a request
    that needs it (signed on Sui, or paying out on Sui or Solana); any other window gets today's `{evm, stellar}`
    reading, and a Sodax deposit from Sui is never sent to it (`sui_reload`, "Reload this page and try again."). Both
-   Sui entries stay unsigned and waiting on M5f until the Tech Lead signs.
+   Sui entries stay unsigned and waiting on M5f until the Tech Lead signs. The demo (`assessSodaxSui`) and the signer
+   (`signSuiTransfer`) accept a swap or bridge only when both ends of its route are live, as for Solana (the Tech Lead's
+   decision of 2026-12-21): `liveSuiRoute` (`sui/sodax.ts`) over the shared `liveSodaxRoute` (`sodax-route.ts`), the Sui entry of the
+   reading and the payout network's own entry of the same reading, by the rule the window's card uses
+   (`destinationCovered`). A payout on Solana counts only while Solana takes payouts (`REVIEWED_SODAX_SOLANA_PAYOUTS`);
+   a payout on Sui itself never does. The Sui entry alone (`liveSuiDeposit`) only decides whether the vault reads a
+   whole-coin deposit's coins (`readSuiWholeCoin`). Tests: `packages/core/test/sui-sodax-demo.test.ts` ("both ends of
+   the route"), `sui-sodax-route-switch-off.test.ts`.
    Sui has two reviewed entries (`sodax-sui-swap`, `sodax-sui-bridge`, both unsigned, the swap also waiting on
    S1, `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
    package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
@@ -2701,7 +2708,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    details (a copy) and the message; with no option (the window and every other caller today) a Sodax deposit is
    refused as before. `signSolanaTransfer` takes the option too, reads the deposit again from the key's own address and
    hashes the details again, and signs only with the session's own receivers (never `'shown'`) and the route's own
-   live entries (`liveSolanaRoute`, `solana/sodax-entry.ts`, since M6g: the source entry and the payout network's own entry of the same reading, the rule the window's card uses): a build that doesn't pass the option can't sign the shape.
+   live entries (`liveSolanaRoute`, `solana/sodax-entry.ts`, since M6g: the source entry and the payout network's own entry of the same reading, the rule the window's card uses; the shared `liveSodaxRoute` in `sodax-route.ts`, Sui's rule too): a build that doesn't pass the option can't sign the shape.
    `readSodaxDeposit` reads the variant again from its own details (never a caller's `data`). The reviewed reading's
    `reviewedCallChainOf` names Solana's chain and the deposit's own `transfer` program for that variant only, and the
    signing address is checked against `own.solana` only (never `own.sui`). The demo (`assessMainnetDemo`, which takes

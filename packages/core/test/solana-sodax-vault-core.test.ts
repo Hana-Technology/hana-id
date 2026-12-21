@@ -113,6 +113,9 @@ describe('both ends of the route (liveSolanaRoute): the demo and the signer', ()
     expect(liveSolanaRoute('bridge', 'Arbitrum')).toBe(true);
     expect(liveSolanaRoute('swap', 'Solana')).toBe(false);
     expect(liveSolanaRoute('bridge', 'Solana')).toBe(false);
+    // BNB Chain has a swap entry but no bridge entry: a bridge there has no destination end at all.
+    expect(liveSolanaRoute('swap', 'BNB Chain')).toBe(true);
+    expect(liveSolanaRoute('bridge', 'BNB Chain')).toBe(false);
     expect(liveSolanaRoute('swap', 'Sonic')).toBe(false);
     expect(liveSolanaRoute('swap', 'base')).toBe(false);
     expect(liveSolanaRoute('swap', '')).toBe(false);

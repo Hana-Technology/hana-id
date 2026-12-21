@@ -5139,7 +5139,9 @@ Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214)
 listing nor the partner cards' has a `hub` member, and neither lists Base's or Arbitrum's USDT, so every caller reads
 every request exactly as before. The demo's branch for Sodax's wallet router on Sonic (`mainnet-demo.ts`) reads a
 route with Sonic's USDT left out of its `hub` member (`withoutUsdtBridge`) and refuses any bridge whose symbol isn't
-USDC, so even a demo listing USDT moves none. Piece D5b adds USDT to the demo (its tokens, approvals and window lines).
+USDC, so the demo signs no USDT route from Sonic even if it lists USDT. The other direction (Base's or Arbitrum's USDT
+to Sonic, through the asset manager) is not stripped: it stays closed today only because the demo lists no USDT on
+Base or Arbitrum. Piece D5b sets the demo's real rule for both directions (its tokens, approvals and window lines).
 - **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
   hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
   `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with

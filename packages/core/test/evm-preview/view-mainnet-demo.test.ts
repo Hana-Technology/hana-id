@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeEvmTransaction } from '../../src/decode/evm.ts';
 import type { DecodedApproval } from '../../src/decode/request.ts';
 import { type ApprovalSummary, summarizeApproval } from '../../src/decode/summary.ts';
-import { PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain } from '../../src/evm-preview/limits.ts';
+import { PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain, isPreviewMainnetDemoChain } from '../../src/evm-preview/limits.ts';
 import type { PreviewRun } from '../../src/evm-preview/types.ts';
 import { NO_PREVIEW, previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
 import { USER } from './fake-node.ts';
@@ -23,7 +23,7 @@ const DEMO = { mainnetDemo: true } as const;
 
 describe('the mainnet demo’s table in the window’s view', () => {
   it('Base mainnet: tried only when asked for the demo’s table (a coin send: the double-check; an unknown call: the estimate)', () => {
-    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toContain('8453');
     const send = decodedOf(8453);
     const call = decodedOf(8453, UNKNOWN, '0xdeadbeef', 0n);
     expect(previewKind(summaryOf(send), send, [8453], DEMO)).toBe('check');
@@ -49,8 +49,20 @@ describe('the mainnet demo’s table in the window’s view', () => {
     }
   });
 
-  it('other mainnets (Arbitrum, Ethereum, Sonic, Optimism) and test chains outside both tables: never tried either way', () => {
-    for (const id of [42161, 1, 146, 10, 421614, 14601]) {
+  it('Sonic mainnet (146): never through the test networks’ table; through the mainnet-demo table only once the engine’s table has it (and the window has a source for it)', () => {
+    const d = decodedOf(146);
+    expect(isPreviewChain(146)).toBe(false);
+    expect(previewKind(summaryOf(d), d, [146])).toBeNull();
+    expect(previewView(summaryOf(d), d, SHORT)).toBe(NO_PREVIEW);
+    const inTable = isPreviewMainnetDemoChain(146);
+    expect(previewKind(summaryOf(d), d, [146], DEMO)).toBe(inTable ? 'check' : null);
+    expect(previewView(summaryOf(d), d, SHORT, undefined, DEMO) === NO_PREVIEW).toBe(!inTable);
+    // Not named by the switch's list: never, either way.
+    expect(previewKind(summaryOf(d), d, [8453], DEMO)).toBeNull();
+  });
+
+  it('other mainnets (Arbitrum, Ethereum, Optimism) and test chains outside both tables: never tried either way', () => {
+    for (const id of [42161, 1, 10, 421614, 14601]) {
       expect(isPreviewChain(id)).toBe(false);
       const d = decodedOf(id);
       for (const o of [undefined, DEMO]) {

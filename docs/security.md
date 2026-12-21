@@ -8452,7 +8452,9 @@ fetch nothing (tested, with mutations of each part). Each chain's Permit2 pin mu
 while any manifest names a mainnet-demo chain whose pin awaits: with today's list (8453 and 146 awaiting) no manifest
 can switch it on. **CSP:** `/approve`'s `connect-src` gains the block's origins only in a build with it and only in a
 testnet dev build; every checked-in build's policy is unchanged (tested). It fails closed as on the test networks (the
-quiet line, or nothing on a double-check), never holds Approve and never changes the demo's decision. Accepted for the
+quiet line, or nothing on a double-check) and never changes the demo's decision. It never blocks Approve, but as on
+the test networks a press may wait up to 2 to 3 s for a run still out or a re-check, and is asked once more when the
+result got worse. Accepted for the
 demo: on Base both providers run the same node build and PublicNode is in both pairs (two companies, less independent
 than two clients), and the fee shown leaves out Base's L1 data fee.
 

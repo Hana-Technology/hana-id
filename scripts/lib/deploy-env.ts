@@ -774,6 +774,18 @@ export function previousDeployTag(git: GitRun, env: string, head: string): strin
  * Everything checked before anything runs, from local files and git only (so a dry run checks it too): the manifest
  * (exists, testnet, the schema), the environment, the tree, the commit, the verify record and the stamps key.
  */
+/**
+ * The pre-flight's refusals for the manifest's preview blocks (exported for its tests, which hand it manifests that
+ * skipped the schema): `evm.preview` outside a dev env or with a chain unpinned or awaiting (evmPreviewPinProblems
+ * repeats the dev-env refusal, defence in depth: each message once), and the staff mainnet demo's
+ * `evm.mainnet.preview` likewise (a testnet dev env, each chain pinned and not awaiting the Tech Lead's re-derive), as
+ * the pages' build and `gen api` refuse them.
+ */
+export function previewRefusals(m: Manifest, pins: Readonly<Record<number, string>>, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
+  const devEnv = evmPreviewDevEnvProblem(m);
+  return [...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(m, pins, awaiting)]), ...evmMainnetPreviewPinProblems(m, pins, awaiting)];
+}
+
 export function preflight(o: {
   env: string;
   manifestText: string | null;
@@ -825,14 +837,7 @@ export function preflight(o: {
   // Permit2 code hash is pinned. The auth Worker's config (`gen api`, pages-wrangler) and the pages' build (packages/web
   // gen-envs, inside the pages step, after the API is deployed) refuse the same at their steps: refused here, nothing
   // runs. deploy:prepare, deploy:migrate and deploy:all share this pre-flight.
-  if (out.manifest) {
-    // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
-    const devEnv = evmPreviewDevEnvProblem(out.manifest);
-    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)]));
-    // The staff mainnet demo's preview (`evm.mainnet.preview`): the same refusals for its block (a testnet dev env,
-    // each chain pinned and not awaiting the Tech Lead's re-derive), as the pages' build and `gen api` refuse it.
-    out.refusals.push(...evmMainnetPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD));
-  }
+  if (out.manifest) out.refusals.push(...previewRefusals(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES));
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
   out.refusals.push(...endpointRefusals(o.processEnv, o.dotEnv));

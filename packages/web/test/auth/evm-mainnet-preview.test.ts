@@ -208,6 +208,8 @@ describe('the window’s gate: nothing runs and nothing is fetched', () => {
     for (const injected of [true, false]) {
       await nothing(MAINNET_ENV, request(8453, { testApp: true }), injected);
       await nothing(MAINNET_ENV, request(8453, {}), injected);
+      // A live app's message carrying the demo flag without `testApp` (the message check refuses it before the gate).
+      await nothing(MAINNET_ENV, request(8453, { mainnetDemo: true }), injected);
     }
   });
 

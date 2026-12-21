@@ -4704,7 +4704,8 @@ With the block, the window previews a request only when all three hold: the buil
 build; the request's chain is in the block and in the engine's `PREVIEW_MAINNET_DEMO_CHAINS`; and the request is the
 demo's (the vault sent it with `testApp` and `mainnetDemo`, and the window's own `assessMainnetDemo` of the bytes is
 ok). On Base it then runs on every such request (sends, token moves, Sodax deposits), with the engine's lines as on a
-test network; it never holds Approve.
+test network. It never blocks Approve: a press may wait up to 2 to 3 s for a run, and is asked once more
+when the result got worse.
 
 Switching it on is the switch-on piece's, with the Tech Lead's gates, in this order: the Tech Lead re-derives the
 chain's Permit2 pin ("Permit2 code hash pins" below) and takes it off the awaiting list in a PR; a person runs the

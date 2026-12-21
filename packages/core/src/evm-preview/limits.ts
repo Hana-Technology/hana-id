@@ -143,8 +143,8 @@ export const isPreviewCandidateChain = (chainId: number): boolean => Object.hasO
  * each asking for it by name (`previewSource`'s `mainnetDemo`). Apart from PREVIEW_CHAINS on purpose: PREVIEW_CHAINS and
  * `isPreviewChain` stay test networks only, so every "test networks only" check (the window's `previewWanted`, the
  * manifest's `evm.preview`, the build's checks) keeps meaning it, and none of them takes a chain from here. Nothing
- * switches the preview on for a chain here yet: no manifest block can name one, and each chain's Permit2 pin awaits the
- * Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD). A chain is added in a reviewed change after a person's probe
+ * switches the preview on for a chain here yet: a manifest's `evm.mainnet.preview` may name one, and is refused while its
+ * Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD), as each chain's does today. A chain is added in a reviewed change after a person's probe
  * run on its two providers (docs/operations.md "Adding a chain to the preview").
  */
 export const PREVIEW_MAINNET_DEMO_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({

@@ -2,7 +2,11 @@
 // limit, what the slot shows, and the re-check when Approve is pressed (decision 5 of D976). The approval page
 // (approve-page.ts) makes one of these per request it shows, and only when the build has the switch on
 // (`env.evmPreview`, manifest `evm.preview`): with the switch off nothing here runs, nothing is fetched and the window
-// has no slot.
+// has no slot. A second table, `env.evmMainnetPreview` (manifest `evm.mainnet.preview`), serves the staff mainnet
+// demo's mainnets: a request gets it only through mainnetDemoPreviewWanted's three-part gate (the build, the chain, the
+// demo's request as the window itself assesses it), with its own source (windowMainnetPreviewSource) and the engine's
+// view told to look in that table only; every other request takes the test networks' path, where a mainnet is never
+// tried.
 //
 // What it never does: hold Approve while the run is out (a slow or broken provider never blocks a user), change
 // anything outside its slot, or touch what is signed or its digest. It tells the page when the slot gained something

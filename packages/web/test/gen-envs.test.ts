@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
 import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain } from '@hana-id/core/evm-preview';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain, isPreviewMainnetDemoChain } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
 import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, mainnetPreviewProblems, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
@@ -832,8 +832,10 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
   const PIN = `0x${'ab'.repeat(32)}`;
   const awaiting = (id: number) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`;
 
-  it('the schema’s mainnet-demo chains are exactly the engine’s (core PREVIEW_MAINNET_DEMO_CHAINS), none a test network', () => {
-    expect([...PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS].sort()).toEqual(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS).map(Number).sort());
+  it('the schema’s mainnet-demo chains are all in the engine’s table (core PREVIEW_MAINNET_DEMO_CHAINS), none a test network', () => {
+    // A subset: the engine may run on a chain before the schema lets a manifest name it (Sonic mainnet: the schema's
+    // list gains 146 only in the reviewed step that makes the block Sonic's single switch).
+    for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), String(id)).toBe(true);
     for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(isPreviewChain(id), String(id)).toBe(false);
   });
 
@@ -883,7 +885,12 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
     const chains = (c: Record<string, unknown>) => ({ ...on, evm: { mainnet: { preview: { chains: c } } } }) as unknown as Manifest;
     const pins = { 8453: PIN, 42161: PIN, 84532: PIN, 146: PIN };
     expect(mainnetPreviewProblems(chains({ '42161': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.42161: chain 42161 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
-    expect(mainnetPreviewProblems(chains({ '146': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.146: chain 146 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    // Sonic mainnet: whether or not the engine's table has it yet, the schema refuses it (its list has no 146 until the
+    // reviewed step that makes the block Sonic's single switch), and so no manifest can name it.
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).not.toContain(146);
+    const sonic = { ...on, evm: { mainnet: { preview: { chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } } } } };
+    expect(manifestSchema.safeParse(sonic).success).toBe(false);
+    expect(mainnetPreviewProblems(chains({ '146': base.chains['8453'] }), pins, [])).toEqual(isPreviewMainnetDemoChain(146) ? [] : ['envs/sandbox-dev.json evm.mainnet.preview.chains.146: chain 146 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
     expect(mainnetPreviewProblems(chains({ '84532': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.84532: chain 84532 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
     expect(mainnetPreviewProblems(chains({ '8453': { rpc: 'http://mainnet.base.org', rpcFallback: base.chains['8453'].rpcFallback } }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453.rpc is not an endpoint the preview\'s engine accepts.']);
     expect(mainnetPreviewProblems({ ...on, name: 'staging' } as Manifest, pins, [])).toEqual([`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one.`]);

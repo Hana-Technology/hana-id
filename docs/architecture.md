@@ -4688,8 +4688,9 @@ it under the demo), its chain is one of the demo's networks (the red banner's ow
 `windowPreview` made with `mainnetDemo: true`: its source is `windowMainnetPreviewSource` (core's `previewSource` with
 `mainnetDemo: true`; null for a test network or any chain outside the engine's table) and its view looks the chain up
 in the mainnet-demo table only (core `previewKind`/`previewView`'s `mainnetDemo` option, read as an own field). Every
-other request gets the test networks' path, where a mainnet is never tried. The run, its lines, Approve's re-check
-and the "never holds Approve" rule are the test networks'. `/approve`'s `connect-src` adds the table's origins in a
+other request gets the test networks' path, where a mainnet is never tried. The run, its lines and Approve's re-check
+are the test networks' (it never blocks Approve; a press may wait up to 2 to 3 s and be asked once more when the
+result got worse). `/approve`'s `connect-src` adds the table's origins in a
 testnet dev build only (`pages.ts` `previewOrigins`; the auth Worker's `EVM_PREVIEW_ORIGINS` from `pages-wrangler.ts`).
 Tests: `packages/web/test/auth/evm-mainnet-preview.test.ts` (the gate, part by part, and the CSP over every checked-in
 build), `packages/core/test/evm-preview/view-mainnet-demo.test.ts`, `packages/env/src/evm-mainnet-preview.test.ts`, the

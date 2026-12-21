@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { manifestPath, parseManifest, repoRoot } from '@hana-id/env';
+import { type Manifest, manifestPath, parseManifest, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { strictDeployLine } from '@hana-id/env/local-build';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +73,7 @@ import {
   dotEnvScanOf,
   notedNames,
   shellLine,
+  previewRefusals,
 } from '../lib/deploy-env.ts';
 import { dotEnvAssigned } from '@hana-id/env/local-build';
 import { redact } from '../lib/run-record.ts';
@@ -1111,6 +1112,19 @@ describe('deploy:env: refusals before anything runs', () => {
     const unpinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock, pins: { 84532: `0x${'a'.repeat(64)}`, 11155111: `0x${'a'.repeat(64)}` } });
     expect(unpinned.code).toBe(1);
     expect(unpinned.out).toContain('REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453');
+  });
+
+  it('the staff mainnet demo’s EVM preview in a manifest that skipped the schema (not a sandbox* env): refused by the pre-flight whatever the pins say', () => {
+    const real = parseManifest(ENV, MANIFEST);
+    const block = { preview: { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } } };
+    // A hand-made copy under another name, never through the schema (which refuses it first).
+    const staging = { ...real, name: 'staging', evm: { mainnet: block } } as unknown as Manifest;
+    const PIN = `0x${'ab'.repeat(32)}`;
+    expect(previewRefusals(staging, { 8453: PIN }, [])).toEqual([`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one`]);
+    // The same block in sandbox-dev's own name, pinned and off the awaiting list: no refusal; with today's list: refused.
+    const dev = { ...real, evm: { mainnet: block } } as unknown as Manifest;
+    expect(previewRefusals(dev, { 8453: PIN }, [])).toEqual([]);
+    expect(previewRefusals(dev, { 8453: PIN })).toEqual([`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
   });
 
   it('a dirty tree', async () => {

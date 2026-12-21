@@ -10712,7 +10712,7 @@ The staff demo's Solana deposits also need the env's `solana.mainnet` (the view)
 window's mainnet check (`solanaMainnetPreview`); without any one the vault reads a deposit as before (refused).
 Gate 1 asks every mainnet provider `getGenesisHash`, `getSlot` and `getBlockTime`, then one `getMultipleAccounts`
 (about 2 KiB, `minContextSlot` the provider's finalized slot; asked once more after 800 ms when the node that answers is
-behind it), before the popup and again before the key. Measured read-only on mainnet 2026-12-18: 50 of 50 checks
+behind it or answers any JSON-RPC error), before the popup and again before the key. Measured read-only on mainnet 2026-12-18: 50 of 50 checks
 passed (25 PublicNode alone, 25 with both providers), typically about 1 s.
 
 ### When Sodax upgrades its Sui package

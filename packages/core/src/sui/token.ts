@@ -310,7 +310,10 @@ function passesSodaxObjects(tx: SuiTransactionData): boolean {
   return tx.commands.some((c) => c.kind === 'MoveCall') && tx.inputs.some((i) => i.kind === 'SharedObject' && pinned.has(i.objectId));
 }
 
-/** The default rule on its own, so the testnet add-on can leave the mainnet deposit reader out of its bundle. */
+/**
+ * The default rule on its own, without the Sodax deposit reader: the rule the Sodax add-on's Sui pre-check runs on
+ * testnet and mainnet alike, so the add-on's Sui entry leaves the reader out of its bundle.
+ */
 export function suiSendTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): Exclude<SuiTransactionResult, { send: 'sodax' }> {
   checkSuiNetwork(network);
   const tokenish = tx.commands.some((c) => c.kind === 'MoveCall') || tx.inputs.some((i) => i.kind === 'ImmOrOwnedObject' || i.kind === 'FundsWithdrawal');

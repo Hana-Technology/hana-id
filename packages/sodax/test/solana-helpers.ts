@@ -10,7 +10,7 @@ import {
   signSolanaMessage,
   signSolanaTransfer,
   solanaTransaction,
-  TEST_APP_NETWORK_RULE,
+  SOLANA_MAINNET_OFF,
 } from '@hana-id/core';
 import { HanaError, HanaSolana, type HanaAddresses } from '@hana-id/web';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync, NATIVE_MINT } from '@solana/spl-token';
@@ -72,7 +72,7 @@ export class FakeSolanaVault {
     const me = Keypair.fromSeed(this.seed).publicKey.toBase58();
     if (method === 'solana_signTransaction') {
       const { network, transaction } = params as { network: 'devnet' | 'mainnet'; transaction: string };
-      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, SOLANA_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
       let message;
       try {
         message = decodeSolanaTransaction(base64Decode(transaction));

@@ -48,6 +48,20 @@ const assess = (d: { bytes: Uint8Array; data: Uint8Array }) => assessMainnetDemo
 const sign = (d: { bytes: Uint8Array; data: Uint8Array }) => () => signSolanaTransfer(USER_SEED, d.bytes, 'mainnet', { sodax: sodax(d.data) });
 
 describe('both ends of the route (liveSolanaRoute): the demo and the signer', () => {
+  // liveSolanaRoute takes the first row for the source and for the destination: that is only safe while no two rows
+  // share a partner, network and reading (two listings for one network would make the first one win).
+  it('the rows it reads are unique: one per partner, network and reading, and one per id', () => {
+    const keys = reviews.REVIEWED_PROGRAMS.map((e) => `${e.partner} ${e.network} ${e.reading}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    const ids = reviews.REVIEWED_PROGRAMS.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // Both lists the entries are built from, the payout switch on and off.
+    for (const solanaPayouts of [true, false]) {
+      const list = reviews.sodaxEntries({ solanaPayouts }).map((e) => `${e.partner} ${e.network} ${e.reading}`);
+      expect(new Set(list).size, String(solanaPayouts)).toBe(list.length);
+    }
+  });
+
   it('unsigned at merge: no route is live, whatever its destination', () => {
     for (const reading of ['swap', 'bridge'] as const) for (const to of ['Base', 'Arbitrum', 'Stellar', 'Sui', 'Solana']) expect(liveSolanaRoute(reading, to), `${reading} ${to}`).toBe(false);
   });

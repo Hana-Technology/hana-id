@@ -55,7 +55,7 @@
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { Address, Keypair, StrKey, scValToNative, xdr } from '@stellar/stellar-base';
-import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxHubAsset, type SodaxNetwork, type SodaxSolanaNetwork, type SodaxSolanaProgramPin, type SodaxSuiNetwork } from '@hana-id/core/decode';
+import { REVIEWED_PROGRAMS, SODAX_FEE_READING, SODAX_HUB_ASSETS, SODAX_SONIC_ROUTER_READING, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxHubAsset, type SodaxNetwork, type SodaxSolanaNetwork, type SodaxSolanaProgramPin, type SodaxSuiNetwork } from '@hana-id/core/decode';
 import { sha256 } from '@noble/hashes/sha256';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -489,11 +489,12 @@ function tooFewAnswers(out: CheckState, line: string): void {
 
 /**
  * The reviewed readings that rest on the program `id` of the record: core's reviewed calls whose upgrade-watch records
- * name it, and the partner fee row (piece D) when it is the intents contract the fee was read from.
+ * name it, the partner fee row (piece D) when it is the intents contract the fee was read from, and the Sonic router
+ * wallet's derivation when it is the router that derivation was read from.
  */
 export function readingsOn(id: string): string[] {
   const calls = REVIEWED_PROGRAMS.filter((e) => e.code.includes(id)).map((e) => e.id);
-  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : [])];
+  return [...calls, ...(id === SODAX_FEE_READING.code ? ['the partner fee row (SODAX_FEE_READING)'] : []), ...(id === SODAX_SONIC_ROUTER_READING.code ? ['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)'] : [])];
 }
 
 const show = (v: unknown): string =>

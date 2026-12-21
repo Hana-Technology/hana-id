@@ -415,6 +415,17 @@ describe('a payout on Sonic, from another network', () => {
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
   });
 
+  it('from Stellar: refused with today’s Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
+    const xlmToS = fixture(STELLAR, 'Stellar XLM → Sonic S');
+    const xlmToUsdc = fixture(STELLAR, 'Stellar XLM → Sonic USDC');
+    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets }, undefined, undefined, demo);
+    expect(at(xlmToUsdc, FULL)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
+    expect(at(xlmToUsdc, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
+    expect(at(xlmToS, MAINNET_DEMO_WITH_SONIC)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
+    expect(refusal(at(xlmToS, mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.9.0'))))).toEqual(wrongDestination('a swap to a chain the demo doesn’t list'));
+    expect(refusal(at(xlmToS, FULL, { ...BASE_WALLETS, evm: OTHER }))[0]).toBe('mainnet_demo_wrong_destination');
+  });
+
   it('L1 of B2’s review: a payout on Sonic whose minimum is worth under 80% is mainnet_demo_low_minimum (live prices)', async () => {
     const { baseSwapWith, evmSubject } = await import('./sodax-subjects.ts');
     const c = fixture(EVM, 'Base USDC → Sonic S');

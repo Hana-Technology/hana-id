@@ -75,7 +75,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
+          // No live network: a fetch that leaves the Worker for a live host is refused (not a socket) (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: outbound,
           bindings: { TEST_API_MIGRATIONS: apiMigrations, TEST_CONSOLE_MIGRATIONS: consoleMigrations, TEST_ISSUER_MIGRATIONS: issuerMigrations, TEST_ACCESS_JWK: JSON.stringify(accessKey.private), ...TEST_KEYS },
           d1Databases: { HOT_DB: HOT_DB_ID, CONSOLE_TEST_DB: CONSOLE_DB_ID, ISSUER_TEST_DB: ISSUER_DB_ID },

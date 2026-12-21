@@ -38,7 +38,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
+          // No live network: a fetch that leaves the Worker for a live host is refused (not a socket) (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: refuseOutbound,
           bindings: {
             NEAR_RPC: 'https://rpc.test.invalid',
@@ -80,8 +80,10 @@ export default defineConfig(async () => {
             IDENTITY_SEAL_KEY: `7:${randomBytes(32).toString('base64')}`,
             EMAIL_CONSENT_KEY: randomBytes(32).toString('base64'),
             // Usage capture on in every test (batch C4): a stand-in for the Hyperdrive binding, never dialled (the
-            // tests replace the writer's transport with an in-memory ledger, test/usage-ledger.ts), and a uid key.
-            USAGE_DB: { connectionString: 'postgresql://usage_writer:unused@usage-db.test.invalid:5432/usage' },
+            // tests replace the writer's transport with an in-memory ledger, test/usage-ledger.ts), and a uid key. On
+            // the loopback's discard port: workerd's sockets aren't refused by the guard, so a dial must fail here
+            // (scripts/test/vitest-network-coverage.test.ts checks every workerd suite's connection strings).
+            USAGE_DB: { connectionString: 'postgresql://usage_writer:unused@127.0.0.1:9/usage' },
             USER_ID_KEY: userIdKey,
             // Instant sign-in's salt key (D982): set, so the tests turn the feature on with the env's switch alone.
             FINGERPRINT_SALT_KEY: randomBytes(32).toString('base64'),

@@ -49,7 +49,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
+          // No live network: a fetch that leaves the Worker for a live host is refused (not a socket) (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: refuseOutbound,
           // The console client's secret is a throwaway test value: Google's token endpoint is mocked in the tests.
           bindings: { TEST_MIGRATIONS: migrations, TEST_API_MIGRATIONS: apiMigrations, CONSOLE_GOOGLE_CLIENT_SECRET: 'test-console-client-secret', TEST_IDENTITY_SUB_KEY },

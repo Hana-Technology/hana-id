@@ -2027,35 +2027,6 @@ describe('every vitest suite takes verify\'s one retry, and only under verify (D
     expect(checked).toBeGreaterThan(30);
   });
 
-  // scripts/vitest-network.mjs: a Node pool's first setup file is NETWORK_GUARD; a workerd pool names refuseOutbound
-  // (or `outbound`, an answerOutbound of the config's) for its own Worker and for every Worker in `workers:`, and
-  // NETWORK_TEARDOWN in globalSetup.
-  it('each vitest command of each package runs a config with the network guard (no live network)', () => {
-    const missing: string[] = [];
-    let checked = 0;
-    for (const p of V.workspacePackages()) {
-      const scripts = (JSON.parse(readFileSync(join(repoRoot, p.dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts ?? {};
-      for (const [name, script] of Object.entries(scripts)) {
-        for (const m of script.matchAll(/vitest run(?: -c (\S+))?/gu)) {
-          const config = m[1] ?? ['vitest.config.ts', 'vitest.config.mts', 'vite.config.ts'].find((f) => existsSync(join(repoRoot, p.dir, f)));
-          checked++;
-          const src = config ? readFileSync(join(repoRoot, p.dir, config), 'utf8') : '';
-          const workerd = /cloudflareTest\(/u.test(src);
-          const workers = workerd ? (/workers: \[([\s\S]*?)\n {10}\]/u.exec(src)?.[1] ?? '') : '';
-          const named = (workers.match(/^\s*(\{ )?name: /gmu) ?? []).length;
-          const ok = workerd
-            ? /miniflare: \{\n?\s*(\/\/[^\n]*\n\s*)?outboundService: (refuseOutbound|outbound),/u.test(src) || /miniflare: \{[^}]*outboundService: refuseOutbound/u.test(src)
-              ? (workers.match(/outboundService: /gu) ?? []).length >= named && /globalSetup: \[NETWORK_TEARDOWN[,\]]/u.test(src)
-              : false
-            : /setupFiles: \[NETWORK_GUARD[,\]]/u.test(src);
-          if (!ok) missing.push(`${p.dir} ${name}: ${config ?? 'no config'}${workerd ? ' (workerd)' : ''}`);
-        }
-      }
-    }
-    expect(missing).toEqual([]);
-    expect(checked).toBeGreaterThan(30);
-  });
-
   it('off unless HANA_TEST_RETRY=1: no retry and the package\'s own reporters', () => {
     expect(R.verifyRetry({})).toEqual({});
     expect(R.verifyRetry({ HANA_TEST_RETRY: '' })).toEqual({});

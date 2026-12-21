@@ -110,6 +110,25 @@ export function installNetworkGuard() {
     wrapPromise(dns.promises, r, `dns.promises.${r}`);
     wrapPromise(dns.promises.Resolver.prototype, r, `dns.promises.Resolver#${r}`);
   }
+  // reverse(ip): a PTR query for a non-loopback address (an IP, so the name rule above doesn't apply).
+  const wrapReverse = (target, label, promise) => {
+    const real = target.reverse;
+    if (typeof real !== 'function') return;
+    target.reverse = function guardedReverse(ip, ...rest) {
+      if (refused(ip)) {
+        const e = refusal(label, ip);
+        if (promise) return Promise.reject(e);
+        const callback = rest.at(-1);
+        if (typeof callback === 'function') return void process.nextTick(() => callback(e));
+        throw e;
+      }
+      return real.call(this, ip, ...rest);
+    };
+  };
+  wrapReverse(dns, 'dns.reverse', false);
+  wrapReverse(dns.Resolver.prototype, 'dns.Resolver#reverse', false);
+  wrapReverse(dns.promises, 'dns.promises.reverse', true);
+  wrapReverse(dns.promises.Resolver.prototype, 'dns.promises.Resolver#reverse', true);
   // lookupService(address, port): a reverse query for a non-loopback address.
   const lookupService = dns.lookupService;
   dns.lookupService = function guardedLookupService(address, ...rest) {

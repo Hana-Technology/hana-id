@@ -110,6 +110,10 @@ describe('answerOutbound (workerd)', () => {
     expect(taken()).toEqual([]);
     expect((await out(new Request('https://www.googleapis.com/other'))).status).toBe(502);
     expect(taken()).toEqual(['GET https://www.googleapis.com/other www.googleapis.com']);
+    const exact = answerOutbound({ 'https://a.example/x?k=1': () => new Response('one') });
+    expect(await (await exact(new Request('https://a.example/x?k=1'))).text()).toBe('one');
+    expect((await exact(new Request('https://a.example/x?k=2'))).status).toBe(502);
+    expect(taken()).toEqual(['GET https://a.example/x a.example']);
   });
 });
 
@@ -130,6 +134,8 @@ describe('the Node guard (installed in this worker by setupFiles)', () => {
     await expect(new Promise((ok, no) => dns.resolveMx('example.com', (e, v) => (e ? no(e) : ok(v))))).rejects.toThrow(/refused/u);
     await expect(new Promise((ok, no) => new dns.Resolver().resolve('example.com', (e, v) => (e ? no(e) : ok(v))))).rejects.toThrow(/refused/u);
     expect(() => dns.lookupService('8.8.8.8', 53, () => undefined)).toThrow(/refused/u);
+    await expect(dns.promises.reverse('8.8.8.8')).rejects.toThrow(/refused/u);
+    await expect(new Promise((ok, no) => new dns.Resolver().reverse('1.1.1.1', (e, v) => (e ? no(e) : ok(v))))).rejects.toThrow(/refused/u);
     const udp = dgram.createSocket('udp4');
     try {
       expect(() => udp.send(Buffer.from('x'), 53, '8.8.8.8')).toThrow(/refused/u);
@@ -150,6 +156,8 @@ describe('the Node guard (installed in this worker by setupFiles)', () => {
       'dns.resolveMx example.com',
       'dns.Resolver#resolve example.com',
       'dns.lookupService 8.8.8.8',
+      'dns.promises.reverse 8.8.8.8',
+      'dns.Resolver#reverse 1.1.1.1',
       'a UDP datagram 8.8.8.8',
       'a UDP connection 8.8.8.8',
     ]);

@@ -222,7 +222,7 @@ function worldEnv(): typeof env {
     HANA_BUILD: BUILD,
     NEAR_RPC_FALLBACK: FALLBACK,
     NEAR_RPC_FALLBACKS: JSON.stringify([FALLBACK, BACKUP]),
-    USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive,
+    USAGE_DB: { connectionString: 'postgresql://stub@127.0.0.1:9/stub' } as unknown as Hyperdrive,
     API: overrideBinding(env.API, { systemStatus: () => answerOf(world.api), labelControls: () => answerOf(world.labels) }),
     CONSOLE: overrideBinding(env.CONSOLE, { health: () => answerOf(world.console) }),
     ISSUER: overrideBinding(env.ISSUER!, { health: () => answerOf(world.issuer) }),
@@ -1037,7 +1037,7 @@ describe('the route', () => {
     const real = envWith({
       HANA_BUILD: BUILD,
       NEAR_RPC_FALLBACK: FALLBACK,
-      USAGE_DB: { connectionString: 'postgresql://stub' } as unknown as Hyperdrive,
+      USAGE_DB: { connectionString: 'postgresql://stub@127.0.0.1:9/stub' } as unknown as Hyperdrive,
       API: overrideBinding(env.API, {
         systemStatus: async (...a: unknown[]) => {
           const s = (await (env.API.systemStatus as (...x: unknown[]) => Promise<unknown>)(...a)) as { hotDb: Db };

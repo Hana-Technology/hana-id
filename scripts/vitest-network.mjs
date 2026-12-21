@@ -6,11 +6,12 @@
 // Two guards, one per kind of pool. Both refuse every host but the loopback, and a refusal FAILS the test or the run
 // even when the code under test caught the error (a library that retries or falls back would otherwise hide it):
 //   - Node pools: NETWORK_GUARD (scripts/vitest-network-setup.mjs) is the first `setupFiles` entry. In each test
-//     worker it makes `fetch`, `net` / `tls` connections, `http(s).request` / `get`, `dns` (lookup, lookupService,
+//     worker it makes `fetch`, `net` / `tls` connections, `http(s).request` / `get`, `dns` (lookup, lookupService, reverse,
 //     every resolve, the Resolver class and the promise API) and `dgram` sends refuse, and an `afterEach` (and
 //     `afterAll`, for a hook's or a module's call) fails the test during which anything was refused.
 //   - workerd pools (@cloudflare/vitest-plugin): the Worker's fetches never pass through Node's modules, so each
-//     Worker gets `outboundService: refuseOutbound` in its miniflare options, and the config names NETWORK_TEARDOWN in
+//     Worker (miniflare's own and every entry of `workers:`: miniflare passes neither on) gets
+//     `outboundService: refuseOutbound` in its miniflare options, and the config names NETWORK_TEARDOWN in
 //     `globalSetup`. refuseOutbound runs in vitest's main process: it answers a refused fetch with a 502 and keeps the
 //     refusal on `globalThis`; the teardown fails the run (exit 1) and lists them. workerd can't say which test file
 //     made the call, so the list names the URL only.
@@ -24,8 +25,13 @@
 // the reason beside it. Node pools only: workerd's outbound service can't tell which file a fetch came from. None is
 // listed: the probes that read real chains are scripts a person runs, not tests.
 //
-// Not covered: child processes a test starts (they get a fresh Node), Playwright's browsers (their routes answer the
-// stack's hosts) and the Rust sandbox lanes (a local near-sandbox).
+// Not covered:
+//   - workerd's sockets (`connect()` from `cloudflare:sockets`, which `pg` uses for a Hyperdrive binding): miniflare's
+//     outbound service sees fetches only. scripts/test/vitest-network-coverage.test.ts checks instead that every
+//     Postgres connection string in a workerd suite's config and tests names the loopback.
+//   - child processes a test starts and `worker_threads` Workers: each gets a fresh, unguarded Node.
+//   - `net.connect` given its own `lookup` that maps a loopback name to another address.
+//   - Playwright's browsers (their routes answer the stack's hosts) and the Rust sandbox lanes (a local near-sandbox).
 //
 // No dependencies beyond Node's standard library, as scripts/vitest-retry.mjs: a config imports this file, so it never
 // imports vitest. A change here runs every package in verify (VERIFY_FILES).
@@ -134,7 +140,8 @@ export async function refuseOutbound(request) {
 }
 
 /**
- * An `outboundService` that answers the listed URLs (origin and path, no query) itself and refuses the rest as
+ * An `outboundService` that answers the listed URLs itself (a key with a query matches that whole URL; one without,
+ * the origin and path with any query) and refuses the rest as
  * refuseOutbound does: for a Worker whose code reads a fixed outside URL that the test can't stub from its own isolate
  * (another Worker of the config). Each answer is the test's deliberate stand-in, never a recording of the real host.
  *
@@ -144,7 +151,8 @@ export async function refuseOutbound(request) {
 export function answerOutbound(answers) {
   return async (request) => {
     const url = new URL(request.url);
-    const answer = answers[`${url.origin}${url.pathname}`];
+    // The whole URL first (a listed query must match exactly), then the origin and path (any query).
+    const answer = answers[url.href] ?? answers[`${url.origin}${url.pathname}`];
     return answer ? answer(request) : refuseOutbound(request);
   };
 }

@@ -123,7 +123,7 @@ describe('publishableProblems', () => {
       '@hana-id/web: has no licence',
       '@hana-id/web: has no files list',
     ]);
-    expect(publishableProblems(core, { ...good, name: '@hana-id/core', repository: 'Hana-Technology/hana-id', publishConfig: undefined })).toEqual([
+    expect(publishableProblems(core, { ...good, name: '@hana-id/core', repository: 'Hana-Technology/hana-id', publishConfig: {} })).toEqual([
       '@hana-id/core: publishConfig.access is not "public"',
       `@hana-id/core: repository is not { type: "git", url: "${REPOSITORY_URL}" }`,
     ]);

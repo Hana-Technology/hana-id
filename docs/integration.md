@@ -406,9 +406,9 @@ or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`.
 - `hana.mainnetDemo.prices.assets` (Journear's own demo only) gains `SOL` and `SUI` once Journear Passport's side of
   your environment is current, and `hana.mainnetDemo.prices.source` is then `'live'` only when all six prices are
   live (before, it covered the four EVM and Stellar ones).
-- A `4001`'s `userMessage` is "Not signed. Try again." unless `data.reason` is `'rejected'`, which keeps "You
-  rejected this in Journear Passport, or closed it. Nothing was approved." (`'window_closed'`, `'timed_out'` and no
-  reason had that line too). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
+- Changed: a `4001`'s `userMessage` is "Not signed. Try again." unless `data.reason` is `'rejected'`, which keeps
+  "You rejected this in Journear Passport, or closed it. Nothing was approved." (`'window_closed'`, `'timed_out'` and
+  no reason had that line too). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
 
 **0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every

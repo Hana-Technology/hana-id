@@ -6578,6 +6578,18 @@ corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --d1
 Order: the migration first. In another order nothing breaks: an API without 0013 serves `mainnetDemo: false` and
 records no event (each read and write falls back), and the CLI says "migration 0013 not applied".
 
+**Which apps can have it.** The switch is **per app** (`apps.mainnet_demo`, 0 by default), and its only conditions
+are the env and the app's kind: a dev env (`local*`, `sandbox*`) on testnet, and a test app (`pk_test_`). Who made the
+app, which organisation owns it and which scope it is on don't matter, so a partner's test app qualifies like the
+hosted demo's. It is off for every app until staff switch it on, and a partner can neither see nor set it. On
+sandbox-dev it is on for the hosted demo's app; for the pilot it is also to be on for Sodax's own test app (staff create
+that app, "Onboarding a partner on testnet", then switch it on here; not done yet). What an app with it on gets is the same everywhere: Base,
+Arbitrum (the page's SDK at 0.9.0 or later) and Stellar's public network, $9.99 per transaction, always through the
+approval popup (never auto-approved), at most 120 reported signatures an app an hour, and Sonic, Solana and Sui only
+where the env's own switches are on (none on sandbox-dev today). The per-app usage roll-up's pilot counts
+(`pilot_json`, above) cover platform-made apps only, so a staff-made partner app's demo signatures are in
+`user_events` and the admin console's Users pages, not in a platform usage report.
+
 **Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it):
 
 ```sh
@@ -9563,6 +9575,9 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 7. The partner sees the app in their console: App ID, publishable key, **Getting started**.
 8. The partner turns on **Email login** for their testers (two steps; an on-chain owner for the second).
 9. Send the SDK tarballs with `SHA256SUMS`, `docs/partner-start-here.md`, `docs/integration.md` and the sample app.
+   For a partner who is to run real Sodax swaps on sandbox (the Sodax pilot), also switch the **mainnet demo** on for
+   their test app ("Mainnet demo and key export events", "Turning it on for an app") and send the sample's settings
+   file filled in with their publishable key and app id.
 10. The partner adds any further origins (an on-chain owner).
 11. A tester signs in by email on the partner's page.
 12. Check afterwards: the partner console's **Users**, **Usage** and **Audit** pages (and the admin console's).

@@ -11357,7 +11357,106 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
-- **The test app, the runner, the sign-in helper**: not built yet.
+- **The test app** (setup by hand, below), **the runner, the sign-in helper**: not built yet.
+
+### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
+
+Needs: the mailbox from the plan (an AgentMail inbox with a one-inbox, read-only key in
+`.secrets/sandbox-dev/live-smoke/mailbox.json`, done), `apps/api/wrangler.jsonc` written by `gen sandbox-dev`, and
+Cloudflare access for sandbox-dev's account (`CLOUDFLARE_ACCOUNT_ID` pinned, "sandbox-dev Cloudflare account"). Run
+every command from the repo root. Use the inbox's address wherever `<inbox address>` appears; it is not a secret, but
+keep it out of the repo.
+
+**Why it needs no council vote (checked against the code, 2026-12-21).** The app goes on `s2`, the demo's test scope
+(`demoScopes` in `envs/sandbox-dev.json`), which already holds its email client, so no scope change, no passkey client
+and no on-chain step. `apps/api/src/origins.ts` allows a loopback origin only when the app is on a test scope
+(`environment = 'test'`, every `pk_test_` key) and the env name starts `local` or `sandbox`; `http://localhost:5176`
+meets both. The origin is an ordinary staff proposal: sandbox-dev's `appChangeDelayMs` is 60 s, and the admin Worker's
+next 5-minute notice run announces it. Stop and ask if any of these fails:
+
+- `app:create` refuses the origin (`originProblem`: plain `http` is allowed only for loopback on a test scope in a dev
+  env). It means the scope is not a test scope or the env is not a dev env: do not change the scope, stop.
+- `app:create` refuses the scope (not on chain, or it was moved to an organisation less than `appChangeDelayMs` ago,
+  or `s2` has been marked for per-app User IDs and refuses staff origins: "Per-app User IDs in practice"). Stop.
+- The app's origin never comes into force (step 2 below): the admin Worker is not announcing. Stop.
+
+1. **Create the app** (name "Live smoke", only origin `http://localhost:5176`; the precedent is Stamp Trail's
+   `app:create`, "Stamp Trail"):
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:create --org org_legacy --name "Live smoke" \
+     --scope s2 --environment test --origin http://localhost:5176 --remote
+   ```
+
+   It prints the app id (`app_…`) and the `pk_test_…` key (public, not a secret). In your shell, never in a file in
+   the repo:
+
+   ```sh
+   export HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_…
+   ```
+
+2. **Wait for the origin, then check it.** About 6 minutes at most (the notice run, then 60 s):
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
+   ```
+
+   "Live smoke" shows `pk_test_`, scope `s2`, `active`, and `http://localhost:5176` in force (not pending), and no
+   other origin. If it stays pending after 10 minutes, stop.
+
+3. **Turn email sign-in on.** No admin command sets sign-in methods, so for a Legacy app on a dev env it is the direct
+   D1 update, as for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's
+   own setting is enough:
+
+   ```sh
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # email
+   ```
+
+   Email alone, not `google,email`: the test identity only signs in by email, and Google refuses automated browsers.
+
+4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
+
+   ```sh
+   corepack pnpm --filter @hana-id/live-smoke dev      # http://localhost:5176
+   ```
+
+   Open it in Chrome, choose email sign-in, type `<inbox address>` exactly (the issuer's identity is over the exact
+   address, `+tag` kept, so the runner must always use this same one), and read the 6-digit code from the inbox (the
+   AgentMail console). Limits: 5 codes per 15 minutes per mailbox on sandbox-dev. The wallet exists once the vault
+   shows the signed-in state. It is the identity of this address on scope `s2`: the same wallet this address would have
+   on the public demo.
+
+5. **Read the wallet's EVM address** (read only; the wallet directory fills after the sign-in):
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev user:find --remote --email '<inbox address>'
+   ```
+
+   The line "EVM" is the `0x…` address (the same on Base Sepolia and Sepolia). Check it on the explorer
+   (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
+
+6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
+   the 1 wei WETH9 `deposit()` and a send to self don't read "would fail" (nothing is spent: every call is signed
+   and thrown away). Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
+   creates no account):
+   - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
+   - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or
+     the proof-of-work faucet sepolia-faucet.pk910.de (no account).
+
+   Faucets often give less than 0.01 at a time: repeat once or twice, then check:
+
+   ```sh
+   cast balance <wallet 0x address> --rpc-url https://sepolia.base.org --ether
+   cast balance <wallet 0x address> --rpc-url https://ethereum-sepolia-rpc.publicnode.com --ether
+   ```
+
+   Keep each faucet transaction's hash for the note below.
+
+7. **Record it** (no secrets) in the `docs/verified` note of the branch that does the next piece, one line under
+   this doc: the app id (`app_…`), the scope (`s2`), the date, the wallet's `0x…` address, the two funding
+   transactions (hashes) and the balances read, and "origin in force, `login_methods` `email`". The key
+   (public, but kept in the shell), the inbox address, the mailbox key and the code never go in the note or the repo.
 
 ## Browser tests (`apps/e2e`, Playwright)
 

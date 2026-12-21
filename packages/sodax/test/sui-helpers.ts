@@ -12,7 +12,7 @@ import {
   signSuiTransfer,
   suiAddress,
   suiTransaction,
-  TEST_APP_NETWORK_RULE,
+  SUI_MAINNET_OFF,
 } from '@hana-id/core';
 import { HanaError, HanaSui, type HanaAddresses } from '@hana-id/web';
 import { bcs } from '@mysten/sui/bcs';
@@ -74,7 +74,7 @@ export class FakeSuiVault {
     const me = suiAddress(keyOf(this.seed));
     if (method === 'sui_signTransaction') {
       const { network, transaction } = params as { network: 'testnet' | 'mainnet'; transaction: string };
-      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, TEST_APP_NETWORK_RULE, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
+      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, SUI_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
       const bytes = base64Decode(transaction);
       let data;
       try {

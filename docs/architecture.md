@@ -1760,8 +1760,8 @@ the reverse of the devnet question. Each mainnet provider is asked its genesis h
 `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's server-corrected clock (`Clock`), so a node stuck behind can't
 answer "no". A "no" read at a slot before that finalized slot (a load-balanced endpoint: the node that answered is a
 slot or two behind the one that gave the finalized slot, common on mainnet) is asked once more after
-`SOLANA_MIN_SLOT_REASK_MS` (800 ms) with `minContextSlot` set to it; behind again, a node error (-32016) or any other
-failure is unavailable (`SolanaView.atOrAfter`). One round otherwise, no other re-ask, the whole check
+`SOLANA_MIN_SLOT_REASK_MS` (800 ms) with `minContextSlot` set to it; behind again, a JSON-RPC error answer (-32016 or
+any other code) or any other failure is unavailable (`SolanaView.atOrAfter`). One round otherwise, no other re-ask, the whole check
 within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to five calls a provider, 8 s each), aborted
 as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
 (whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
@@ -2730,8 +2730,10 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    with `'shown'` receivers are refused before the key, as the guard before M6g did. Gate 1 on each provider
    (`SolanaView.upgradeOn`): the genesis hash, then its finalized slot proved fresh (`getSlot` at `finalized`, that
    block's time within 30 s), then the sliced `getMultipleAccounts` with `minContextSlot` set to that slot
-   (`sodaxSolanaUpgradeParams(minContextSlot)`); a node behind it (error -32016, or an answer from an earlier slot) is
-   asked once more after 800 ms, then unavailable. No slot-gap rule between the two providers: each is held to its own
+   (`sodaxSolanaUpgradeParams(minContextSlot)`); a node behind it (an answer from an earlier slot, or a JSON-RPC error
+   answer: -32016 or any other code) is asked once more after 800 ms, then unavailable. A failure with no JSON-RPC
+   answer (no answer, an HTTP error, too large, out of time, malformed) or an answer without its slot is unavailable at
+   once, never asked again (`SolanaView.atOrAfter`). No slot-gap rule between the two providers: each is held to its own
    fresh finalized slot. Tests:
    `packages/web/test/vault/solana-sodax-vault.test.ts`, `solana-sodax-signer.test.ts`, `approvals-takes.test.ts`.
    **The window (piece M6h).** `packages/web/src/auth/approve-page.ts` posts `hana:approve-takes { own: 2 }`, then

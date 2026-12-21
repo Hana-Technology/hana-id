@@ -246,13 +246,13 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     }
   });
 
-  it('USDT is never bridged: a route moving Sonic’s USDT is refused, with USDT listed', () => {
+  it('a USDC route with Sonic’s USDT pulled in its place is refused, with USDT listed (its calls name the USDC vault)', () => {
     expect(Object.hasOwn(FULL.evm[146]!.tokens, USDT)).toBe(true);
     const calls = callsOf(fromSonic('Base').tx.data).map((c, i) => (i <= 1 ? { ...c, addr: USDT } : c));
-    expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+    expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))?.[0]).toBe('mainnet_demo_unknown_call');
   });
 
-  it('USDT is never bridged, even with Base’s USDT listed too (the shared reader would read that USDT bridge)', () => {
+  it('with today’s list (all three USDT awaiting), a USDT route is refused even with both ends listed (the shared reader would read it)', () => {
     const route = USDT_BRIDGES.sonic.find((b) => b.to === 'base' && b.amount === '1000000')!;
     const baseUsdt = { symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: 1_000_000n, sodaxHubAsset: SODAX_USDT_VAULT_MEMBERS.find((m) => m.network === 'base')!.hubAsset };
     const base = FULL.evm[8453]!;
@@ -261,6 +261,15 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     // The shared reader, given this listing as is, reads it as a USDT bridge; the demo doesn't.
     expect(readSodaxSonicBridge((decodeApprovalRequest(subject(tx, 146)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx as DecodedEvmTx, USER, { listing: demo, receivers: { wallets: WALLETS } })).toMatchObject({ kind: 'bridge', bridge: { symbol: 'USDT' } });
     expect(refusal(onSonic(tx, { demo }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+  });
+
+  it('with today’s lists, every USDT bridge in every direction and the USDT approval are refused, in both Sonic configs', () => {
+    const all = [...USDT_BRIDGES.evm, ...USDT_BRIDGES.sonic, ...USDT_BRIDGES.crossings] as { name: string; chain: string; tx: { to: string; value: string; data: string } }[];
+    const ids: Record<string, number> = { sonic: 146, base: 8453, arbitrum: 42161 };
+    for (const demo of [MAINNET_DEMO_WITH_SONIC, FULL]) {
+      for (const b of all) expect(assess(subject({ to: b.tx.to as Hex, value: BigInt(b.tx.value), data: b.tx.data as Hex }, ids[b.chain]!), { demo }).ok, b.name).toBe(false);
+      expect(onSonic(approve('0x6047828dc181963ba44974801FF68e538dA5eaF9', ROUTER_WALLET, 1_000_000n), { demo }).ok).toBe(false);
+    }
   });
 
   it('the listing’s `hub.tokens` counts only as an own property, both directions', () => {

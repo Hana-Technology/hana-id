@@ -6488,9 +6488,18 @@ the fee at its most, under the same $9.99 cap. Before it, the user approves the 
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
 Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
 or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
-refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. USDT is never bridged in the
-demo. Both need Sonic's USDC off `KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today
-every bridge to or from Sonic is refused, even with the switch.
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
+refused, even with the switch.
+
+**The USDT bridge: built, behind the same switch, waiting for three issuer pages.** USDT moves the same way through
+Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
+the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them is
+refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window says "Moves 1 USDT
+from Base to Sonic. The same amount arrives…". A USDT bridge needs Sonic's USDT and both ends' USDT off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD`. To switch USDT on, for each of Sonic's, Base's and Arbitrum's USDT rows: the Tech Lead
+names the issuer and records its own page for that address, then the row moves to `KNOWN_TOKENS` in a reviewed change
+(or is deleted, and USDT stays out on that network). Today all three await, so every USDT request is refused.
 
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are

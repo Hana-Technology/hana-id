@@ -267,8 +267,10 @@ describe('the source: Sonic and the user’s own 20 bytes, so a refund comes str
 });
 
 describe('the destination (the shared check)', () => {
-  it('refuses a network the listing doesn’t have, Sonic itself included until the Sonic payout piece', () => {
-    for (const dstChain of [146n, 999n, 24n, 0n]) expect(read(withIntent(USDC_TO_ARBITRUM, (i) => ({ ...i, dstChain }))), String(dstChain)).toEqual(unread('wrong_destination', 'a swap to a chain the demo doesn’t list'));
+  it('refuses a network the listing doesn’t have; on Sonic itself, an output that isn’t a Sonic token', () => {
+    for (const dstChain of [999n, 24n, 0n]) expect(read(withIntent(USDC_TO_ARBITRUM, (i) => ({ ...i, dstChain }))), String(dstChain)).toEqual(unread('wrong_destination', 'a swap to a chain the demo doesn’t list'));
+    // 146 is Sonic for a listing with a `hub` member: this fixture's output, Arbitrum ETH's hub asset, is no Sonic token.
+    expect(read(withIntent(USDC_TO_ARBITRUM, (i) => ({ ...i, dstChain: 146n })))).toEqual(unread('unknown_call', 'a swap into an asset the demo doesn’t list'));
   });
 
   it('refuses a recipient that isn’t the user’s own', () => {

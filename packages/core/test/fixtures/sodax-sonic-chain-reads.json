@@ -51,7 +51,14 @@
       "name": "USDC",
       "decimals": 6,
       "codeBytes": 1798,
-      "eip1967Implementation": "0x0000000000000000000000000000000000000000"
+      "eip1967Implementation": "0x0000000000000000000000000000000000000000",
+      "proxy": {
+        "_about": "Circle's FiatTokenProxy keeps its implementation and admin in the older slots (keccak256 of `org.zeppelinos.proxy.implementation` and `org.zeppelinos.proxy.admin`), so the EIP-1967 slot above is empty though the token is an upgradeable proxy. Read 2026-12-21 at blocks 84,402,807 (Sonic Labs) and 84,402,810 (PublicNode), agreeing; `implementation()` answered the same address.",
+        "implementationSlot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+        "implementation": "0x229e64252e2901a424600e22c28a722404d92dcc",
+        "adminSlot": "0x10d6a54a4754c8869d6886b5f5d7fbfa5b4522237ea5c60d11bc4e7a1ff9390b",
+        "admin": "0xfa2a429e094a927c4401c80a1be6f9ce6f4896e6"
+      }
     },
     "USDT": {
       "address": "0x6047828dc181963ba44974801FF68e538dA5eaF9",
@@ -59,7 +66,8 @@
       "name": "Tether USD",
       "decimals": 6,
       "codeBytes": 2227,
-      "eip1967Implementation": "0xc80268ce098296e0e75d925d0d485e7bb4252fad"
+      "eip1967Implementation": "0xc80268ce098296e0e75d925d0d485e7bb4252fad",
+      "eip1967Admin": "0x90409d5b57e77ca394167b781cfc79a2a0874be3"
     },
     "WETH": {
       "address": "0x50c42dEAcD8Fc9773493ED674b675bE577f2634b",

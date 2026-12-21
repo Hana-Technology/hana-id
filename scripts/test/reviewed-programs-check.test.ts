@@ -1504,6 +1504,30 @@ describe('the record’s networks against Sodax’s own table (packages/core sod
     expect(r.affects.some((a) => a.startsWith('sodax-asset-manager-base '))).toBe(true);
   });
 
+  it('no slot is recorded twice in a storage record: a second word at a slot is a record problem, exit 1', async () => {
+    // The real record: every storage record's words each at a slot of their own.
+    for (const r of stored) expect(new Set(r.words.map((w) => BigInt(w.slot))).size, r.id).toBe(r.words.length);
+    const conn = HAM_SETTINGS.words.find((w) => w.label === 'connection')!;
+    const threshold = VALIDATORS_SONIC.words.find((w) => w.label === 'perChain[30] threshold')!;
+    const addWord = (id: string, w: { label: string; slot: string; value: string }) => withPrograms((p) => (p.id === id && p.kind === 'evm-storage' ? { ...p, words: [...p.words, w] } : p));
+    // The same slot under another label, with the same value or another.
+    expect(recordNetworkProblems(addWord(VALIDATORS_SONIC.id, { label: 'perChain[30] quorum', slot: threshold.slot, value: threshold.value }))).toEqual([`reviewed-programs ${VALIDATORS_SONIC.id}: slot ${threshold.slot} is recorded twice (perChain[30] threshold and perChain[30] quorum)`]);
+    expect(recordNetworkProblems(addWord(VALIDATORS_SONIC.id, { label: 'perChain[30] quorum', slot: threshold.slot, value: word(1) }))).toEqual([`reviewed-programs ${VALIDATORS_SONIC.id}: slot ${threshold.slot} is recorded twice (perChain[30] threshold and perChain[30] quorum)`]);
+    // The same slot written another way (slot 0, padded to 32 bytes) is the same slot.
+    const padded = `0x${'0'.repeat(64)}`;
+    expect(conn.slot).toBe('0x0');
+    const twice = addWord(HAM_SETTINGS.id, { label: 'owner', slot: padded, value: conn.value });
+    expect(recordNetworkProblems(twice)).toEqual([`reviewed-programs ${HAM_SETTINGS.id}: slot ${padded} is recorded twice (connection and owner)`]);
+    // The same slot on two storage records (two contracts) is no problem.
+    expect(recordNetworkProblems(addWord(VALIDATORS_SONIC.id, { label: 'slot zero', slot: conn.slot, value: ZERO_WORD }))).toEqual([]);
+    // In a run: a plain record problem, exit 1, the record affected, though every provider matches.
+    const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: twice });
+    expect(r.failures).toContain(`reviewed-programs ${HAM_SETTINGS.id}: slot ${padded} is recorded twice (connection and owner)`);
+    expect(r.verdict).toBe('failed');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    expect(r.affects.some((a) => a.startsWith(`${HAM_SETTINGS.id} `))).toBe(true);
+  });
+
   it('a wrongly keyed spoke fails the whole check, and its programs are affected', async () => {
     const { base, stellar: xlm, sonic } = RECORD.networks;
     const r = await checkReviewedPrograms({ fetch: world().fetch, now: NOW, pause: instant, record: { ...RECORD, networks: { sonic, base: { ...base, name: 'BNB Chain', chainId: 56 }, stellar: xlm } } });

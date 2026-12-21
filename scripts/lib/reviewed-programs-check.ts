@@ -1885,6 +1885,18 @@ export function recordNetworkProblems(
     }
   }
 
+  // One word per slot in a storage record: a second word at a slot would be read and compared again under another
+  // label, so the record would hold two values for one word.
+  for (const r of stored) {
+    const seen = new Map<bigint | string, string>();
+    for (const w of r.words) {
+      const at = /^0x[0-9a-f]{1,64}$/iu.test(w.slot) ? BigInt(w.slot) : w.slot;
+      const first = seen.get(at);
+      if (first === undefined) seen.set(at, w.label);
+      else problems.push(`${TAG} ${r.id}: slot ${w.slot} is recorded twice (${first} and ${w.label})`);
+    }
+  }
+
   // Ownership, on each record's own network.
   for (const p of record.programs) {
     if (p.kind === 'evm-storage' && !proxyOn(p.network, p.contract)) problems.push(`${TAG} ${p.id}: ${p.contract} is no recorded proxy on ${JSON.stringify(p.network)}`);

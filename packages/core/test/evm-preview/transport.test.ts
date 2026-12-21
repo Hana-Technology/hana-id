@@ -129,6 +129,7 @@ describe('the module in the package', () => {
       p === 'packages/web/test/gen-envs.test.ts' ||
       p === 'apps/e2e/test/stack.test.ts' ||
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
+      p === 'apps/e2e/tests/approval-preview-mainnet-demo.spec.ts' ||
       PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
     // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table (and the

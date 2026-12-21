@@ -88,7 +88,7 @@
 // own folder, keyed by the commit's tree. No dependencies beyond Node's standard library.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { availableParallelism, cpus as cpuTimes, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
@@ -104,7 +104,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A change to these runs everything, as CI_FILES do in CI: they decide what runs (and, for vitest-retry.mjs, how every
  * vitest suite retries under verify, D985). No package counts as reading them: every vitest config names
  * vitest-retry.mjs, and a change elsewhere in scripts/ must not run every package for that. */
-export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/playwright-tests.mjs'];
+export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
 /** Playwright's reporters under verify: the list for the log, its JSON report (the tests that passed only on their
  * retry, the failed ones), and scripts/playwright-tests.mjs, which writes each attempt as it ends, so a run that is
  * stopped still says what failed (D985). The path is from apps/e2e, where `pnpm run e2e` runs Playwright. */
@@ -479,6 +479,30 @@ export const SANDBOX_TEST_THREADS = 8;
 
 /** The sandbox suite's crate (contracts/integration-tests). */
 export const SANDBOX_CRATE = 'contracts/integration-tests';
+
+/**
+ * The temp folder the sandbox suite's tests run with (TMPDIR). The near-sandbox crate (via near-workspaces) writes a
+ * `near-sandbox-port<port>.lock` file into the temp folder for every port it tries and never removes it, and a
+ * sandbox node killed mid-run leaves its `.tmp…` home behind: thousands of entries in the shared temp folder. One
+ * fixed per-user folder beside the binary cache, whatever TMPDIR says (unset over SSH it would be the world-writable
+ * /tmp), for every run of every checkout: it keeps them out of the shared folder and still shares the port locks
+ * between concurrent runs (they only work when every run uses the same folder). At most one file per port.
+ */
+export const sandboxTmp = (home = homedir()) => join(home, '.cache', 'hana-id', 'near-sandbox-tmp');
+
+/**
+ * Makes the sandbox temp folder (0700) and checks it: a real folder (not a link) owned by this user, its group and
+ * other bits cleared if set. Throws otherwise.
+ * @returns {string} the folder
+ */
+export function ensureSandboxTmp(dir = sandboxTmp(), { uid = process.getuid?.() } = {}) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (!st.isDirectory()) throw new Error(`${dir} is not a folder (a link or a file); remove it and run again.`);
+  if (uid !== undefined && st.uid !== uid) throw new Error(`${dir} is owned by uid ${st.uid}, not this user (${uid}); remove it and run again.`);
+  if (st.mode & 0o077) chmodSync(dir, 0o700);
+  return dir;
+}
 
 /**
  * The near-sandbox binary the sandbox lanes run (OPER-8). Without NEAR_SANDBOX_BIN_PATH, near-workspaces' build
@@ -1001,7 +1025,7 @@ export function plan({
   // One retry for a failing test (D985): vitest's own, through scripts/vitest-retry.mjs.
   const vitest = (c) => ({ ...c, env: { ...c.env, [RETRY_ENV]: '1' }, retry: 'vitest' });
   // The sandbox suite's tests: verify reruns the failed ones once (cargoRetry); every target runs to its end first.
-  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, {}, 'cargo');
+  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, { TMPDIR: sandboxTmp() }, 'cargo');
   const recursive = (script, s, concurrency, env = {}) =>
     cmd('pnpm', ['-r', ...(s.all ? [] : s.names.flatMap((n) => ['--filter', n])), `--workspace-concurrency=${concurrency}`, '--reporter=append-only', script], '.', env);
   const count = (s) => (s.all ? 'all packages' : `${s.names.length} package${s.names.length === 1 ? '' : 's'}`);
@@ -2072,6 +2096,12 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
     }
     console.log(`verify: near-sandbox: ${bin.path} (${bin.how})`);
     process.env.NEAR_SANDBOX_BIN_PATH = bin.path;
+    try {
+      ensureSandboxTmp();
+    } catch (e) {
+      console.log(`verify: the sandbox temp folder: ${e.message}\nNothing was run.`);
+      return 1;
+    }
   }
   const runId = `${new Date().toISOString()} pid ${process.pid}`;
   const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools: () => toolFingerprint(), settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });

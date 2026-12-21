@@ -1019,6 +1019,9 @@ still followed up on the chain). To switch back on: 4.11's upload. Never remove 
 After phase 1 `develop` carries the new CI file, which has no nightly run, so switching on now avoids `develop`'s old
 nightly (runbook "No nightly run any more").
 
+Only after 0.7 and 0.8: follow operations.md "Switching CI on for the first time" (a bullet in [CI and git](operations.md#ci-and-git);
+step 1 has read-only commands that confirm the three settings before you enable).
+
 ```sh
 gh workflow enable CI -R Hana-Technology/hana-id
 gh workflow list -R Hana-Technology/hana-id --all

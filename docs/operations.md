@@ -14598,7 +14598,10 @@ What follows is the original checklist; where it disagrees with the state above,
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well.
+  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. A green CI run on a
+  PR that touches `.github/` or `scripts/ci-changes.mjs` proves nothing until that diff is read (the PR runs its own
+  copy of the workflow and of the script that picks the jobs), and `pnpm verify` stays the merge gate. Before CI
+  becomes a required check, CODEOWNERS must cover those two paths (it does today: `/.github/` and `/scripts/`).
   - **Free only while both hold**: the repository is **public**, and every job runs on a **standard GitHub-hosted
     runner** (`runs-on: ubuntu-latest`). GitHub's billing docs (checked 2026-11-18): "Standard GitHub-hosted runners
     in public repositories" are free and don't use the included minutes; "Larger runners are billed for public
@@ -14609,8 +14612,9 @@ What follows is the original checklist; where it disagrees with the state above,
     the docs don't say it is free for public repositories, so it is kept tiny: one Playwright report on a failure
     only, about 1 MB plus a few MB per failed attempt, capped at 25 MB, kept 3 days; the publish workflow's tarballs,
     1 day); raising the repository's cache limit above the included 10 GB (billed per GB only when the limit is set
-    above 10 GB; at the default, GitHub evicts the oldest entries instead; Rust caches are saved by pushes only, so
-    PRs add none). Logs and job summaries don't count as storage.
+    above 10 GB; at the default, GitHub evicts the oldest entries instead; the Rust cache is saved by pushes only, so
+    PRs add none of that one, but setup-node's pnpm cache is saved on PRs too, in the PR's own scope: `next` and
+    `develop` can't read it, yet it counts toward the 10 GB). Logs and job summaries don't count as storage.
   - **The $0 Actions budget already exists** (read through GitHub's API 2026-11-18): organisation scope, product
     Actions, $0, "stop usage" on, alerts to two organisation members; the organisation also has $0 stop budgets for
     Packages, Codespaces and Git LFS. **The Tech Lead's step is to check it is still there** before switching CI on:
@@ -14638,6 +14642,15 @@ What follows is the original checklist; where it disagrees with the state above,
        change" below): the repository → **Settings** → **Actions** → **General**: **Artifact and log retention** 3
        days; **Approval for running fork pull request workflows from contributors** → **Require approval for all
        external contributors**; **Workflow permissions** → the read-only option. **Save** in each section.
+       Before enabling, confirm with these read-only commands (GitHub's REST API, "Permissions" for Actions; the
+       paths and field names checked 2026-12-21):
+       - `gh api repos/Hana-Technology/hana-id/actions/permissions/workflow` → `"default_workflow_permissions":"read"`
+         (it read `write` on 2026-12-21);
+       - `gh api repos/Hana-Technology/hana-id/actions/permissions/fork-pr-contributor-approval` →
+         `"approval_policy":"all_external_contributors"` (it read `first_time_contributors`);
+       - `gh api repos/Hana-Technology/hana-id/actions/permissions/artifact-and-log-retention` → `"days":3`
+         (it read `90`; `maximum_allowed_days` is the plan's limit).
+       Any other answer: stop and fix the setting first.
     2. The budget (`go-live-after-freeze.md` 0.8): the organisation → **Settings** → **Billing & Licensing** →
        **Budgets and alerts** → **Actions**: $0, "Stop usage when budget limit is reached" ticked, alerts on. If it is
        missing or not $0, stop and ask.

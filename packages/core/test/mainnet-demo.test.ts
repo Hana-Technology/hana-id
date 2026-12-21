@@ -831,6 +831,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
           ['data: one byte', { data: '0x01' as Hex }, UNKNOWN],
           ['allowPartialFill: true', { allowPartialFill: true }, UNKNOWN],
           ['deadline: zero', { deadline: 0n }, UNKNOWN],
+          ['deadline: already past', { deadline: NOW_SECONDS - 60n }, ['mainnet_demo_unknown_call', 'ok']],
+          ['deadline: exactly now', { deadline: NOW_SECONDS }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: one second past the hour', { deadline: NOW_SECONDS + 3_601n }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: far future', { deadline: 2n ** 255n }, ['mainnet_demo_unknown_call', 'ok']],
         ] as const)('Base → Stellar: %s', (_name, over, expected) => {
@@ -861,6 +863,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
           ['data: one byte', { data: '0x01' as Hex }, UNKNOWN],
           ['allowPartialFill: true', { allowPartialFill: true }, UNKNOWN],
           ['deadline: zero', { deadline: 0n }, UNKNOWN],
+          ['deadline: already past', { deadline: NOW_SECONDS - 60n }, ['mainnet_demo_unknown_call', 'ok']],
+          ['deadline: exactly now', { deadline: NOW_SECONDS }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: one second past the hour', { deadline: NOW_SECONDS + 3_601n }, ['mainnet_demo_unknown_call', 'ok']],
           ['deadline: far future', { deadline: 2n ** 255n }, ['mainnet_demo_unknown_call', 'ok']],
         ] as const)('Stellar → Base: %s', (_name, over, expected) => {
@@ -871,7 +875,6 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
         it.each([
           ['exactly an hour out', NOW_SECONDS + 3_600n],
           ['one second out', NOW_SECONDS + 1n],
-          ['already past (the intent just can’t be filled)', NOW_SECONDS - 60n],
         ] as const)('accepts a deadline %s, in both directions and modes', (_name, deadline) => {
           expect(reasons(() => baseIntent({ deadline }))).toEqual(['ok', 'ok']);
           expect(reasons(() => stellarIntent({ deadline }))).toEqual(['ok', 'ok']);

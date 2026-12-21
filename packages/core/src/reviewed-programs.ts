@@ -557,10 +557,10 @@ export interface SodaxReviewedOptions {
   /** The user's own addresses (piece B's `ownAddresses`, as the window took them), or null: no card. */
   readonly own: SodaxReviewedOwn | null;
   /**
-   * The window's clock (the device's): a swap's deadline is also held to at most an hour from it. The check that
-   * counts is the vault's, on its server-corrected clock: it sends `own` only for a swap whose deadline is at most an
-   * hour away (sodax-own-addresses.ts), and without `own` there is no card. A device clock that is off can only take a
-   * card away, never give one.
+   * The window's clock (the device's): a swap's deadline is also held to be after it and at most an hour from it. The
+   * check that counts is the vault's, on its server-corrected clock: it sends `own` only for a swap whose deadline is
+   * after now and at most an hour away (sodax-own-addresses.ts), and without `own` there is no card. A device clock that
+   * is off can only take a card away, never give one.
    */
   readonly nowMs: number;
   /** The reviewed list; the default is the build's own. Only tests pass another. */

@@ -304,11 +304,18 @@ describe('hostile: the binding', () => {
     ['partly fillable', (i: HubIntent) => ({ ...i, allowPartialFill: true }), unknown('a swap that can be partly filled')],
     ['no deadline', (i: HubIntent) => ({ ...i, deadline: 0n }), unknown('a swap with no deadline, or one more than an hour away')],
     ['a deadline 61 minutes away', (i: HubIntent) => ({ ...i, deadline: deadline + 3_660n }), unknown('a swap with no deadline, or one more than an hour away')],
+    ['a deadline a minute past', (i: HubIntent) => ({ ...i, deadline: deadline - 60n }), unknown('a swap with no deadline, or one more than an hour away')],
+    ['a deadline exactly now', (i: HubIntent) => ({ ...i, deadline }), unknown('a swap with no deadline, or one more than an hour away')],
     ['a fee entry (fees not read)', (i: HubIntent) => ({ ...i, data: feeEntry(1n, BUILT.evmUser) }), unknown('a swap carrying a fee or delivery data')],
     ['an intent above its approval', (i: HubIntent) => ({ ...i, inputAmount: i.inputAmount + 1n }), unknown('an intent above its approval')],
     ['the hub asset of another network’s USDC as the input', (i: HubIntent) => ({ ...i, inputToken: BASE_USDC_HUB }), unknown('an intent spending another asset')],
   ] as const)('a swap’s intent with %s', (_n, f, r) => {
     expect(read(withIntent(SWAP, f))).toEqual(r);
+  });
+
+  it('a deadline one second after now or exactly an hour away reads; one past now reads with the receivers only shown', () => {
+    for (const d of [deadline + 1n, deadline + 3_600n]) expect(read(withIntent(SWAP, (i) => ({ ...i, deadline: d })))).toMatchObject({ kind: 'swap', swap: { deadline: d } });
+    expect(read(withIntent(SWAP, (i) => ({ ...i, deadline: deadline - 60n })), { receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline: deadline - 60n } });
   });
 
   it('a Sui-to-Sui payout to the user’s own Sui address reads; two fee entries with fees read do not', () => {

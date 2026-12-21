@@ -559,11 +559,20 @@ describe('the binding (relay id 1)', () => {
     ['partly fillable', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, allowPartialFill: true }), unknown('a swap that can be partly filled')],
     ['no deadline', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, deadline: 0n }), unknown('a swap with no deadline, or one more than an hour away')],
     ['61 minutes', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, deadline: BigInt(NOW_MS / 1000 + 61 * 60) }), unknown('a swap with no deadline, or one more than an hour away')],
+    ['a minute past', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, deadline: BigInt(NOW_MS / 1000 - 60) }), unknown('a swap with no deadline, or one more than an hour away')],
+    ['exactly now', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, deadline: BigInt(NOW_MS / 1000) }), unknown('a swap with no deadline, or one more than an hour away')],
     ['a fee entry (fees not read)', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, data: feeEntry(1n, EVM_USER) }), unknown('a swap carrying a fee or delivery data')],
     ['an input above the approval', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, inputAmount: 50_000_001n }), unknown('an intent above its approval')],
     ['another network’s USDC as input', (i: Parameters<Parameters<typeof swapDataWith>[1]>[0]) => ({ ...i, inputToken: BASE_USDC_HUB }), unknown('an intent spending another asset')],
   ])('a swap’s intent: %s', (_n, f, want) => {
     expect(withIntent(f)).toEqual(want);
+  });
+
+  it('a deadline one second after now or exactly an hour away reads; one past now reads with the receivers only shown', () => {
+    const now = BigInt(NOW_MS / 1000);
+    for (const d of [now + 1n, now + 3_600n]) expect(withIntent((i) => ({ ...i, deadline: d }))).toMatchObject({ kind: 'swap', swap: { deadline: d } });
+    const past = fromHex(swapDataWith(`0x${toHex(data)}` as Hex, (i) => ({ ...i, deadline: now - 60n })));
+    expect(read(withTransfer(SOL_SWAP, { hash: keccak_256(past) }), { data: past, receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline: now - 60n } });
   });
 
   it('a second fee entry, with fees read: refused; one entry, read', () => {

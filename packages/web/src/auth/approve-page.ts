@@ -1309,7 +1309,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // D1078: with the switch on, the vault's ownAddresses (piece B, as the validator took them) for the reviewed
       // reading, and whether it gives this request its card (the same pure reading the summary makes).
       // `now()` is the device's clock. The deadline check that counts is the vault's on its server-corrected clock: it
-      // sends ownAddresses only for a swap whose deadline is at most an hour away, and without them there is no card.
+      // sends ownAddresses only for a swap whose deadline is after now and at most an hour away, and without them there
+      // is no card.
       const own = reviewedOn ? ownAddressesOf(msg) : null;
       const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [

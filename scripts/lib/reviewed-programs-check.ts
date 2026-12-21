@@ -1141,14 +1141,14 @@ function suiRowProblems(record: ReviewedProgramRecord, key: ProgramNetwork, soda
   };
   const config = shared(sodax.config, 'Config');
   const state = shared(sodax.connection, 'connection State');
-  const hubManager = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.network === HUB.key && p.words.some((w) => w.label === 'connection'))?.contract.toLowerCase();
+  const hubManager = hubSettingsOf(record)?.contract.toLowerCase();
   if (config) {
     const f = config.fields;
     if (f.latest_package_id !== sodax.assetManager.package.slice(2)) problems.push(`${TAG} ${config.id}: latest_package_id isn't recorded as the reviewed package ${sodax.assetManager.package}`);
     if (f.hub_nid !== String(HUB.chainId)) problems.push(`${TAG} ${config.id}: hub_nid isn't recorded as ${HUB.chainId}`);
     const ham = typeof f.hub_asset_manager === 'string' ? `0x${Buffer.from(f.hub_asset_manager, 'base64').toString('hex')}` : '';
-    // With no hub settings recorded, that fails on its own (below).
-    if (hubManager !== undefined && ham !== hubManager) problems.push(`${TAG} ${config.id}: hub_asset_manager ${ham || 'missing'} isn't the hub asset manager the record watches on Sonic`);
+    // With no hub settings recorded, nothing to match: that fails here too.
+    if (hubManager === undefined || ham !== hubManager) problems.push(`${TAG} ${config.id}: hub_asset_manager ${ham || 'missing'} isn't the hub asset manager the record watches on Sonic`);
     if (!objects.some((o) => o.object === f.rate_limit_state_id)) problems.push(`${TAG} ${config.id}: its rate_limit_state_id ${f.rate_limit_state_id ?? 'missing'} is no recorded Sui object`);
   }
   // The cap's `package` is the line's latest package: the reviewed one, at its version.
@@ -1521,9 +1521,9 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
   if (config) {
     const f = config.fields;
     if (config.owner !== row.assetManager.program || config.size !== pins.config.size || config.sha256 !== pins.config.sha256) problems.push(`${TAG} ${config.id}: its owner, size or sha256 isn't gate 1's pin (${row.assetManager.program}, ${pins.config.size} bytes, ${pins.config.sha256})`);
-    const hubManager = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.id === HUB_ASSET_MANAGER_SETTINGS_ID && p.network === HUB.key)?.contract.toLowerCase();
+    const hubManager = hubSettingsOf(record)?.contract.toLowerCase();
     if (f.hubChainId !== String(HUB.chainId) || f.hubChainId !== String(row.hub.chainId)) problems.push(`${TAG} ${config.id}: hubChainId isn't recorded as ${HUB.chainId}`);
-    if (f.hubAssetManager !== row.hub.assetManager.toLowerCase() || (hubManager !== undefined && f.hubAssetManager !== hubManager)) problems.push(`${TAG} ${config.id}: hubAssetManager ${f.hubAssetManager ?? 'missing'} isn't the row's ${row.hub.assetManager} and the hub asset manager the record watches on Sonic`);
+    if (f.hubAssetManager !== row.hub.assetManager.toLowerCase() || hubManager === undefined || f.hubAssetManager !== hubManager) problems.push(`${TAG} ${config.id}: hubAssetManager ${f.hubAssetManager ?? 'missing'} isn't the row's ${row.hub.assetManager} and the hub asset manager the record watches on Sonic`);
     if (f.connectionProgram !== row.connection.program) problems.push(`${TAG} ${config.id}: connectionProgram isn't the row's connection ${row.connection.program}`);
     if (!vaults.has(f.owner ?? '')) problems.push(`${TAG} ${config.id}: its owner ${f.owner ?? 'missing'} is no recorded multisig vault`);
     const limit = progs.find((p) => p.program === f.rateLimitProgram);
@@ -1582,7 +1582,7 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
  */
 function hubValidatorsFor(record: ReviewedProgramRecord, relay: number): string[] | null {
   const hubStored = record.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.network === HUB.key);
-  const connection = hubStored.find((p) => p.words.some((w) => w.label === 'connection'))?.words.find((w) => w.label === 'connection');
+  const connection = hubSettingsOf(record)?.words.find((w) => w.label === 'connection');
   if (!connection) return null;
   const layer = hubStored.find((p) => p.contract.toLowerCase() === wordAddress(connection.value));
   if (!layer) return null;
@@ -1674,6 +1674,33 @@ export function solanaRecordProblems(record: ReviewedProgramRecord): string[] {
   return problems;
 }
 
+/** Where a record sits: the one address (or object) on its network that no other record of its kind may share. */
+function recordAddressOf(p: ReviewedProgramRecord['programs'][number]): string {
+  switch (p.kind) {
+    case 'evm-proxy':
+      return p.proxy;
+    case 'evm-safe':
+    case 'sui-multisig':
+    case 'solana-account':
+      return p.address;
+    case 'stellar-contract':
+    case 'evm-storage':
+      return p.contract;
+    case 'evm-pointed-code':
+      return `${p.holder} slot ${p.slot}`;
+    case 'sui-package':
+      return p.package;
+    case 'sui-upgrade-cap':
+      return p.cap;
+    case 'sui-object':
+      return p.object;
+    case 'solana-program':
+      return p.program;
+    case 'solana-squads':
+      return p.multisig;
+  }
+}
+
 /** Sodax's hub, as the record keys it: Sonic, chain 146. */
 const HUB = { key: 'sonic', chainId: 146 } as const;
 
@@ -1685,6 +1712,10 @@ const HUB = { key: 'sonic', chainId: 146 } as const;
 export const PLAIN_KEY_OWNER = { id: 'sodax-hub-manager', network: HUB.key, proxy: HUB_MANAGER, owner: HUB_ADMIN } as const;
 /** The hub asset manager's settings record, whose `connection` is the hub's message layer. */
 const HUB_ASSET_MANAGER_SETTINGS_ID = 'sodax-hub-asset-manager-settings';
+/** The hub asset manager's settings, found by their record's id (never the first Sonic record with a `connection`). */
+function hubSettingsOf(record: ReviewedProgramRecord): EvmStorageRecord | undefined {
+  return record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.id === HUB_ASSET_MANAGER_SETTINGS_ID && p.network === HUB.key);
+}
 /** The hub manager's slot 0, pinned raw (its code is unverified): the message layer it sends through. */
 export const HUB_MANAGER_SLOT0 = { id: 'sodax-hub-manager-settings', label: 'hub manager slot 0 (message layer)' } as const;
 const isPlainKeyOwner = (p: EvmProxyRecord): boolean =>
@@ -1721,7 +1752,10 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
     if (n.kind !== 'solana' || !Object.hasOwn(record.networks, n.id)) continue;
     const accounts = record.programs.filter((p): p is SolanaAccountRecord => p.kind === 'solana-account' && p.network === n.id);
     const config = accounts.find((a) => a.address === n.config);
-    const state = config ? accounts.find((a) => a.address === config.fields.rateLimitConfig) : undefined;
+    const named = config?.fields.rateLimitConfig;
+    // A rate-limit state no config names: nothing ties it, so it may not be recorded as if it were watched.
+    for (const a of accounts) if (a.layout === 'sodax-rate-limit-state' && a.address !== named) problems.push(`${TAG} ${a.id}: it is recorded as a rate-limit state, but the asset manager config names ${named ?? 'none'}`);
+    const state = config ? accounts.find((a) => a.address === named) : undefined;
     if (!state) continue;
     tie(state.id, { hubManager: String(state.fields.hubManager ?? 'missing').toLowerCase(), hubAdmin: String(state.fields.hubAdmin ?? 'missing').toLowerCase() }, { hubManager: 'hubManager', hubAdmin: 'hubAdmin' });
   }
@@ -1729,7 +1763,9 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
     if (n.kind !== 'sui' || !Object.hasOwn(record.networks, n.id)) continue;
     const objects = record.programs.filter((p): p is SuiObjectRecord => p.kind === 'sui-object' && p.network === n.id);
     const config = objects.find((o) => o.object === n.config.objectId);
-    const state = config ? objects.find((o) => o.object === config.fields.rate_limit_state_id) : undefined;
+    const named = config?.fields.rate_limit_state_id;
+    for (const o of objects) if (o.type.endsWith('::rate_limits::Config') && o.object !== named) problems.push(`${TAG} ${o.id}: it is recorded as the rate limits' Config, but the asset manager's Config names ${typeof named === 'string' ? named : 'none'}`);
+    const state = config ? objects.find((o) => o.object === named) : undefined;
     if (!state) continue;
     const f = state.fields as Record<string, unknown>;
     tie(state.id, { hubManager: hexOfBase64(f.hub_manager), hubAdmin: hexOfBase64(f.hub_admin) }, { hubManager: 'hub_manager', hubAdmin: 'hub_admin' });
@@ -1737,7 +1773,7 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
   // The hub manager's slot 0 (the message layer it sends through), pinned raw: recorded, on the hub manager, as the
   // message layer the hub asset manager's settings name.
   if (manager) {
-    const hubLayer = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.id === HUB_ASSET_MANAGER_SETTINGS_ID && p.network === HUB.key)?.words.find((w) => w.label === 'connection')?.value.toLowerCase();
+    const hubLayer = hubSettingsOf(record)?.words.find((w) => w.label === 'connection')?.value.toLowerCase();
     const slot0 = record.programs.find((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.id === HUB_MANAGER_SLOT0.id);
     const where = `${TAG} ${HUB_MANAGER_SLOT0.id}`;
     if (!slot0) problems.push(`${TAG} ${PLAIN_KEY_OWNER.id}: its slot 0 (the message layer it sends through) isn't recorded (an evm-storage ${HUB_MANAGER_SLOT0.id})`);
@@ -1745,8 +1781,8 @@ export function hubManagerTieProblems(record: ReviewedProgramRecord, networks: r
       const w = slot0.words.find((x) => x.label === HUB_MANAGER_SLOT0.label);
       if (slot0.network !== HUB.key || slot0.contract.toLowerCase() !== manager.proxy.toLowerCase()) problems.push(`${where}: it isn't on the hub manager ${manager.proxy} on Sonic`);
       if (!w || BigInt(w.slot) !== 0n || slot0.words.length !== 1) problems.push(`${where}: it must hold one word, ${JSON.stringify(HUB_MANAGER_SLOT0.label)} at slot 0x0`);
-      // With no hub settings recorded, that fails on its own.
-      else if (hubLayer !== undefined && w.value.toLowerCase() !== hubLayer) problems.push(`${where}: slot 0 is recorded as ${w.value}, not the message layer the hub asset manager's settings name (${hubLayer})`);
+      else if (hubLayer === undefined) problems.push(`${where}: no hub asset manager settings (${HUB_ASSET_MANAGER_SETTINGS_ID}) with a connection word are recorded to hold slot 0 to`);
+      else if (w.value.toLowerCase() !== hubLayer) problems.push(`${where}: slot 0 is recorded as ${w.value}, not the message layer the hub asset manager's settings name (${hubLayer})`);
     }
   }
   return problems;
@@ -1870,6 +1906,19 @@ export function recordNetworkProblems(
   entries: readonly { readonly id: string; readonly network: string; readonly code: readonly string[] }[] = REVIEWED_PROGRAMS,
 ): string[] {
   const problems: string[] = [];
+  // Each record once: a repeated id, or a second record of a kind at one address on one network, would let a lookup
+  // take a copy the check doesn't read (or read one twice).
+  const ids = new Set<string>();
+  const places = new Map<string, string>();
+  for (const p of record.programs) {
+    if (ids.has(p.id)) problems.push(`${TAG} ${p.id}: the id is recorded more than once`);
+    ids.add(p.id);
+    const raw = recordAddressOf(p);
+    const place = `${p.kind} ${JSON.stringify(p.network)} ${raw.startsWith('0x') ? raw.toLowerCase() : raw}`;
+    const first = places.get(place);
+    if (first !== undefined && first !== p.id) problems.push(`${TAG} ${p.id}: ${first} is already a ${p.kind} record of ${raw} on ${JSON.stringify(p.network)}`);
+    else places.set(place, p.id);
+  }
   // The guard for Sui's entries (piece M5d): once any entry is on Sui or names a Sui record, the hub's words for a Sui
   // network (relay id 21: relayMode, spokeAssetManager, assets for each of its hub assets, the validator set) are held
   // like any other network's, so a Sui entry can't stand without them.
@@ -1928,8 +1977,8 @@ export function recordNetworkProblems(
   const wordOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label);
 
   // The hub asset manager's settings: every Sodax network and every hub asset of the table.
-  const settings = stored.find((r) => r.network === HUB.key && wordOf(r, 'connection') !== undefined);
-  if (!settings) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record with a "connection" word)`);
+  const settings = hubSettingsOf(record);
+  if (!settings || wordOf(settings, 'connection') === undefined) problems.push(`${TAG}: the record watches no hub asset manager settings on Sonic (a storage record ${HUB_ASSET_MANAGER_SETTINGS_ID} with a "connection" word)`);
   else {
     for (const n of networks) {
       if (skipHub(n)) continue; // a Sui network with no entry and no record naming it: its hub words aren't required

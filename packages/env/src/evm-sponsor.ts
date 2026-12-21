@@ -11,7 +11,7 @@ import { urlString, z } from './zod.ts';
  * (a test in apps/api checks the two lists agree; this package doesn't depend on core). A chain also needs a pinned
  * delegate (core's evm-sponsor table) before the generators accept it: Base Sepolia only, for now.
  */
-export const SPONSOR_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 17000, 84532, 421614, 11155420, 57054, 14601, 560048, 97, 80002, 43113, 31337, 1337]);
+export const SPONSOR_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 17000, 84532, 421614, 11155420, 14601, 560048, 97, 80002, 43113, 31337, 1337]);
 
 /** Local dev chains (anvil, Hardhat, Ganache, geth --dev): only in `local*` envs. */
 export const LOCAL_EVM_CHAIN_IDS: readonly number[] = Object.freeze([31337, 1337]);

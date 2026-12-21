@@ -54,6 +54,9 @@ describe('a pk_test_ app and mainnet chains', () => {
   it.each([
     ['an EVM transaction on chain 1', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0x1' }) }], { chain: 'evm', chainId: 1 }],
     ['an EVM transaction on Base mainnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0x2105' }) }], { chain: 'evm', chainId: 8453 }],
+    ['an EVM transaction on Sonic mainnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0x92' }) }], { chain: 'evm', chainId: 146 }],
+    ['typed data whose domain is on Sonic mainnet', () => ['eth_signTypedData_v4', [null, typedData(EVM_VAULT, 'Order', { amount: '5' }, ORDER, 146)]], { chain: 'evm', chainId: 146 }],
+    ['an EVM transaction on the retired Sonic Blaze testnet', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0xdede' }) }], { chain: 'evm', chainId: 57054 }],
     ['an EVM transaction on a chain nobody listed', () => ['eth_signTransaction', { tx: evmTx({ chainId: '0xf423f' }) }], { chain: 'evm', chainId: 999_999 }],
     ['typed data whose domain is on chain 1', () => ['eth_signTypedData_v4', [null, typedData(EVM_VAULT, 'Order', { amount: '5' }, ORDER, 1)]], { chain: 'evm', chainId: 1 }],
     ['a Stellar mainnet transaction', (s: { stellar: string }) => ['stellar_signTransaction', { xdr: stellarTx(s.stellar, [payment()]), networkPassphrase: STELLAR_MAINNET_PASSPHRASE }], { chain: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE }],
@@ -93,6 +96,24 @@ describe('a pk_test_ app and mainnet chains', () => {
       answer(s.t, popup, shown, true);
       expect((await r).error).toBeUndefined();
     }
+  });
+
+  it('signs a transaction and typed data on Sonic testnet (14601), showing the popup its chain', async () => {
+    const s = await session();
+    const tx = evmTx({ chainId: '0x3909' });
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m).toMatchObject({ context: { chainId: 14601 }, testApp: true });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
+    const r = s.t.request('eth_signTypedData_v4', [s.evm, typedData(EVM_VAULT, 'Order', { amount: '5' }, ORDER, 14601)]);
+    const shown = await popup.next('hana:approve-request', popup.posted.filter((p) => p.message.t === 'hana:approve-request').length);
+    expect(shown.testApp).toBe(true);
+    answer(s.t, popup, shown, true);
+    expect((await r).error).toBeUndefined();
+    expect((await r).result).toMatch(/^0x[0-9a-f]{130}$/u);
   });
 
   it('never auto-approves a mainnet request, even under a policy that lists the chain', async () => {

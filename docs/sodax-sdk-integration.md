@@ -347,8 +347,8 @@ read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts`
 router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
 6, USDT 6, WETH 18; S 18). The four tokens' rows on Journear's token list await the Tech Lead: USDC's address against
 Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
-a token with none found is dropped). Nothing signs on Sonic mainnet yet; the reader and the switch-on are later
-pieces.
+a token with none found is dropped). Nothing signs on Sonic mainnet yet; the reader, the payout on Sonic and the
+switch-on are later pieces.
 
 **A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
 with only the intent's destination different: `dstChain` 146, `outputToken` the Sonic token itself (the zero address

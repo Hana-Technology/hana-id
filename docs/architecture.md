@@ -4817,7 +4817,7 @@ user's own addresses" has the trust and its limits.
 ### Sodax on Sonic itself: the data (Sonic swaps piece A1; built, nothing reads it, nothing signs on 146)
 
 The data a swap that starts or pays out on Sonic mainnet (146) will be read with. No build signs on 146 because of it;
-the shared reader's Sonic payout (next section) reads a listing's `hub` member, and the `createIntent` reader will.
+the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on Sonic itself: paying out there", below).
 - **`packages/core/src/sodax-sonic.ts`.** `SODAX_SONIC`: chain 146, Sodax's intents contract (the shared reader's
   `SODAX.intents`) and its wallet router `0xC67C…4733` (from `@sodax/sdk` 2.4.0's config, `walletRouter`).
   `sodaxSonicRouterWallet(user)`: the address the router's `getDeployedAddress(user)` answers, derived offline:
@@ -4839,7 +4839,7 @@ the shared reader's Sonic payout (next section) reads a listing's `hub` member, 
   `checkSwapTerms` (no solver, the data and fee rule, no partial fill, the deadline). Every reading is unchanged:
   `packages/core/test/sodax-s6a1-differential.test.ts` runs a frozen copy of the reader before the split
   (`test/sodax-before-s6a1/`) and the new one over every recorded EVM, Stellar, Sui and Solana fixture, every listing
-  without a `hub` member (with one: the Sonic payout's differential, next section), every receivers mode, with and without fees, now and later, and over every pair of
+  without a `hub` member (with one: the differential of the payout on Sonic, below), every receivers mode, with and without fees, now and later, and over every pair of
   ten broken intent fields on Base and Stellar swaps (which refusal comes first).
 - **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
   implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
@@ -4853,41 +4853,6 @@ the shared reader's Sonic payout (next section) reads a listing's `hub` member, 
 Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the record, the token rows against the chain's
 answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
 and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
-
-### Sodax on Sonic itself: paying out there (Sonic swaps piece B2; built, no listing has it, nothing signs on 146)
-
-The shared reader can read a swap that pays out on Sonic itself, from any source it reads (Base, Arbitrum and the
-other EVM networks, Stellar, Sui, Solana), but only for a caller whose listing has a `hub` member. Neither the demo's
-listing nor the partner cards' has one, so every caller reads exactly as before: a payout on Sonic is "a swap to a
-chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET_DEMO`, behind Sonic's one switch.
-- **The destination.** `sodax-networks.ts` `SODAX_HUB_DESTINATION` (`Sonic`, relay id 146: the hub's own id, also
-  its chain id) is no row of the table, and `checkedNetworks` refuses a spoke row with its id or name.
-  `sodax-deposit.ts` `checkSwapDestination` reads `dstChain` 146 as Sonic only when the listing has `hub` as its own
-  property (`sonicDestination`): the recipient by `ownRecipient`'s EVM rule (exactly 20 bytes, the session's EVM
-  address; `'shown'` reads it without binding, as everywhere), and the output S (the zero address) or a token of the
-  member by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
-  output by hub asset among that network's own assets; a hub asset named for Sonic, or a Sonic token or S named for
-  another network, matches nothing. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
-  same for every destination.
-- **The reading.** `SodaxSwap` is `SodaxSpokeSwap` (as before, `outputHubAsset`) or `SodaxSonicSwap` (`toChain:
-  'Sonic'`, `outputToken`, EIP-55, the zero address for S; `outputSymbol` and `minimumOutput` from the member's entry);
-  `paysOutOnSonic` tells them apart. `SodaxDestinationName` includes `'Sonic'`. A spoke swap's reading is field for
-  field what it was. The reviewed card (`reviewed-programs.ts` `swapCard`) makes no card of a Sonic payout (no
-  network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
-- **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
-  `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (none listed
-  yet, so it is `unlisted` and refused), at the book's live price as `liveSwapFloor` does.
-- **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
-  fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0
-  builds them). The Intents contract's fill pays the output straight to that address on Sonic (`sendToken` to the hub's
-  own id), so no asset manager or message layer is involved on the way out. Not yet seen in a real fill.
-
-Tests: `packages/core/test/sodax-sonic-payout.test.ts` (the SDK's own payouts on Sonic from Base, Arbitrum, Stellar,
-Sui and Solana into each of the five, with and without fees, `fixtures/sodax-sonic-payouts.json` built by
-`capture-sodax-sonic-payouts.mjs`; each wrong recipient, token, chain and term refused; a session without Solana or
-Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` (every recorded and built request
-against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and
-`reviewed-programs.test.ts` (the partner cards: every built payout on Sonic still not read, red W7).
 
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
@@ -4975,6 +4940,41 @@ mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-pro
 `apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-only fixture re-exported by a copy of the window's list,
 REVIEWED_PROGRAMS_ENV).
 `docs/operations.md` "Reviewed program calls" has signing, removing and the switch; D1080 the choices made while building.
+
+### Sodax on Sonic itself: paying out there (Sonic swaps piece B2; built, no listing has it, nothing signs on 146)
+
+The shared reader can read a swap that pays out on Sonic itself, from any source it reads (Base, Arbitrum and the
+other EVM networks, Stellar, Sui, Solana), but only for a caller whose listing has a `hub` member. Neither the demo's
+listing nor the partner cards' has one, so every caller reads exactly as before: a payout on Sonic is "a swap to a
+chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET_DEMO`, behind Sonic's one switch.
+- **The destination.** `sodax-networks.ts` `SODAX_HUB_DESTINATION` (`Sonic`, relay id 146: the hub's own id, also
+  its chain id) is no row of the table, and `checkedNetworks` refuses a spoke row with its id or name.
+  `sodax-deposit.ts` `checkSwapDestination` reads `dstChain` 146 as Sonic only when the listing has `hub` as its own
+  property (`sonicDestination`): the recipient by `ownRecipient`'s EVM rule (exactly 20 bytes, the session's EVM
+  address; `'shown'` reads it without binding, as everywhere), and the output S (the zero address) or a token of the
+  member by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
+  output by hub asset among that network's own assets; a hub asset named for Sonic, or a Sonic token or S named for
+  another network, matches nothing. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
+  same for every destination.
+- **The reading.** `SodaxSwap` is `SodaxSpokeSwap` (as before, `outputHubAsset`) or `SodaxSonicSwap` (`toChain:
+  'Sonic'`, `outputToken`, EIP-55, the zero address for S; `outputSymbol` and `minimumOutput` from the member's entry);
+  `paysOutOnSonic` tells them apart. `SodaxDestinationName` includes `'Sonic'`. A spoke swap's reading is field for
+  field what it was. The reviewed card (`reviewed-programs.ts` `swapCard`) makes no card of a Sonic payout (no
+  network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
+- **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
+  `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (none listed
+  yet, so it is `unlisted` and refused), at the book's live price as `liveSwapFloor` does.
+- **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
+  fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0
+  builds them). The Intents contract's fill pays the output straight to that address on Sonic (`sendToken` to the hub's
+  own id), so no asset manager or message layer is involved on the way out. Not yet seen in a real fill.
+
+Tests: `packages/core/test/sodax-sonic-payout.test.ts` (the SDK's own payouts on Sonic from Base, Arbitrum, Stellar,
+Sui and Solana into each of the five, with and without fees, `fixtures/sodax-sonic-payouts.json` built by
+`capture-sodax-sonic-payouts.mjs`; each wrong recipient, token, chain and term refused; a session without Solana or
+Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` (every recorded and built request
+against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and
+`reviewed-programs.test.ts` (the partner cards: every built payout on Sonic still not read, red W7).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 

@@ -1,4 +1,4 @@
-### D1209. Reviewed-programs watch off dRPC: Tenderly for Sonic's spare, Polygon and Ethereum
+### D1210. Reviewed-programs watch off dRPC: Tenderly for Sonic's spare, Polygon and Ethereum
 - Date 2026-12-21 · Status: **decided by the Tech Lead (2026-12-21); built on `chore/watch-off-drpc`** · Branch: `chore/watch-off-drpc`
 - **Decision.** `check-reviewed-programs` reads no dRPC host. Sonic's third provider (the spare, D1188) is
   `sonic.gateway.tenderly.co`; Polygon's second is `polygon.gateway.tenderly.co`; Ethereum's second is

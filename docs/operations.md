@@ -4051,9 +4051,10 @@ Lead's own step.
 11. **TL. Check:** `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only evm` (the relayer's
     balance in S; its floor is one transaction's worst cost, with no L1 margin), then the admin portal's tile **Gas
     sponsorship (Sonic testnet)**, then one sponsored check-in from the demo.
-12. **To switch it off again:** remove `chains."14601"` and the apps' `"14601"` entries from the manifest, `gen` and
-    deploy (keep the `evm.sponsor` block itself once a deploy has created the relayer: see the off switch above).
-    Faster, without a build: **TL** `corepack pnpm --dir apps/api exec wrangler secret delete EVM_SPONSOR_RPC_14601`; a
+12. **To switch it off again:** while the env sponsors another chain too, remove `chains."14601"` and the apps'
+    `"14601"` entries from the manifest, `gen` and deploy. The `evm.sponsor` block itself must stay once a deploy has
+    created the relayer (the off switch above), and it needs at least one chain, so when 14601 is its only chain use
+    the secret below. Faster, without a build: **TL** `corepack pnpm --dir apps/api exec wrangler secret delete EVM_SPONSOR_RPC_14601`; a
     deployed env without that secret answers `503 sponsorship_unconfigured` on every sponsorship route (it turns the
     env's other sponsored chains off too).
 

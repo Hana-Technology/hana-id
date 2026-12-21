@@ -14479,7 +14479,9 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    deploy's checks and a COOP check passed on it.
 3. Tarballs: as above, from the tag (in the console: **Build tarballs**). Then the GitHub pre-release (D1195, "The
    GitHub pre-release" above): the Tech Lead approves, `gh release create sdk-v<x> … --prerelease`, and the sums
-   go to the partner by a second channel. npm publishing is not enabled yet: when it is (below), Actions → "Publish
+   go to the partner by a second channel.
+   - When the **first** pre-release is cut, remove the "The GitHub release isn't out yet" sentence from
+     `docs/partner-start-here.md` ("What you get back", the SDK bullet) and make "They will be" read "They are". npm publishing is not enabled yet: when it is (below), Actions → "Publish
    SDK packages" → run with the version, a dist-tag (`next` until a release should be the default install) and **dry
    run** first; check the listing, then run again without dry run. (Today the workflow still runs only on `main`,
    which doesn't exist; the release point it moves to is not decided.)

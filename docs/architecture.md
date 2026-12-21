@@ -5152,8 +5152,8 @@ listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only
 - **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits, every call
   of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the
   intents contract and the router wallet included), a swap from Sonic spending Sonic's USDT (the spent token found by
-  the address the intent names, which the `createIntent` reader returns as `token`, so a config whose 146 tokens are
-  separate copies of its `hub` member's is held too), and a payout of it on Sonic.
+  the address the intent names, which the `createIntent` reader returns as `token`, whether or not 146's own tokens list
+  it, so a config whose 146 tokens are separate copies of its `hub` member's, or leave Sonic's USDT out, is held too), and a payout of it on Sonic.
 - **The rule** (`checkBridgeToken`, after every bridge the demo reads, the asset-manager deposit branch and the
   wallet-router branch alike): USDC as before; USDT only when both ends' USDT and Sonic's (the vault's own member, the
   shared reader's gate) are listed in the config the request is read with and all three USDT rows are off the awaiting

@@ -11400,9 +11400,11 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    own setting is enough:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # google,email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # email
    ```
+
+   Email alone, not `google,email`: the test identity only signs in by email, and Google refuses automated browsers.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
 
@@ -11444,7 +11446,7 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
 7. **Record it** (no secrets) in the `docs/verified` note of the branch that does the next piece, one line under
    this doc: the app id (`app_…`), the scope (`s2`), the date, the wallet's `0x…` address, the two funding
-   transactions (hashes) and the balances read, and "origin in force, `login_methods` `google,email`". The key
+   transactions (hashes) and the balances read, and "origin in force, `login_methods` `email`". The key
    (public, but kept in the shell), the inbox address, the mailbox key and the code never go in the note or the repo.
 
 ## Browser tests (`apps/e2e`, Playwright)

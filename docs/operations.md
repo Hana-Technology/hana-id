@@ -4764,10 +4764,11 @@ cast call "$P" 'DOMAIN_SEPARATOR()(bytes32)' --rpc-url https://rpc.testnet.sonic
 ```
 
 Every provider's line must print `14601` and the pin (a provider error, such as dRPC's free plan answering 429, is a
-failed read: retry it or rely on the others). The receipt line must read `0x1 0x1397aa9
+failed read: retry it or rely on the others; the two `soniclabs` lines are one company, so the Tenderly line must be
+one of those that print the pin). The receipt line must read `0x1 0x1397aa9
 0x4e59b44847b379578588920ca78fbf26c0b4956c`, the input's hash the one shown. `codehash "$B"` must print Base Sepolia's
-pin; `cmp` must list only offsets between 6,975 and 7,015 (an agent saw `6975 6976 6977 6984` to `7015` on 2026-12-21:
-the chain id's last three bytes and the separator's 32); the chain id word must read `14601`; and the last three lines
+pin; `cmp` must list exactly `6975 6976 6977` and `6984` to `7015`, nothing else (the chain id's last three bytes and
+the separator's 32; 6,978 to 6,983 are opcodes and must not differ); the chain id word must read `14601`; and the last three lines
 must each print `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. When all agree, the Tech Lead says
 so in the PR (or a later one), 14601 leaves `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change, and this paragraph and
 the table's marking are updated to "re-derived by <who> on <date>".
@@ -4905,7 +4906,7 @@ chainId,address verifyingContract)"), keccak256("Permit2"), chainId, Permit2's a
 deploy time from `block.chainid` and `address(this)`; nothing else in the code depends on the chain. To see the
 differing bytes yourself, with `B` Base Sepolia's code and `S` Sonic testnet's (`cast code "$P" --rpc-url
 https://sepolia.base.org` and `--rpc-url "$SONIC"`): `cmp -l <(echo "${B:2}" | xxd -r -p) <(echo "${S:2}" | xxd -r -p)`
-lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the two words).
+lists the differing bytes (exactly 6,975 to 6,977 and 6,984 to 7,015: the two words).
 
 The deploy record (2026-12-21): transaction `0x087604c2a0127cf0968d5d6a0e987bf31c70a98bf155494aa9c4668008ac2c98`, block
 20,544,169, status 1, to the proxy, gas used 2,028,634, its input's keccak `0x2e7b6978…dad67e` (Sepolia's deploy input,

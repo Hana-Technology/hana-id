@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Budget, capsFor, readBudgetFile } from '../budget.ts';
 import { cooldownCheck, markStart, readLastStart } from '../cooldown.ts';
+import { MAX_INBOX_READS } from '../signin/signin.ts';
 import { ORIGINS } from './fixtures.ts';
 
 describe('the budget', () => {
@@ -13,18 +14,33 @@ describe('the budget', () => {
     expect(f.cooldownMinutes).toBe(20);
     expect(f.caps.evmPreviewProvider).toBeGreaterThan(0);
     expect(f.caps.nearRpc).toBeGreaterThan(0);
+    expect(f.caps.inbox).toBe(32);
+  });
+
+  it('the checked-in file caps the test inbox at 32: the 33rd read is refused, nothing more counted', () => {
+    const budget = new Budget(capsFor(ORIGINS, readBudgetFile()));
+    for (let i = 0; i < 32; i++) expect(budget.take('api.agentmail.to')).toBe(true);
+    expect(budget.take('api.agentmail.to')).toBe(false);
+    expect(budget.spentOf('api.agentmail.to')).toBe(32);
+    expect(MAX_INBOX_READS).toBeLessThan(32);
+  });
+
+  it('refuses a file without an inbox cap', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'lsr-budget-')), 'budget.json');
+    writeFileSync(path, JSON.stringify({ caps: { evmPreviewProvider: 12, nearRpc: 20 }, cooldownMinutes: 20 }));
+    expect(() => readBudgetFile(pathToFileURL(path))).toThrow(/caps\.inbox/u);
   });
 
   it('refuses a file without positive integer caps', () => {
     const dir = mkdtempSync(join(tmpdir(), 'lsr-budget-'));
     const path = join(dir, 'b.json');
-    writeFileSync(path, JSON.stringify({ caps: { evmPreviewProvider: 0, nearRpc: 3 }, cooldownMinutes: 20 }));
+    writeFileSync(path, JSON.stringify({ caps: { evmPreviewProvider: 0, nearRpc: 3, inbox: 32 }, cooldownMinutes: 20 }));
     expect(() => readBudgetFile(pathToFileURL(path))).toThrow(/positive integers/u);
   });
 
   it('caps every preview provider and NEAR RPC host of the manifest, and nothing of ours', () => {
-    const caps = capsFor(ORIGINS, { caps: { evmPreviewProvider: 12, nearRpc: 20 }, cooldownMinutes: 20 });
-    expect(Object.fromEntries(caps)).toEqual({ 'base-one.test': 12, 'base-two.test': 12, 'sep-one.test': 12, 'sep-two.test': 12, 'near-one.test': 20, 'near-two.test': 20, 'near-three.test': 20 });
+    const caps = capsFor(ORIGINS, { caps: { evmPreviewProvider: 12, nearRpc: 20, inbox: 32 }, cooldownMinutes: 20 });
+    expect(Object.fromEntries(caps)).toEqual({ 'base-one.test': 12, 'base-two.test': 12, 'sep-one.test': 12, 'sep-two.test': 12, 'near-one.test': 20, 'near-two.test': 20, 'near-three.test': 20, 'api.agentmail.to': 32 });
   });
 
   it('denies a check whose planned calls would pass a cap, and any use of a host that refused us', () => {

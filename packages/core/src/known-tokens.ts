@@ -231,7 +231,7 @@ export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<nu
         name: 'USD Coin',
         decimals: 6,
         sources: [CIRCLE_USDC, CIRCLE_DECIMALS, SONIC_LABS_CONTRACTS],
-        owed: 'a person checks this address against Circle’s USDC contract addresses page, row “Sonic”',
+        owed: 'a person checks this address against Circle’s USDC contract addresses page, row “Sonic”. It is an upgradeable Circle proxy (FiatTokenProxy, the older implementation and admin slots): its admin can replace the token’s code',
       }),
       // USDT (bridged): no issuer's page found. Dropped if none is found (the Tech Lead's answer, 2026-12-21).
       '0x6047828dc181963ba44974801FF68e538dA5eaF9': awaiting({

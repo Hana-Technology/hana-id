@@ -9270,7 +9270,19 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   have to name. Journear derives that wallet offline (`sodaxSonicRouterWallet`, equal to the router's own answers for
   six addresses); an upgrade could change what the router deploys at that address, so it is on the watch
   (`sodax-sonic-wallet-router`, whose failure names "the Sonic router wallet"). Nothing reads it yet: no request on
-  146 is signed. The router's source was not read (its explorer answers a bot check), only its code hash and answers.
+  146 is signed. The router's and its wallet's source were read on 2026-12-21 and compiled again to the deployed code
+  (`docs/sodax-sdk-integration.md` section 13, awaiting the Tech Lead's sign-off). A wallet runs calls only for the
+  router: a user's `route` reaches that user's own wallet and no other, and a failed call undoes the whole route.
+  **The owner Safe (3 of 4, no time lock) can do anything with any user's wallet**: `sweepTokens` and
+  `repayAndWithdraw` move what a wallet holds, and `updateWalletImplementation` changes the code of every wallet,
+  those already made included (each asks the router on every call). The watch records that code
+  (`sodax-sonic-router-wallet`) and the router's pending owner (`sodax-sonic-wallet-router-settings`); a sweep or a
+  block changes no recorded value and shows only as the Safe's counter notice (which names those calls), as does
+  anything the Safe does and undoes between two runs; a sweep is seen after the fact, never prevented. "A failed
+  call undoes the route" means a call that reverts: a call to an address with no code succeeds, and a token
+  answering `false` is not caught, so a `route` reader must pin every target to a contract that reverts on failure.
+  One function on a wallet is open to anyone, `registerMe()`: a fixed call to Sonic's fee registry with no value,
+  which moves nothing (accepted as harmless by the Tech Lead, 2026-12-21).
 - **The reading of a swap that starts on Sonic** (`SODAX_SONIC_INTENT_READING`, Sonic swaps piece B1): the lines of the
   intents source a direct `createIntent` from the user's own address is read against (what it pulls from the sender,
   who may cancel and where a refund goes, how a payout on Sonic is sent). It names the same implementation and code

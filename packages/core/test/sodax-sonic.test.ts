@@ -4,6 +4,7 @@
 // token list, which still await the Tech Lead and so answer nothing, and both equal the chain's answers. Address
 // impact: none. Every existing derived address (the frozen vectors, the hub wallets) is pinned unchanged here.
 import { describe, expect, it } from 'vitest';
+import { keccak_256 } from '@noble/hashes/sha3';
 import { chainAddress, extractPrk } from '../src/derivation.ts';
 import { listedTokens } from '../src/evm-preview/source.ts';
 import { KNOWN_TOKENS, KNOWN_TOKENS_AWAITING_TECH_LEAD, knownToken } from '../src/known-tokens.ts';
@@ -90,6 +91,25 @@ describe('the Sonic tokens (SODAX_SONIC_TOKENS) and their rows on the token list
     const listed = { ...(KNOWN_TOKENS.evm[146] ?? {}), ...rows };
     expect(Object.keys(listed).sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).sort());
     for (const [address, t] of Object.entries(SODAX_SONIC_TOKENS.tokens)) expect({ symbol: listed[address]?.symbol, decimals: listed[address]?.decimals }, address).toEqual(t);
+  });
+
+  it('which tokens are upgradeable proxies is recorded: USDC by Circle’s older slots, USDT and WETH by EIP-1967, wS not', () => {
+    const slot = (name: string) => `0x${Array.from(keccak_256(new TextEncoder().encode(name)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    const ZERO = `0x${'0'.repeat(40)}`;
+    // USDC: no EIP-1967 implementation, yet a proxy: Circle's FiatTokenProxy, its implementation and admin in the older slots.
+    expect(READS.tokens.USDC.eip1967Implementation).toBe(ZERO);
+    expect(READS.tokens.USDC.proxy).toMatchObject({
+      implementationSlot: slot('org.zeppelinos.proxy.implementation'),
+      implementation: '0x229e64252e2901a424600e22c28a722404d92dcc',
+      adminSlot: slot('org.zeppelinos.proxy.admin'),
+      admin: '0xfa2a429e094a927c4401c80a1be6f9ce6f4896e6',
+    });
+    expect(READS.tokens.USDT.eip1967Implementation).not.toBe(ZERO);
+    expect(READS.tokens.USDT.eip1967Admin).toBe('0x90409d5b57e77ca394167b781cfc79a2a0874be3');
+    expect(READS.tokens.WETH.eip1967Implementation).not.toBe(ZERO);
+    expect(READS.tokens.wS.eip1967Implementation).toBe(ZERO);
+    // The row a person still has to check says so.
+    expect(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]?.['0x29219dd400f2Bf60E5a23d13Be72B486D4038894']?.owed).toContain('upgradeable Circle proxy');
   });
 
   it.each(Object.entries(SODAX_SONIC_TOKENS.tokens))('%s matches the chain’s recorded symbol and decimals, at its EIP-55 address', (address, t) => {

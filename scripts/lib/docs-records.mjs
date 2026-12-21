@@ -20,8 +20,12 @@ export const DECISIONS_POINTER_DOC = 'docs/decisions.md';
 export const POINTER = 'Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <file>` prints the newest.';
 /** The partner-facing docs' fixed line: they name no repository path (packages/core/test/integration-doc.test.ts). */
 export const PARTNER_POINTER = 'Last verified against code with every change.';
+/** The newest SDK release a partner can get: tagged, with tarballs. It is the packages' version except while a version
+ * bump waits for its release (0.10.0 waits for the Sonic-start swaps); set it to the packages' version when that release
+ * is tagged, with the steps in docs/operations.md "A release", step 4. */
+export const RELEASED_SDK_VERSION = '0.9.0';
 /** The partner guide's, which also names the current SDK release. */
-export const integrationPointer = (sdkVersion) => `${PARTNER_POINTER} Current release: SDK ${sdkVersion}.`;
+export const integrationPointer = (releasedVersion) => `${PARTNER_POINTER} Current release: SDK ${releasedVersion}.`;
 
 /** The docs whose "Last verified" line is the fixed pointer: the current-state docs docs/README.md lists, the app
  * READMEs, and the specs still being built. */
@@ -56,12 +60,11 @@ export const PARTNER_DOCS = ['docs/integration.md', 'docs/partner-start-here.md'
 /**
  * The one "Last verified" line a doc must carry.
  * @param {string} doc repo path
- * @param {string} sdkVersion `@hana-id/core`'s version (the partner guide names it)
  * @returns {string | null} null for a doc that is not tracked
  */
-export function expectedHead(doc, sdkVersion) {
+export function expectedHead(doc) {
   if (POINTER_DOCS.includes(doc)) return POINTER;
-  if (doc === 'docs/integration.md') return integrationPointer(sdkVersion);
+  if (doc === 'docs/integration.md') return integrationPointer(RELEASED_SDK_VERSION);
   if (PARTNER_DOCS.includes(doc)) return PARTNER_POINTER;
   return null;
 }

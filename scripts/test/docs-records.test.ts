@@ -16,6 +16,7 @@ import {
   PARTNER_DOCS,
   POINTER,
   POINTER_DOCS,
+  RELEASED_SDK_VERSION,
   VERIFIED_DIR,
   VERIFIED_HISTORY_DIR,
   decisionRefs,
@@ -31,7 +32,6 @@ import {
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
-const sdkVersion = (JSON.parse(read('packages/core/package.json')) as { version: string }).version;
 const { decisions, problems: decisionProblems } = readDecisions(root);
 const ids = new Set(decisions.map((d) => d.id));
 
@@ -46,12 +46,12 @@ describe('verification notes (docs/verified/)', () => {
   it('every tracked doc carries its fixed "Last verified" line once, and no line of the old growing form', () => {
     expect(POINTER_DOCS.length + PARTNER_DOCS.length).toBe(25);
     for (const doc of [...POINTER_DOCS, ...PARTNER_DOCS]) {
-      const expected = expectedHead(doc, sdkVersion)!;
+      const expected = expectedHead(doc)!;
       expect(headProblems(doc, read(doc), expected), doc).toEqual([]);
     }
     // The partner-facing docs name no repository path (packages/core/test/integration-doc.test.ts checks them too).
-    for (const doc of PARTNER_DOCS) expect(expectedHead(doc, sdkVersion)).not.toMatch(/docs\/|pnpm/u);
-    expect(expectedHead('docs/api.md', sdkVersion)).toBe(POINTER);
+    for (const doc of PARTNER_DOCS) expect(expectedHead(doc)).not.toMatch(/docs\/|pnpm/u);
+    expect(expectedHead('docs/api.md')).toBe(POINTER);
   });
 
   it('docs/decisions.md is the short pointer, with no decision and no "Last verified" text', () => {

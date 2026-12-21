@@ -1,9 +1,18 @@
-import { HARMLESS_NOTES } from '@hana-id/core/evm-preview';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { knownFunction } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
-import { LIVE_SMOKE_CHAIN_IDS, TEST_MESSAGE, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
+import { LIVE_SMOKE_CHAIN_IDS, TEST_MESSAGE, WETH9, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
 
 const SELF = '0x1111111111111111111111111111111111111111';
+
+/** The pinned WETH9 per chain, read from core's harmless-notes.ts as text (only the approval window may import it). */
+function pinnedWeth9(): Record<number, string> {
+  const src = readFileSync(join(import.meta.dirname, '../../../packages/core/src/evm-preview/harmless-notes.ts'), 'utf8');
+  const out: Record<number, string> = {};
+  for (const m of src.matchAll(/^\s*(\d+): Object\.freeze\(\[Object\.freeze\(\{ name: 'WETH9', address: '(0x[0-9a-f]{40})'/gmu)) out[Number(m[1])] = m[2]!;
+  return out;
+}
 
 describe('the call table', () => {
   it('is per preview chain the unknown call and the plain send, then one personal_sign, with stable ids', () => {
@@ -30,7 +39,8 @@ describe('the call table', () => {
 describe('the requests', () => {
   it.each(LIVE_SMOKE_CHAIN_IDS)('unknown call on %i: switch, then 1 wei into the pinned WETH9 with deposit()', (id) => {
     const call = testCalls().find((c) => c.id === `unknown-call-${id}`)!;
-    const weth = HARMLESS_NOTES[id]!.find((n) => n.name === 'WETH9')!.address;
+    const weth = pinnedWeth9()[id]!;
+    expect(weth).toMatch(/^0x[0-9a-f]{40}$/u);
     expect(callRequests(call, SELF)).toEqual([
       { method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${id.toString(16)}` }] },
       {
@@ -65,6 +75,13 @@ describe('the requests', () => {
   });
 
   it('weth9On refuses a chain with no pinned WETH9', () => {
-    expect(() => weth9On(1)).toThrow(/no single pinned WETH9/u);
+    expect(() => weth9On(1)).toThrow(/no pinned WETH9/u);
+  });
+
+  it('the WETH9 table is exactly core\'s pinned WETH9s on the live smoke chains, and frozen', () => {
+    const pinned = pinnedWeth9();
+    expect(Object.keys(pinned).map(Number).sort()).toEqual([...LIVE_SMOKE_CHAIN_IDS].sort());
+    expect(WETH9).toEqual(pinned);
+    expect(Object.isFrozen(WETH9)).toBe(true);
   });
 });

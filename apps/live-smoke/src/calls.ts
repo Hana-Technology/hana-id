@@ -5,7 +5,6 @@
 //
 // The runner (the live smoke test's Playwright project) clicks `[data-call="<id>"]` and reads the outcome from the same
 // button's `data-result` (page.ts). The ids are part of that contract: renaming one breaks the runner.
-import { HARMLESS_NOTES } from '@hana-id/core/evm-preview';
 import { LIVE_SMOKE_CHAIN_IDS } from './config.ts';
 
 export { LIVE_SMOKE_CHAIN_IDS };
@@ -55,12 +54,21 @@ const quantity = (n: number | bigint): Hex => `0x${n.toString(16)}`;
 /** `0x` hex of the UTF-8 bytes (personal_sign's message parameter). */
 export const utf8Hex = (text: string): Hex => `0x${[...new TextEncoder().encode(text)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 
-/** The chain's pinned WETH9 (@hana-id/core's harmless notes); throws for a chain without exactly one. */
+/**
+ * Each chain's WETH9: the same addresses as @hana-id/core's harmless notes (`HARMLESS_NOTES`, the pinned contracts),
+ * copied rather than imported because only the approval window may import the preview module (core's transport test).
+ * test/calls.test.ts reads harmless-notes.ts and fails if they differ.
+ */
+export const WETH9: Readonly<Record<number, string>> = Object.freeze({
+  84532: '0x4200000000000000000000000000000000000006',
+  11155111: '0xfff9976782d46cc05630d1f6ebab18b2324d6b14',
+});
+
+/** The chain's WETH9; throws for a chain without one. */
 export function weth9On(chainId: number): string {
-  const notes = Object.hasOwn(HARMLESS_NOTES, chainId) ? (HARMLESS_NOTES[chainId] ?? []) : [];
-  const weth = notes.filter((n) => n.name === 'WETH9');
-  if (weth.length !== 1 || !weth[0]) throw new Error(`no single pinned WETH9 on chain ${chainId}`);
-  return weth[0].address;
+  const a = Object.hasOwn(WETH9, chainId) ? WETH9[chainId] : undefined;
+  if (!a) throw new Error(`no pinned WETH9 on chain ${chainId}`);
+  return a;
 }
 
 /** The table: per chain the unknown call and the plain send, then one personal_sign. */

@@ -16,7 +16,7 @@ import {
   parseWindowMessage,
   utf8,
 } from '@hana-id/core';
-import { STELLAR_MAINNET_PASSPHRASE, shortAddress } from '@hana-id/core';
+import { SONIC_TESTNET_EXPLORER_NAME, STELLAR_MAINNET_PASSPHRASE, shortAddress } from '@hana-id/core';
 import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { base58 } from '@scure/base';
@@ -2109,6 +2109,13 @@ describe('/approve after an answer (D471)', () => {
     expect(countdown()).toBe('Closing in 15 s');
   });
 
+  it('a transaction on Sonic testnet (14601) names the network and counts in S', () => {
+    send(evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...TX, chainId: '0x3909' })), context: { chainId: 14601 } }));
+    expect(document.querySelector('h2.summary-headline')?.textContent).toBe('Send 1 S to your account');
+    expect(pageText()).toContain('Sonic (test network)');
+    expect(pageText()).not.toMatch(/\bETH\b|real money/u);
+  });
+
   it('a request that can’t be approved says Declined, the same answer the vault was sent', () => {
     send(evmRequest({ bytes: new Uint8Array([0x02, 0xc0]) }));
     click(secondary());
@@ -2563,6 +2570,7 @@ describe('/approve consent screen: contract names (D44)', () => {
   it.each([
     [1, 'https://etherscan.io/address/', 'Etherscan'],
     [146, 'https://sonicscan.org/address/', 'SonicScan'],
+    [14601, 'https://testnet.sonicscan.org/address/', SONIC_TESTNET_EXPLORER_NAME],
     [11155111, 'https://sepolia.etherscan.io/address/', 'Sepolia Etherscan'],
     [84532, 'https://sepolia.basescan.org/address/', 'Base Sepolia Basescan'],
   ])('EVM chain %i links to its explorer', (chainId, prefix, name) => {
@@ -2589,6 +2597,21 @@ describe('/approve consent screen: contract names (D44)', () => {
       [`https://stellar.expert/explorer/public/contract/${SODAX_STELLAR}`, 'View on StellarExpert'],
       [`https://stellar.expert/explorer/testnet/contract/${SODAX_STELLAR}`, 'View on StellarExpert (testnet)'],
     ]);
+  });
+
+  it('Sonic testnet (14601) names its network and coin S on the consent screen; the retired Sonic Blaze testnet (57054) is unknown and has no link', () => {
+    send(consentRequest(evmPolicy(14601, [{ address: OTHER, name: 'Example vault' }])));
+    const h2 = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('14601'));
+    expect(h2?.firstChild?.textContent).toBe('Sonic (test network)');
+    expect(h2?.querySelector('span.chain-id')?.textContent).toBe('network no. 14601');
+    const dds = [...document.querySelectorAll('dd')].map((x) => x.textContent);
+    expect(dds).toEqual(expect.arrayContaining(['0.000000000000001 S (1000 wei)', '0.000000000000003 S (3000 wei)']));
+    expect(line(OTHER).querySelector('a')?.textContent).toBe('View on SonicScan (testnet)');
+
+    send(consentRequest(evmPolicy(57054, [{ address: OTHER, name: 'Example vault' }])));
+    const l = line(OTHER);
+    expect(l.querySelector('a')).toBeNull();
+    expect(l.querySelector('code')?.textContent).toBe('0x3fC9…7FAD');
   });
 
   it('an unknown chain shows the short address without a link', () => {

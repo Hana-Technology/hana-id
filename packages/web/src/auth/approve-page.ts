@@ -1309,9 +1309,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // D1078: with the switch on, the vault's ownAddresses (piece B, as the validator took them) for the reviewed
       // reading, and whether it gives this request its card (the same pure reading the summary makes).
       // `now()` is the device's clock. The deadline check that counts is the vault's on its server-corrected clock: it
-      // sends ownAddresses only for a swap whose deadline is at most an hour away, and without them there is no card.
+      // sends ownAddresses only for a swap whose deadline is after now and at most an hour away, and without them there
+      // is no card.
+      // One reading of the clock for this render: the card check and the request's view (its summary, which reads the
+      // card again) get the same time, so they can't disagree about a deadline that comes between two reads.
+      const renderNowMs = now();
       const own = reviewedOn ? ownAddressesOf(msg) : null;
-      const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: now(), list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
+      const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: renderNowMs, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
       const notes = [
         demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg), sodaxDataOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
@@ -1321,7 +1325,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: now(), ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}) })
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

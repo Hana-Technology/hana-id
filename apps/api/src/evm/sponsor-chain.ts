@@ -108,8 +108,11 @@ export interface EvmReceipt {
   logs: EvmLog[];
 }
 
-/** What a mined transaction cost the relayer: gasUsed × effectiveGasPrice + the L1 data fee + the operator fee. */
-export const receiptCostWei = (r: EvmReceipt): bigint => r.gasUsed * r.effectiveGasPrice + (r.l1Fee ?? 0n) + (r.operatorFee ?? 0n);
+/**
+ * What a mined transaction cost the relayer: gasUsed × effectiveGasPrice, plus the L1 data fee and the operator fee on
+ * an OP Stack chain only (elsewhere a receipt's fields of those names are no charge, as in the settlement's receiptCost).
+ */
+export const receiptCostWei = (r: EvmReceipt, opStack: boolean): bigint => r.gasUsed * r.effectiveGasPrice + (opStack ? (r.l1Fee ?? 0n) + (r.operatorFee ?? 0n) : 0n);
 
 export interface EvmBlock {
   number: bigint;

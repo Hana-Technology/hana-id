@@ -18,6 +18,7 @@ import { SUI_MAINNET_CHAIN_IDENTIFIER, decodeSuiTransactionData } from '../src/s
 import REAL_SUI from './fixtures/sodax-sui-deposits.json' with { type: 'json' };
 import BUILT_SUI from './fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
 import { SODAX as SODAX_BEFORE, readSodaxDeposit as readBefore, readSodaxSuiDeposit as readSuiBefore } from './sodax-before-m6b/sodax-deposit.ts';
+import { expiredSwap, flooredReading } from './deadline-floor.ts';
 import { type Captured, NOW, SAMPLE_FIXTURES, SDK_FIXTURES, WALLETS, subjectOf } from './sodax-subjects.ts';
 
 const OTHER_SOLANA = 'GQfGhEZAygXHyvqKG5D8nCyJAzEcSvxezp8w8zcdBHL2';
@@ -55,7 +56,8 @@ describe('every recorded EVM and Stellar request reads the same before and after
         for (const fees of [undefined, 'read'] as const) {
           for (const nowMs of [NOW, LATER]) {
             const o = { listing, nowMs, ...(receivers ? { receivers } : {}), ...(fees ? { fees } : {}) };
-            expect(readSodaxDeposit(decoded, s.address, o)).toStrictEqual(readBefore(decoded, s.address, o));
+            // Two hours later every recorded swap's deadline has passed: today's reader refuses it where the frozen one read it.
+            expect(readSodaxDeposit(decoded, s.address, o)).toStrictEqual(flooredReading(readBefore(decoded, s.address, o), expiredSwap(decoded, s.address, nowMs), receivers));
           }
         }
       }

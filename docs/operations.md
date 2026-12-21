@@ -3636,17 +3636,19 @@ do the relayer object (`EvmRelayer`, D851) and the API's routes (`/v1/evm/sponso
 the `EVM_RELAY_KEYS` secret, they answer `503 sponsorship_unconfigured` and read nothing. No env sets the block.
 Nothing here is deployed, and nothing is to be set up yet: **switching it on is parked** (the Tech Lead, 2026-12-04,
 D963) until the Tech Lead raises it again; what is built stays, switched off. Testnet only;
-Base Sepolia first. Core's pinned delegate table has **no Base Sepolia entry yet** (only the local chain 31337: the
-delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that carries the
-block ("no pinned delegate for chain 84532") until the delegate is deployed and pinned: don't add it to a manifest yet.
+Base Sepolia first; Sonic testnet (14601) is supported too, also off ("Sonic testnet (14601): supported, switched
+off" below). Core's pinned delegate table has **no Base Sepolia or Sonic testnet entry yet** (only the local chain
+31337: the delegate's deterministic deployment, `local*` envs only), so the generators refuse any non-local env that
+carries the block ("no pinned delegate for chain 84532", "… 14601") until the delegate is deployed and pinned: don't
+add it to a manifest yet.
 
-What it will do: a user's EVM wallet, which holds no ETH, sends calls to allowlisted contracts through Journear's own
+What it will do: a user's EVM wallet, which holds no coins, sends calls to allowlisted contracts through Journear's own
 relayer, which pays the network fee within daily budgets. The user signs one batch (and, the first time, an EIP-7702
 authorization naming the pinned delegate); the relayer submits it.
 
 **Manifest** (`evm.sponsor`, every field and bound in `envs/README.md`; schema `packages/env/src/evm-sponsor.ts`):
 `relayerAddress` (the relayer EOA), `chains` by chain ID (endpoints, the pinned `delegate`, `opStack`, fee caps, gas,
-batch and deadline limits, the budgets in ETH, the send limits, `requireKnownAccount`) and `apps` (the staff-only
+batch and deadline limits, the budgets in the chain's own coin (ETH; S on Sonic testnet; the field names say `Eth`), the send limits, `requireKnownAccount`) and `apps` (the staff-only
 allowlist: per app and chain, contract addresses, function selectors, `maxDataBytes` and, for functions whose
 arguments are fixed, `exactCalldata`; calls carry no value). The Tech Lead's numbers
 (D836): 0.02 test ETH per day across the env, 0.01 per app, 30 sends per user per day, 2000 per app, 5000 across the
@@ -3946,7 +3948,9 @@ shown.
    ```
    Without it a non-local env stays off: every sponsorship route answers `503 sponsorship_unconfigured`, the API
    logs `evm_sponsor_config` `evm_sponsor_rpc_missing` with the chain IDs, and step 11's `deploy-check` fails naming
-   the secret; it never falls back to the public `rpc`. Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
+   the secret; the API's routes never fall back to the public `rpc`. (The relayer object does: without the secret it
+   reads the manifest's `rpc` for the transactions it already holds, so deleting it is no off switch; the off switch
+   is `EVM_RELAY_KEYS`, below.) Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
    never read: it only gets copies of the same signed transactions. To change provider later, run the same command
    with the new URL; to go back to `rpc`, `wrangler secret delete EVM_SPONSOR_RPC_84532`.
 10. **Deploy** every piece in the full-deploy order (files, the API, `run deploy:pages`, the email issuer, console,
@@ -3989,6 +3993,86 @@ the delegate keeps working for its own key, and the user's key can remove the de
    key is in. (A new key while
    transactions of the old one are still in flight makes it stop with `key_mismatch`.)
 5. Signed batches name the old relayer, so the new one can't send them: users sign again.
+
+### Sonic testnet (14601): supported, switched off
+
+**Off.** Sonic testnet is one of the chains sponsorship supports, and it stays switched off: core pins no delegate
+for 14601 (`SPONSOR_DELEGATES`), no manifest has `evm.sponsor`, and both generators and the API's parser refuse a
+14601 block ("no pinned delegate for chain 14601"), as they do for Base Sepolia today. Nothing below is to be done
+until the Tech Lead decides to switch it on (switching on is parked, D963).
+
+What is the same as on Base Sepolia: EIP-7702 works there, the deterministic deployment proxy is there, so the
+delegate's and CheckIn's addresses are the same (`0xfC5e59d87a21045E5A480cFD75fcf1b010e8e4AA`,
+`0xa84BBd91a395ae028eE2890DcA0e20570C1Aa39e`), and the same relayer EOA serves it (`relayerAddress` is one per env;
+it needs a balance on each chain it sponsors). What differs:
+
+- **Not OP Stack:** `opStack` must be `false` (the schema and the parser refuse `true`); no L1 data fee is read or
+  reserved, and an `l1Fee` on a receipt is never charged.
+- **The coin is S:** the manifest's field names stay (`dailyBudgetEth`, `appDailyBudgetEth`, `lowBalanceEth`), but on
+  14601 they count S. The admin portal says "test S", its tile is **Gas sponsorship (Sonic testnet)**, and its links go
+  to SonicScan (testnet); `deploy-check` prints amounts in S.
+- **Sonic bills 10% of the unused gas.** A receipt's `gasUsed` is the real use plus a tenth of what the gas limit left
+  over (24,070 used under a 1,000,000 limit reports 121,663). The relayer's accounting needs no change for it: the
+  reservation is the gas limit × the fee cap, and the settlement bills the receipt's own `gasUsed` × its price, which
+  never exceeds the gas limit, so it never exceeds the reservation (a receipt claiming more is settled at the
+  reservation and reported odd). Tested with Sonic-shaped receipts (`apps/api/test/evm-sponsor.test.ts`,
+  `evm-sponsor-units.test.ts`); the first real send confirms it.
+- **Explorer verification** goes through the Etherscan-family verifier (Etherscan's v2 API, `--chain 14601`, the same
+  `ETHERSCAN_API_KEY`); Sonic testnet has no Blockscout.
+
+**The caps** (agreed by the Tech Lead: Base Sepolia's limits, in test S): `dailyBudgetEth` 1, `appDailyBudgetEth`
+0.5, `lowBalanceEth` 2, `maxFeePerGasGwei` 5, `maxPriorityFeePerGasGwei` 0.01, `maxGasPerTx` 300,000, `minGas`
+100,000, `maxCallsPerBatch` 4, `deadlineMaxS` 300, `perUserPerDay` 30, `perAppPerDay` 2,000, `sendsPerDay` 5,000,
+`sendsPerMinute` 60. They are set in no manifest until step 7. Funding: at least `lowBalanceEth` + `dailyBudgetEth`
+(3 test S); 5 is comfortable.
+
+**Switching it on (sandbox-dev shown).** The order of the steps above, with Sonic's values. **TL** marks the Tech
+Lead's own step.
+
+1. **TL. Deployer keystore** (once; skip if it exists from Base Sepolia):
+   `cast wallet new ~/.foundry/keystores hana-evm-deployer`.
+2. **TL. Fund the deployer** with a little test S from `https://testnet.soniclabs.com/account`; check with
+   `cast balance <address> --rpc-url https://rpc.testnet.soniclabs.com --ether`.
+3. **Plan** (reads only; an agent may run it):
+   `corepack pnpm --filter @hana-id/scripts run deploy-evm-delegate sandbox-dev --chain 14601 --rpc https://rpc.testnet.soniclabs.com`.
+   Expect chain 14601, the proxy present, both contracts not deployed, `Dry run: nothing sent.`
+4. **TL. Deploy the delegate and CheckIn:** the same command with `--yes --account hana-evm-deployer` (cast asks for
+   the keystore password twice). The script checks each address's code hash against the artifact.
+5. **TL. Verify on SonicScan testnet** (the commands the run prints; an Etherscan API key in the shell, never in a
+   file). If forge doesn't know chain 14601, add `--verifier-url 'https://api.etherscan.io/v2/api?chainid=14601'`.
+6. **TL. The relayer key** (skip if the env has one): `corepack pnpm --filter @hana-id/scripts run evm-relay-keys sandbox-dev`.
+   **TL. Fund the relayer** with test S from the faucet (about 5).
+7. **The follow-up PR** (an agent builds it, security-reviewed; **TL** merges): the 14601 entry in `SPONSOR_DELEGATES`
+   and `DEMO_CHECK_IN` (address and runtime code hash as step 4 printed them); **the manifest field**: `evm.sponsor` in
+   `envs/sandbox-dev.json`, with `relayerAddress`, `chains."14601"` (`rpc` `https://rpc.testnet.soniclabs.com`,
+   `rpcFallback` `https://sonic-testnet-v2.drpc.org`, `delegate`, `opStack: false`, the caps above; step 4 prints
+   the block with them) and `apps.<app id>."14601"` (the allowlist: CheckIn's address, its selector, `exactCalldata`);
+   the docs; the decision record with both transaction hashes.
+8. **TL. Migrations:** `pnpm deploy:migrate sandbox-dev` (expect nothing to apply if 0022 and its followers are in).
+9. **TL. Secrets:**
+   `corepack pnpm --filter @hana-id/scripts run env-secrets sandbox-dev --worker api --secret EVM_RELAY_KEYS --yes`,
+   then `corepack pnpm --dir apps/api exec wrangler secret put EVM_SPONSOR_RPC_14601` and paste a keyed https URL for
+   Sonic testnet (dRPC and Tenderly serve 14601; which keyed plan to use is checked at that time, inside the free tiers).
+10. **TL. Deploy:** `pnpm deploy:all sandbox-dev` (one summary, one confirmation).
+11. **TL. Check:** `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only evm` (the relayer's
+    balance in S; its floor is one transaction's worst cost, with no L1 margin), then the admin portal's tile **Gas
+    sponsorship (Sonic testnet)**, then one sponsored check-in from the demo.
+12. **To switch it off again.** Two secrets are involved, and only one of them is an off switch:
+    - **At once, every chain of the env:** **TL** the off switch above,
+      `corepack pnpm --dir apps/api exec wrangler secret delete EVM_RELAY_KEYS` (the relayer's key). The API answers
+      unconfigured and the relayer signs nothing new; what it already sent is still checked on the chain, but the API's
+      cron stops too, so the D1 rows of those sends and their reservations settle only once the key is back (step 9's
+      upload).
+      This is the way when 14601 is the env's only sponsored chain (the `evm.sponsor` block must stay once a deploy has
+      created the relayer, and it needs at least one chain).
+    - **14601 alone, while the env sponsors another chain too:** first wait until the tile **Gas sponsorship (Sonic
+      testnet)** shows nothing waiting and nothing being confirmed (removing the chain while the relayer still holds
+      transactions there leaves them, and their reservations, with no relayer to finish them). Then remove
+      `chains."14601"` and the apps' `"14601"` entries from the manifest, `gen` and deploy.
+    - **Not an off switch:** deleting `EVM_SPONSOR_RPC_14601` (the keyed read endpoint) makes the API's routes answer
+      `503 sponsorship_unconfigured` for the whole env, but the relayer object then reads the manifest's public `rpc`
+      and goes on bumping fees and cancelling what it holds there, and the open reservations stay held. Use it only to
+      change provider (step 9).
 
 ### What each failure means
 
@@ -4187,7 +4271,8 @@ words ("The relayer said no. Nothing was changed." and what it means), with the 
 For the Tech Lead or support staff: everything below is in plain words on the pages themselves.
 
 - **Where.** System status, group "Relayer funds", after the NEAR relay tile: one tile per sponsored network, **Gas
-  sponsorship (Base Sepolia)**. Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
+  sponsorship (Base Sepolia)** (on Sonic testnet **Gas sponsorship (Sonic testnet)**, its amounts in test S and its
+  links to SonicScan (testnet)). Its states: **Working**; **Paused: needs a person** (why in one sentence, what to do as
   numbered steps, the code for engineers small under them); **Low on money** (the relayer wallet under `lowBalanceEth`;
   red below one transaction's worst cost); **Not set up** (no `evm.sponsor`: grey, no issue; the key not loaded: the off
   switch, amber; the read endpoint secret `EVM_SPONSOR_RPC_<chainId>` missing outside `local*` envs: sponsorship is off,
@@ -5403,6 +5488,10 @@ To switch it off: remove the key (or set it to `false`) and deploy again.
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09
 ("What sandbox-dev runs"). Whether they are on now is not recorded here.
+
+The partner terms clause for unconfirmed addresses (the instant sign-in spec's decision 14) is approved as written
+(D1198, 2026-12-21). Next is Sodax's own app: its `earlyAddresses` is switched on once its org and app exist on
+sandbox-dev and Sodax accepts the clause. It is not on yet.
 
 Instant sign-in shows a returning wallet's shortened addresses in the sign-in window, and (only for an app that
 accepted the rules) its unconfirmed addresses on the partner's page, before the sign-in finishes
@@ -14546,7 +14635,9 @@ with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 2
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
-**The GitHub pre-release (D1195, the way a partner gets an SDK now).** After the tag exists and the tarballs are built
+**The GitHub pre-release (D1195, the way a partner gets an SDK; D1202: for 0.10.0 only, so it waits).** The 2026-12-21 release
+tags `sdk-v0.9.0` on the deployed commit but does **not** make a 0.9.0 pre-release: SDK 0.10.0 is held so it ships with Sonic
+(D1202), and the first pre-release is that one; Sodax gets no new SDK until then. After the tag exists and the tarballs are built
 as above (so `pack:check` has passed), the files go on a GitHub pre-release of the public repository
 `Hana-Technology/hana-id`, tag `sdk-v<x>`. The pre-release is a publication on GitHub, so **the Tech Lead approves each
 one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
@@ -14592,15 +14683,16 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    first release that carries each, checked at that release (D1160): `REJECT_REASON_SDK_MIN` (a `4001`'s
    `data.reason`), `SOLANA_SDK_MIN` (`hana.solana`), `SUI_SDK_MIN` (`hana.sui`, its public key) and
    `MAINNET_DEMO_ARBITRUM_SDK_MIN` (`packages/core/src/demo-config.ts`: the SDK's demo check takes Arbitrum). One is
-   `0.10.0`, not yet released: `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices`
-   check takes the whole six-asset book); cut 0.10.0 only from a commit with that check, as an older SDK drops the
-   whole book. Since this source carries that check, `sdk-version` refuses any version below 0.10.0
-   (`UNRELEASED_SDK_MINIMUMS` in `scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`): a release
-   from it can't ship the six-asset check as 0.9.x, where Journear Passport would only ever send it four prices.
-   The same rule as the vault's (`sdkAtLeast`): a pre-release such as `0.10.0-rc.1` is below 0.10.0 and is refused
-   too. Take the constant out of that list in the 0.10.0 bump PR itself (the one that runs `sdk-version 0.10.0`), not
-   after tagging. Say what changed for partners in the PR. Merge it
-   into `next`, and `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
+   `0.10.0`, the first release that carries it, checked at that release (the 0.10.0 bump PR):
+   `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` (`demo-config.ts`: the SDK's `mainnetDemoPrices` check,
+   `parseMainnetDemoPricesEvent`, takes the whole six-asset book; 0.9.0's takes only the four-asset view, so the
+   vault sends an older SDK that view). Never cut a release at or above it from a commit without that check, as an
+   older SDK drops the whole book. `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS`
+   (`scripts/lib/sdk-version.ts`, tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed
+   but not shipped, by the vault's rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). The list
+   is empty since 0.10.0: add a constant there when its SDK side lands before its release, and take it out in the
+   bump PR that reaches it, not after tagging. Say what changed for partners in the PR. Merge it into `next`, and
+   `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
@@ -14617,8 +14709,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 skips everything while the `npm-publish` environment isn't set up, and npm refuses `"private": true` packages).
 
 **State (D1195, the Tech Lead 2026-12-21; it lifts D1129's "npm publishing stays deferred").** The registry is decided:
-**public npm under `@hana-id`**, from this one manual workflow, with provenance. CI stays off. Nothing is on npm yet;
-until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above).
+**public npm under `@hana-id`**, from this one manual workflow, with provenance. Nothing is on npm yet;
+until the steps below are done a partner installs from the GitHub pre-release ("The GitHub pre-release" above), which
+D1202 moved to SDK 0.10.0: no pre-release exists until then. This workflow is manual, so it doesn't depend on hosted CI
+(D1200 turns hosted CI back on after the Tech Lead's settings steps; see "CI and git").
 
 1. **Claim the scope now (the Tech Lead, by hand, once; protection only).** Create the free `hana-id` organisation on
    npmjs.com with the Tech Lead's own npm account, 2FA on (an authenticator or a security key), and a second recovery
@@ -14737,7 +14831,12 @@ What follows is the original checklist; where it disagrees with the state above,
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well.
+  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. **D1200 (2026-12-21,
+  amending D985): hosted CI goes back on** once the Tech Lead has changed the three Actions settings and checked the $0
+  budget (`go-live-after-freeze.md` 0.7 and 0.8); not done yet, so until the Tech Lead enables it the paragraph above
+  still holds. D1200 also moves batch checks to the Mac mini over SSH (the laptop as fallback; `verify --full` before a
+  deploy stays on the laptop, where the deploy stamp is); the mini isn't set up yet, so every check runs on the laptop
+  today.
   - **Free only while both hold**: the repository is **public**, and every job runs on a **standard GitHub-hosted
     runner** (`runs-on: ubuntu-latest`). GitHub's billing docs (checked 2026-11-18): "Standard GitHub-hosted runners
     in public repositories" are free and don't use the included minutes; "Larger runners are billed for public

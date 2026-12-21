@@ -1148,6 +1148,9 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+Sonic testnet (14601) is on `TEST_EVM_CHAINS` ("Sonic (test network)", coin S); Sonic (146) is only in
+`KNOWN_EVM_MAINNETS` ("Sonic (real money)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
+is on neither list (D1197): a test app refuses it like any unknown chain.
 
 Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
 `sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
@@ -1394,7 +1397,9 @@ it. Rules in `docs/security.md`. The consent screen (`packages/web/src/auth/rend
 contract as "✓ {verified name}" when `(chain, address)` is on Hana's verified list, otherwise as "{partner name} ·
 named by {app}" (flagged "— not the verified …" when the name imitates a verified one), always with the short address
 and a "View on {explorer}" link when the chain's explorer is known. The list and the explorer URLs are pinned data in
-`packages/core/src/verified-contracts.ts`, built into the popup bundle; nothing reads them from D1 or the API. Besides
+`packages/core/src/verified-contracts.ts` (`EVM_EXPLORERS`: viem's explorer for each chain; Sonic testnet 14601 links
+to `testnet.sonicscan.org` under the name `SONIC_TESTNET_EXPLORER_NAME`; local chains have no
+link), built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads
 in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058; on in sandbox-dev's
@@ -2371,7 +2376,9 @@ injects requests the vault never builds, to show the popup refuses them).
 ### EVM gas sponsorship: the vault and the SDK (D838, D855, D856; built, not live)
 
 **Not live:** no deployed env has `evm.sponsor` (so no build reports a sponsored chain) and no deployed Worker has the
-relayer; nothing is deployed. The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
+relayer; nothing is deployed. The supported test chains include Base Sepolia (84532, OP Stack) and Sonic testnet
+(14601, not OP Stack, coin S, 10% of unused gas billed): both off, neither has a pinned delegate (`docs/operations.md`
+"Sonic testnet (14601): supported, switched off"). The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
 sponsorship", the session proof checked) and the real relayer object (`EvmRelayer`), which signs with a key the stack
 makes at its first run (`apps/e2e/src/relayer-key.ts`, in `.build/`) and broadcasts to the mocked EVM chain
 (`apps/e2e/src/server/partner.ts` `MockEvm`: it mines each sponsored transaction at once and runs it as the delegate
@@ -2499,7 +2506,7 @@ staff ─Access+CSRF─▶ POST /api/evm-relay/:chain/act {token, tool, slot?, n
 
 `AdminRpc.systemStatus` gains `evmRelay` per sponsored chain when the env has `evm.sponsor` (else nothing is read):
 the relayer object's staff status, today's reservations on the env's day budget (the handlers' RateLimiter, read
-only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"), in
+only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"; on Sonic testnet "Gas sponsorship (Sonic testnet)", amounts in the chain's coin from `EVM_RELAY_CHAINS`: "test S" there, "test ETH" elsewhere, and its SonicScan (testnet) links), in
 plain words (`apps/admin/src/evm-relay.ts`: Working, Paused: needs a person, Paused: needs money and Restarting by
 itself (a pause for money before and after the refill, D890), Low on money, Not set up; why in a sentence and numbered
 steps per halt reason; the code for engineers apart), with its own Check again (`GET /api/status?fresh=1`: past the
@@ -4777,7 +4784,7 @@ read the field, with their switch on ("Reviewed program calls").
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
-  swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
+  swap to someone else, a deadline at or before now or over an hour away, anything that isn't Sodax) carries no field, so its message is
   exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
   carry it.
 - **What the window takes** (`isOwnAddresses`, in the message's validator): exactly the two keys, the EVM address in
@@ -4792,6 +4799,13 @@ read the field, with their switch on ("Reviewed program calls").
   `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which took hub calls with no contract or network check,
   are gone): every caller goes through `readSodaxDeposit` or a per-chain reader that checks the contract and network
   first.
+- A swap's deadline, in the shared hub-call reading (so on every source network: EVM, Stellar, Sui and Solana), must be
+  after the caller's `nowMs` and at most an hour after it, else `unknown_call` ("a swap with no deadline, a past one,
+  or one more than an hour away"); with the receivers only shown (`'shown'`) neither limit applies. The vault passes its
+  server-corrected clock, before the popup and again after Approve (the demo's whole assessment runs again with the
+  fresh time and prices, on every chain; a Sui deposit's signer gets the same time); the window passes the device's,
+  read once per render for both the card check and the view, and only for the card. No margin: Sodax's SDK sets a deadline
+  5 minutes after the hub's latest block, the sample 10 minutes after the device's clock.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vault/sodax-own-addresses.test.ts`,
 `packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),

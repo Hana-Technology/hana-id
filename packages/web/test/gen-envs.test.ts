@@ -305,8 +305,8 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     expect(() => envsModule([sandbox], { permit2Pins: {} })).not.toThrow();
   });
 
-  it('the staff mainnet demo’s chains (Base mainnet; Sonic mainnet’s pin) can’t be switched on by any manifest, in any env, with their real providers and core’s real pins', () => {
-    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
+  it('the staff mainnet demo’s chains (Base and Sonic mainnet) can’t be switched on by any manifest, in any env, with their real providers and core’s real pins', () => {
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['146', '8453']);
     const demo = {
       '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' },
       '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' },

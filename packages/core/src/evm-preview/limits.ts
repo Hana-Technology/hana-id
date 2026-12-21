@@ -36,6 +36,11 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // 40,000,000) rather than capping it (measured 2026-12-21). A whole round asks for at most 30.2 million, under the
   // block's limit, which the source's room check holds it to.
   8453: 16_777_216n,
+  // Sonic mainnet (the staff mainnet demo's table): as Sonic testnet, no 2^24 rule on the chain (blocks' gas limit
+  // 5,000,000,000), so the engine's own limit, the same 2^24. Its keyless providers give a simulated call at most
+  // 40,000,000 (Sonic Labs) or 50,000,000 (PublicNode), silently (measured 2026-12-21): a whole round asks for at most
+  // 30.2 million, under the lower (PROVIDER_GAS_CAPS).
+  146: 16_777_216n,
 });
 
 /**
@@ -53,10 +58,12 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
  *     SONIC_SIMULATED_BLOCK_SECONDS, so the engine sends no `time` and requires exactly that (a provider that honours
  *     the override, or any other time, fails closed); the gas a call is charged is its real use plus a tenth of the gas
  *     it left unused (`chargedGas`), the chain's own rule, so the fee from a run's gas used is what a real send pays;
- *     and the blocks' `miner` is the zero address. Real blocks come 0 to 13 s apart (600 testnet blocks on
- *     2026-12-21: 87% under 12 s), so the clock a contract sees in a run can differ from the real send's by seconds,
- *     either way: a time-gated call can run clean in the run and revert in a sooner real block (or the reverse), and a
- *     price that falls with time can read lower in the run than the one paid.
+ *     and the blocks' `miner` is the zero address. The same three held on Sonic mainnet on 2026-12-21 from both of its
+ *     keyless providers (Sonic Labs' `Sonic/v2.2.9-rc.1`, PublicNode's `Sonic/v2.2.8`): +1, +12 and +77 asked, +12
+ *     given; a plain call with a 30,000 limit charged 21,900; the zero-address miner. Real testnet blocks come 0 to
+ *     13 s apart (600 testnet blocks on 2026-12-21: 87% under 12 s), so the clock a contract sees in a run can differ
+ *     from the real send's by seconds, either way: a time-gated call can run clean in the run and revert in a sooner
+ *     real block (or the reverse), and a price that falls with time can read lower in the run than the one paid.
  */
 export type ChainFamily = 'ethereum' | 'arbitrum' | 'sonic';
 
@@ -155,6 +162,10 @@ export const PREVIEW_MAINNET_DEMO_CHAINS: Readonly<Record<number, PreviewChain>>
   // is the base block's or one more, and +1 is the nearest that is always later than the base block's (+0 was accepted
   // by both providers, but a simulated block at its parent's time is refused by other node builds).
   8453: previewChain(1, 8453),
+  // Sonic mainnet: Sonic's family (the `time` override ignored, the simulated block always the base block's + 12 s; a
+  // tenth of the unused gas charged; the zero-address miner), measured 2026-12-21 on Sonic Labs' and PublicNode's
+  // endpoints. Its block time can only be SONIC_SIMULATED_BLOCK_SECONDS (previewChain). The shared MAX_BLOCK_GAP.
+  146: previewChain(12, 146, 'sonic'),
 });
 
 /** Whether this is one of the staff mainnet demo's chains (never a test network: see PREVIEW_MAINNET_DEMO_CHAINS). */
@@ -254,9 +265,12 @@ export const LOWEST_PROVIDER_GAS_CAP = 50_000_000n;
 /**
  * Chains where a provider was measured to give a simulated call less than LOWEST_PROVIDER_GAS_CAP, with that cap.
  * Sonic testnet: Sonic Labs' own endpoint, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (2026-12-21).
+ * Sonic mainnet: Sonic Labs' endpoint, at most 40,000,000 a simulated call, without an error (2026-12-21; PublicNode's
+ * 50,000,000).
  */
 export const PROVIDER_GAS_CAPS: Readonly<Record<number, bigint>> = Object.freeze({
   14601: 31_000_000n,
+  146: 40_000_000n,
 });
 
 /** The lowest provider gas cap known on `chainId`: PROVIDER_GAS_CAPS's, or LOWEST_PROVIDER_GAS_CAP. */

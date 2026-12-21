@@ -15180,6 +15180,12 @@ What follows is the original checklist; where it disagrees with the state above,
     CPU time moves only at the scheduler's tick, so the tests now time with the first clock that moves in steps of
     at most 0.05 ms in each of several measurements where they run, the whole-process CPU time first on Linux
     (`packages/console-core/test/cpu-cost.ts`).
+    Two layout checks are skipped on Linux CI only (the Tech Lead's answer A, 2026-12-21): `approval-preview.spec.ts`
+    "the other states", its "Network fee" above the fold in the 18-allowances scene, and `approval-window-ui.spec.ts`,
+    the "To" row on one line at 390 px. Linux Chromium lays the same text out taller and wider than macOS, so both
+    fail only on GitHub's runner. Each is skipped only when `process.platform` is `linux` and `CI` is set
+    (`apps/e2e/tests/fixtures.ts` `unlessLinuxCi`, recorded as a `skip` annotation); the rest of each test still runs,
+    and a Mac or a Linux dev machine runs them whole. Revisit at mainnet prep, with the paused Safari and Firefox checks.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

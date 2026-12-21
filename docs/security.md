@@ -9192,10 +9192,17 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   names and each token's limit on payouts under it (the rate and the cap), the SOL and USDC vaults, the USDC
   account-creation fee (each at the address its seeds give, every field decoded), and the Squads multisig
   (2 of 3, no time lock: its members, permissions and config authority; its vault, every program's upgrade authority,
-  derived again offline; its transaction index a notice), each provider on Solana mainnet's genesis hash and fresh, every
+  derived again offline; its transaction index a notice), the Squads v4 program the multisig runs on (its program
+  data: frozen, no upgrade authority, its last-deploy slot, size and code sha256; any change fails), the connection's
+  validator keys each held, as an EVM address, to a hub validator for relay id 1 in the message layer's own record
+  (only words below its recorded length, at their real slots; a record problem otherwise), the Squads program
+  recorded frozen,
+  each provider on Solana mainnet's genesis hash and fresh, every
   answer at a slot no older than its head. Not watched on Solana: what the rate-limit state's `authority`, an ordinary
   account rather than the multisig, can change (to be read with the review; a change to the state fails the check),
-  and the Squads v4 program's own code. All of this is compared with the record, read-only, after checking that both providers are fresh and
+  and what the state's hub addresses can do on Sonic: they are compared, but no Sonic record holds them (`hubManager`
+  `0x8417…cb77` is an upgradeable contract owned by `hubAdmin` `0x6be3…e2e2`, an ordinary account rather than the Safe;
+  `hubSigners` `0x8fef…ea89` is an ordinary account; Sui's rate limits name the same three). All of this is compared with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the

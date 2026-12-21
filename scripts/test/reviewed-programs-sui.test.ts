@@ -406,7 +406,11 @@ describe('the guard for Sui entries (piece M5d): the hub’s words for relay id 
     expect(fails(tweak((w) => (w.label === 'spokeAssetManager[21] data 4' ? { ...w, slot: `0x${(BigInt(w.slot) + 1n).toString(16)}` } : w)))).toHaveLength(1);
     expect(fails(tweak((w) => (w.label === 'spokeAssetManager[21] data 2' ? null : w)))).toHaveLength(1);
     expect(fails(tweak((w) => w)).length).toBe(0);
-    const withExtra: ReviewedProgramRecord = { ...R, programs: R.programs.map((p) => (p.kind === 'evm-storage' && p.id === settingsId ? { ...p, words: [...p.words, { label: 'spokeAssetManager[21] data 5', slot: '0x1', value: `0x${'0'.repeat(64)}` }] } : p)) };
+    // The extra word at data 5's own slot (the one after data 4's), so it shares no slot with another word.
+    const withExtra: ReviewedProgramRecord = {
+      ...R,
+      programs: R.programs.map((p) => (p.kind === 'evm-storage' && p.id === settingsId ? { ...p, words: [...p.words, { label: 'spokeAssetManager[21] data 5', slot: `0x${(BigInt(p.words.find((w) => w.label === 'spokeAssetManager[21] data 4')!.slot) + 1n).toString(16)}`, value: `0x${'0'.repeat(64)}` }] } : p)),
+    };
     expect(fails(withExtra)).toEqual([`reviewed-programs ${settingsId}: spokeAssetManager[21]: data words past the text's end are recorded (spokeAssetManager[21] data 5)`]);
     // A Config whose type's package isn't its publisher's: nothing to derive from.
     const badConfig: ReviewedProgramRecord = { ...R, programs: R.programs.map((p) => (p.kind === 'sui-object' && p.object === ROW.config.objectId ? { ...p, type: `${ROW.assetManager.package}::asset_manager::Config` } : p)) };

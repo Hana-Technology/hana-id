@@ -293,8 +293,8 @@ const SUI_SPOKE_CODE = [
  * Solana's own records (scripts/lib/reviewed-programs-record.ts, piece M6c): the asset manager, the connection and the
  * rate-limit programs (each with its code and upgrade authority), the asset manager's config (where deposits go on the
  * hub: gate 1's pin), the connection's config (who signs deliveries), the rate-limit state and each listed token's
- * limit, the SOL and USDC vaults, the USDC account-creation fee, the Squads multisig that holds every authority, and
- * the three published interfaces. The core test holds this list equal to the record's Solana records.
+ * limit, the SOL and USDC vaults, the USDC account-creation fee, the Squads multisig that holds every authority, the
+ * Squads v4 program whose code runs that multisig, and the three published interfaces. The core test holds this list equal to the record's Solana records.
  */
 const SOLANA_SPOKE_CODE = [
   'sodax-solana-asset-manager',
@@ -309,6 +309,7 @@ const SOLANA_SPOKE_CODE = [
   'sodax-solana-vault-usdc',
   'sodax-solana-usdc-account-fee',
   'sodax-solana-multisig',
+  'sodax-solana-squads-program',
   'sodax-solana-asset-manager-interface',
   'sodax-solana-connection-interface',
   'sodax-solana-rate-limit-interface',

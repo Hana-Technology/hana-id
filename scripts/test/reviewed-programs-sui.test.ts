@@ -117,8 +117,9 @@ describe('a new package version fails, before and after Sodax switches the Confi
       `reviewed-programs ${CAP.id}: package is ${NEW_PACKAGE} on ${HOST(SUISCAN)}, the record says ${PKG.package}`,
       `reviewed-programs ${CAP.id}: version is 12 on ${HOST(SUISCAN)}, the record says 11`,
     ]);
-    // Every entry: Sui's own two, and every other network's, which may deliver on Sui (piece M5d).
-    expect(r.affects).toEqual([`${CAP.id} differs or wasn’t read: it carries ${REVIEWED_PROGRAMS.map((e) => e.id).join(', ')}`]);
+    // Every entry: Sui's own two, and every other network's, which may deliver on Sui (piece M5d); and the reading of a
+    // bridge from Sonic (piece D3), which may deliver on Sui too.
+    expect(r.affects).toEqual([`${CAP.id} differs or wasn’t read: it carries ${[...REVIEWED_PROGRAMS.map((e) => e.id), 'the Sonic-start bridge reading (SODAX_SONIC_BRIDGE_READING)'].join(', ')}`]);
     expect(r.notices).toHaveLength(1);
     expect(r.notices[0]).toMatch(/object version of Sodax Sui asset manager UpgradeCap .* has moved since the record: it was 1144922992, it is 1144922997/u);
     expect(r.notices[0]).toMatch(/The check fails on this program/u);

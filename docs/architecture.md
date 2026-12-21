@@ -4902,6 +4902,18 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   and the router's pending owner (`sodax-sonic-wallet-router-settings`); each names the same reading when it
   differs (`SONIC_ROUTER_RECORDS`). The reading itself is `packages/core/test/fixtures/sodax-sonic-router-read.json`
   (`packages/core/test/sodax-sonic-router-read.test.ts`).
+- **The bridge from Sonic, read (piece D3; no caller).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
+  { listing, receivers })`: `not_sodax` unless the chain is 146 and `tx.to` the wallet router; then exactly `route`
+  with value 0 and five calls with no value, or `unread` (the deposit reader's reasons): call 1 `transferFrom(signer,
+  the signer's router wallet, amount)` on Sonic's USDC (`SODAX_SONIC_USDC`, 6 decimals, which the listing's `hub`
+  member must list), calls 2 to 5 the bridge's four vault calls from Sonic's USDC, checked by the deposit reader's own
+  `checkBridgeVaultCalls` (split out of `checkBridgeCalls`; every other bridge reads as before). The result is the
+  deposit reader's bridge with `fromChain: 'Sonic'`, the listing's USDC entry, the amount, the router wallet and the
+  network fee. `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins what it rests on, held equal to the watch's
+  records by `packages/core/test/sodax-sonic-bridge.test.ts`, which also reads the five bridges @sodax/sdk 2.4.0
+  builds (`fixtures/sodax-sonic-bridge-sdk-built.json`, rebuilt byte for byte by
+  `packages/sodax/test/sonic-sodax-bridge.test.ts`), refuses each field one at a time, flips every byte, and holds
+  that nothing outside tests calls it.
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,

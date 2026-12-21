@@ -712,3 +712,36 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
     }
   });
 });
+
+describe('a bridge with two fields broken: the refusal is the first check’s (the order is held)', () => {
+  // The deposit's own checks come before its hub calls: the source member, then the receivers, then the amount. Each
+  // pair is broken together, so swapping two checks changes the refusal and fails here.
+  const spokeAbi = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+  const HUB = parseAbiParameters('(address addr, uint256 value, bytes data)[]');
+  const c = bridge('Base USDC → Stellar USDC');
+  const unread = (reason: string, why: string) => ({ kind: 'unread', reason, why });
+  /** The Base bridge with the deposit's amount, and every amount its hub calls name, set to `amount`. */
+  const withAmount = (amount: bigint): ApprovalSubject => {
+    const tx = c.tx as EvmTx;
+    const [token, to, , data] = decodeFunctionData({ abi: spokeAbi, data: tx.data }).args as [Hex, Hex, bigint, Hex];
+    // Each hub call's amount word, by selector: approve and deposit (word 2) the amount, withdraw (word 2) it in 18
+    // decimals, the delivery (word 3) it in Stellar's 7.
+    const amounts: Record<string, [number, bigint]> = { '0x095ea7b3': [1, amount], '0x47e7ef24': [1, amount], '0xf3fef3a3': [1, amount * 10n ** 12n], '0xc6b4180b': [2, amount * 10n] };
+    const legs = (decodeAbiParameters(HUB, data)[0] as readonly { addr: Hex; value: bigint; data: Hex }[]).map((l) => {
+      const [i, v] = amounts[l.data.slice(0, 10)]!;
+      const at = 10 + i * 64;
+      return { ...l, data: `${l.data.slice(0, at)}${v.toString(16).padStart(64, '0')}${l.data.slice(at + 64)}` as Hex };
+    });
+    const hubData = encodeAbiParameters(HUB, [legs]);
+    return evmSubject({ ...tx, data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [token, to, amount, hubData] }) });
+  };
+
+  it('reads the bridge with its amounts set again (the control)', () => {
+    expect(read(withAmount(1_000_000n))).toMatchObject({ kind: 'bridge', amount: 1_000_000n });
+  });
+
+  it('no receivers and an amount of 0: the receivers', () => {
+    expect(read(withAmount(0n), { receivers: undefined })).toEqual(unread('unknown_call', 'a bridge whose recipient can’t be checked'));
+    expect(read(withAmount(0n))).toEqual(unread('unknown_call', 'a bridge of nothing'));
+  });
+});

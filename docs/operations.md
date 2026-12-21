@@ -14543,7 +14543,7 @@ What follows is the original checklist; where it disagrees with the state above,
   release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r test`
   (this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
-  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`); sandbox e2e
+  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
   usual duration are in the table under "What runs when" below.
@@ -14608,7 +14608,7 @@ What follows is the original checklist; where it disagrees with the state above,
     or macOS-large runner; artifact storage beyond the plan's allowance (500 MB to 2 GB, shared with GitHub Packages;
     the docs don't say it is free for public repositories, so it is kept tiny: one Playwright report on a failure
     only, about 1 MB plus a few MB per failed attempt, capped at 25 MB, kept 3 days; the publish workflow's tarballs,
-    1 day; `develop`'s nightly until `next` merges, below, is the exception); raising the repository's cache limit above the included 10 GB (billed per GB only when the limit is set
+    1 day); raising the repository's cache limit above the included 10 GB (billed per GB only when the limit is set
     above 10 GB; at the default, GitHub evicts the oldest entries instead; Rust caches are saved by pushes only, so
     PRs add none). Logs and job summaries don't count as storage.
   - **The $0 Actions budget already exists** (read through GitHub's API 2026-11-18): organisation scope, product
@@ -14622,25 +14622,50 @@ What follows is the original checklist; where it disagrees with the state above,
     spending limit (GitHub's exact wording not checked here), on every job at once, including the 1-minute `changes`
     job. If that happens: on that budget, untick "stop usage" and keep the alerts, so a billable minute is still
     reported by email; re-run the workflow; record it in D857.
-  - **Enabling CI also starts a nightly run on `develop`, with `develop`'s old rules.** GitHub runs a `schedule` from
-    the **default branch's** copy of the workflow (`develop`), and `develop`'s `ci.yml` still has D383's `cron: '41 3
-    * * *'` until `next` merges into it. So from the night after CI is enabled, at about 03:41 UTC: the old `changes`
-    job (`develop`'s `ci-changes.mjs`), the dependency advisories, and Playwright on WebKit and Firefox when web code
-    changed since the last good nightly. The first night has no good nightly to measure from, so it runs Playwright
-    (about 10–15 min); after one passes, a frozen `develop` has no new commits and each night runs only `changes` and
-    the advisories (about 2 min). On a Playwright failure it uploads `develop`'s artifact: the report **and**
-    `test-results/` (the traces twice), no size cap, kept 7 days (3 once the repository's retention is set to 3, as
-    below). One or two failing tests come to about 10–40 MB a night; the whole suite failing on a browser (176 tests,
-    a retry each) could reach several hundred MB a night, which over 7 days would run into the 500 MB–2 GB storage
-    allowance. It is free compute (standard runners, public repository), deploys nothing, reads no secret, and
-    GitHub emails a scheduled run's failure to whoever last changed the cron. It stops when `next` merges into
-    `develop` (D857's `ci.yml` has no `schedule`), or by disabling CI; it can't be turned off on its own without a
-    change to `develop` (frozen).
+  - **No nightly run any more.** Until 2026-12-01 `develop`'s `ci.yml` still had D383's `cron: '41 3 * * *'`, and
+    GitHub runs a `schedule` from the default branch's copy, so enabling CI would have started a nightly run with
+    `develop`'s old rules. Since phase 1 of that deploy `develop` carries D857's file, which has no `schedule` (read
+    2026-12-21: `git show origin/develop:.github/workflows/ci.yml`), so enabling CI starts nothing on a timer.
   - **Switch on**: `gh workflow enable CI -R Hana-Technology/hana-id`, or in GitHub: the repository → **Actions** →
     **CI** in the left sidebar → **Enable workflow**. Runs then start on the next PR or push (a PR opened before
     needs a new push, or Actions → CI → **Run workflow** on its branch). **Switch off**: `gh workflow disable CI -R
     Hana-Technology/hana-id`, or Actions → CI → the "..." (Show workflow options) menu → **Disable workflow**. Check
     with `gh workflow list -R Hana-Technology/hana-id --all` (`disabled_manually` / `active`).
+  - **Switching CI on for the first time, step by step** (D1203, 2026-12-21: the Tech Lead's decision to switch it back
+    on as a second check beside `pnpm verify`; the Tech Lead does steps 1 to 4, assistants never enable, run or
+    disable a workflow nor change a setting):
+    1. The three repository settings (`go-live-after-freeze.md` 0.7; the details in "Settings the Tech Lead should
+       change" below): the repository → **Settings** → **Actions** → **General**: **Artifact and log retention** 3
+       days; **Approval for running fork pull request workflows from contributors** → **Require approval for all
+       external contributors**; **Workflow permissions** → the read-only option. **Save** in each section.
+    2. The budget (`go-live-after-freeze.md` 0.8): the organisation → **Settings** → **Billing & Licensing** →
+       **Budgets and alerts** → **Actions**: $0, "Stop usage when budget limit is reached" ticked, alerts on. If it is
+       missing or not $0, stop and ask.
+    3. Enable the workflow: `gh workflow enable CI -R Hana-Technology/hana-id`, then
+       `gh workflow list -R Hana-Technology/hana-id --all` shows CI `active` (the identity probe stays
+       `disabled_manually`).
+    4. A first run, everything on `next`: `gh workflow run CI -R Hana-Technology/hana-id --ref next` (a manual run runs
+       every job and all three browsers). `gh run list -R Hana-Technology/hana-id --workflow ci.yml --limit 1` gives
+       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 35-60 min wall clock: the
+       sandbox e2e waits for the contract job, each browser's Playwright job about 20-35 min. If every job fails within
+       seconds with no steps run and a note about billing or a spending limit, it is the $0 stop budget (above): untick
+       "stop usage", keep the alerts, re-run, and tell the assistant.
+    5. Then tell the assistant the run id. It reads the results without changing anything:
+       `gh run view <id> -R Hana-Technology/hana-id` (the jobs and their outcome),
+       `gh run view <id> -R Hana-Technology/hana-id --log-failed` (the failed steps' logs only),
+       `gh run view <id> -R Hana-Technology/hana-id --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`
+       (each job's duration, to set the timeouts from), and for a Playwright failure the report artifact:
+       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<attempt>` (kept 3 days). It
+       fixes what failed in a PR into `next`; that PR's own run then checks the fix (Chromium only on a PR, so a
+       WebKit or Firefox fix is confirmed by the push after the merge, or by another manual run). A job that ran out
+       of time is split further (Playwright: `--shard`), not given more than the 60-minute cap.
+    The first runs' known risks (none of them could be checked without a runner, 2026-12-21): the jobs' durations on
+    a 4-vCPU runner (only the 2026-11-04 runs, with far fewer tests, were measured: Playwright 13 min for all three
+    browsers, TypeScript 10 min, sandbox e2e 21 min); Linux-only and timing failures in the Playwright suite (it has
+    run only on macOS since 2026-11-05: WebKit on Linux is a different port from Safari's, and `site-b.localhost`
+    must resolve to loopback in each browser); the sandbox tests' 8 threads on 4 vCPUs (startup or RPC timeouts);
+    whether the $0 stop budget blocks free runs; the v4 actions' Node 20 runtime, which GitHub is retiring (a
+    deprecation warning in the run, or a forced Node 24).
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the
@@ -14661,7 +14686,7 @@ What follows is the original checklist; where it disagrees with the state above,
     repository → **Settings** → **Actions** → **General**, then **Save** in that section:
     1. **"Artifact and log retention"** (shown as "Check, workflow run, status, artifact and log retention"): **3**
        days (public repositories allow 1–90; it is 90 now, read 2026-11-18). It is the upper limit for every
-       workflow's `retention-days`, a fork PR's edited `ci.yml` and `develop`'s 7-day nightly upload included, so no
+       workflow's `retention-days`, a fork PR's edited `ci.yml` included, so no
        artifact outlives 3 days whatever a file says. It applies to new artifacts and logs only, and run logs then
        go after 3 days too (from 2026-10-01 GitHub applies it to checks, workflow runs and commit statuses as well).
     2. **"Approval for running fork pull request workflows from contributors"** → **"Require approval for all
@@ -15083,22 +15108,25 @@ What follows is the original checklist; where it disagrees with the state above,
   | Job | Runs when | Usually | Timeout |
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
-  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10–15 min | 10, 10, 30 |
-  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 10–20 min | 30, 45 |
+  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
+  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
-  | Playwright, SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | Playwright: Chromium 5–8 min, all three 13–20 min; pack check 1–2 min | 40, 15 |
-  | everything | a change to `ci.yml` or `scripts/ci-changes.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow) | 15–30 min wall clock (the sandbox e2e waits for the contract) | |
+  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise), SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | Playwright: about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18); pack check 1–2 min | 55 each, 15 |
+  | everything | a change to `ci.yml` or `scripts/ci-changes.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
   cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
   push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
-  kind) is caught on the merge that brought it. D857's `ci.yml` has no `schedule`: GitHub runs one only from the
-  default branch's copy (`develop`), and the pushes now cover what the nightly did. Until `next` merges into
-  `develop`, `develop`'s own copy still schedules D383's nightly (see "Enabling CI also starts a nightly run" above). On a Playwright
-  failure the run keeps the HTML report with the failed tests' traces as the artifact `playwright-report-<attempt>`
-  for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
+  kind) is caught on the merge that brought it. Each browser is its own job, `Playwright (<browser>)`, from the
+  `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,
+  so one browser's failure doesn't cancel the others (D1203). On a CI runner the config uses 2 workers, one retry,
+  `failOnFlakyTests`, and gives the local stack 5 minutes to build and start (2 locally). D857's `ci.yml` has no `schedule`: GitHub runs one only from the
+  default branch's copy (`develop`), and the pushes now cover what the nightly did; `develop` has carried that file
+  since 2026-12-01, so nothing runs nightly. On a Playwright
+  failure the run keeps the HTML report with the failed tests' traces as the artifact
+  `playwright-report-<browser>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
   dropped (rerun the test locally for one). A new file the Rust tests read outside `contracts/` must be added to
   `RUST_EXTERNAL_INPUTS` in `scripts/ci-changes.mjs`; `scripts/test/ci-changes.test.ts` fails if a repo-root path read
   by the Rust tests is missing.

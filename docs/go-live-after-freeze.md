@@ -1017,7 +1017,7 @@ still followed up on the chain). To switch back on: 4.11's upload. Never remove 
 ### 5.1 Switch CI on (you)
 
 After phase 1 `develop` carries the new CI file, which has no nightly run, so switching on now avoids `develop`'s old
-nightly (runbook "Enabling CI also starts a nightly run").
+nightly (runbook "No nightly run any more").
 
 ```sh
 gh workflow enable CI -R Hana-Technology/hana-id

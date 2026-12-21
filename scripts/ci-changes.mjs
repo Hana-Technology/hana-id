@@ -5,7 +5,7 @@
 //   rust             the Rust jobs (contract: cargo test + wasm; sandbox e2e) run
 //   web              the Playwright suite and the SDK pack check run
 //   evm              the EVM delegate job (forge fmt, forge test, the artifacts check; D841) runs
-//   playwright_args  the Playwright projects for this event ('' = all three browsers)
+//   playwright_browsers  the Playwright projects for this event, a JSON list: one CI job per browser, side by side
 //
 // gitleaks, the dependency advisories and the TypeScript job are not gated: they run on every push and PR (the
 // TypeScript tests read docs/ and contracts/, so no path is safe to skip there).
@@ -75,9 +75,13 @@ export function classify(files) {
 }
 
 /** The Playwright projects per event: Chromium on a PR; all three on a push (after a merge into `next`, `develop` or
- * `main`) and on a manual run (D857, replacing D383's nightly WebKit and Firefox run). */
-export function playwrightArgs(event) {
-  return event === 'pull_request' ? '--project chromium' : '';
+ * `main`) and on a manual run (D857, replacing D383's nightly WebKit and Firefox run). CI's `playwright` job runs one
+ * job per entry, in parallel (`strategy.matrix.browser`, 2026-12-21: one job for all three took longer than its
+ * 40-minute limit on a 4-vCPU runner). */
+export const PLAYWRIGHT_BROWSERS = Object.freeze(['chromium', 'firefox', 'webkit']);
+
+export function playwrightBrowsers(event) {
+  return event === 'pull_request' ? ['chromium'] : [...PLAYWRIGHT_BROWSERS];
 }
 
 function git(args, cwd) {
@@ -104,7 +108,7 @@ export function decide({ event, ref, base, cwd }) {
 
 /** The job outputs for a decision, as CI's `changes` job writes them to $GITHUB_OUTPUT. */
 export function outputsOf(event, d) {
-  return { rust: String(d.rust), web: String(d.web), evm: String(d.evm), playwright_args: playwrightArgs(event) };
+  return { rust: String(d.rust), web: String(d.web), evm: String(d.evm), playwright_browsers: JSON.stringify(playwrightBrowsers(event)) };
 }
 
 function main() {

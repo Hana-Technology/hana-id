@@ -193,6 +193,8 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
  * KNOWN_TOKENS: knownToken and every reader of the list never see them, so they change nothing. A row moves into
  * KNOWN_TOKENS in the reviewed change that records the Tech Lead's check (its `owed` done, its sources then the ones
  * the check confirmed), or is deleted if the check fails; each row stands alone, so dropping one touches nothing else.
+ * Deleting a row never clears its token: the mainnet demo takes a token only once its row is on KNOWN_TOKENS with the
+ * same address, symbol and decimals (mainnet-demo.ts rowCleared), so a deleted row's token stays out.
  */
 export interface KnownTokenAwaiting extends KnownTokenEntry {
   /** What the Tech Lead still has to check before the row can be listed. */

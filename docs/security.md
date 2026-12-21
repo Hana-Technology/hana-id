@@ -9290,6 +9290,32 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   who may cancel and where a refund goes, how a payout on Sonic is sent). It names the same implementation and code
   hash as the `sodax-intents` record, held equal by test, so an intents upgrade fails the watch and names "the
   Sonic-start swap reading" as well as the fee row. Nothing calls the reader yet.
+- **The reader of a bridge from Sonic** (piece D3 of the Sonic plan, `packages/core/src/sodax-sonic-bridge.ts`
+  `readSodaxSonicBridge`; **no caller yet**: nothing outside tests imports it and no package entry exports it, both
+  held by test, and the demo still refuses every request on 146). It reads one `route(calls)` to the wallet router
+  from the signer and accepts only, all or nothing: chain 146, value 0, exactly `route((address,uint256,bytes)[])`
+  with one canonical encoding and nothing trailing, exactly five calls each with value 0: `transferFrom(the signer,
+  the signer's own router wallet, amount)` on Sonic's USDC with amount above 0 (the wallet derived offline from the
+  signer, `sodaxSonicRouterWallet`), then the deposit reader's own four bridge calls from Sonic's USDC
+  (`checkBridgeVaultCalls`, split out of `checkBridgeCalls` with no change to any other bridge): `approve(vault,
+  amount)`, `deposit(USDC, amount)`, `withdraw(a listed member's USDC hub asset on another network, amount × 10^12)`
+  and the hub asset manager's `transfer` of exactly the converted amount, no data, to the user's own wallet there
+  (bound only with `receivers: { wallets }`, the vault's mode; with `'shown'` the recipient is read, not bound).
+  Everything else is `unread` (a cancel, a swap through the router, any other list), with "a Sodax call other than a
+  bridge" or, for a pull from or into another wallet, "a bridge from another wallet". What it rests on: the router
+  takes the wallet from the sender alone and reverts whole when a call reverts; a call that returns `false` or hits
+  an address with no code is not caught, so every target is pinned (Sonic's USDC, the vault, the hub asset manager,
+  each reverting on failure). Sonic's USDC is pinned by address only: Circle's upgradeable proxy, whose code is
+  Circle's and not on the watch (not in the reading's records). The vault's facts for it (supported, no fees, 6
+  decimals) were read on 2026-12-21 but are not recorded yet (the bridge-to-Sonic piece records them); a fee added
+  later fails closed, as the exact calls would no longer add up and the route reverts whole. Exact amounts mean the route spends exactly what it pulls and leaves nothing in the
+  router wallet. USDC only: S, wS, USDT and WETH are not bridged (USDT's bridge needs its own vault reading first).
+  `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and the hub asset
+  manager equal to the watch's records, and lists every record the reading rests on (the router's three, the hub's,
+  the vault and every member's USDC hub asset, every member network's own); `check-reviewed-programs` names "the
+  Sonic-start bridge reading" when any of them differs. What it does not cover: the separate approval to the router
+  wallet (the demo's approval rule, piece D4) and the Safe's powers over a router wallet (above), which bound what
+  the Safe could take to the approved amount between the approval and the `route`.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset

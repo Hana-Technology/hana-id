@@ -819,6 +819,8 @@ interface BridgeSource {
  * for anything else. The caller has already pinned the source and the amount (above 0) and required the receivers.
  */
 function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing): Omit<SodaxBridge, 'fromChain'> {
+  // Exactly the four calls, whatever the caller has counted.
+  if (items.length !== 4) unknownCall('Sodax hub calls of an unexpected shape');
   const b = SODAX.bridge;
   const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
   // The destination is a member on a listed network.
@@ -851,6 +853,22 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   const to = networkOf(dst);
   return { symbol: 'USDC', amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
 }
+
+// ---- shared with the reader of a bridge that starts on Sonic (sodax-sonic-bridge.ts) ----
+
+// Core-internal: no package entry exports these (test/sodax-sonic-bridge.test.ts checks), so nothing outside core can
+// run the bridge's vault calls without a reader's own contract, network and source checks before them.
+export {
+  addressOf as bridgeAddressOf,
+  bytesOf as bridgeBytesOf,
+  checkBridgeVaultCalls,
+  decodeOr as bridgeDecodeOr,
+  reading as bridgeReading,
+  tokenOf as bridgeTokenOf,
+  uintOf as bridgeUintOf,
+  unknownCall as bridgeUnknownCall,
+  wrongDestination as bridgeWrongDestination,
+};
 
 /** The first 12 bytes of an SCV_ADDRESS holding an ed25519 account: type 18, account, public key. */
 const STELLAR_RECIPIENT_PREFIX = '0x000000120000000000000000';

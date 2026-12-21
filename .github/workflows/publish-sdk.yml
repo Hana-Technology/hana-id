@@ -2,9 +2,11 @@ name: Publish SDK packages
 
 # Publishes @hana-id/core, web, react and sodax to public npm (docs/operations.md "Releasing the SDK packages").
 # Manual dispatch only, run against an SDK tag sdk-v<x.y.z> ("Use workflow from" → the tag): the version is the tag's,
-# and every package.json must be at it. Inert until all of these hold:
-#   - the npm-publish environment exists, limited to the tag rule sdk-v* and nothing else (the gate fails the run
-#     otherwise);
+# and every package.json must be at it. The controls are GitHub settings, since a tag carries its own copy of this file:
+# a tag ruleset lets only admins create, move or delete sdk-v* tags, and the npm-publish environment starts the
+# publish job only on an sdk-v* tag and only after its required reviewer approves. Inert until all of these hold:
+#   - the npm-publish environment exists, limited to the tag rule sdk-v* and nothing else, with a required reviewer,
+#     and the tag ruleset is active (the gate fails the run otherwise);
 #   - each package's trusted publisher on npmjs.com names this repository, this file and the npm-publish environment
 #     (npm trusted publishing: an OIDC identity, no token; an NPM_TOKEN repository or organisation secret fails the run).
 # Dry run is the default. Provenance (--provenance, signed through this job's OIDC token) needs a public source
@@ -56,7 +58,18 @@ jobs:
           # An environment that is missing or unreadable reads as "not set up": nothing is published.
           ENVIRONMENT_JSON=$(gh api "repos/$GITHUB_REPOSITORY/environments/npm-publish" 2>/dev/null || true)
           BRANCH_POLICIES_JSON=$(gh api "repos/$GITHUB_REPOSITORY/environments/npm-publish/deployment-branch-policies" 2>/dev/null || true)
-          export ENVIRONMENT_JSON BRANCH_POLICIES_JSON
+          # Every tag ruleset in full (readable with the metadata permission every token has; the bypass list is not
+          # returned to this token). Unreadable reads as empty, which the gate refuses.
+          RULESETS_JSON=''
+          if ids=$(gh api "repos/$GITHUB_REPOSITORY/rulesets?targets=tag&includes_parents=true" --jq '.[].id' 2>/dev/null); then
+            RULESETS_JSON='['; sep=''
+            for id in $ids; do
+              one=$(gh api "repos/$GITHUB_REPOSITORY/rulesets/$id?includes_parents=true" 2>/dev/null) || { RULESETS_JSON=''; break; }
+              RULESETS_JSON="$RULESETS_JSON$sep$one"; sep=','
+            done
+            [ -n "$RULESETS_JSON" ] && RULESETS_JSON="$RULESETS_JSON]"
+          fi
+          export ENVIRONMENT_JSON BRANCH_POLICIES_JSON RULESETS_JSON
           node scripts/publish-gate.mjs
 
   # Install, tests and packing: no token and no OIDC here, whatever a dependency's code does.
@@ -68,6 +81,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      sums: ${{ steps.pack.outputs.sums }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       DIST_TAG: ${{ inputs.dist_tag }}
@@ -78,9 +93,15 @@ jobs:
           [ "$GITHUB_REF" = "refs/tags/sdk-v$VERSION" ] || { echo "::error::the version $VERSION is not the tag's"; exit 1; }
           echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$' || { echo "::error::version must be x.y.z or x.y.z-pre"; exit 1; }
           echo "$DIST_TAG" | grep -Eq '^[a-z][a-z0-9-]{0,31}$' || { echo "::error::dist_tag must be a lower-case tag name"; exit 1; }
+          case "$VERSION" in *-*) [ "$DIST_TAG" != latest ] || { echo "::error::$VERSION is a pre-release: publish it under next, not latest"; exit 1; } ;; esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
+      # Catches a tag made on the wrong commit. Not a control: a tag's own copy of this file could drop the step.
+      - name: The tag is on develop
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/develop || { echo "::error::sdk-v$VERSION is not on develop: tag the deployed develop commit"; exit 1; }
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
       # No pnpm cache: a release build installs from the registry against the lockfile's integrity hashes, never from a
       # store a CI run saved (D857).
@@ -99,13 +120,19 @@ jobs:
       - run: pnpm -r test
       - run: pnpm run pack:check
       # pnpm pack (prepack runs build:lib) rewrites workspace:^ and applies publishConfig.
+      # The tarballs' SHA-256 sums go to the publish job as a job output, apart from the artifact.
       - name: Pack
+        id: pack
         run: |
           mkdir -p "$RUNNER_TEMP/packs"
           for p in core web react sodax; do
             (cd "packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/packs")
           done
           ls -l "$RUNNER_TEMP/packs"
+          cd "$RUNNER_TEMP/packs"
+          [ "$(ls -1 | wc -l)" -eq 4 ] || { echo "::error::expected exactly four tarballs"; exit 1; }
+          sha256sum hana-id-*.tgz
+          { echo 'sums<<SUMS_END'; sha256sum hana-id-*.tgz; echo 'SUMS_END'; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdk-tarballs
@@ -142,8 +169,17 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      - name: The tarballs are the build job's
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: |
+          [ "$(printf '%s\n' "$SUMS" | grep -c .)" -eq 4 ] || { echo "::error::expected four sums from the build job"; exit 1; }
+          [ "$(ls -1 packs | wc -l)" -eq 4 ] || { echo "::error::expected exactly four tarballs"; exit 1; }
+          (cd packs && printf '%s\n' "$SUMS" | sha256sum -c --strict -)
       # In dependency order. No token: npm exchanges this job's OIDC token for a short-lived publish credential, which
-      # works only for a package whose trusted publisher names this repository, this file and npm-publish.
+      # works only for a package whose trusted publisher names this repository, this file and npm-publish. A version
+      # already on npm with the same contents is skipped (a re-run after a half-finished publish); with other contents
+      # it fails the run.
       - name: Publish
         run: |
           node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" \
@@ -151,5 +187,15 @@ jobs:
           flags="--provenance --access $NPM_ACCESS --tag $DIST_TAG"
           [ "$DRY_RUN" = "true" ] && flags="$flags --dry-run"
           for p in core web react sodax; do
-            npm publish "packs/hana-id-$p-$VERSION.tgz" $flags
+            t="packs/hana-id-$p-$VERSION.tgz"
+            inner=$(tar -xzOf "$t" package/package.json | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write(`${j.name}@${j.version}`)')
+            [ "$inner" = "@hana-id/$p@$VERSION" ] || { echo "::error::$t holds $inner, not @hana-id/$p@$VERSION"; exit 1; }
+            integrity="sha512-$(openssl dgst -sha512 -binary "$t" | base64 -w0)"
+            published=$(npm view "@hana-id/$p@$VERSION" dist.integrity 2>/dev/null || true)
+            if [ -n "$published" ]; then
+              [ "$published" = "$integrity" ] || { echo "::error::@hana-id/$p@$VERSION is already on npm with other contents: cut a new version"; exit 1; }
+              echo "@hana-id/$p@$VERSION is already on npm with these contents: skipped"
+              continue
+            fi
+            npm publish "$t" $flags
           done

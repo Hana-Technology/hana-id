@@ -9608,13 +9608,19 @@ Fixed:
 - **OPER-4 (Low; D452, D1219)**: the OIDC permission is only in a `publish` job on the `npm-publish` environment,
   which runs none of the repo's code; install, tests and packing are a separate job without it. Publishing uses npm
   trusted publishing (OIDC, no token; D1195), and only from an SDK tag `sdk-v<x.y.z>` whose version every package
-  carries (D1219): GitHub starts the job in the environment only on a ref the environment's rule allows (the tag rule
-  `sdk-v*`), however a branch edits the workflow, and npm accepts the OIDC identity only for this workflow file in that
-  environment. The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
+  carries (D1219). npm's trusted publisher matches only the repository, the workflow file name and the environment,
+  and a tag carries its own copy of the workflow, so the environment's tag rule alone would let anyone with write
+  access push `sdk-v9.9.9` on a commit with a workflow of their own and publish it. **The controls are three GitHub
+  settings together**: a tag ruleset that lets only admins create, move or delete `sdk-v*` tags; the environment's
+  deployment rule, the tag rule `sdk-v*`; and the environment's required reviewer (the Tech Lead), who approves each
+  publish run. The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
   `scripts/test/npm-publish.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
-  and on an environment not limited to exactly the tag rule `sdk-v*`. **Still to do by a person before publishing**:
-  create the environment and link the trusted publishers (`docs/operations.md` "Releasing the SDK packages",
-  "Release day"). The tag rule is the control.
+  and, once the environment exists, unless all three settings hold (a ruleset's bypass list isn't shown to a workflow
+  token: it is checked by hand). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
+  The publish job also checks the tarballs against the build job's SHA-256 sums and skips a version already on npm
+  with the same contents. Required reviewers and rulesets are free only while the repository is public. **Still to do
+  by a person before publishing**: the three settings and the trusted publishers (`docs/operations.md` "Releasing the
+  SDK packages", "Release day").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy
   checks the code hash on chain against the wasm it sent (upgrades already did). Outside dev envs new code must be a

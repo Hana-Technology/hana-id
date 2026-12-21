@@ -1,5 +1,6 @@
 // The checks `pnpm run pack:check` (scripts/pack-check.ts) runs on each SDK tarball before installing it: what may be
 // in it, its packed package.json, and its source maps. docs/operations.md "Releasing the SDK packages".
+import { builtinModules } from 'node:module';
 
 /**
  * The published packages, in dependency order (each one's @hana-id deps come before it): directory, build outDir and
@@ -151,6 +152,38 @@ const SECRET_PATTERNS: readonly [RegExp, string][] = [
 /** Problems in a text file's contents: anything shaped like a secret (named by kind; the match itself is never shown). */
 export function secretProblems(pkgName: string, file: string, text: string): string[] {
   return SECRET_PATTERNS.filter(([re]) => re.test(text)).map(([, what]) => `${pkgName}: ${file} contains what looks like ${what}`);
+}
+
+/** Import and export statements (a multi-line one ends on a `} from '…'` line), side-effect imports, `import()`, `require()`. */
+const SPECIFIERS = [/^\s*(?:import|export|\})[^'"]*?\bfrom\s*['"]([^'"]+)['"]/gu, /^\s*import\s*['"]([^'"]+)['"]/gu, /\bimport\(\s*['"]([^'"]+)['"]\s*\)/gu, /\brequire\(\s*['"]([^'"]+)['"]\s*\)/gu];
+const PACKAGE_SPECIFIER = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(\/[\w.@/-]*)?$/u;
+
+/** The package a bare specifier names (`@scope/name` or `name`), or null for a relative, absolute or `node:` one. */
+export function bareImportPackage(specifier: string): string | null {
+  if (!PACKAGE_SPECIFIER.test(specifier) || specifier.startsWith('node:')) return null;
+  const parts = specifier.split('/');
+  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return name && !builtinModules.includes(name) ? name : null;
+}
+
+/**
+ * Problems in a packed `.js` or `.d.ts`: a bare import of a package the packed manifest doesn't list in `dependencies`
+ * or `peerDependencies` (it would resolve only where something else installed it). Comment lines are skipped.
+ */
+export function bareImportProblems(pkgName: string, file: string, text: string, manifest: Record<string, Json>): string[] {
+  if (!/\.(js|d\.ts)$/u.test(file)) return [];
+  const listed = new Set([pkgName, ...['dependencies', 'peerDependencies'].flatMap((f) => (isRecord(manifest[f]) ? Object.keys(manifest[f]) : []))]);
+  const missing = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (/^\s*(\*|\/\*|\/\/)/u.test(line)) continue;
+    for (const re of SPECIFIERS) {
+      for (const m of line.matchAll(re)) {
+        const name = bareImportPackage(m[1] ?? '');
+        if (name && !listed.has(name)) missing.add(name);
+      }
+    }
+  }
+  return [...missing].map((name) => `${pkgName}: ${file} imports ${name}, which is not in its dependencies or peerDependencies`);
 }
 
 /** The repository every package names; npm provenance checks the package's `repository` against it. */

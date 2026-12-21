@@ -35,6 +35,7 @@
   "scripts": {
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
+    "prepublishOnly": "node -e \"console.error('Publish the .tgz from pack (docs/operations.md), not from this folder.'); process.exit(1)\"",
     "test": "pnpm --filter @hana-id/web gen:envs && vitest run",
     "typecheck": "pnpm --filter @hana-id/web gen:envs && tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },

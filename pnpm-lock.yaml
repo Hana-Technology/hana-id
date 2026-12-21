@@ -1011,6 +1011,9 @@ importers:
       '@hana-id/core':
         specifier: workspace:^
         version: link:../core
+      '@scure/base':
+        specifier: 1.2.6
+        version: 1.2.6
     devDependencies:
       '@hana-id/brand':
         specifier: workspace:*
@@ -1024,9 +1027,6 @@ importers:
       '@noble/curves':
         specifier: 1.9.7
         version: 1.9.7
-      '@scure/base':
-        specifier: 1.2.6
-        version: 1.2.6
       '@stellar/stellar-base':
         specifier: 15.0.0
         version: 15.0.0

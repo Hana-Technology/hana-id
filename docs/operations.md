@@ -15277,28 +15277,64 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 
 **Publishing to npm (D1195, D1219).** Public npm under `@hana-id`; the Tech Lead holds the scope (claimed 2026-12-21,
 D1204, own account, 2FA). **The release point is the SDK tag**: the workflow publishes only when run against a tag
-`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Nothing is on npm yet. `.github/workflows/publish-sdk.yml`,
-manual dispatch only, three jobs:
+`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Nothing is on npm yet.
+
+**The controls are three GitHub settings**, because a tag carries its own copy of the workflow (and of the gate
+script), so anything written in those files can be changed by whoever pushes the tag:
+
+- a **tag ruleset** on `sdk-v*` that restricts creation, update and deletion, with only the repository admin role on
+  its bypass list: no one else can make or move a release tag;
+- the `npm-publish` **environment's deployment rule**, the tag rule `sdk-v*`: GitHub starts the publish job only on such
+  a tag, and npm's trusted publisher accepts the OIDC identity only from `publish-sdk.yml` in that environment;
+- the environment's **required reviewer**, the Tech Lead: the publish job waits until they approve that run.
+
+Required reviewers on an environment and repository rulesets are free only while the repository is public (on a
+private repository they need a paid plan). If it goes private, publishing stops (the gate fails) until the plan
+changes.
+
+`.github/workflows/publish-sdk.yml`, manual dispatch only, three jobs:
 
 - `gate` (in no environment; `scripts/publish-gate.mjs`): refuses any ref but `refs/tags/sdk-v<x.y.z>` and hands the
   tag's version to the other jobs (there is no version input); fails the run on a repository or organisation secret
-  `NPM_TOKEN`; skips, publishing nothing, while the `npm-publish` environment doesn't exist; fails unless the
-  environment allows exactly one deployment rule, the tag rule `sdk-v*`.
-- `build`: refuses the run unless every package's `version` equals the tag's, then `pnpm -r typecheck`, `pnpm -r
-  test`, `pack:check` and packs the four.
-- `publish` (environment `npm-publish`, `id-token: write`; runs none of the repo's code): Node 24 (its npm must be
-  11.5.1 or later, checked), then `npm publish <tarball> --provenance --access public --tag <dist_tag>` (and
-  `--dry-run`, the default) for core, web, react, sodax in that order. **No token**: npm trusted publishing swaps the
-  job's OIDC token for a short-lived credential, accepted only for a package whose trusted publisher names this
-  repository, `publish-sdk.yml` and `npm-publish`. GitHub starts the job in the environment only on a ref its rule
-  allows, however a branch edits the workflow.
+  `NPM_TOKEN`; skips, publishing nothing, while the `npm-publish` environment doesn't exist; once it exists, fails
+  unless it allows exactly one deployment rule (the tag rule `sdk-v*`), has a required reviewer, and an active tag
+  ruleset covering `sdk-v*` holds the creation, update and deletion rules and doesn't let the job's token bypass it. It
+  catches a setup that lost one of the three controls; it is not one itself. It reads the rulesets with the metadata
+  permission every workflow token has (`contents: read` and `actions: read` are its only permissions). GitHub
+  doesn't show a ruleset's bypass list to a workflow token, so the gate checks the list only when it is returned:
+  release day step 1 checks it by hand. Anything it can't read, once the environment exists, fails the run.
+- `build`: refuses a pre-release version with `dist_tag` `latest`; refuses the run unless the tag's commit is on
+  `develop` (full history; this catches a tag on the wrong commit, not an attacker, whose tag could drop the step) and
+  every package's `version` equals the tag's; then `pnpm -r typecheck`, `pnpm -r test`, `pack:check`, packs the four
+  and hands their SHA-256 sums to the publish job as a job output.
+- `publish` (environment `npm-publish`, `id-token: write`; runs none of the repo's code): checks the downloaded
+  tarballs against the build job's sums (exactly four), and that each holds the package and version it is named for;
+  Node 24 (its npm must be 11.5.1 or later, checked); then, for core, web, react, sodax in that order, `npm publish
+  <tarball> --provenance --access public --tag <dist_tag>` (and `--dry-run`, the default). A version already on npm
+  with the same contents (`npm view @hana-id/<p>@<x> dist.integrity` equals the tarball's) is skipped; with other
+  contents the run fails. **No token**: npm trusted publishing swaps the job's OIDC token for a short-lived
+  credential, accepted only for a package whose trusted publisher names this repository, `publish-sdk.yml` and
+  `npm-publish`.
+
+**A half-finished publish** (the run stopped after some packages went out: a network error, a timeout). Re-run the
+workflow against the same tag, without dry run. Packages already on npm with these contents are skipped, and the rest
+are published. If it fails with "already on npm with other contents", the tarballs built this time differ from the
+ones published (a rebuild is not byte-identical, or the tag moved): never unpublish. Cut the next patch version
+(`sdk-version`, a new tag) and publish all four at it; `@hana-id/*` dependencies are `^` ranges, so the new version
+installs together. On release day (by hand) the same applies: publish only the packages `npm view @hana-id/<p>@<x>
+version` doesn't show yet, from the same tarballs.
 
 The packages. The four have no `"private": true` and `"access": "public"` in `publishConfig`; `@hana-id/env`,
-`@hana-id/scripts`, the apps and every other workspace package stay private. `scripts/test/npm-publish.test.ts`
-checks this, the four versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install`
-here never asks npm for them), no package script is or runs a publish, no other workflow publishes, and the
-workflow's tag gate. `pnpm pack` rewrites `workspace:^` to `^<version>`; `pack:check` refuses a tarball that still has
-one. Dropping `private` before release day is safe: publishing needs the `hana-id` organisation's credentials (only the
+`@hana-id/scripts`, the apps and every other workspace package stay private. Each of the four has a `prepublishOnly`
+that always fails ("Publish the .tgz from pack (docs/operations.md), not from this folder."): `npm publish` in a
+package folder would skip pnpm's rewrite and ship `workspace:^` and the `src/` exports. Publishing a `.tgz` runs no
+script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts` checks all of this, the four
+versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
+for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
+manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
+`^<version>`; `pack:check` refuses a tarball that still has one, and a bare import in a packed `.js` or `.d.ts` that
+its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
+Dropping `private` before release day is safe: publishing needs the `hana-id` organisation's credentials (only the
 Tech Lead's) or a linked trusted publisher, and the workflow skips while the environment doesn't exist.
 
 - **Licence** (D747): `web`, `react` and `sodax` are `Apache-2.0`, each with its own Apache `LICENSE`; `core` stays
@@ -15315,11 +15351,28 @@ The Tech Lead, by hand, once: npm links a trusted publisher only to a package th
 npm (0.10.0, released with Sonic, D1202). Before: the tag `sdk-v<x>` is pushed on the deployed `develop` commit ("A
 release" step 2) and its tarballs passed `pack:check` (step 3). `<x>` is the version, for example `0.10.0`.
 
-1. **The GitHub environment** (repository settings). Settings → Environments → New environment → `npm-publish` →
-   Deployment branches and tags: **Selected branches and tags** → Add deployment branch or tag rule → Ref type
-   **Tag**, name pattern `sdk-v*` → Add rule. No other rule and no secret. Check: `gh api
-   repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies` lists exactly one policy,
-   `"name": "sdk-v*"`, `"type": "tag"`; `gh secret list` and `gh secret list --env npm-publish` show no `NPM_TOKEN`.
+1. **Three GitHub settings** (repository settings; the gate refuses a run until all three hold).
+   - **The tag ruleset.** Settings → Rules → Rulesets → New ruleset → **New tag ruleset**. Ruleset name `SDK release
+     tags`; Enforcement status **Active**; Bypass list → Add bypass → **Repository admin** (Role), "Always allow";
+     Target tags → Add target → **Include by pattern** → `sdk-v*`; Rules: tick **Restrict creations**, **Restrict
+     updates** and **Restrict deletions** (leave "Block force pushes" ticked) → Create. The console's tag step runs as the Tech Lead, an
+     admin, so it still works.
+   - **The environment.** Settings → Environments → New environment → `npm-publish` → Configure environment.
+     **Required reviewers**: tick it, add the Tech Lead (`tzechuen`), leave "Prevent self-review" off (the Tech Lead
+     starts the run and approves it). Deployment branches and tags: **Selected branches and tags** → Add deployment
+     branch or tag rule → Ref type **Tag**, name pattern `sdk-v*` → Add rule. No other rule and no secret. Save
+     protection rules.
+   - **Check** (read-only):
+
+     ```sh
+     gh api repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies   # one policy: "sdk-v*", "tag"
+     gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '.protection_rules'    # required_reviewers, the Tech Lead
+     gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.target == "tag")'      # the ruleset, active
+     gh api repos/Hana-Technology/hana-id/rulesets/<its id> --jq '{conditions, rules, bypass_actors}'
+     # include ["refs/tags/sdk-v*"]; creation, update, deletion; bypass only {actor_id: 5, actor_type: "RepositoryRole"}
+     gh secret list; gh secret list --env npm-publish; gh secret list --org Hana-Technology     # no NPM_TOKEN anywhere
+     ```
+
 2. **Pack from a checkout of the tag**, outside the main checkout:
 
    ```sh
@@ -15345,35 +15398,37 @@ release" step 2) and its tarballs passed `pack:check` (step 3). `<x>` is the ver
    npm publish ./hana-id-sodax-<x>.tgz --access public --tag latest
    ```
 
-   Always the `.tgz` files, never `npm publish` in a package folder: that skips pnpm's rewrite, so `workspace:^` and
-   the `src/` exports would ship. Add `--dry-run` to see what would go first.
+   Always the `.tgz` files: `npm publish` in a package folder fails on purpose (`prepublishOnly`). Add `--dry-run` to
+   see what would go first. If one fails half-way, publish only the ones not yet there ("A half-finished publish",
+   above).
 5. **Link each package's trusted publisher** on npmjs.com. For each of `@hana-id/core`, `web`, `react`, `sodax`:
    the package → Settings → Trusted Publisher → **GitHub Actions**: Organization or user `Hana-Technology`, Repository
    `hana-id`, Workflow filename `publish-sdk.yml`, Environment name `npm-publish` → Set up connection. Then, on the same
    page, Publishing access → **Require two-factor authentication and disallow tokens** → Update (trusted publishing
    still works).
-6. **Delete every token, then log out.** `npm token list`, then `npm token revoke <id>` for each one listed; on
-   npmjs.com, Access Tokens: delete any token made for this. `npm logout`. Nothing named `NPM_TOKEN` in GitHub (step
-   1's check).
-7. **Check.**
+6. **Check, while still logged in.**
 
    ```sh
+   npm access list packages @hana-id                                       # the four
    for p in core web react sodax; do npm view @hana-id/$p dist-tags; done   # each: { latest: '<x>' }
    npm view @hana-id/core@<x> license repository.url                       # BUSL-1.1, the repo
-   npm access list packages @hana-id                                       # the four
    ```
 
    Each package page shows the version, its licence and the README. The provenance badge ("Built and signed on GitHub
    Actions", linking the run) appears from the first version the workflow publishes; `<x>` has none, by design (step
-   4 ran outside CI). Then `git worktree remove ../hana-id-npm-<x>`.
+   4 ran outside CI).
+7. **Delete every token, then log out.** `npm token list`, then `npm token revoke <id>` for each one listed; on
+   npmjs.com, Access Tokens: delete any token made for this. `npm logout`. Nothing named `NPM_TOKEN` in GitHub (step
+   1's check). Then `git worktree remove ../hana-id-npm-<x>`.
 8. **Docs, in the next PR**: `docs/partner-start-here.md` and the four READMEs install by name from npm (`npm install
    @hana-id/core @hana-id/web`; no pnpm `overrides` needed), and this section's "Nothing is on npm yet" goes.
 
-**Every release after the first** (no hand steps): after "A release" steps 0 to 3, Actions → **Publish SDK packages**
-→ Run workflow → **Use workflow from** → Tags → `sdk-v<y>` (a branch is refused); `dist_tag` `latest` (or `next` for a
-pre-release); **dry run** on → Run. Read the log (the version is the tag's; four `npm publish --dry-run` lines), then
-run again with dry run off. Check: `npm view @hana-id/core dist-tags` shows `<y>`, and each package page shows the
-provenance badge for `<y>`.
+**Every release after the first** (no hand steps but the approval): after "A release" steps 0 to 3, Actions →
+**Publish SDK packages** → Run workflow → **Use workflow from** → Tags → `sdk-v<y>` (a branch is refused); `dist_tag`
+`latest` (or `next` for a pre-release; a pre-release under `latest` is refused); **dry run** on → Run. Approve the
+publish job when GitHub asks (the required reviewer). Read the log (the version is the tag's; four `npm publish
+--dry-run` lines), then run again with dry run off and approve again. Check: `npm view @hana-id/core dist-tags` shows
+`<y>`, and each package page shows the provenance badge for `<y>`.
 
 ## CI and git
 

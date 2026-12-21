@@ -5,7 +5,8 @@
 //   2. Checks every tarball (lib/pack-check.ts): only dist JavaScript, declarations and source maps plus package.json
 //      and README.md; no tests, fixtures, sources, .secrets, env files, raw envs/*.json or page bundles; source maps
 //      with relative, inlined sources; no local absolute path and nothing shaped like a secret in any file; the packed
-//      package.json's exports, version and @hana-id ranges, and that it can go to public npm (not private, public
+//      package.json's exports, version and @hana-id ranges; every bare import in a packed .js or .d.ts listed in the
+//      package's dependencies or peerDependencies; and that it can go to public npm (not private, public
 //      access, this repository at the package's directory for provenance, no workspace:/catalog: specifier left).
 //   3. Installs the tarballs with plain npm into a fresh project in the system temp dir (outside the workspace), with
 //      the peer versions this repo tests (react, react-dom, @types/react*, @sodax/types).
@@ -30,7 +31,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from '@hana-id/env';
-import { GUIDE_PARTS, SDK_PACKAGES, fileListProblems, guideModule, localPathProblems, manifestProblems, publishableProblems, secretProblems, sourceMapProblems, typeCommentProblems } from './lib/pack-check.ts';
+import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, fileListProblems, guideModule, localPathProblems, manifestProblems, publishableProblems, secretProblems, sourceMapProblems, typeCommentProblems } from './lib/pack-check.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -114,6 +115,7 @@ try {
       unpacked += Buffer.byteLength(text);
       problems.push(...localPathProblems(pkg.name, f, text, localPaths));
       problems.push(...secretProblems(pkg.name, f, text));
+      problems.push(...bareImportProblems(pkg.name, f, text, manifest));
       problems.push(...typeCommentProblems(pkg.name, f, text));
       if (f.endsWith('.map')) problems.push(...sourceMapProblems(pkg.name, f, JSON.parse(text)));
     }

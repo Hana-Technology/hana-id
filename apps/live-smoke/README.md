@@ -18,6 +18,7 @@ Both variables come from the shell only: the page reads no `.env` file and no UR
 |---|---|
 | `unknown-call-84532`, `unknown-call-11155111` | Switch chain, then `eth_signTransaction`: `deposit()` with 1 wei to the chain's pinned WETH9 (`@hana-id/core` harmless notes) |
 | `plain-send-84532`, `plain-send-11155111` | Switch chain, then `eth_signTransaction`: 1 wei to the burn address `0x…dEaD` (signed only) |
+| `self-send-84532`, `self-send-11155111` | Switch chain, then `eth_signTransaction`: 0 to yourself, as the demo's test send (signed only) |
 | `personal-sign` | `personal_sign` of a fixed message (no chain, no provider call) |
 
 ## What the runner reads

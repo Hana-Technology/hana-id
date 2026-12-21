@@ -11360,7 +11360,49 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
-- **The test app** (setup by hand, below), **the runner, the sign-in helper**: not built yet.
+- **The runner** (`apps/live-smoke/runner/`, built; its own Playwright project, not `apps/e2e`):
+  `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev`
+  (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
+  not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
+  - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
+    serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
+  - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
+  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
+    (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
+    symlink) of the current user; the runner makes them 0700 and sets an open one back to 0700. Most runs find the
+    test wallet signed in. `smoke:live <env> --reset-profiles` removes the env's profiles once you type `reset`
+    (exit 0; anything else removes nothing, exit 3); the next run signs in again. The page stays `loading` until the client is ready, and a
+    `signed-out` counts only once it has stayed so for 1.5 s; then the sign-in step runs (`runner/signin-seam.ts`;
+    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or
+    `NODE_DEBUG` is set (a harness verdict). A sign-in that throws is reported with a fixed phrase, never its error;
+    a check that throws keeps its first line, with bearer tokens, JWTs and 6-digit numbers taken out. Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
+    trace or screencast; the sign-in step gets those options, the vault and page origins and the run's budget.
+  - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
+    and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
+    error, then dropped.
+  - Budget (`runner/budget.json`, provisional until the spike counts one window's calls): per run 12 calls per preview
+    provider host and 20 per NEAR RPC host. A check names the calls it plans; one that would pass a cap, or needs a
+    host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
+    run, never retried. Caps act before a step starts, not on a request in flight: a check, or a sign-in (its NEAR
+    reads go through the vault and are counted like every request), doesn't start when its hosts are spent or
+    refused (for sign-in: every NEAR host); a cap reached during a step stops only the steps after it, and the
+    report lists any host over its cap. Cool-down: 20 minutes between starts per env, one stamp per machine
+    (`.secrets/<env>/live-smoke/last-run.json` of the main checkout); `--force` overrides and the report says so, and
+    the report also says when no stamp was found.
+  - Verdicts: passed; ours; provider (named host: quota, CORS, slow or down); harness; wallet low; not run: budget;
+    owed by hand. Order of the evidence: a CSP refusal is ours; CORS, 429/403/limit, 5xx or timeout from a provider
+    is the provider's; a 5xx from our Workers is ours; every provider answered and the page or window still disagrees
+    is ours.
+  - Report: `apps/live-smoke/reports/<env>-<time>.md` and `.json` (gitignored), and one summary line, e.g.
+    `live smoke sandbox-dev: 1 passed, exit 0`.
+  - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
+    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
+    didn't build or port 5176 is taken).
+  - Checks are registered in `runner/checks/index.ts`; today only the example `personal-sign` (approve
+    `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
+    (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
+    with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
+- **The test app** (setup by hand, below), **the sign-in helper**: not built yet.
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 

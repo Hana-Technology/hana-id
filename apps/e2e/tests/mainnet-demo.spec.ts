@@ -160,10 +160,12 @@ test('Sonic mainnet (146) without the build’s Sonic block: refused before any 
   await login(page);
   const demo = await page.evaluate(() => (window as unknown as { e2e: { hana: { mainnetDemo: { evmChains: number[] } | null } } }).e2e.hana.mainnetDemo);
   expect(demo?.evmChains).toEqual([8453, 42161]);
-  const popups: string[] = [];
-  page.context().on('page', (p) => popups.push(p.url()));
+  // Every new window counts (an approval window opens as about:blank before its /approve URL).
+  let windows = 0;
+  page.context().on('page', () => void (windows += 1));
   const tx = { chainId: '0x92', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: '0x4444444444444444444444444444444444444444', value: '0x38d7ea4c68000', data: '0x' };
   await runAction(page, 'sonic', 'portRequest', 'eth_signTransaction', { tx });
   expect(await errorOf(page, 'sonic')).toMatchObject({ code: 4100, reason: 'mainnet_not_allowed' });
-  expect(popups.filter((u) => u.endsWith('/approve'))).toEqual([]);
+  await page.waitForTimeout(500);
+  expect(windows).toBe(0);
 });

@@ -294,17 +294,29 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   /** The landed first run, for the press that waited on it (demoNeverHolds). */
   let firstRun: PreviewRun | null = null;
 
-  async function runOnce(ms: number): Promise<{ run: PreviewRun; view: PreviewView }> {
+  /** A run's result. `viewFailed`: the run landed with a result but its view couldn't be built (a fault of ours). */
+  type Landed = { run: PreviewRun; view: PreviewView; viewFailed?: true };
+  async function runOnce(ms: number): Promise<Landed> {
     const source = evm ? deps.source(evm.chainId) : null;
     const run: PreviewRun = source ? await runWithin(source, request(), ms, ctrl.signal) : { kind: 'unavailable', why: 'unsupported' };
-    return { run, view: viewOf(run) };
+    try {
+      return { run, view: viewOf(run) };
+    } catch (e) {
+      // A result we couldn't show is never "no result": it may have found something worse. The amber line, and the
+      // press asks once (every caller), in the demo too.
+      if (run.kind === 'unavailable') throw e;
+      return { run, view: notTriedView(), viewFailed: true };
+    }
   }
   /**
-   * runOnce, null when it threw (a fault of ours: a source or a view that throws). Every caller fails closed on null:
-   * the amber "couldn't try" line, the press held once (never in the staff mainnet demo), and `busy` cleared, so a rejected run can never leave a
-   * press waiting for ever nor let one through silently.
+   * runOnce, null when it threw before any result (a fault of ours: a source that throws, or no view for a run that
+   * couldn't be done). Every caller fails closed on null: the amber "couldn't try" line, the press held once (never in
+   * the staff mainnet demo), and `busy` cleared, so a rejected run can never leave a press waiting for ever nor let one
+   * through silently.
    */
-  const runSafely = (ms: number): Promise<{ run: PreviewRun; view: PreviewView } | null> => runOnce(ms).catch(() => null);
+  const runSafely = (ms: number): Promise<Landed | null> => runOnce(ms).catch(() => null);
+  /** A first run whose view couldn't be built: the next press asks once. */
+  let askOnce = false;
 
   return {
     get busy() {
@@ -339,6 +351,12 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         }
         const { run, view } = r;
         firstRun = run;
+        if (r.viewFailed) {
+          askOnce = true;
+          showView(s, view);
+          deps.onAdded();
+          return;
+        }
         showView(s, view);
         if (comparable(run)) shown = { run, view, at: deps.now() };
         if (!isUnavailableView(view) && view.lines.length + view.rows.length + view.permissions.length > 0) deps.onAdded();
@@ -367,6 +385,11 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
             return 'go';
           }
           const v = onShow;
+          // A first run whose view couldn't be built: asked once, here.
+          if (askOnce) {
+            askOnce = false;
+            return 'ask';
+          }
           // The first run failed closed (null) or couldn't be done: in the demo the amber line is on show, the press goes.
           if (demo && (firstRun === null || demoNeverHolds(firstRun))) return 'go';
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
@@ -397,6 +420,10 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return 'ask';
         });
       }
+      if (askOnce && !stopped) {
+        askOnce = false;
+        return Promise.resolve('ask');
+      }
       if (stopped || !slot || !shown) return null;
       if (deps.now() - shown.at <= RECHECK_AFTER_MS) return null;
       const s = slot;
@@ -420,6 +447,15 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           return decided;
         }
         const { run, view } = r;
+        // Decided before anything else can throw (recheckVerdict included): only a run that couldn't be done goes.
+        decided = demoNeverHolds(run) ? 'go' : 'ask';
+        if (r.viewFailed) {
+          // A fresh result we couldn't show: the amber line, the press asked once; the next within 10 s goes through.
+          shown = { ...was, at: deps.now() };
+          showView(s, view);
+          deps.onAdded();
+          return decided;
+        }
         const verdict = recheckVerdict(was, { run, view });
         const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
         decided = verdict === 'cannot' || verdict === 'same' || demoNeverHolds(run) ? 'go' : 'ask';

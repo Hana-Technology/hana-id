@@ -11,6 +11,7 @@ interface RetryReporter {
 export const RETRY_ENV: string;
 export const TEST_LOG_ENV: string;
 export const TEST_WORKERS_ENV: string;
-export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: ['default', RetryReporter]; maxWorkers?: number };
+export const VERIFY_TEST_TIMEOUT: number;
+export function verifyRetry(env?: Record<string, string | undefined>): { retry?: number; testTimeout?: number; reporters?: ['default', RetryReporter]; maxWorkers?: number };
 export function parseTestWorkers(value: string | undefined): number | null;
 export function retryReporter(path: string | null, root?: string): RetryReporter;

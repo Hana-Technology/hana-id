@@ -9,7 +9,10 @@ import { MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoSon
 import { decodeSolanaTransaction } from '../src/solana/codec.ts';
 import * as solanaEntry from '../src/solana/sodax-entry.ts';
 import * as suiSodax from '../src/sui/sodax.ts';
+import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
+import { readSodaxSuiDeposit } from '../src/sodax-deposit.ts';
+import * as suiCodec from '../src/sui/codec.ts';
 import SUI_BUILT from './fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
 import { BUILT_DEPOSITS, NOW_MS as SOLANA_NOW, SOLANA_WALLETS, encodeMessage } from './solana-sodax-fixtures.ts';
 import { USER_ADDRESS as SOLANA_USER } from './solana-fixtures.ts';
@@ -103,6 +106,24 @@ describe('Sui → Sonic and Solana → Sonic: refused by the demo, with the Soni
     }
   });
 
-  // Piece D4: once D1 is in, its Sui → Sonic and Solana → Sonic bridges (USDC paid out on Sonic) go through this gate too.
-  it.todo('D4: D1’s Sui → Sonic and Solana → Sonic bridges are refused with the Sonic config, routes forced live');
+  it('the SDK’s Sui → Sonic and Solana → Sonic bridges (USDC paid out on Sonic): refused with the full Sonic listing, routes forced live', () => {
+    vi.spyOn(suiSodax, 'liveSuiRoute').mockReturnValue(true);
+    vi.spyOn(solanaEntry, 'liveSolanaRoute').mockReturnValue(true);
+    const b = BRIDGES as unknown as { evmUser: string; stellarUser: string; suiUser: string; solanaUser: string; nowSeconds: { sui: string; solana: string }; sui: SuiPayout[]; solana: SolanaPayout[] };
+    const wallets = { evm: b.evmUser, stellar: b.stellarUser, sui: b.suiUser, solana: b.solanaUser };
+    expect([b.sui.length, b.solana.length]).toEqual([2, 2]);
+    for (const t of b.sui) {
+      const s: ApprovalSubject = { kind: 'sui_tx', chain: 'sui', address: b.suiUser, context: { suiNetwork: 'mainnet' }, bytes: base64Decode(t.transactionData) };
+      expect(assessMainnetDemo(s, Number(b.nowSeconds.sui) * 1000, fixed, { wallets }, undefined, undefined, FULL), t.name).toMatchObject(NO_SUI);
+    }
+    for (const t of b.solana) {
+      const r = assessMainnetDemo(solanaSubject(t), Number(b.nowSeconds.solana) * 1000, fixed, { wallets }, undefined, hex(t.relayData.payload), FULL);
+      expect(r, t.name).toMatchObject(NO_SOLANA);
+    }
+    // The reader does read them as bridges to Sonic: the demo's own rule is what refuses them.
+    const { decodeSuiTransactionData, SUI_MAINNET_CHAIN_IDENTIFIER } = suiCodec;
+    const tx = decodeSuiTransactionData(base64Decode(b.sui[0]!.transactionData));
+    const read = readSodaxSuiDeposit(tx, SUI_MAINNET_CHAIN_IDENTIFIER, tx.sender, { listing: FULL, nowMs: Number(b.nowSeconds.sui) * 1000, receivers: { wallets } });
+    expect(read.kind === 'bridge' && read.bridge.toChain).toBe('Sonic');
+  });
 });

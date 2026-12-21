@@ -488,6 +488,33 @@ describe('gate 1 on the view itself (SolanaView.sodaxUpgradeCheck)', () => {
     expect(waits).toEqual([]);
   });
 
+  it('any JSON-RPC error answer to the read counts as behind, not only -32016: asked once more after the short wait', async () => {
+    const calls: Call[] = [];
+    const waits: number[] = [];
+    const OTHER = { error: { code: -32005, message: 'Node is unhealthy' } };
+    const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const b = JSON.parse(String(init?.body)) as { id: number; method: string };
+      const origin = new URL(String(input)).origin;
+      if (b.method === 'getMultipleAccounts' && origin === SOLANA_MAINNET_RPC && !calls.some((c) => c.origin === origin && c.method === b.method)) {
+        calls.push({ origin, method: b.method, params: null });
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: b.id, ...OTHER }), { status: 200 });
+      }
+      return fake(good, calls)(input, init);
+    }) as typeof fetch;
+    expect(await view(f, PROVIDERS, waits).sodaxUpgradeCheck()).toBe('unchanged');
+    expect(of(calls, SOLANA_MAINNET_RPC).filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(2);
+    expect(waits).toEqual([SOLANA_MIN_SLOT_REASK_MS]);
+  });
+
+  it('H a read answered out of shape (no context slot): unavailable at once, never re-asked', async () => {
+    const calls: Call[] = [];
+    const waits: number[] = [];
+    const f = fake({ ...good, getMultipleAccounts: (o: string) => (o === SOLANA_MAINNET_RPC ? { value: [] } : SODAX_SOLANA_UPGRADE_RESULT) }, calls);
+    await expect(view(f, PROVIDERS, waits).sodaxUpgradeCheck()).rejects.toThrow('getMultipleAccounts answered no slot');
+    expect(of(calls, SOLANA_MAINNET_RPC).filter((c) => c.method === 'getMultipleAccounts')).toHaveLength(1);
+    expect(waits).toEqual([]);
+  });
+
   it('H behind once, then a changed account: changed', async () => {
     const changedAnswer = { ...(upgradeWith(0, (data, v) => withData(v, Uint8Array.from(data, (b, i) => (i === 0 ? b ^ 1 : b)))) as object), context: { slot: ANSWER_SLOT + 4 } };
     const f = fake({ ...good, getSlot: ANSWER_SLOT + 2, getMultipleAccounts: (o: string, n: number) => (n === 1 ? BEHIND : o === SOLANA_MAINNET_RPC ? changedAnswer : at(ANSWER_SLOT + 4)) });

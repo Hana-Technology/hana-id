@@ -19,8 +19,8 @@ export function liveSolanaDeposit(reading: 'bridge' | 'swap'): boolean {
  * entry of the same reading is live too. So a route is signed only when both of its ends have been reviewed, never one
  * the window couldn't show as a reviewed card.
  *
- * This is the stricter of two readings (the source entry alone, as Sui's deposits use today, or both ends), kept here
- * in one place until the Tech Lead decides. The payout switch (REVIEWED_SODAX_SOLANA_PAYOUTS) applies through
+ * Of the two readings (the source entry alone, or both ends) this is the stricter, the one the Tech Lead chose for
+ * Solana; Sui's deposits still need only the source entry (sui/sodax.ts liveSuiDeposit). The payout switch (REVIEWED_SODAX_SOLANA_PAYOUTS) applies through
  * destinationCovered; for a deposit made on Solana it never changes the answer, since a payout on the source's own
  * network is never covered.
  */

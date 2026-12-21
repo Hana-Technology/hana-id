@@ -19,11 +19,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch, or to the same PR, cancels the run it supersedes. A push is measured from the last
-# successful push run on its branch, so the cancelled run's changes are tested by the next one.
+# A newer push to the same PR cancels the run it supersedes. A run on a push to `develop`, `next` or `main` is never
+# cancelled: a newer push waits, and GitHub keeps only the latest pending run (a run takes longer than the gap between
+# merges, so cancelling meant no run on `next` ever finished).
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Actions are pinned to commit SHAs (supply-chain safety); the comment gives the tag.
 jobs:

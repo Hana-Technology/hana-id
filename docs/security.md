@@ -5038,7 +5038,8 @@ into one). Off,
   account and everything in it. Reject it unless you know exactly why you’re signing."), red where what can't be read could move value or control with no
   visible bound, amber otherwise. A user who approves without opening them relies on that line alone. A Soroban contract creation lists every call its authorizations hold and is red when it has any or runs a constructor; a NEAR function-call key states its fee allowance. A token gets a symbol and decimals only from Journear's reviewed list
   (`known-tokens.ts`, D860: issuer-published ids only, each with its source and date; the mainnet demo's tokens on it,
-  tested), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
+  tested; Sonic mainnet's wS, USDC, USDT and WETH are held apart in `KNOWN_TOKENS_AWAITING_TECH_LEAD` until the Tech
+  Lead's check, and no lookup answers for them), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
   collectible on the list never gives an amount a symbol; the line beside a listed token, "This is the real USDC token
   (…).", speaks about the token only, never the request; a Stellar asset whose code is a listed symbol, or has its
   shape (case, trailing digits, 0/O-style characters), but whose issuer isn't the listed one gets an amber "This is
@@ -9200,6 +9201,12 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   contracts' own stored limits, or the code behind the
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
+- **Sodax's wallet router on Sonic** (`0xC67C…4733`, read 2026-12-21, two providers agreeing): a UUPS proxy owned by
+  the same Safe, the factory of each user's own Sodax wallet on Sonic, the creator a swap that starts on Sonic will
+  have to name. Journear derives that wallet offline (`sodaxSonicRouterWallet`, equal to the router's own answers for
+  six addresses); an upgrade could change what the router deploys at that address, so it is on the watch
+  (`sodax-sonic-wallet-router`, whose failure names "the Sonic router wallet"). Nothing reads it yet: no request on
+  146 is signed. The router's source was not read (its explorer answers a bot check), only its code hash and answers.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset

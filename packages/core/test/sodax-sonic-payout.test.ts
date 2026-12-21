@@ -3,6 +3,7 @@
 // - the SDK's own payouts on Sonic (fixtures/sodax-sonic-payouts.json: from Base, Arbitrum, Stellar, Sui and Solana into
 //   S, wS, USDC, USDT and WETH, with and without partner fees) read as swaps to the user's EVM address, the output
 //   named by its own token on Sonic;
+// - a `hub` member whose `tokens` is inherited, not its own, lists no tokens (S alone pays out); its own reads as before;
 // - each wrong recipient (another address, the wrong length, the user's hub or router wallet), token (unlisted, a hub
 //   asset named for Sonic, a Sonic token or S named for another network), chain (146 without the member, an
 //   inherited member, a neighbour of 146) and term (amounts, fee, partial fill, solver, deadline) is refused;
@@ -186,6 +187,32 @@ describe('the output on Sonic: S or a listed Sonic token, by its own address the
       for (const spelling of [token.toLowerCase(), token] as Hex[]) {
         const r = readWith(BASE_USDC_TO_USDC, (i) => ({ ...i, outputToken: spelling }));
         expect(r.kind === 'swap' && paysOutOnSonic(r.swap) && r.swap.outputToken, spelling).toBe(token);
+      }
+    }
+  });
+
+  it('reads a `hub` member whose `tokens` is inherited as listing no tokens: S still pays out, every token is refused', () => {
+    const tokens = Object.create({ tokens: SODAX_SONIC_TOKENS.tokens }) as { tokens: typeof SODAX_SONIC_TOKENS.tokens };
+    const hub = Object.assign(tokens, { native: SODAX_SONIC_TOKENS.native }) as SodaxAssetListing['hub'] & object;
+    expect(hub.tokens).toBe(SODAX_SONIC_TOKENS.tokens);
+    expect(Object.hasOwn(hub, 'tokens')).toBe(false);
+    const listing: SodaxAssetListing = { ...MAINNET_DEMO, hub };
+    for (const [name, [token]] of Object.entries(OUTPUTS)) {
+      for (const c of [BASE_USDC_TO_USDC, STELLAR_USDC_TO_USDC]) {
+        const r = readWith(c, (i) => ({ ...i, outputToken: token as Hex }), { listing });
+        if (token === ZERO) expect(r.kind === 'swap' && paysOutOnSonic(r.swap) && r.swap.outputSymbol, `${c.name} ${name}`).toBe('S');
+        else expect(r, `${c.name} ${name}`).toEqual(UNLISTED_OUTPUT);
+      }
+    }
+  });
+
+  it('reads a `hub` member with its own `tokens` as before: each listed token pays out', () => {
+    const listing: SodaxAssetListing = { ...MAINNET_DEMO, hub: { native: SODAX_SONIC_TOKENS.native, tokens: SODAX_SONIC_TOKENS.tokens } };
+    for (const [name, [token, symbol]] of Object.entries(OUTPUTS)) {
+      for (const c of [BASE_USDC_TO_USDC, STELLAR_USDC_TO_USDC]) {
+        const own = readWith(c, (i) => ({ ...i, outputToken: token as Hex }), { listing });
+        expect(own, `${c.name} ${name}`).toEqual(readWith(c, (i) => ({ ...i, outputToken: token as Hex })));
+        expect(own.kind === 'swap' && paysOutOnSonic(own.swap) && own.swap.outputSymbol, `${c.name} ${name}`).toBe(symbol);
       }
     }
   });

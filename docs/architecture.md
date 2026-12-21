@@ -5053,7 +5053,7 @@ chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET
   `sodax-deposit.ts` `checkSwapDestination` reads `dstChain` 146 as Sonic only when the listing has `hub` as its own
   property (`sonicDestination`): the recipient by `ownRecipient`'s EVM rule (exactly 20 bytes, the session's EVM
   address; `'shown'` reads it without binding, as everywhere), and the output S (the zero address) or a token of the
-  member by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
+  member's own `tokens` (an inherited `tokens` lists nothing) by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
   output by hub asset among that network's own assets; a hub asset named for Sonic, or a Sonic token or S named for
   another network, matches nothing; nor may the output be the token the intent spends. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
   same for every destination.

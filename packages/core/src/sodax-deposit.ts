@@ -691,7 +691,9 @@ function checkSwapDestination(items: readonly AbiValue[], listing: SodaxAssetLis
 function sonicDestination(items: readonly AbiValue[], hub: SodaxHubListing, receivers: SodaxReceivers): SwapDestination {
   const recipient = ownRecipient(bytesOf(items[11]), 'evm', receivers);
   const token = addressOf(items[3]);
-  const output = eq(token, ZERO_ADDRESS) ? hub.native : Object.entries(hub.tokens).find(([a]) => eq(a, token))?.[1];
+  // `tokens` only as hub's own member, as every other hub reader takes it: inherited, hub lists no tokens.
+  const tokens = Object.hasOwn(hub, 'tokens') ? hub.tokens : {};
+  const output = eq(token, ZERO_ADDRESS) ? hub.native : Object.entries(tokens).find(([a]) => eq(a, token))?.[1];
   if (!output) return unknownCall('a swap into an asset the demo doesn’t list');
   // On Sonic a swap's input and output are both tokens there: one into the very token it spends is no swap (S into S
   // included). A deposit's input is a hub asset, which no Sonic token is; the check holds for every reader all the same.

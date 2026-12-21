@@ -4253,8 +4253,8 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
 Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
-`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's two
-balance endpoints, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's
+balance endpoints, `https://rpc.soniclabs.com`, `https://sonic-rpc.publicnode.com`, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and

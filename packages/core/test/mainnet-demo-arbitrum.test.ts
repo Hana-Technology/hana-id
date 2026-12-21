@@ -117,8 +117,8 @@ describe('the reviewed config for Arbitrum', () => {
     expect(ARB.sodaxAssetManager).toBe(SODAX_NETWORKS.find((n) => n.id === 'arbitrum')!.assetManager);
     expect(ARB.sodaxAssetManager).toBe('0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3');
     expect(ARB.balanceRpc).toBe('https://arb1.arbitrum.io/rpc');
-    expect(MAINNET_DEMO_BALANCE_ENDPOINTS.evm).toEqual({ 8453: 'https://mainnet.base.org', 42161: 'https://arb1.arbitrum.io/rpc' });
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
+    expect(MAINNET_DEMO_BALANCE_ENDPOINTS.evm).toEqual({ 8453: 'https://mainnet.base.org', 42161: 'https://arb1.arbitrum.io/rpc', 146: ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] });
+    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('prices Arbitrum’s ETH and USDC exactly as Base’s (no new price, the same 45-day table)', () => {

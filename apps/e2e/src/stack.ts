@@ -208,6 +208,29 @@ export const PREVIEW_ENV: HanaEnv = Object.freeze({
   evmMainnetPreview: Object.freeze({ '8453': MAINNET_PREVIEW_RPCS[8453] }),
 });
 
+// ---- Sonic's one switch, on ----
+//
+// sandbox-dev's manifest names 146 in `evm.mainnet.preview`: the window then reads a request the vault marks as under
+// the Sonic switch (`mainnetDemoSonic`) with the Sonic config, and previews it on Sonic. PREVIEW_SONIC_ENV is
+// PREVIEW_ENV with that block, its auth pages built and served on an origin of their own (PORTS.previewSonicAuth), so
+// PREVIEW_ENV keeps Sonic off. Sonic's two providers are `.test` names answered by the spec's routes like the others.
+
+export const PREVIEW_SONIC_ENV_NAME = 'local-e2e-preview-sonic';
+export const PREVIEW_SONIC_AUTH_ORIGIN = `http://127.0.0.1:${PORTS.previewSonicAuth}`;
+/** Sonic mainnet's two providers in PREVIEW_SONIC_ENV. */
+export const SONIC_PREVIEW_RPCS = Object.freeze({
+  146: Object.freeze({ rpc: 'https://sonic-mainnet.e2e-preview.test', rpcFallback: 'https://sonic-mainnet.e2e-preview-two.test' }),
+});
+/** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_SONIC_ENV: PREVIEW_ORIGINS and Sonic's two, sorted, each once. */
+export const PREVIEW_SONIC_ORIGINS: readonly string[] = Object.freeze([...new Set<string>([...PREVIEW_ORIGINS, SONIC_PREVIEW_RPCS[146].rpc, SONIC_PREVIEW_RPCS[146].rpcFallback])].sort());
+
+export const PREVIEW_SONIC_ENV: HanaEnv = Object.freeze({
+  ...PREVIEW_ENV,
+  name: PREVIEW_SONIC_ENV_NAME,
+  authOrigin: PREVIEW_SONIC_AUTH_ORIGIN,
+  evmMainnetPreview: Object.freeze({ '8453': MAINNET_PREVIEW_RPCS[8453], '146': SONIC_PREVIEW_RPCS[146] }),
+});
+
 // ---- passkeys switched on (piece 6-2) ----
 //
 // E2E_ENV has a passkey domain too (piece 6-3), but its auth origin is 127.0.0.1, and WebAuthn refuses an IP address

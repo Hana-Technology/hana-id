@@ -79,6 +79,12 @@ import { dotEnvAssigned } from '@hana-id/env/local-build';
 import { redact } from '../lib/run-record.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
+
+/** sandbox-dev's staff mainnet demo chains (its `evm.mainnet.preview`: Base mainnet, and Sonic's one switch). */
+const SWITCH_CHAINS: readonly number[] = [8453, 146];
+/** The Permit2 pins awaiting the Tech Lead once both of those chains' are checked (the real list once they are). */
+const CLEARED: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => !SWITCH_CHAINS.includes(id));
 import { apiDeployOutput } from './wrangler-output.ts';
 import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
 
@@ -220,7 +226,7 @@ interface Harness {
   events: RunEvent[];
 }
 
-async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: (() => string[]) | 'files' } = {}): Promise<Harness> {
+async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | null; pins?: Readonly<Record<number, string>>; awaiting?: readonly number[]; env?: NodeJS.ProcessEnv; stamp?: Stamp | null; answer?: string; interactive?: boolean; respond?: (c: Cmd, shown: string) => RunResult | undefined; interruptAfter?: number; relayRoute?: () => Response | Promise<Response>; write?: GitWrite; noEvents?: boolean; onEvent?: (e: RunEvent) => void; logDir?: () => string; dotEnv?: (() => string[]) | 'files' } = {}): Promise<Harness> {
   const writes: string[][] = [];
   const events: RunEvent[] = [];
   const ran: string[] = [];
@@ -235,6 +241,9 @@ async function harness(argv: string[], o: { git?: GitOpts; manifest?: string | n
   const deps: DeployEnvDeps = {
     readManifestText: () => (o.manifest === undefined ? MANIFEST : o.manifest),
     ...(o.pins ? { permit2Pins: o.pins } : {}),
+    // sandbox-dev's Sonic switch refuses while its Permit2 pins await the Tech Lead (tested on its own): the other
+    // cases run on the list as it will be after those checks.
+    permit2Awaiting: o.awaiting ?? CLEARED,
     git: fakeGit(o.git),
     readStamp: () => (o.stamp === undefined ? stampOf() : o.stamp),
     env: o.env ?? {},
@@ -1102,16 +1111,25 @@ describe('deploy:env: refusals before anything runs', () => {
     expect((await harness([ENV, '--yes'], { manifest: off, pins: {} })).code).toBe(0);
   });
 
-  it('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`): refused while Base mainnet’s Permit2 pin awaits the Tech Lead, or with no pin', async () => {
-    const parsed = JSON.parse(MANIFEST) as { evm?: Record<string, unknown> };
-    // Today: sandbox-dev's manifest has no such block.
-    expect(parsed.evm).not.toHaveProperty('mainnet');
-    const withBlock = JSON.stringify({ ...parsed, evm: { ...parsed.evm, mainnet: { preview: { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } } } } }, null, 2);
-    const awaiting = await harness([ENV, '--yes'], { manifest: withBlock });
-    await refused(Promise.resolve(awaiting), /evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive/u);
-    const unpinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock, pins: { 84532: `0x${'a'.repeat(64)}`, 11155111: `0x${'a'.repeat(64)}` } });
-    expect(unpinned.code).toBe(1);
-    expect(unpinned.out).toContain('REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453');
+  it('sandbox-dev’s own `evm.mainnet.preview` (Base and Sonic): refused while a pin awaits the Tech Lead, each line naming the row; taken with the real pins once checked; refused with no pin', async () => {
+    const parsed = JSON.parse(MANIFEST) as { evm?: { mainnet?: { preview?: { chains?: Record<string, unknown> } } } };
+    expect(Object.keys(parsed.evm?.mainnet?.preview?.chains ?? {}).sort()).toEqual(['146', '8453']);
+    const waiting = SWITCH_CHAINS.filter((id) => PERMIT2_PINS_AWAITING_TECH_LEAD.includes(id));
+    if (waiting.length > 0) {
+      const today = await harness([ENV, '--yes', '--dry-run'], { awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD });
+      expect(today.code).toBe(1);
+      for (const id of waiting) expect(today.out).toContain(`REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD`);
+      expect(today.ran).toEqual([]);
+    }
+    // After the checks: the real pins, both rows off the list.
+    expect((await harness([ENV, '--yes'], { pins: PERMIT2_CODE_HASHES, awaiting: CLEARED })).code).toBe(0);
+    expect(previewRefusals(parseManifest(ENV, MANIFEST), PERMIT2_CODE_HASHES, CLEARED)).toEqual([]);
+    for (const id of SWITCH_CHAINS) {
+      const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
+      const unpinned = await harness([ENV, '--yes', '--dry-run'], { pins: rest, awaiting: CLEARED });
+      expect(unpinned.code).toBe(1);
+      expect(unpinned.out).toContain(`REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id}`);
+    }
   });
 
   it('the staff mainnet demo’s EVM preview in a manifest that skipped the schema (not a sandbox* env): refused by the pre-flight whatever the pins say', () => {
@@ -1124,14 +1142,14 @@ describe('deploy:env: refusals before anything runs', () => {
     // The same block in sandbox-dev's own name, pinned and off the awaiting list: no refusal; with today's list: refused.
     const dev = { ...real, evm: { mainnet: block } } as unknown as Manifest;
     expect(previewRefusals(dev, { 8453: PIN }, [])).toEqual([]);
-    expect(previewRefusals(dev, { 8453: PIN })).toEqual([`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
+    expect(previewRefusals(dev, { 8453: PIN })).toEqual([`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: awaiting the Tech Lead's check: the Permit2 pin for chain 8453 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
   });
 
   it('a Sonic (146) block, Sonic’s one switch in the staff demo: refused by the pre-flight while its pin awaits, taken once cleared', () => {
     const real = parseManifest(ENV, MANIFEST);
     const PIN = `0x${'ab'.repeat(32)}`;
     const dev = { ...real, evm: { mainnet: { preview: { chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } } } } } as unknown as Manifest;
-    expect(previewRefusals(dev, { 146: PIN })).toEqual([`envs/sandbox-dev.json evm.mainnet.preview.chains.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
+    expect(previewRefusals(dev, { 146: PIN })).toEqual([`envs/sandbox-dev.json evm.mainnet.preview.chains.146: awaiting the Tech Lead's check: the Permit2 pin for chain 146 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
     expect(previewRefusals(dev, { 146: PIN }, [])).toEqual([]);
     expect(previewRefusals(dev, {}, [])).toEqual([expect.stringMatching(/^envs\/sandbox-dev\.json evm\.mainnet\.preview\.chains\.146: no Permit2 code hash is pinned for chain 146 /u)]);
   });

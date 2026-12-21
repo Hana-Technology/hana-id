@@ -235,8 +235,8 @@ export function awaitingPinProblems(
 ): string[] {
   const named = new Set(manifests.flatMap((m) => Object.keys(m.evm?.mainnet?.preview?.chains ?? {}).map(Number)));
   return [
-    ...previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
-    ...mainnetDemoChains.filter((id) => awaiting.includes(id) && named.has(id)).map((id) => `chain ${id} is in the preview's PREVIEW_MAINNET_DEMO_CHAINS and a manifest's evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
+    ...previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, so it is awaiting the Tech Lead's check: its Permit2 pin (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
+    ...mainnetDemoChains.filter((id) => awaiting.includes(id) && named.has(id)).map((id) => `chain ${id} is in the preview's PREVIEW_MAINNET_DEMO_CHAINS and a manifest's evm.mainnet.preview names it, so it is awaiting the Tech Lead's check: its Permit2 pin (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
   ];
 }
 
@@ -270,14 +270,16 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
  * envs.generated.ts for these manifests, sorted by name. Throws if an included env's CKD key has a problem, a value
  * is still a placeholder, its `evm.sponsor` delegates aren't `sponsorDelegates`' (sponsorProblems) or its
  * `evm.preview` can't go in (previewProblems: the engine's rules, a dev env, a Permit2 pin in `permit2Pins` for every
- * chain it names); with `forPackage`, also if packageEnvsProblem refuses the set.
+ * chain it names, none of them awaiting the Tech Lead's check in `permit2Awaiting`, default core's
+ * PERMIT2_PINS_AWAITING_TECH_LEAD: tests pass the list as it will be after a check); with `forPackage`, also if
+ * packageEnvsProblem refuses the set.
  */
-export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
+export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>>; permit2Awaiting?: readonly number[] } = {}): string {
   const envs = includedEnvs(manifests);
   const problems = [
-    ...awaitingPinProblems(undefined, undefined, manifests),
+    ...awaitingPinProblems(undefined, opts.permit2Awaiting, manifests),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...mainnetPreviewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins, opts.permit2Awaiting), ...mainnetPreviewProblems(m, opts.permit2Pins, opts.permit2Awaiting), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;
@@ -304,12 +306,13 @@ export function loadManifests(envsDir: string = join(repoRoot, 'envs')): Manifes
 /**
  * Writes the generated module; `out` overrides the path (tests), `forPackage` applies the published build's checks,
  * `sponsorDelegates` is the pinned delegate table `evm.sponsor` blocks are checked against (default core's
- * SPONSOR_DELEGATES). Returns the included env names.
+ * SPONSOR_DELEGATES), `permit2Awaiting` the Permit2 pins awaiting the Tech Lead's check (tests; default core's
+ * PERMIT2_PINS_AWAITING_TECH_LEAD). Returns the included env names.
  */
-export function main(opts: { manifests?: readonly Manifest[]; out?: string; forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates } = {}): string[] {
+export function main(opts: { manifests?: readonly Manifest[]; out?: string; forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Awaiting?: readonly number[] } = {}): string[] {
   const manifests = opts.manifests ?? loadManifests();
   const out = opts.out ?? GENERATED_PATH;
-  writeAtomically(out, envsModule(manifests, { forPackage: opts.forPackage ?? false, sponsorDelegates: opts.sponsorDelegates ?? SPONSOR_DELEGATES }));
+  writeAtomically(out, envsModule(manifests, { forPackage: opts.forPackage ?? false, sponsorDelegates: opts.sponsorDelegates ?? SPONSOR_DELEGATES, ...(opts.permit2Awaiting ? { permit2Awaiting: opts.permit2Awaiting } : {}) }));
   return includedEnvs(manifests).map((e) => e.name);
 }
 

@@ -799,6 +799,8 @@ export function preflight(o: {
   command?: string;
   /** Tests only: the pinned Permit2 code hashes an `evm.preview` block is checked against (default core's PERMIT2_CODE_HASHES). */
   permit2Pins?: Readonly<Record<number, string>>;
+  /** Tests only: the Permit2 pins awaiting the Tech Lead's check (default core's PERMIT2_PINS_AWAITING_TECH_LEAD). */
+  permit2Awaiting?: readonly number[];
   /**
    * The `.env` files' names (dotEnvScanOf(deps)): one setting WRANGLER_ENDPOINT_REFUSED is refused (D1159). Required,
    * so a new caller can't leave the files out by accident; a command that runs no wrangler passes NO_DOTENV_SCAN.
@@ -837,7 +839,7 @@ export function preflight(o: {
   // Permit2 code hash is pinned. The auth Worker's config (`gen api`, pages-wrangler) and the pages' build (packages/web
   // gen-envs, inside the pages step, after the API is deployed) refuse the same at their steps: refused here, nothing
   // runs. deploy:prepare, deploy:migrate and deploy:all share this pre-flight.
-  if (out.manifest) out.refusals.push(...previewRefusals(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES));
+  if (out.manifest) out.refusals.push(...previewRefusals(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, o.permit2Awaiting));
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
   out.refusals.push(...endpointRefusals(o.processEnv, o.dotEnv));
@@ -938,6 +940,8 @@ export interface DeployEnvDeps {
   readManifestText?: (env: string) => string | null;
   /** Tests only: the pinned Permit2 code hashes the pre-flight checks an `evm.preview` block against (default core's). */
   permit2Pins?: Readonly<Record<number, string>>;
+  /** Tests only: the Permit2 pins awaiting the Tech Lead's check the pre-flight refuses (default core's). */
+  permit2Awaiting?: readonly number[];
   git?: GitRun;
   /** The recorded `verify --full` pass of a tree. */
   readStamp?: (tree: string) => Stamp | null;
@@ -1305,6 +1309,7 @@ export async function deployEnv(argv: readonly string[], deps: DeployEnvDeps = {
     skipVerifyReason: skipVerify?.trim(),
     stampsSelected,
     ...(deps.permit2Pins ? { permit2Pins: deps.permit2Pins } : {}),
+    ...(deps.permit2Awaiting ? { permit2Awaiting: deps.permit2Awaiting } : {}),
     dotEnv: dotEnvScanOf(deps),
   });
 

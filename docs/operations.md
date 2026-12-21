@@ -4690,11 +4690,15 @@ Permit2 code there (`Permit2 missing: no code at its address on chain <id>: a ch
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
-### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
+### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, in sandbox-dev's manifest on the switch-on branch, D1212)
 
-The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
-engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and no
-build can take it today:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, and the page
+The window can run the same preview on a staff mainnet demo request on Base mainnet (8453) and Sonic mainnet (146),
+from the manifest's `evm.mainnet.preview` block (`envs/README.md`). On the switch-on branch (`feat/s6-c2-switch-on`,
+a draft PR) `envs/sandbox-dev.json` has it for both chains (Base: `https://mainnet.base.org`,
+`https://base-rpc.publicnode.com`; Sonic: `https://rpc.soniclabs.com`, `https://sonic-rpc.publicnode.com`). **No build
+can take it yet:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, so on that branch
+every page build (and so every `test` and `typecheck` that runs `gen-envs` first), `gen api` and deploy:env's
+pre-flight refuse with one line per row: `awaiting the Tech Lead's check: the Permit2 pin for chain <id>`. The page
 build (`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
 (`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
 (`evmMainnetPreviewPinProblems`) each refuse a block naming a chain whose pin awaits, or has none. Without the block the
@@ -4714,6 +4718,40 @@ provider probe on the chain's pair with the env's real auth origin ("Adding a ch
 (`pnpm deploy:all sandbox-dev`: `gen`, the page build and the page Workers). `/approve`'s `connect-src` then gains
 the pair's origins (on Base, `https://mainnet.base.org` is already there for the balance line; new is
 `https://base-rpc.publicnode.com`).
+
+### Sonic switch-on on sandbox-dev (the Tech Lead's steps, in order)
+
+The block in `envs/sandbox-dev.json` is Sonic's one switch: with 146 in it the vault signs Sonic swaps under the demo
+(SDK 0.10.0 or later), the window previews them, and the API takes their events. Only the two Permit2 rows stop the
+build; a token row still awaiting just keeps that token refused (never listed, its approval and transfer unpriced).
+Each step that removes a row is its own reviewed PR into `next`; the switch-on PR merges after the last one.
+
+1. Sonic's USDC: check `0x29219dd400f2Bf60E5a23d13Be72B486D4038894` on Circle's USDC addresses page, row "Sonic". Removes
+   its row from `KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]` (onto Journear's list), which turns on the USDC bridge.
+2. wS: re-read Sonic Labs' contract addresses page and look at the code (1:1 deposit and withdraw, no owner, no
+   proxy). Removes the wS row.
+3. USDT, all three together (D1214): the issuer's own page for Sonic's, Base's and Arbitrum's USDT. Removes the three
+   USDT rows (146, 8453, 42161), or deletes any without a page; while one awaits, no USDT is listed anywhere.
+4. WETH on Sonic: the issuer's own page. Removes the WETH row, or deletes it.
+5. Base mainnet's Permit2 pin: re-derive it ("Permit2 code hash pins" below). Removes 8453 from
+   `PERMIT2_PINS_AWAITING_TECH_LEAD`.
+6. Sonic mainnet's Permit2 pin: the same. Removes 146. After this, `pnpm --filter @hana-id/web gen:envs` passes.
+7. The provider probe on both pairs with sandbox-dev's real auth origin; for Sonic, note its "block cadence" and
+   "block gap" lines (under about 0.6 s a block needs `MAX_BLOCK_GAPS[146]` sized to about 5 s, in a reviewed change).
+8. The watch: run it; add the sodaUSDC vault's `rateLimits()` contract to it, and re-read the vault's
+   `tokenInfo(Sonic's USDC)` and `rateLimits()` (no fee, supported, room under `maxDeposit`, not paused).
+9. The S fixed-price rule (the Tech Lead's pending answer): either alert on `mainnet_demo_price_unusable` for S, or
+   refuse Sonic swaps while S is on the fixed table.
+10. Mark the switch-on PR ready, merge it, then deploy: `pnpm deploy:all sandbox-dev`. The vault and the auth pages go
+    out from the same commit (never one alone).
+11. SDK 0.10.0: remove `0.10.0` from `HELD_SDK_VERSIONS` (`scripts/lib/sdk-version.ts`) in a PR, then tag
+    `sdk-v0.10.0` on the deployed commit ("Releasing the SDK packages").
+12. The sample partner app: vendor the 0.10.0 tarballs into `hana-id-sample-partner`.
+13. Hand tests, each under $9.99: S → USDC on Base; USDC on Base → S; S → USDC on Sonic; one swap with USDT and one
+    with WETH (if their rows were kept); a plain send on Base (to see the preview there); the USDC bridge Base → Sonic
+    and Sonic → Base. Note whether an unfilled swap comes back.
+
+Sonic to or from Solana and Sui stays held back in this switch-on, so the `hub_signers` reading is not needed for it.
 
 ### Permit2 code hash pins (the Tech Lead re-derives them)
 

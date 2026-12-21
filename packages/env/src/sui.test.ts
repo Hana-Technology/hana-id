@@ -163,7 +163,7 @@ describe('sui.mainnet: two mainnet gRPC providers, never one', () => {
 
   it('no checked-in manifest has it', () => {
     const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
-    for (const n of names) expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"mainnet":{');
+    for (const n of names) expect(JSON.stringify((JSON.parse(readFileSync(manifestPath(n), 'utf8')) as { sui?: unknown }).sui ?? {}), n).not.toContain('"mainnet":{');
   });
 
   it('the plan’s example parses in sandbox-dev; loopback pairs parse in local-e2e', () => {

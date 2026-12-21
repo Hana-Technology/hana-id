@@ -16,9 +16,9 @@ const withBlock = (chains: Record<string, unknown>): Manifest => manifestSchema.
 const vars = (m: Manifest) => (wranglerConfig(m, LOCAL_D1_ID, {}) as { vars: Record<string, string> }).vars;
 
 describe('MAINNET_DEMO_SONIC', () => {
-  it('absent without a 146 block: every checked-in manifest, and a block for Base alone', () => {
+  it('absent without a 146 block: every checked-in manifest but sandbox-dev (the switch), and a block for Base alone', () => {
     expect(vars(manifestSchema.parse(base))).not.toHaveProperty('MAINNET_DEMO_SONIC');
-    expect(mainnetDemoSonicVars(loadEnv('sandbox-dev'))).toEqual({});
+    expect(mainnetDemoSonicVars(loadEnv('sandbox-dev'))).toEqual({ MAINNET_DEMO_SONIC: 'on' });
     expect(vars(withBlock({ '8453': BASE }))).not.toHaveProperty('MAINNET_DEMO_SONIC');
   });
 
@@ -43,7 +43,7 @@ describe('MAINNET_DEMO_SONIC', () => {
     const m = withBlock({ '146': SONIC });
     const run = (awaiting: readonly number[]) => main([m.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => m, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: awaiting });
     expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(146);
-    expect(() => run(PERMIT2_PINS_AWAITING_TECH_LEAD)).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive/u);
+    expect(() => run(PERMIT2_PINS_AWAITING_TECH_LEAD)).toThrow(/evm\.mainnet\.preview\.chains\.146: awaiting the Tech Lead's check: the Permit2 pin for chain 146/u);
     expect(() => readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toThrow();
     run(PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => id !== 146));
     const written = JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { vars: Record<string, string> };

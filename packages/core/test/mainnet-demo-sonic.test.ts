@@ -455,3 +455,38 @@ describe('sonicPreviewTarget: the window previews only targets the demo pinned o
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234', 8453n), FULL)).toBe(false);
   });
 });
+
+// The switch-on (sandbox-dev's `evm.mainnet.preview` names 146): the vault then reads requests with the Sonic config,
+// built from the awaiting list as it is. While rows still await the Tech Lead's check, each of their tokens is refused:
+// never listed, its approval and its transfer unpriced, on Sonic, Base and Arbitrum alike.
+describe('the switch on with rows still awaiting the Tech Lead: every awaiting token refused', () => {
+  const rows = () => Object.entries(awaitingList.original).flatMap(([id, r]) => Object.keys(r).map((address) => [Number(id), address] as const));
+  const transfer = (token: string): Tx => ({ to: token as Hex, value: 0n, data: encodeFunctionData({ abi: ABI, functionName: 'transfer', args: [OTHER as Hex, 1_000_000n] }) });
+
+  it('the rows awaiting today', () => {
+    expect(rows().map(([id, a]) => `${id} ${a}`).sort()).toEqual([`146 ${USDC}`, `146 ${USDT}`, `146 ${WETH}`, `146 ${WS}`, '42161 0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', '8453 0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'].sort());
+  });
+
+  it('none is listed in the Sonic config: on Sonic S alone, on Base and Arbitrum no USDT', () => {
+    expect(mainnetDemoSonicOn({ '146': {} }, '0.10.0')).toBe(true);
+    const demo = mainnetDemoConfig(true);
+    expect(demo).toBe(MAINNET_DEMO_WITH_SONIC);
+    expect(Object.keys(demo.hub?.tokens ?? {})).toEqual(Object.keys(mainnetDemoSonicListing(awaitingList.original[146]).tokens));
+    for (const [id, address] of rows()) {
+      const chain = demo.evm[id];
+      expect(chain, String(id)).toBeDefined();
+      expect(Object.keys(chain!.tokens).map((a) => a.toLowerCase()), `${id} ${address}`).not.toContain(address.toLowerCase());
+      expect(Object.keys(demo.hub?.tokens ?? {}).map((a) => a.toLowerCase())).not.toContain(address.toLowerCase());
+    }
+  });
+
+  it('its approval (to the intents contract on Sonic, to anyone elsewhere) and its transfer: refused', () => {
+    for (const [id, address] of rows()) {
+      const spender = id === MAINNET_DEMO_SONIC_CHAIN_ID ? INTENTS : OTHER;
+      for (const tx of [approve(address, spender, 1_000_000n), transfer(address)]) {
+        const r = assess(tx, { chainId: id, demo: MAINNET_DEMO_WITH_SONIC });
+        expect(r.ok, `${id} ${address}`).toBe(false);
+      }
+    }
+  });
+});

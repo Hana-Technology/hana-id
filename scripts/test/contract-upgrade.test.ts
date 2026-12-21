@@ -4,6 +4,7 @@
 // of every step (and that it sends nothing), each happy path, that a run casts at most one vote, as the named member,
 // that execute waits for the chain's clock, that nothing prints a secret key, and the record prepare writes.
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { manifestForSharedPreflight } from './sonic-switch-manifest.ts';
 import { join } from 'node:path';
 import { loadEnv, type Manifest, manifestPath, repoRoot } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
@@ -52,7 +53,8 @@ import { testTempDir } from './temp.ts';
 import { fakeSignerWasm, fakeWasm } from './wasm-fixture.ts';
 
 const ENV = 'sandbox-dev';
-const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
+// Without sandbox-dev's mainnet-demo block while its pins await the Tech Lead (sonic-switch-manifest.ts).
+const MANIFEST = manifestForSharedPreflight(readFileSync(manifestPath(ENV), 'utf8'));
 const m: Manifest = loadEnv(ENV);
 const council = m.council!;
 const [A, B, C] = council.members as [string, string, string];

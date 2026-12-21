@@ -170,7 +170,7 @@ export function evmPreviewPinProblems(m: { name: string; network: string; evm?: 
     .flatMap((id) => {
       const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
       if (pin === undefined) return [`envs/${m.name}.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
-      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
       if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
       return [];
     });
@@ -234,7 +234,7 @@ export function evmMainnetPreviewPinProblems(m: MainnetPreviewManifest, pinned: 
     .flatMap((id) => {
       const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
       if (pin === undefined) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
-      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
       if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
       return [];
     });

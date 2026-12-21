@@ -5854,10 +5854,12 @@ or the sign request goes on to its own window).
   is `window_closed`; the EIP-1193 provider's 4001 for a sign-in closed by the user (`login_cancelled`
   `popup_closed`) gets `data.reason: 'window_closed'` beside `data.code` (`toProviderRpcErrorOf`). The SWK module's
   errors keep SWK's `{code, message, ext}`. The export window's 4001s carry none (not a signature).
-- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for every signing 4001, whatever
-  the reason. Tests: `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client),
-  the NEAR, Solana, Sui and sponsored-action files, `packages/core/test/protocol.test.ts`, and
-  `apps/e2e/tests/reject-reason.spec.ts` (three browsers).
+- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for a signing 4001 with one of
+  the three reasons and "Not signed. Try again." for one with none (or one it doesn't know), as the SDK's
+  `userMessage` does. Tests: `apps/demo/test/errors.test.ts` and `page.test.ts`,
+  `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client), the NEAR, Solana, Sui
+  and sponsored-action files, `packages/core/test/protocol.test.ts`, and `apps/e2e/tests/reject-reason.spec.ts` (three
+  browsers).
 
 **WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
 back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache

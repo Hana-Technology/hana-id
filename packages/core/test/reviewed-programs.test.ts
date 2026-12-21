@@ -303,8 +303,9 @@ describe('the entries as the build pins them', () => {
       // bridge each network with a vault member (BNB Chain has none, so no bridge reaches it).
       const networks = e.reading === 'swap' ? Object.keys(ASSETS) : BRIDGED;
       expect(networks).toContain(e.network);
-      // A bridge also rests on the rate-limit contract the vault calls on every deposit and withdrawal.
-      const want = [...networks.flatMap((n) => SPOKE[n]), ...hub, ...(e.reading === 'swap' ? ['sodax-intents', ...networks.flatMap((n) => ASSETS[n])] : ['sodax-usdc-vault', 'sodax-vault-rate-limits', ...USDC])];
+      // A bridge also rests on the rate-limit contract the vault calls on every deposit and withdrawal, and on the
+      // vault's word naming it.
+      const want = [...networks.flatMap((n) => SPOKE[n]), ...hub, ...(e.reading === 'swap' ? ['sodax-intents', ...networks.flatMap((n) => ASSETS[n])] : ['sodax-usdc-vault', 'sodax-usdc-vault-settings', 'sodax-vault-rate-limits', ...USDC])];
       expect([...e.code].sort(), e.id).toEqual([...want].sort());
       // Its own network's records first.
       expect(e.code[0], e.id).toBe(e.network === 'sui' ? 'sodax-sui-asset-manager-package' : e.network === 'solana' ? 'sodax-solana-asset-manager' : `sodax-asset-manager-${e.network}`);

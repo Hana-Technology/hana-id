@@ -764,6 +764,60 @@ describe('a difference from the record fails, on every provider that shows it', 
   const wordOf = (r: EvmStorageRecord, label: string) => r.words.find((w) => w.label === label)!;
   const esc = (t: string) => t.replace(/[[\]().]/gu, '\\$&');
 
+  it('the sodaUSDT vault’s `rateLimits()` word: as read on 2026-12-21, the same slot and contract as the sodaUSDC vault’s; unchanged passes; re-pointed, it fails naming the Sonic-start and USDT bridge readings only', async () => {
+    const settings = stored.find((p) => p.id === 'sodax-usdt-vault-settings')!;
+    const usdc = stored.find((p) => p.id === 'sodax-usdc-vault-settings')!;
+    const vault = proxies.find((p) => p.id === 'sodax-usdt-vault')!;
+    const limits = proxies.find((p) => p.id === 'sodax-vault-rate-limits')!;
+    expect(settings).toMatchObject({ kind: 'evm-storage', network: 'sonic', contract: vault.proxy });
+    expect(settings.contract).toBe(SODAX_USDT_BRIDGE_READING.vault.proxy);
+    // The same implementation as the sodaUSDC vault, so the same slot; the one rate-limit contract both vaults call.
+    expect([vault.implementation, vault.implementationCodeHash]).toEqual([VAULT.implementation, VAULT.implementationCodeHash]);
+    expect(settings.words).toEqual(usdc.words);
+    expect(settings.words).toEqual([{ label: 'rateLimits', slot: '0x6', value: word(limits.proxy) }]);
+    expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === 'sodax-usdt-vault-settings')?.trusted).toBe('sodax');
+    const d5 = JSON.parse(readFileSync(join(import.meta.dirname, '../../packages/core/test/fixtures/sodax-usdt-vault-reads.json'), 'utf8')) as { vault: string; calls: Record<string, { request: { to: string; data: string }; answer: string }> };
+    const read = d5.calls['usdtVault.rateLimits()']!;
+    expect(d5.vault.toLowerCase()).toBe(settings.contract);
+    expect([read.request.to.toLowerCase(), read.request.data, read.answer]).toEqual([settings.contract, `0x${bytesToHex(keccak_256(new TextEncoder().encode('rateLimits()'))).slice(0, 8)}`, settings.words[0]!.value]);
+    expect((await check(world())).failures).toEqual([]);
+    expect(readingsOn('sodax-usdt-vault-settings')).toEqual([SONIC_BRIDGE, USDT_BRIDGE]);
+    const OTHER = '0x7777777777777777777777777777777777777777';
+    const moved = await failsWith((h) => setWord(h, SONIC, settings.contract, '0x6', word(OTHER)), new RegExp(`sodax-usdt-vault-settings: rateLimits is ${word(OTHER)} on ${SONIC_A}, the record says ${esc(settings.words[0]!.value)}`, 'u'));
+    expect(moved.affects).toEqual([`sodax-usdt-vault-settings differs or wasn’t read: it carries ${[SONIC_BRIDGE, USDT_BRIDGE].join(', ')}`]);
+    expect(moved.failures.every((f) => f.startsWith('reviewed-programs sodax-usdt-vault-settings:')), moved.failures.join('\n')).toBe(true);
+    // The sodaUSDC vault's word is apart: re-pointing it doesn't name this record.
+    const other = await check(world((h) => setWord(h, SONIC, usdc.contract, '0x6', word(OTHER))));
+    expect(other.failures.some((f) => f.includes('sodax-usdt-vault-settings'))).toBe(false);
+  });
+
+  it('the sodaUSDC vault’s `rateLimits()` word: as read on 2026-12-21, the contract the rate-limit record watches; unchanged passes; re-pointed, it fails naming every USDC bridge reading', async () => {
+    const settings = stored.find((p) => p.id === 'sodax-usdc-vault-settings')!;
+    const limits = proxies.find((p) => p.id === 'sodax-vault-rate-limits')!;
+    expect(settings).toMatchObject({ kind: 'evm-storage', network: 'sonic', contract: VAULT.proxy });
+    expect(settings.words).toEqual([{ label: 'rateLimits', slot: '0x6', value: word(limits.proxy) }]);
+    expect(REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === 'sodax-usdc-vault-settings')?.trusted).toBe('sodax');
+    // The value is the vault's `rateLimits()` as both providers answered it in the two Sonic vault readings.
+    const fixtures = join(import.meta.dirname, '../../packages/core/test/fixtures');
+    const d1 = JSON.parse(readFileSync(join(fixtures, 'sodax-sonic-vault-reads.json'), 'utf8')) as { vault: string; 'rateLimits()': { proxy: string } };
+    const d5 = JSON.parse(readFileSync(join(fixtures, 'sodax-usdt-vault-reads.json'), 'utf8')) as { calls: Record<string, { request: { to: string; data: string }; answer: string }> };
+    expect(d1.vault.toLowerCase()).toBe(settings.contract);
+    expect(word(d1['rateLimits()'].proxy)).toBe(settings.words[0]!.value);
+    const read = d5.calls['usdcVault.rateLimits()']!;
+    expect([read.request.to.toLowerCase(), read.request.data, read.answer]).toEqual([settings.contract, `0x${bytesToHex(keccak_256(new TextEncoder().encode('rateLimits()'))).slice(0, 8)}`, settings.words[0]!.value]);
+    // The same contract the sodaUSDT vault names (one rate-limit contract for both vaults).
+    expect(d5.calls['usdtVault.rateLimits()']!.answer).toBe(settings.words[0]!.value);
+    const r = await check(world());
+    expect(r.failures).toEqual([]);
+    expect(readingsOn('sodax-usdc-vault-settings')).toEqual([...BRIDGE_IDS, SONIC_BRIDGE]);
+    const OTHER = '0x7777777777777777777777777777777777777777';
+    const moved = await failsWith((h) => setWord(h, SONIC, settings.contract, '0x6', word(OTHER)), new RegExp(`sodax-usdc-vault-settings: rateLimits is ${word(OTHER)} on ${SONIC_A}, the record says ${esc(settings.words[0]!.value)}`, 'u'));
+    expect(moved.affects).toEqual([`sodax-usdc-vault-settings differs or wasn’t read: it carries ${[...BRIDGE_IDS, SONIC_BRIDGE].join(', ')}`]);
+    expect(moved.failures.every((f) => f.startsWith('reviewed-programs sodax-usdc-vault-settings:')), moved.failures.join('\n')).toBe(true);
+    // Another word of the vault (its fee recipient, slot 5) isn't watched: no difference.
+    expect((await check(world((h) => setWord(h, SONIC, settings.contract, '0x5', word(OTHER))))).failures).toEqual([]);
+  });
+
   it('the hub asset manager’s settings, unchanged: every recorded word read on both providers', async () => {
     const w = world();
     const r = await check(w);
@@ -974,7 +1028,7 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
     expect(readingsOn('sodax-hub-asset-solana-sol')).toEqual(SWAP_IDS);
     expect(readingsOn('sodax-hub-asset-solana-usdc')).toEqual(ALL_AND_BRIDGE);
     // The USDT bridge piece: the USDT bridge's own records carry both bridge readings and no reviewed entry (no entry reads USDT).
-    for (const id of ['sodax-usdt-vault', 'sodax-hub-asset-base-usdt', 'sodax-hub-asset-arbitrum-usdt']) expect(readingsOn(id), id).toEqual([SONIC_BRIDGE, USDT_BRIDGE]);
+    for (const id of ['sodax-usdt-vault', 'sodax-usdt-vault-settings', 'sodax-hub-asset-base-usdt', 'sodax-hub-asset-arbitrum-usdt']) expect(readingsOn(id), id).toEqual([SONIC_BRIDGE, USDT_BRIDGE]);
     // The rate limits both vaults call: every USDC bridge entry too.
     expect(readingsOn('sodax-vault-rate-limits')).toEqual([...BRIDGE_IDS, SONIC_BRIDGE, USDT_BRIDGE]);
     // Its hub and its member networks: what every entry and both readings go through; other networks none of it.

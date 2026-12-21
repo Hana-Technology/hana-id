@@ -2,6 +2,7 @@
 // them), and a `d1` function that runs a command as `wrangler d1 execute --command` would, but without a transaction
 // around it (each statement commits on its own), so the tests also show the write order needs no `changes()` and stops
 // at the first failing statement. On D1 each query is one implicit transaction (D207).
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,7 +53,6 @@ export function newHotDb(opts: { before?: string } = {}): DatabaseSync {
 
 /** Node 22 (GitHub CI's): the migrated templates, in memory, per `before`. */
 const templates = new Map<string, DatabaseSync>();
-let copies = 0;
 
 /**
  * Without deserialize: the migrations run once per test file and `before` into an in-memory template, and each call
@@ -68,8 +68,8 @@ function fromTemplate(before: string | undefined): DatabaseSync {
     migrate(template, before);
     templates.set(key, template);
   }
-  copies += 1;
-  const file = join(tmpdir(), `hana-hot-db-${process.pid}-${copies}.db`);
+  // A fresh name each time: no clash between worker threads, nor with a file a crashed run left.
+  const file = join(tmpdir(), `hana-hot-db-${randomUUID()}.db`);
   template.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`);
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF');

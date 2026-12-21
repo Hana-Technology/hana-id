@@ -56,7 +56,8 @@ export default defineConfig({
     // `pnpm verify` sets HANA_E2E_NO_REUSE (D942): its stacks are always its own, so a server that took a stack's ports
     // after verify checked them fails the run at the stack's start instead of being tested in its place.
     reuseExistingServer: !CI && !process.env.HANA_E2E_NO_REUSE,
-    timeout: 120_000,
+    // The stack builds every bundle before it listens: about 6 s on the dev Mac, more on a cold 4-vCPU CI runner.
+    timeout: CI ? 300_000 : 120_000,
     stdout: 'pipe',
   },
 });

@@ -43,3 +43,5 @@ apps/admin/wrangler.vitest.jsonc
 security-sweep-*.md
 # The Sodax upgrade watch's last full pass per network (scripts/lib/reviewed-programs-check.ts): local, not a secret.
 .watch/
+# The live smoke runner's reports and its cool-down stamp (apps/live-smoke/runner/report.ts): local, not committed.
+apps/live-smoke/reports/

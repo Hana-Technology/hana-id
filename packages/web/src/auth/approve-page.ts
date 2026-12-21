@@ -48,7 +48,7 @@ import {
   SUI_MAINNET_CHAIN_IDENTIFIER,
   from0xHex,
 } from '@hana-id/core';
-import { type DecodedApproval, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
+import { type DecodedApproval, type OwnSpender, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
@@ -74,7 +74,7 @@ import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
-import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, sodaxSonicRouterWallet, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
+import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, SONIC_OWN_ROUTER_WALLET_NAME, sodaxSonicRouterWallet, sonicOwnRouterWalletSpender, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
 import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
@@ -268,7 +268,7 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
  * Who may spend an approval to the user's own Sodax wallet on Sonic (the approval before a bridge from Sonic), in the
  * "What changes" card's "Who can spend it" row, under the vault's Sonic switch.
  */
-export const OWN_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
+export const OWN_ROUTER_WALLET_NAME = SONIC_OWN_ROUTER_WALLET_NAME;
 /** TEST_APP_DEMO_DETAILS with Sonic in its list of networks, under the vault's Sonic switch. */
 export const TEST_APP_DEMO_DETAILS_WITH_SONIC = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum, Sonic and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
@@ -840,13 +840,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     demoOn(msg) && msg.mainnetDemoSonic === true && env.evmMainnetPreview !== undefined && Object.hasOwn(env.evmMainnetPreview, String(MAINNET_DEMO_SONIC_CHAIN_ID));
   const demoConfigOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true }): MainnetDemoConfig => mainnetDemoConfig(demoSonicOn(msg));
   /**
-   * Under the Sonic switch, a request on Sonic names the user's own Sodax wallet there (derived here from the request's
-   * address, the one the approval binds) as "your Sodax wallet on Sonic" wherever it is the spender.
+   * Under the Sonic switch, a request on Sonic names the user's own Sodax wallet there (derived here from the vault's
+   * address for the request, the user's own, the one the approval binds; never from the request's own fields) as "your
+   * Sodax wallet on Sonic" wherever it is the spender. An approval to it of a token the demo allows reads it as a
+   * checked spender too (`ownSpender`), only while the code every router wallet runs is pinned
+   * (sonicOwnRouterWalletSpender).
    */
-  const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval): { namedSpender: { id: string; name: string } } | null => {
+  const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval): { namedSpender: { id: string; name: string }; ownSpender?: OwnSpender } | null => {
     if (!demoSonicOn(msg) || decoded.kind !== 'evm_tx' || decoded.chainId !== MAINNET_DEMO_SONIC_CHAIN_ID) return null;
     try {
-      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME } };
+      const own = sonicOwnRouterWalletSpender(msg.address, demoConfigOf(msg));
+      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME }, ...(own ? { ownSpender: own } : {}) };
     } catch {
       return null;
     }

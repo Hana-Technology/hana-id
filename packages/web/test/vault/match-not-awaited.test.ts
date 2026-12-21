@@ -590,7 +590,9 @@ describe('everyone else waits for google-match exactly as before', () => {
     };
   }
   for (const how of ['fail', 'hang'] as const) {
-    it(`a device pin that can’t be read (${how}): it can’t be told whether it names another root`, { retry: 0 }, async () => {
+    // Its own limit: the hung read is waited out in real time (the pin read limit, 2 s), so a slow machine has little of
+    // vitest’s default 5 s left for the sign-in around it. The wait is what is tested.
+    it(`a device pin that can’t be read (${how}): it can’t be told whether it names another root`, { retry: 0, timeout: 15_000 }, async () => {
       const b = browser();
       stuckPins(b, how);
       const w = await waits(b);

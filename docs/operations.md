@@ -15511,6 +15511,11 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
   Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
   those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
   `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
+- **Heavy combinatorial tests are split, not given more time**: a test that loops over a product (fixture × outcome,
+  every byte × every mask, a table of cases) is written as one test per combination (`it.each` over the product) so
+  each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a
+  test whose time is a real wait or one process start gets its own commented limit, and no package's global
+  `testTimeout` is raised for it.
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

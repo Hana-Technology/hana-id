@@ -291,7 +291,8 @@ Holesky, Hoodi, local 31337/1337), and NEAR testnet. Anything a mainnet would ac
 Journear's own sandbox mainnet demo (not available to partner apps) shows on the client as `hana.mainnetDemo` (its rules
 and the prices it values with, `null` when off or not known yet) and `hana.mainnetDemoKnown` (true once `hana.ready`
 resolved, so a null then means off); `mainnetDemoChanged` tells you when either changes. See the partner guide's
-section 12.
+section 12. Sonic mainnet (146) is built into it but off: `evmChains` names 146 only when a Journear build switches it
+on and the page's SDK is 0.10.0 or later.
 
 ## Errors
 

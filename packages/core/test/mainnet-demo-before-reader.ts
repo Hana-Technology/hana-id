@@ -346,7 +346,7 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   }
   const selector = tx.selector;
   // Sodax's spoke asset manager: a deposit of native ETH (value == amount) or of a priced token.
-  if (eq(to, chain.sodaxAssetManager)) {
+  if (chain.sodaxAssetManager !== undefined && eq(to, chain.sodaxAssetManager)) {
     if (selector !== SODAX_SPOKE_TRANSFER.selector) unknownCall('a Sodax call other than a deposit');
     const [token, spokeTo, amountV, hubData] = decodeOr(SODAX_SPOKE_TRANSFER, data, 'a Sodax deposit that doesn’t decode');
     const amount = uintOf(amountV);

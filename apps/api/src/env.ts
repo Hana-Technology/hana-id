@@ -107,6 +107,12 @@ export interface Env {
    */
   SOLANA_WALLETS?: string;
   /**
+   * Optional var (manifest `evm.mainnet.preview` naming Sonic, 146): `"on"` where the env's build signs on Sonic under the
+   * staff mainnet demo (gen-wrangler mainnetDemoSonicVars). Anything else, absent included: POST /v1/mainnet-demo/events
+   * refuses an event on 146, as on any other mainnet the demo doesn't sign on.
+   */
+  MAINNET_DEMO_SONIC?: string;
+  /**
    * Optional var (manifest `sui`, Sui phase 1): a JSON array of the testnet GraphQL providers' origins (and the
    * `sui.mainnet` gRPC-web pair's, M2b: the name stays), which the vault page's CSP connect-src adds. Absent or unreadable: no Sui origin (the vault's Sui check then can't reach a provider
    * and refuses; nothing else changes).

@@ -36,11 +36,11 @@ with what became of each.
 | 3. Governance | 9 | 2 | 4 | 3 | 0 | 0 |
 | 4. Infrastructure and accounts | 34 | 0 | 3 | 25 | 4 | 2 |
 | 5. Monitoring and paging | 12 | 0 | 6 | 5 | 1 | 0 |
-| 6. Security reviews and drills | 9 | 2 | 2 | 4 | 0 | 1 |
+| 6. Security reviews and drills | 10 | 2 | 2 | 5 | 0 | 1 |
 | 7. Builds not done | 41 | 8 | 14 | 18 | 1 | 0 |
 | 8. Address freeze | 7 | 1 | 1 | 2 | 2 | 1 |
 | 9. Legal and product | 12 | 1 | 0 | 7 | 3 | 1 |
-| **Total** | **168** | **22** | **31** | **77** | **33** | **5** |
+| **Total** | **169** | **22** | **31** | **78** | **33** | **5** |
 
 Counted from each row's Status (its first words). Every row counts, lettered ones (2.5a, 7.1b–7.1i, 7.4a) and closed
 ones included. A Status that starts with other words counts as: `closed` as done (nothing is left before mainnet);
@@ -212,6 +212,7 @@ readings to confirm came off the list on 2026-11-09: the user settled them.
 | 6.7 | Code-owner review: one code owner (`@tzechuen`, the Tech Lead, D1142), and no ruleset or branch protection requiring a code-owner review | GitHub never counts the author's own approval for "Require review from Code Owners", so with one owner that setting would block every merge. Accepted risk for now (D1142): no second human reviews derivation, contract or key code; the checks are `pnpm verify --full`, the agent security reviews and the external audit (6.1). Revisit before mainnet | not checked: left is the Tech Lead's one look at the org ruleset settings page (it wasn't checked). The one owner is done (D1142); as read through GitHub's API on 2026-12-17, no rule requires a review: `rules/branches/develop` and `rules/branches/next` and `rulesets?includes_parents=true` return none, and there is no classic branch protection | Tech Lead | D58, D100, D1142; security.md OPER-3; context.md "Next steps" 2 |
 | 6.8 | The claim allow-list on `/v1/sessions` (was `REJECT_PII_ON_SESSIONS = "1"`) | Keeps PII off chain on the split path | done (always on, the flag removed; also on `/v1/owner-actions`; D271, D274) | — | security.md "Claim allow-list" |
 | 6.9 | Forged-key and pause drills | The watchdog acts as specified | done (sandbox-dev, 2026-10-30; the behaviour is proven; the mainnet watchdog's own checks are 5.4 and 6.2) | — | operations.md "Watchdog service" |
+| 6.10 | The hand checks paused until now in Safari and Firefox: the EVM preview's after-deploy check (a plain send and an unknown call) in Firefox and Safari, the approval-reload check in Safari (D1155) and the "Try again" stuck-popup check in real Safari (D1128 point 1), on the mainnet build | Mainnet users use Safari and Firefox; until mainnet preparation the team checks the live site in Chrome only, and only the e2e suite runs the other engines | not built (paused until mainnet preparation, D1205, the Tech Lead 2026-12-21); the live smoke test with safaridriver, if built, may cover them | Tech Lead | D1205; operations.md "EVM transaction preview", "Check after the deploy" |
 
 ## 7. Builds not done
 

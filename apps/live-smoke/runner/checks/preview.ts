@@ -1,7 +1,7 @@
 // Check 1 of the plan, the EVM preview, per chain (Base Sepolia, Sepolia): the unknown call (1 wei into the chain's
-// pinned WETH9) and the plain send (0 to yourself), each in the real approval window. The unknown call shows the
-// "Test run" card with the coin leaving and is approved (it must come back signed); the plain send shows the card
-// with nothing moved and no red or amber line while both providers are asked, and is rejected. Every window also has its `/approve` policy read: `connect-src` must list the
+// pinned WETH9) and the plain send (1 wei to the burn address), each in the real approval window. The unknown call shows the
+// "Test run" card with the coin leaving and is approved (it must come back signed); the plain send shows no preview at
+// all (no line, no card) while both providers are asked, and is rejected. Every window also has its `/approve` policy read: `connect-src` must list the
 // chain's providers. The window's requests are the pages' own: no retry here, and the budget is asked before each
 // window starts (each check plans its calls per provider, `uses`).
 import type { BrowserContext, ConsoleMessage, Page, Request } from '@playwright/test';
@@ -101,7 +101,12 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
     const t0 = Date.now();
     answered.push(
       r.response().then(
-        async (res) => (res ? { host, status: res.status(), bytes: (await res.body().catch(() => Buffer.alloc(0))).length, ms: Date.now() - t0 } : null),
+        async (res) => {
+          if (!res) return null;
+          // CORS: the answer must allow the window's origin, else the browser hands the page nothing.
+          const allow = res.headers()['access-control-allow-origin'];
+          return { host, status: res.status(), bytes: (await res.body().catch(() => Buffer.alloc(0))).length, ms: Date.now() - t0, cors: allow === '*' || allow === authOrigin };
+        },
         () => null,
       ),
     );
@@ -126,7 +131,7 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
       const got = (await Promise.all(answered)).filter((a): a is NonNullable<typeof a> => a !== null);
       return providers.map((host) => {
         const mine = got.filter((a) => a.host === host);
-        return { host, answered: mine.length, statuses: mine.map((a) => a.status), bytes: mine.reduce((n, a) => n + a.bytes, 0), maxMs: Math.max(0, ...mine.map((a) => a.ms)) };
+        return { host, answered: mine.length, statuses: mine.map((a) => a.status), bytes: mine.reduce((n, a) => n + a.bytes, 0), maxMs: Math.max(0, ...mine.map((a) => a.ms)), corsRefused: mine.some((a) => !a.cors) };
       });
     },
     stop() {
@@ -141,14 +146,21 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
 
 type Kind = 'unknown-call' | 'plain-send';
 
-/** Waits until the window's test run has said what it says (the slot past loading), or RUN_WAIT_MS. */
-async function settled(popup: Page): Promise<void> {
+/**
+ * Waits until the window's test run has said what it says, or RUN_WAIT_MS: the slot past loading; or, for the silent
+ * check (the slot stays empty), both providers asked and their answers in, then a moment for the slot to show anything.
+ */
+async function settled(popup: Page, w: Watch, providers: readonly string[]): Promise<void> {
   const deadline = Date.now() + RUN_WAIT_MS;
   for (;;) {
     if (Date.now() > deadline) return;
     const states = await popup.evaluate(() => (window as unknown as { __lsPreview?: ProbeState }).__lsPreview?.states ?? []).catch(() => [] as string[]);
     const last = states.at(-1);
     if (last && last !== 'loading' && last !== 'rechecking' && last !== 'none') return;
+    if ((!last || last === 'none') && providers.every((h) => (w.simulatePosts()[h] ?? 0) > 0) && (await w.answers()).every((a) => a.answered > 0)) {
+      await popup.waitForTimeout(1_500);
+      return;
+    }
     await popup.waitForTimeout(200);
   }
 }
@@ -158,7 +170,7 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
   const providersOf = (ctx: Pick<CheckContext, 'origins'>) => ctx.origins.previewHosts[String(chainId)] ?? [];
   return {
     id,
-    title: kind === 'unknown-call' ? `the preview's "Test run" card for 1 wei into WETH9 on ${chainId}, approved, comes back signed` : `a plain send on ${chainId}: nothing moved, no red or amber line, both providers asked`,
+    title: kind === 'unknown-call' ? `the preview's "Test run" card for 1 wei into WETH9 on ${chainId}, approved, comes back signed` : `a plain send on ${chainId}: no preview line or card, both providers asked`,
     uses: (origins) => Object.fromEntries((origins.previewHosts[String(chainId)] ?? []).map((h) => [h, PLANNED_CALLS[kind]])),
     async run(ctx): Promise<Verdict> {
       const { page, origins, ledger } = ctx;
@@ -176,7 +188,7 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
         if (!popup) expectation = { met: false, expectation: `an approval window for ${id}` };
         else {
           await popup.getByRole('button', { name: 'Approve', exact: true }).waitFor({ state: 'visible', timeout: 20_000 });
-          await settled(popup);
+          await settled(popup, w, providers);
           const got = await snapshot(popup);
           blocked = got.blocked;
           ctx.log(`${ctx.engine} ${id}: slot ${got.snap.states.join(' → ') || 'never shown'}; card rows ${got.snap.rows.map((r) => r.label).join(' | ') || 'none'}; lines ${got.snap.alerts.map((a) => a.code).join(', ') || 'none'}`);

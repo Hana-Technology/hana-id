@@ -108,20 +108,17 @@ export function expectUnknownCall(s: WindowSnapshot): Expectation {
   return { met: true, expectation: want };
 }
 
-/** The plain send's card text: the test run found nothing moving but the fee (render-preview.ts `nothingFound`). */
-export const NOTHING_FOUND_TEXT = 'In the test run none of your coins or tokens moved, apart from the network fee.';
-
 /**
- * The plain send (0 to yourself): no red or amber line, ever, and both of the chain's providers got a POST of
- * `eth_simulateV1`. Its exact card says nothing moves (no row), so core tries it out as an estimate: the window shows
- * the loading line, then the "Test run" card with no row and its quiet "nothing moved" text.
+ * The plain send (1 wei to the burn address): the window as without the preview, no line and no card, never red or amber,
+ * while both of the chain's providers got a POST of `eth_simulateV1`. A coin send with a value has an exact card, so
+ * the preview is a silent check: the slot stays empty unless the run finds more leaving or would fail.
  */
 export function expectPlainSend(s: WindowSnapshot, simulatePosts: Readonly<Record<string, number>>, providers: readonly string[]): Expectation {
-  const want = `no red or amber line; the "Test run" card with no row ("${NOTHING_FOUND_TEXT}"); an eth_simulateV1 POST to each of the chain’s providers`;
+  const want = 'no preview line or card, and an eth_simulateV1 POST to each of the chain’s providers';
   const fail = (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` });
   if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT) || s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
-  if (s.rows.length) return fail(`the card has rows: ${s.rows.map((r) => `${r.dir} ${r.kind}`).join(', ')}`);
-  if (!s.card || !s.text.includes(NOTHING_FOUND_TEXT)) return fail('no "nothing moved" card');
+  if (s.card) return fail('a "Test run" card showed');
+  if (s.states.some((st) => st !== 'none')) return fail('the slot left its quiet state');
   const missed = providers.filter((h) => !(simulatePosts[h] ?? 0));
   if (missed.length) return fail(`no eth_simulateV1 POST to ${missed.join(', ')}`);
   return { met: true, expectation: want };
@@ -134,6 +131,8 @@ export interface ProviderAnswers {
   statuses: readonly number[];
   /** The answers' sizes in bytes, summed. */
   bytes: number;
+  /** An answer lacked `access-control-allow-origin` for the window's origin: the browser refused it (CORS). */
+  corsRefused?: boolean;
   maxMs: number;
 }
 
@@ -179,7 +178,7 @@ function withCors(failures: Evidence['failures'], cors: readonly string[]): NonN
 export function previewVerdict(e: PreviewEvidence): Verdict {
   const v = classify({
     ...e.base,
-    failures: withCors(e.base.failures, corsBlockedHosts(e.consoleLines, e.providers)),
+    failures: withCors(e.base.failures, [...new Set([...corsBlockedHosts(e.consoleLines, e.providers), ...e.answers.filter((a) => a.corsRefused).map((a) => a.host)])]),
     cspBlocked: cspBlockedHosts(e.consoleLines, e.blockedUris),
     connectSrcMissing: e.csp === undefined ? [] : connectSrcMissing(e.csp, e.providers),
     expectationMet: e.expectation.met,

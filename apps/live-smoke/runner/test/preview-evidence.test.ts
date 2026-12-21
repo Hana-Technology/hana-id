@@ -2,7 +2,7 @@
 // and what the window must and must not show for each call.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, NOTHING_FOUND_TEXT, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
 import { PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
 import { readBudgetFile } from '../budget.ts';
@@ -71,6 +71,9 @@ describe('the verdict, row by row', () => {
     const failed = { ...evidence().base, failures: [{ host: B, timedOut: false, cors: false }] };
     expect(previewVerdict(evidence({ base: failed }))).toMatchObject({ kind: 'provider', host: B, cause: 'slow-or-down' });
     expect(previewVerdict(evidence({ base: failed, consoleLines: [line] }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
+    // An answer without access-control-allow-origin for the window: CORS, though it read as a 200.
+    const answers = evidence().answers.map((a) => (a.host === A ? { ...a, corsRefused: true } : a));
+    expect(previewVerdict(evidence({ answers, expectation: { met: false, expectation: 'the card' } }))).toMatchObject({ kind: 'provider', host: A, cause: 'cors' });
     // The console line alone (the failure not seen yet): still CORS.
     expect(previewVerdict(evidence({ consoleLines: [line] }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
   });
@@ -131,21 +134,21 @@ describe('the unknown call’s window', () => {
 });
 
 describe('the plain send’s window', () => {
-  const nothing: WindowSnapshot = { states: ['loading', 'result'], card: true, complete: true, rows: [], alerts: [], text: `Test run Estimate ${NOTHING_FOUND_TEXT} It can’t see every kind of change.` };
+  const quiet: WindowSnapshot = { states: ['none'], card: false, complete: false, rows: [], alerts: [], text: '' };
 
-  it('the card with nothing moved, and both providers got eth_simulateV1: met', () => {
-    expect(expectPlainSend(nothing, { [A]: 2, [B]: 2 }, [A, B]).met).toBe(true);
+  it('no line, no card, and both providers got eth_simulateV1: met', () => {
+    expect(expectPlainSend(quiet, { [A]: 2, [B]: 2 }, [A, B]).met).toBe(true);
   });
 
   it.each<[string, Partial<WindowSnapshot>, Record<string, number>, RegExp]>([
     ['a provider not asked', {}, { [A]: 2 }, new RegExp(`no eth_simulateV1 POST to ${B.replace('.', '\\.')}`, 'u')],
-    ['an amber line', { states: ['loading', 'not-tried'], card: false, alerts: [{ level: 'warning', code: 'not-tried' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
-    ['a red line', { alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
-    ['"couldn’t try this out first"', { states: ['loading', 'unavailable'], card: false, text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
-    ['a row', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }] }, { [A]: 1, [B]: 1 }, /has rows: out native/u],
-    ['no card', { states: ['loading'], card: false, text: '' }, { [A]: 1, [B]: 1 }, /no "nothing moved" card/u],
+    ['an amber line', { states: ['none', 'not-tried'], alerts: [{ level: 'warning', code: 'not-tried' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['a red line', { states: ['none', 'result'], card: true, alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['"couldn’t try this out first"', { states: ['none', 'unavailable'], text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    ['the "nothing moved" card (a send of 0)', { states: ['loading', 'result'], card: true, complete: true, text: 'Test run Estimate In the test run none of your coins or tokens moved' }, { [A]: 1, [B]: 1 }, /card showed/u],
+    ['the loading line', { states: ['loading', 'none'] }, { [A]: 1, [B]: 1 }, /quiet state/u],
   ])('%s: not met', (_name, over, posts, why) => {
-    const e = expectPlainSend({ ...nothing, ...over }, posts, [A, B]);
+    const e = expectPlainSend({ ...quiet, ...over }, posts, [A, B]);
     expect(e.met).toBe(false);
     expect(e.expectation).toMatch(why);
   });
@@ -184,6 +187,5 @@ describe('the checks', () => {
     expect(src).toContain(`loading: '${LOADING_TEXT}'`);
     expect(COULDNT_TRY_TEXT).toBe('Journear couldn’t try this out first.');
     expect(src).toContain('couldn’t try this out first.`');
-    expect(src).toContain(`nothingFound: '${NOTHING_FOUND_TEXT}`);
   });
 });

@@ -4535,9 +4535,10 @@ https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (
 Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
-Since phase 5, also a small plain coin send on each chain: the window must look as without the preview (no line, no
+Since phase 5, also a small plain coin send to another address on each chain: the window must look as without the preview (no line, no
 card) and the browser's network panel must show the calls to both providers (a POST of `eth_simulateV1` to each);
-a red line or an amber one on an honest send is **not** a pass. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
+a red line or an amber one on an honest send is **not** a pass. A send to yourself, of any value, shows the "nothing
+moved" card instead. "Journear couldn't try this out first." is **not** a pass: a provider refused, blocked CORS or ran out of quota in
 that browser; switch it off (below) and look (the browser's console names a CORS or CSP refusal).
 
 ### Switching it off again
@@ -11355,7 +11356,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
 - **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
   wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
   has one button per call: per preview chain (84532, 11155111) the unknown call (`deposit()` with 1 wei to the chain's
-  pinned WETH9) and the plain send (0 to yourself), and one `personal_sign`. Every call is signed only, never
+  pinned WETH9) and the plain send (1 wei to the burn address `0x…dEaD`), and one `personal_sign`. Every call is signed only, never
   broadcast. It takes no URL parameter and refuses to serve or build for an env that is not testnet `local*`/`sandbox*`,
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
@@ -11399,9 +11400,10 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
     wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
     didn't build or port 5176 is taken).
-  - Request ledger, continued: a request the browser reports failed after its answer came (the preview cancels the
-    body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a provider's
-    429 or 403 is seen as one.
+  - Request ledger, continued: a request the browser reports failed after a non-2xx answer came (the preview cancels
+    the body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a
+    provider's 429 or 403 is seen as one. A 2xx that then fails (reset mid-body, or the window's own time limit) stays
+    a failure.
   - Checks are registered in `runner/checks/index.ts`, and run in this order (`--check <id>` picks some). The first
     four use the page's `personal_sign` button, which makes no provider call:
     - `personal-sign` (the example): Approve, expect `signed`.
@@ -11423,13 +11425,17 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
         "Test run" card, complete, with two rows: "You send less than 0.000001 ETH" and "You get 1 unit of an
         unlisted token" (WETH9 is on no token list). No line in the card, never "Journear couldn't try this out
         first.". Approved; must come back `signed`.
-      - `plain-send-<chain>` (0 to yourself): no red or amber line, ever. The window shows the loading line, then the
-        "Test run" card with no row and "In the test run none of your coins or tokens moved, apart from the network
-        fee." Each of the chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back
-        `rejected`.
+      - `plain-send-<chain>` (1 wei to the burn address `0x000000000000000000000000000000000000dEaD`): the window as without the preview, no line
+        and no card, never red or amber ("Check after the deploy" above). Each of the chain's two providers must get a
+        POST of `eth_simulateV1` (the silent check). Rejected; must come back `rejected`.
+    - `login-policy` (once per run, no window): `GET {authOrigin}/login`; its policy must name none of the preview's
+      providers.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.
+      - CORS is the provider's ("provider: cors", host named): a console line saying CORS for that host, or an answer
+        without `access-control-allow-origin` for the window's origin (the failed request itself only says
+        `net::ERR_FAILED`).
       - Planned calls per provider: 6 for the unknown call (a block read, the `eth_simulateV1` rounds, Approve's
         re-check), 4 for the plain send. A chain's two windows fit the cap of 12. No retry. On the local stack one
         window made 3 and 2 POSTs per provider.
@@ -11543,8 +11549,9 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
 6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
-   the 1 wei WETH9 `deposit()` and a send to self don't read "would fail" (nothing is spent: every call is signed
-   and thrown away). Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
+   the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address don't read "would fail". Nothing is spent:
+   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 100 000 gas at 1 gwei
+   (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
    creates no account):
    - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
    - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or

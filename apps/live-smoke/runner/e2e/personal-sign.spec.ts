@@ -58,7 +58,7 @@ test('the example and window checks pass, every request is in the ledger, and th
   expect(first.budget.overCap()).toEqual([]);
   const report = { env: origins.env, startedAt: new Date().toISOString(), durationMs: 1, forced: false, engines: ['chromium'], results: first.results, hosts: first.ledger.hosts(), budget: first.budget.table(), notes: [] };
   writeReport(report, mkdtempSync(join(tmpdir(), 'lsr-report-')));
-  expect(summaryLine(report)).toBe(`live smoke ${origins.env}: 4 passed, exit 0`);
+  expect(summaryLine(report)).toBe(`live smoke ${origins.env}: 5 passed, exit 0`);
 
   const second = await run(['personal-sign']);
   expect(second.results.map((r) => r.verdict.kind)).toEqual(['passed']);

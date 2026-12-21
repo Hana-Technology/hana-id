@@ -42,7 +42,8 @@ const depositWorld = (chainId: number, me: string): World => {
   const weth = (WETH9[chainId] as string).toLowerCase();
   return world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n, [weth]: 1n }, user: { kind: 'ok', gasUsed: 45_000n, logs: [{ address: weth, topics: [DEPOSIT_TOPIC, `0x${word(me)}`], data: `0x${word(1n)}` }] } });
 };
-const plainWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
+/** The plain send: 1 wei leaves for the burn address, as its exact card says. */
+const plainWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
 
 /** keccak-256 of `Deposit(address,uint256)`, WETH9's event (copied: only the approval window may import the preview module). */
 const DEPOSIT_TOPIC = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c';
@@ -124,8 +125,8 @@ async function run(ids: string[], s: Scenario): Promise<{ verdicts: Record<strin
 const [BASE_RPC, BASE_FALLBACK] = [new URL(PREVIEW_RPCS[84532].rpc), new URL(PREVIEW_RPCS[84532].rpcFallback)];
 const SEPOLIA_FALLBACK = new URL(PREVIEW_RPCS[11155111].rpcFallback);
 
-test('a pass on both chains: the deposit’s card (the coin leaving, an unlisted token arriving), signed; the plain send’s “nothing moved” card, both providers asked', async () => {
-  const ids = ['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111'];
+test('a pass on both chains: the deposit’s card (the coin leaving, an unlisted token arriving), signed; the plain send (1 wei to the burn address) silent, both providers asked', async () => {
+  const ids = ['login-policy', 'unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111'];
   const { verdicts, budget, log } = await run(ids, {});
   test.info().annotations.push({ type: 'window', description: log.filter((l) => / slot /u.test(l)).join('\n') });
   expect(verdicts, log.join('\n')).toEqual(Object.fromEntries(ids.map((id) => [id, { kind: 'passed' }])));

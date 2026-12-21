@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { knownFunction } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
-import { LIVE_SMOKE_CHAIN_IDS, TEST_MESSAGE, WETH9, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
+import { LIVE_SMOKE_CHAIN_IDS, PLAIN_SEND_TO, TEST_MESSAGE, WETH9, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
 
 const SELF = '0x1111111111111111111111111111111111111111';
 
@@ -55,14 +55,22 @@ describe('the requests', () => {
     expect(knownFunction(WETH9_DEPOSIT_SELECTOR)?.signature).toBe('deposit()');
   });
 
-  it.each(LIVE_SMOKE_CHAIN_IDS)('plain send on %i: 0 to yourself, 21 000 gas, as the demo', (id) => {
+  it.each(LIVE_SMOKE_CHAIN_IDS)('plain send on %i: 1 wei to the burn address, 21 000 gas', (id) => {
     const call = testCalls().find((c) => c.id === `plain-send-${id}`)!;
     const [sw, tx] = callRequests(call, SELF);
     expect(sw).toEqual({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${id.toString(16)}` }] });
     expect(tx).toEqual({
       method: 'eth_signTransaction',
-      params: [{ type: '0x2', chainId: `0x${id.toString(16)}`, nonce: '0x0', gas: '0x5208', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x5f5e100', to: SELF, value: '0x0', data: '0x' }],
+      params: [{ type: '0x2', chainId: `0x${id.toString(16)}`, nonce: '0x0', gas: '0x5208', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x5f5e100', to: '0x000000000000000000000000000000000000dEaD', value: '0x1', data: '0x' }],
     });
+  });
+
+  it('the plain send’s recipient is pinned: the burn address, the same on both chains, never the wallet itself', () => {
+    expect(PLAIN_SEND_TO).toBe('0x000000000000000000000000000000000000dEaD');
+    for (const id of LIVE_SMOKE_CHAIN_IDS) {
+      const [, tx] = callRequests(testCalls().find((c) => c.id === `plain-send-${id}`)!, SELF);
+      expect((tx as { params: [{ to: string }] }).params[0].to).toBe(PLAIN_SEND_TO);
+    }
   });
 
   it('personal_sign: the fixed message, hex, from self; no chain switch', () => {

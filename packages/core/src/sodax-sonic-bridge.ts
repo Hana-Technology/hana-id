@@ -136,7 +136,9 @@ export function readSodaxSonicBridge<H extends SodaxListedAsset>(tx: DecodedEvmT
     // hub member that lists none of them reads nothing (for a listing without USDT: unless it lists Sonic's USDC).
     const vaults = bridgeVaultsOf(options.listing);
     const tokens = SODAX_SONIC_BRIDGE_TOKENS.filter((t) => vaults.includes(t.vault));
-    if (!tokens.some((t) => Object.keys(hub.tokens).some((a) => eq(a, t.address)))) tokenOf(hub.tokens, SODAX_SONIC_USDC.address);
+    // Only the hub member's own `tokens`: an inherited list is none.
+    const listed: SodaxHubListing<H>['tokens'] = Object.hasOwn(hub, 'tokens') ? hub.tokens : {};
+    if (!tokens.some((t) => Object.keys(listed).some((a) => eq(a, t.address)))) tokenOf(listed, SODAX_SONIC_USDC.address);
     if (tx.selector !== ROUTE.selector || tx.value !== 0n) unknownCall('a Sodax call other than a bridge');
     const [list] = decodeOr(ROUTE, from0xHex(tx.data), 'a Sodax call other than a bridge');
     if (!list || list.kind !== 'array' || list.items.length !== ROUTE_CALLS) return unknownCall('a Sodax call other than a bridge');
@@ -148,7 +150,7 @@ export function readSodaxSonicBridge<H extends SodaxListedAsset>(tx: DecodedEvmT
     if (!pull || pull.kind !== 'tuple') return unknownCall('a malformed hub call');
     const [target, value, data] = pull.items;
     const token = tokens.find((t) => eq(addressOf(target), t.address)) ?? unknownCall(otherAsset(vaults));
-    const asset = tokenOf(hub.tokens, token.address);
+    const asset = tokenOf(listed, token.address);
     if (uintOf(value) !== 0n) unknownCall('a bridge call on another contract');
     const [from, to, pulled] = decodeOr(ERC20_TRANSFER_FROM, from0xHex(bytesOf(data)), 'a bridge call other than transferFrom');
     const routerWallet = sodaxSonicRouterWallet(signer);

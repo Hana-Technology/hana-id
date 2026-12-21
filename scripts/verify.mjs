@@ -801,21 +801,28 @@ export function loadShare(cpus, load) {
 }
 
 /**
- * vitest workers per unit-test package: null keeps vitest's own number (the cores less one) on a machine with up to half
- * its cores busy, as before. Load-aware (D985, as e2eWorkers): from there to every core busy each package's workers fall
- * in step, to UNIT_MIN_WORKERS (or vitest's own number, if fewer): the unit tests run UNIT_CONCURRENCY packages side by side, each with a worker per core,
- * and at load averages of 30 to 180 on 16 cores (2026-12-09) tests of 2 ms went past vitest's 5 s, their processes not
- * running. Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS, parseTestWorkers in
- * scripts/vitest-retry.mjs) sets the number outright.
+ * vitest workers per unit-test package. The unit tests run UNIT_CONCURRENCY packages side by side (the API in its lane,
+ * three more beside it), and vitest's own number is a worker per core less one in each: 4 × 9 = 36 workers on the Mac
+ * mini's 10 cores (D1200). There a test of 0.4 s alone went past vitest's 5 s twice on 2026-12-21 (verify-bm650 and
+ * bm650c, both at vitest's own number on an idle mini). So all packages together get at most UNIT_WORKERS_PER_CORE
+ * workers a core: 5 a package on the mini (20 in all), 8 on 16 cores. Not one a core: 3 a package (12 in all) made the
+ * phase 51 s longer on the mini (web 110 → 179 s, the API 275 → 323 s; much of a worker's time is waiting for its
+ * workerd or its imports, not running). Load-aware (D985, as e2eWorkers): with more than half the cores busy at the
+ * start, each package's workers fall in step, to UNIT_MIN_WORKERS (or the cap, if fewer): at load averages of 30 to 180
+ * on 16 cores (2026-12-09) tests of 2 ms went past 5 s, their processes not running. Never more than vitest's own number
+ * (the cores less one). Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS,
+ * parseTestWorkers in scripts/vitest-retry.mjs) sets the number outright.
  */
 export const UNIT_MIN_WORKERS = 2;
+export const UNIT_WORKERS_PER_CORE = 2;
 export function unitWorkers(cpus, load = 0, override = null) {
   if (override !== null) return override;
-  const share = loadShare(cpus, load);
-  if (share >= 1) return null;
-  // Never more than vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
+  // vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
   const own = Math.max(cpus - 1, 1);
-  return Math.min(own, Math.max(UNIT_MIN_WORKERS, Math.floor(own * share)));
+  const cap = Math.min(own, Math.max(1, Math.floor((cpus * UNIT_WORKERS_PER_CORE) / UNIT_CONCURRENCY)));
+  const share = loadShare(cpus, load);
+  if (share >= 1) return cap;
+  return Math.min(cap, Math.max(UNIT_MIN_WORKERS, Math.floor(cap * share)));
 }
 
 /** The environment variable that sets Playwright's workers per stack (D985). */
@@ -1015,8 +1022,8 @@ export function plan({
   const sandboxRest = sandboxTests.filter((b) => !sandboxSolo.includes(b) && !sandboxBeforeApi.includes(b));
   const perStack = e2eWorkers(cpus, stacks.length, load, workers);
   const perPackage = unitWorkers(cpus, load, testWorkers);
-  // The unit tests' vitest workers per package, on a loaded machine only (unitWorkers): the same tests, fewer at a time.
-  const unitEnv = { CI: 'true', ...(perPackage === null ? {} : { [TEST_WORKERS_ENV]: String(perPackage) }) };
+  // The unit tests' vitest workers per package (unitWorkers): the same tests, fewer at a time.
+  const unitEnv = { CI: 'true', [TEST_WORKERS_ENV]: String(perPackage) };
   const unitLead = unit.all || unit.names.includes(UNIT_LEAD);
   const unitRest = unit.all ? unit : { ...unit, names: unit.names.filter((n) => n !== UNIT_LEAD) };
 
@@ -2305,8 +2312,8 @@ async function main() {
   console.log(`  packages: ${p.selection.all ? 'all' : p.selection.names.join(', ') || 'none'} (${p.selection.reason})`);
   console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, Playwright ${p.jobs.e2e ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}`);
   if (p.steps.some((s) => (s.id === 'unit' || s.id === 'unit-api') && !s.skip)) {
-    const how = process.env[TEST_WORKERS_ENV] ? TEST_WORKERS_ENV : `load ${loadavg()[0].toFixed(1)} on ${availableParallelism()} cores; ${TEST_WORKERS_ENV} sets it`;
-    console.log(`  unit:     ${p.testWorkers === null ? 'vitest\'s own workers' : `${p.testWorkers} vitest workers`} per package, ${UNIT_CONCURRENCY} packages at a time (${how})`);
+    const how = process.env[TEST_WORKERS_ENV] ? TEST_WORKERS_ENV : `at most ${UNIT_WORKERS_PER_CORE} a core in all; load ${loadavg()[0].toFixed(1)} on ${availableParallelism()} cores; ${TEST_WORKERS_ENV} sets it`;
+    console.log(`  unit:     ${p.testWorkers} vitest workers per package, ${UNIT_CONCURRENCY} packages at a time (${how})`);
   }
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {

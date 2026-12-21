@@ -5146,8 +5146,9 @@ every request exactly as before. Piece D5b adds USDT to the demo (its tokens, ap
   listing's own `hub` member's own `tokens` list Sonic's USDT. `checkBridgeCalls` finds the deposited hub asset among
   those rows' members on the deposit's own network; that row's vault is then the only one the four calls may name (the
   approval's spender, the `deposit` and `withdraw` targets), and the destination is a member of that row only:
-  another listed spoke network's (delivered by the hub asset manager, as for USDC) or the row's member on Sonic
-  (`sonicBridgeDelivery`, the plain `transfer` on that very token). So nothing crosses vaults: USDT in and USDC out, or
+  another listed spoke network's whose token there the listing lists by its hub asset (delivered by the hub asset
+  manager; USDC's row too), or the row's member on Sonic (`sonicBridgeDelivery`, the plain `transfer` on that very
+  token, listed in the `hub` member's own `tokens`; an inherited `tokens` lists nothing, for USDC too). So nothing crosses vaults: USDT in and USDC out, or
   the other way, matches no member or names another contract. A deposit of no row's member is "a bridge of an asset
   other than USDC" (or "USDC or USDT" when the caller reads both). `SodaxBridge.symbol` is the row's, `'USDC' | 'USDT'`.
 - **From Sonic.** `sodax-sonic-bridge.ts` `SODAX_SONIC_BRIDGE_TOKENS` is each row's member on Sonic with its row.
@@ -5161,7 +5162,9 @@ every request exactly as before. Piece D5b adds USDT to the demo (its tokens, ap
   `0xba52…bee8` and code hash at another proxy, the same owner Safe), the rate-limit contract both vaults call, and
   its `records`: the vault, `sodax-hub-asset-base-usdt`, `sodax-hub-asset-arbitrum-usdt`, `sodax-vault-rate-limits`,
   the hub's records, the router's, and Base's and Arbitrum's own. `SODAX_SONIC_BRIDGE_READING.records` gains the
-  vault, its two members and the rate-limit contract. Sonic's USDT is pinned by address only, as Sonic's USDC is.
+  vault, its two members and the rate-limit contract, and every USDC bridge entry's `code` gains the rate-limit
+  contract (the USDC vault calls it too). The USDT reading lists the hub's records but the hub manager's (it sets only
+  the Solana and Sui payout limits, where no USDT bridge pays out). Sonic's USDT is pinned by address only, as Sonic's USDC is.
 - **The vault, read 2026-12-21** (Sonic block 84,405,578, both providers, the same answers;
   `packages/core/test/fixtures/sodax-usdt-vault-reads.json`): each member supported with no deposit or withdrawal fee
   and 6 decimals; `maxDeposit` caps what the vault holds of each in total (Sonic's USDT 500,000, about 493,739 of room;

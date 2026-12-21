@@ -786,7 +786,7 @@ function swapFeeEntry(data: Uint8Array): SodaxSwapFee {
 function deliversOnSonic(listing: SodaxAssetListing, src: BridgeSource, withdrawAsset: string): boolean {
   const member = src.vault.hubMember.hubAsset;
   const hub = Object.hasOwn(listing, 'hub') ? listing.hub : undefined;
-  return hub !== undefined && eq(withdrawAsset, member) && !eq(src.hubAsset, member) && Object.keys(hub.tokens).some((a) => eq(a, member));
+  return hub !== undefined && Object.hasOwn(hub, 'tokens') && eq(withdrawAsset, member) && !eq(src.hubAsset, member) && Object.keys(hub.tokens).some((a) => eq(a, member));
 }
 
 /**
@@ -879,9 +879,13 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   // Exactly the four calls, whatever the caller has counted.
   if (items.length !== 4) unknownCall('Sodax hub calls of an unexpected shape');
   const b = { vault: src.vault.vault, hubAssetManager: SODAX.bridge.hubAssetManager };
-  const listed = new Set<string>(listedNetworks(listing, receivers).map((n) => n.id));
-  // The destination is a member of the source's own vault on a listed network.
-  const destinations = src.vault.members.filter((m) => listed.has(m.network));
+  const listed = listedNetworks(listing, receivers);
+  // The destination is a member of the source's own vault on a listed network whose token there the listing lists (by
+  // its hub asset): a network listed without that token is no destination of this vault's bridge.
+  const destinations = src.vault.members.filter((m) => {
+    const to = listed.find((n) => n.id === m.network);
+    return to !== undefined && outputAsset(listing, to, m.hubAsset) !== undefined;
+  });
 
   const [approveCall, depositCall, withdrawCall, transferCall] = items as [AbiValue, AbiValue, AbiValue, AbiValue];
   const approve = bridgeCall(approveCall, src.hubAsset, ERC20_APPROVE, 'approve');

@@ -33,7 +33,8 @@ import { readSodaxSonicBridge as readSonicBefore } from './sodax-before-s6d5a/so
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
 import READS from './fixtures/sodax-usdt-vault-reads.json' with { type: 'json' };
 import SONIC_BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
-import { type Captured, type HubCall, BASE_HUB_WALLET, EVM_USER, HUB_APPROVE_ABI, HUB_TRANSFER_ABI, HUB_VAULT_ABI, NOW, OTHER_EVM, WALLETS, baseCallsWith, baseOuterWith, evmSubject, subjectOf } from './sodax-subjects.ts';
+import SONIC_START from './fixtures/sodax-sonic-bridge-sdk-built.json' with { type: 'json' };
+import { type Captured, type HubCall, BASE_HUB_WALLET, SDK_FIXTURES, EVM_USER, HUB_APPROVE_ABI, HUB_TRANSFER_ABI, HUB_VAULT_ABI, NOW, OTHER_EVM, WALLETS, baseCallsWith, baseOuterWith, evmSubject, subjectOf } from './sodax-subjects.ts';
 
 interface Built {
   name: string;
@@ -320,6 +321,64 @@ describe('the SDK-built USDT bridges (sodax-usdt-bridges.json)', () => {
   });
 });
 
+describe('a destination is a network whose USDT the listing lists', () => {
+  /** `l` with Base's USDT only (Arbitrum listed, its USDT not). */
+  const baseOnly = (l: SodaxAssetListing, hub?: SodaxHubListing): SodaxAssetListing => {
+    const all = withUsdt(l, hub);
+    return { ...all, evm: { ...all.evm, 42161: l.evm[42161]! } };
+  };
+
+  it('the Sonic tokens alone (no USDT on Base or Arbitrum): a route of Sonic’s USDT to either is no bridge', () => {
+    const listing = { ...MAINNET_DEMO, hub: SODAX_SONIC_TOKENS };
+    for (const b of [SONIC_TO_BASE, SONIC_TO_ARB]) expect(readRoute(b, { listing }), b.name).toEqual(OTHER_WITHDRAWAL);
+  });
+
+  it('Base’s USDT listed, Arbitrum’s not: Base to Arbitrum and Sonic to Arbitrum are refused, Base to Sonic and Sonic to Base read', () => {
+    const listing = baseOnly(MAINNET_DEMO, SODAX_SONIC_TOKENS);
+    expect(read(BASE_TO_ARB, { listing })).toEqual(OTHER_WITHDRAWAL);
+    expect(readRoute(SONIC_TO_ARB, { listing })).toEqual(OTHER_WITHDRAWAL);
+    expect(read(BASE_TO_SONIC, { listing })).toMatchObject({ kind: 'bridge', bridge: bridgeOf(BASE_TO_SONIC) });
+    expect(readRoute(SONIC_TO_BASE, { listing })).toMatchObject({ kind: 'bridge', bridge: bridgeOf(SONIC_TO_BASE) });
+  });
+
+  it('both listed: every direction reads, to the user’s own address', () => {
+    for (const b of [BASE_TO_ARB, ARB_TO_BASE, BASE_TO_SONIC, ARB_TO_SONIC]) expect(read(b), b.name).toMatchObject({ kind: 'bridge', bridge: bridgeOf(b) });
+    for (const b of [SONIC_TO_BASE, SONIC_TO_ARB]) expect(readRoute(b), b.name).toMatchObject({ kind: 'bridge', bridge: bridgeOf(b) });
+  });
+
+  it('USDC too: the SDK’s Base USDC to Stellar bridge reads with Stellar’s USDC listed, and is refused without it', () => {
+    const b = SDK_FIXTURES.bridges.find((x) => x.chain === 'base')!;
+    const usdc = SODAX_USDC_VAULT_MEMBERS.find((m) => m.network === 'stellar')!.hubAsset.toLowerCase();
+    const assets = Object.fromEntries(Object.entries(MAINNET_DEMO.stellar.assets).filter(([, a]) => a.sodaxHubAsset?.toLowerCase() !== usdc));
+    expect(Object.keys(assets).length).toBe(Object.keys(MAINNET_DEMO.stellar.assets).length - 1);
+    const without = { ...MAINNET_DEMO, stellar: { ...MAINNET_DEMO.stellar, assets } };
+    expect(readSubject(subjectOf(b), { listing: MAINNET_DEMO })).toMatchObject({ kind: 'bridge', bridge: { symbol: 'USDC', toChain: 'Stellar' } });
+    expect(readSubject(subjectOf(b), { listing: without })).toEqual(OTHER_WITHDRAWAL);
+  });
+});
+
+describe('only the `hub` member’s own `tokens` count, for USDC as for USDT', () => {
+  /** A `hub` member whose `tokens` are inherited: it lists nothing. */
+  const inherited = (hub: SodaxHubListing): SodaxHubListing => Object.assign(Object.create({ tokens: hub.tokens }) as SodaxHubListing, { native: hub.native });
+  const listing = { ...withUsdt(MAINNET_DEMO), hub: inherited(SODAX_SONIC_TOKENS) };
+
+  it('a USDC or USDT bridge to Sonic reads as with no `hub` member: no delivery on Sonic', () => {
+    const usdcToSonic = SONIC_BRIDGES.evm.find((c) => c.chain === 'base' && c.amount === '1000000')! as unknown as Captured;
+    const plain = withUsdt(MAINNET_DEMO);
+    expect(readSubject(subjectOf(usdcToSonic), { listing })).toEqual(OTHER_WITHDRAWAL);
+    expect(readSubject(subjectOf(usdcToSonic), { listing })).toEqual(readSubject(subjectOf(usdcToSonic), { listing: plain }));
+    expect(read(BASE_TO_SONIC, { listing })).toEqual(read(BASE_TO_SONIC, { listing: plain }));
+  });
+
+  it('a route of Sonic’s USDC or USDT is refused as unlisted', () => {
+    const usdcRoute = SONIC_START.bridges.find((b) => b.name === 'Sonic USDC → Base USDC')!.tx.data as Hex;
+    const want = unread('unlisted_asset', `the token ${SONIC_USDC}`);
+    expect(readRouteData(usdcRoute, { listing })).toEqual(want);
+    expect(readRoute(SONIC_TO_BASE, { listing })).toEqual(want);
+    expect(readRouteData(usdcRoute, { listing: { ...listing, hub: SODAX_SONIC_TOKENS } })).toMatchObject({ kind: 'bridge', bridge: { symbol: 'USDC', toChain: 'Base' } });
+  });
+});
+
 describe('nothing crosses vaults', () => {
   it('every crossing the SDK builds in raw mode is refused: USDT in and USDC out, USDC in and USDT out, USDT to Stellar', () => {
     // The SDK takes the deposit's vault from the source token and the withdrawal's from the destination token, so each
@@ -554,6 +613,13 @@ describe('nothing switches on: without Sonic’s USDT in the listing’s `hub` m
       for (const receivers of [OWN, 'shown' as const]) {
         const o = { listing, receivers };
         const d = decodedOf(routeSubject(b.tx!.data));
+        // Inherited `tokens` list nothing now (for USDC too): refused as unlisted, where the reader before refused it as
+        // another asset. Refused either way.
+        if (_n.includes('whose USDT is inherited')) {
+          expect(readSonicBefore(d, EVM_USER, o), b.name).toMatchObject({ kind: 'unread' });
+          expect(readSodaxSonicBridge(d, EVM_USER, o), b.name).toStrictEqual(unread('unlisted_asset', `the token ${SONIC_USDC}`));
+          continue;
+        }
         expect(readSodaxSonicBridge(d, EVM_USER, o), b.name).toStrictEqual(readSonicBefore(d, EVM_USER, o));
       }
     }

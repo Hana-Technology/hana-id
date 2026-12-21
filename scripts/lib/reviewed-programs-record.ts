@@ -10,6 +10,10 @@
 // keys can upgrade. The Stellar asset manager is a Soroban contract: its code is the Wasm hash in its instance, and its
 // stored `Admin` is a Stellar account whose signers and thresholds decide who acts for it.
 //
+// One Sonic proxy is not the Safe's: the hub manager, which sends the hub's admin messages to the Solana and Sui rate
+// limits, is owned by one plain key (accepted as a known risk on 2026-12-21). Its code, owner and pending owner are
+// compared like any proxy's, and the Solana and Sui rate limits' `hubManager` and `hubAdmin` are tied to it.
+//
 // Sodax's Sui asset manager is an immutable package (piece M5c): an upgrade publishes a new id, which the deposit
 // reader refuses, so Sui deposits stop with no one acting (D1169). The record watches what can still change: the
 // package's UpgradeCap (a new version), the shared Config (which package the SDK calls, the hub it sends to), the
@@ -111,6 +115,11 @@ export interface EvmProxyRecord {
   readonly implementationCodeHash: string;
   /** The OpenZeppelin v5 Ownable slot's address: who can call `upgradeToAndCall`. */
   readonly owner: string;
+  /**
+   * The OpenZeppelin v5 Ownable2Step slot's address, when recorded: who may take ownership with `acceptOwnership`
+   * (the zero address: no one). Absent, the slot isn't read.
+   */
+  readonly pendingOwner?: string;
   /** The EIP-1967 admin and beacon slots: the zero address for a UUPS proxy (a value there is a change). */
   readonly eip1967Admin: string;
   readonly eip1967Beacon: string;
@@ -235,6 +244,19 @@ export interface EvmStorageRecord {
   /** How the slots were derived (for the Tech Lead; not compared). */
   readonly layout: string;
   readonly words: readonly EvmStorageWord[];
+}
+
+/**
+ * A plain key the watch can only see from outside: no code at its address (`code`, always `'none'`). Code appearing
+ * there (a contract, or an EIP-7702 delegation) fails the record. What the key may sign isn't read.
+ */
+export interface EvmKeyRecord {
+  readonly kind: 'evm-key';
+  readonly id: string;
+  readonly name: string;
+  readonly network: ProgramNetwork;
+  readonly address: string;
+  readonly code: 'none';
 }
 
 export interface SuiNetworkRecord {
@@ -465,7 +487,7 @@ export interface SolanaSquadsRecord {
 
 export type SolanaRecord = SolanaProgramRecord | SolanaAccountRecord | SolanaSquadsRecord;
 
-export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord;
+export type ProgramRecord = EvmProxyRecord | SafeRecord | EvmPointedCodeRecord | EvmStorageRecord | EvmKeyRecord | StellarContractRecord | SuiProgramRecord | SolanaRecord;
 
 export type ProgramNetworkRecord = EvmNetworkRecord | StellarNetworkRecord | SuiNetworkRecord | SolanaNetworkRecord;
 
@@ -522,6 +544,16 @@ const SAFE_OWNERS = [
 
 /** The hub asset manager's proxy on Sonic: the owner of every hub asset token. */
 const HUB_ASSET_MANAGER = '0x60c5681bd1db4e50735c4ca3386005a4ba4937c0';
+/**
+ * Sodax's hub manager on Sonic: the contract the Solana and Sui rate limits take their admin messages from (their
+ * `hubManager`), and its owner, one plain key (no code; their `hubAdmin`). The Tech Lead accepted that key as a known
+ * risk (2026-12-21): the one proxy whose owner is neither a Safe nor a recorded proxy (lib/reviewed-programs-check.ts
+ * PLAIN_KEY_OWNER holds the exception to this record and this owner).
+ */
+export const HUB_MANAGER = '0x84173cb4dc74686fd15054edc7ade9bd3b66cb77';
+export const HUB_ADMIN = '0x6be3a4afbd5983604385bcba71aaa3645918e2e2';
+/** `hubSigners` in the Solana and Sui rate-limit states: an ordinary account on Sonic, its powers there unread. */
+export const HUB_SIGNERS = '0x8fef11ba874bc63f39df816369bf72ac414eea89';
 /** The hub wallet factory's proxy on Sonic: its slot 0 names the hub wallet's code. */
 const HUB_WALLET_FACTORY = '0xa0ed3047d358648f2c0583b415cffca571fdb544';
 /** The hub asset tokens' implementation and its runtime code hash (one for all six; read 2026-12-16, both providers). */
@@ -1074,6 +1106,42 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
     }),
     hubAsset({ id: 'sodax-hub-asset-base-usdt', name: 'Sodax hub asset: Base USDT', proxy: '0x23889bd0e8e718d47a72fdd8b82da39ec856240f', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-arbitrum-usdt', name: 'Sodax hub asset: Arbitrum USDT', proxy: '0x3c0a80c6a1110fc80309382b3989ec626c135ee9', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
+    // The hub manager (added 2026-12-21): it sends the hub's admin messages to the Solana and Sui rate limits, which
+    // take them from it alone, so whoever runs it can change or pause their payout limits. A UUPS proxy (the ERC-1967
+    // build above; `proxiableUUID` refuses a call through the proxy) whose implementation (8,108 bytes, not on
+    // Sourcify) has `sendMessage`, `encodePause`, `upgradeToAndCall`, `transferOwnership` and Ownable2Step's
+    // `pendingOwner` and `acceptOwnership`. Its owner is one plain key, so its pending owner is read too: someone set
+    // there is a change before they take over. Read 2026-12-21 at block 84,398,367 from Sonic Labs, PublicNode and
+    // dRPC, which agreed (the owner also as `owner()`, the pending owner as `pendingOwner()`).
+    proxy({
+      id: 'sodax-hub-manager',
+      name: 'Sodax hub manager',
+      network: 'sonic',
+      proxy: HUB_MANAGER,
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0xd7021edbc7e6a0cbb343eb0806cc624f492e07b6',
+      implementationCodeHash: '0xa5b892cefb6de80563cf053269e9f82db45f58093127d20e1d1d3c8e1bc568a3',
+      owner: HUB_ADMIN,
+      pendingOwner: ZERO_ADDRESS,
+    }),
+    {
+      // The hub manager's slot 0, pinned as a raw word: it holds the message layer the hub manager sends through (its
+      // `connection`, one clean address word; slots 1 to 7 are zero). Its code isn't verified, so no layout is derived
+      // and no other slot is named; the owner could re-point it with no upgrade. Read 2026-12-21 at block 84,406,211
+      // from Sonic Labs and PublicNode, which agreed (chain 146).
+      kind: 'evm-storage',
+      id: 'sodax-hub-manager-settings',
+      name: 'Sodax hub manager slot 0',
+      network: 'sonic',
+      contract: HUB_MANAGER,
+      layout:
+        'Unverified code (not on Sourcify): slot 0 read raw. It holds the message layer the hub manager sends through (`connection()` answers the same address); slots 1 to 7 were zero when read. The record check holds it to the hub asset manager settings’ `connection`.',
+      words: [{ label: 'hub manager slot 0 (message layer)', slot: '0x0', value: addressWord(MESSAGE_LAYER) }],
+    },
+    // The two plain keys on Sonic the Solana and Sui rate limits name: no code at either (read 2026-12-21 at block
+    // 84,407,491 from Sonic Labs and PublicNode, which agreed). A contract or delegation appearing there fails.
+    { kind: 'evm-key', id: 'sodax-hub-admin-key', name: 'Sodax hubAdmin (the hub manager’s owner)', network: 'sonic', address: HUB_ADMIN, code: 'none' },
+    { kind: 'evm-key', id: 'sodax-hub-signers-key', name: 'Sodax hubSigners', network: 'sonic', address: HUB_SIGNERS, code: 'none' },
     hubAsset({ id: 'sodax-hub-asset-base-eth', name: 'Sodax hub asset: Base ETH', proxy: '0x70178089842be7f8e4726b33f0d1569db8021faa', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-base-usdc', name: 'Sodax hub asset: Base USDC', proxy: '0x72e852545b024ddcbc5b70c1bcbdaa025164259c', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-base-eurc', name: 'Sodax hub asset: Base EURC', proxy: '0x228615a4e0cb4cb1a8931605301661db2782adb8', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),

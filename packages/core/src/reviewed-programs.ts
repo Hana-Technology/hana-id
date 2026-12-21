@@ -289,8 +289,10 @@ const SOLANA_SOURCES = [
 // names the entry as affected: the asset manager the user's transaction goes to, the hub programs and the hub wallet's
 // own code (which the factory names; added 2026-12-16 after a draft review), the hub asset tokens it may
 // spend or pay out, the vault a bridge runs on, the asset manager that delivers on each other network, the message
-// layer and its validators on each EVM network, the hub asset manager's settings (relay modes, token map), and who can
-// change each (the owner Safe on each EVM network; the Stellar asset manager's record holds its own admin). The lists
+// layer and its validators on each EVM network, the hub asset manager's settings (relay modes, token map), the hub
+// manager (where the Solana and Sui rate limits take their admin messages from; every entry delivers on Sui) and its
+// slot 0 (the message layer it sends through), the plain keys the rate limits name (no code at each), and who
+// can change each (the owner Safe on each EVM network; the Stellar asset manager's record holds its own admin). The lists
 // are built per destination from the network table, the hub-asset table and the vault's members, never by hand: a
 // network added to them is in every entry that can deliver to it.
 const HUB = [
@@ -301,6 +303,10 @@ const HUB = [
   'sodax-message-layer-sonic',
   'sodax-message-validators-sonic',
   'sodax-owner-safe-sonic',
+  'sodax-hub-manager',
+  'sodax-hub-manager-settings',
+  'sodax-hub-admin-key',
+  'sodax-hub-signers-key',
 ] as const;
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';
@@ -432,7 +438,8 @@ function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge', options: Sodax
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
   // Every member's USDC hub asset, Solana's too whether or not it takes payouts: the vault holds them all.
   const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
-  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
+  // The rate-limit contract the vault calls on every deposit and withdrawal (its `rateLimits()`).
+  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', 'sodax-vault-rate-limits', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** The sources of one network's entry: the shared ones, then Sui's or Solana's own. */
 const sourcesOf = (network: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] => {
@@ -860,7 +867,8 @@ const USDT_MEMBER_RECORDS: readonly string[] = SODAX_USDT_VAULT_MEMBERS.map((m) 
  * call that reverts reverts the whole `route`, while one that returns `false`, or a call to an address with no code,
  * is not caught, so each call's target is pinned to a contract that reverts on failure. `records` are the upgrade
  * watch's records of all of it: the router, the wallet code and the router's pending owner; the hub asset manager, its
- * settings, its message layer and validators and the owner Safe on Sonic; the vault and every member's USDC hub asset;
+ * settings, its message layer and validators and the owner Safe on Sonic; the hub manager, its slot 0 and the plain keys
+ * hubAdmin and hubSigners (Sui, a member, takes its payout limits from it); the vault and every member's USDC hub asset;
  * and every member network's own records (where the bridge may deliver). A change in any of them names this reading;
  * the record and this pin change together, after the new code has been read again.
  */
@@ -879,6 +887,12 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     'sodax-message-layer-sonic',
     'sodax-message-validators-sonic',
     'sodax-owner-safe-sonic',
+    // The hub manager, its slot 0 and the two plain keys the Solana and Sui rate limits name: a bridge from Sonic may
+    // deliver on Sui (a vault member), whose payout limits the hub manager can change.
+    'sodax-hub-manager',
+    'sodax-hub-manager-settings',
+    'sodax-hub-admin-key',
+    'sodax-hub-signers-key',
     'sodax-usdc-vault',
     ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
     ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
@@ -914,7 +928,15 @@ export const SODAX_USDT_BRIDGE_READING = Object.freeze({
     'sodax-usdt-vault',
     ...USDT_MEMBER_RECORDS,
     'sodax-vault-rate-limits',
-    ...HUB,
+    // The hub's records but the hub manager's (its slot 0 and the two plain keys): it sets only the Solana and Sui
+    // payout limits, and no USDT bridge pays out there.
+    'sodax-hub-asset-manager',
+    'sodax-hub-asset-manager-settings',
+    'sodax-hub-wallet-factory',
+    'sodax-hub-wallet',
+    'sodax-message-layer-sonic',
+    'sodax-message-validators-sonic',
+    'sodax-owner-safe-sonic',
     'sodax-sonic-wallet-router',
     'sodax-sonic-router-wallet',
     'sodax-sonic-wallet-router-settings',

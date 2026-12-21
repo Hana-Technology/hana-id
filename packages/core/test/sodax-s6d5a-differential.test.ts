@@ -64,6 +64,11 @@ const LATER_MS = 2 * 3_600_000;
 const USDT_IN = new Set([...USDT.evm, ...USDT.sonic, ...USDT.crossings.filter((c) => c.name.split(' → ')[0]!.endsWith('USDT'))].map((p) => p.name));
 const NOT_USDC = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC' };
 const NOT_EITHER = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC or USDT' };
+/**
+ * The refusals a USDT bridge may now meet where the reader before named another asset: a crossing into the USDC vault,
+ * a destination whose USDT the listing doesn't list, or a caller that gave no receivers.
+ */
+const USDT_REFUSALS = new Set(['unknown_call: a bridge call on another contract', 'unknown_call: a bridge withdrawal that differs from the deposit', 'unknown_call: a bridge whose recipient can’t be checked']);
 const differed = new Set<string>();
 const reworded = new Set<string>();
 const text = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x));
@@ -76,8 +81,13 @@ const text = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (typeo
 function same(name: string, usdt: boolean, now: unknown, before: unknown, what: string): void {
   if (usdt && text(now) !== text(before)) {
     expect(before, what).toStrictEqual(NOT_USDC);
-    if (USDT_IN.has(name)) differed.add(name);
-    else {
+    if (USDT_IN.has(name)) {
+      // Read now as a USDT bridge, or refused by the USDT bridge's own checks (USDT_REFUSALS).
+      const r = now as { kind: string; bridge?: { symbol: string }; reason?: string; why?: string };
+      if (r.kind === 'bridge') expect(r.bridge?.symbol, what).toBe('USDT');
+      else expect([USDT_REFUSALS.has(`${r.reason}: ${r.why}`), text(now)], what).toEqual([true, text(now)]);
+      differed.add(name);
+    } else {
       expect(now, what).toStrictEqual(NOT_EITHER);
       reworded.add(name);
     }

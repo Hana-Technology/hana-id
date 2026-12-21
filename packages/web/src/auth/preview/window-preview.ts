@@ -434,6 +434,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
       // those can never turn it: the demo's `.catch` below returns it as decided, and only a fault before any result
       // (nothing decided) lets the press through there.
       let decided: 'go' | 'ask' | null = null;
+      // This re-check's answer is on show (its result, or the amber line): set right after showing it.
+      let onShowNow = false;
       return runSafely(RECHECK_TIMEOUT_MS).then((r): 'go' | 'ask' => {
         busy = false;
         if (stopped) return 'go';
@@ -443,6 +445,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           // Nothing changed that we know of, so no "This changed…" lead.
           shown = { ...was, at: deps.now() };
           showView(s, notTriedView());
+          onShowNow = true;
           deps.onAdded();
           return decided;
         }
@@ -453,6 +456,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           // A fresh result we couldn't show: the amber line, the press asked once; the next within 10 s goes through.
           shown = { ...was, at: deps.now() };
           showView(s, view);
+          onShowNow = true;
           deps.onAdded();
           return decided;
         }
@@ -462,6 +466,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         if (verdict === 'cannot') {
           // No fresh result: the one on show stays, and the press goes through.
           showView(s, was.view);
+          onShowNow = true;
           return 'go';
         }
         // A fresh result is on show from now on, never the older one it replaced; only a worse one holds the press.
@@ -471,6 +476,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         shown = { run, view: fresh, at: deps.now() };
         if (verdict === 'same') {
           showView(s, fresh);
+          onShowNow = true;
           return 'go';
         }
         // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
@@ -478,21 +484,29 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         // (`slowOnly`, above). The demo: a re-check that couldn't be done shows the amber line and lets the press through.
         if (demoNeverHolds(run)) {
           showView(s, fresh);
+          onShowNow = true;
           deps.onAdded();
           return 'go';
         }
         showView(s, fresh, !slowOnly);
+        onShowNow = true;
         deps.onAdded();
         return 'ask';
       }).catch((): 'go' | 'ask' => {
         busy = false;
-        // Asked once, not on every press: like a result we couldn't show, the next press within 10 s goes through. A
-        // window that moved on keeps its answer below (never let through here).
-        if (!stopped && shown) {
+        // Asked once, not on every press, but only once the user was shown something for it: a press this catch holds
+        // whose answer isn't on show yet gets the amber line, and only then does the next press within 10 s go through.
+        // Nothing fresh unseen is ever kept: compared again against what was on show. If the amber line can't be shown
+        // either, nothing is bumped and the next press re-checks (still failing closed). An answer already on show (a
+        // fault after showing it) stays as it is. A window that moved on keeps its answer below.
+        const holds = !(demo && !stopped && decided !== 'ask');
+        if (holds && !stopped && !onShowNow) {
+          shown = was;
           try {
-            shown = { ...shown, at: deps.now() };
+            showView(s, notTriedView());
+            shown = { ...was, at: deps.now() };
           } catch {
-            // No clock: the next press re-checks, and still fails closed.
+            // Not shown (or no clock): the next press re-checks.
           }
         }
         // In the demo a fault of ours never holds the press by itself: the answer decided from the run stands (a worse

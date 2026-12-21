@@ -44,6 +44,8 @@ const NO_MEMBER = { kind: 'unread', reason: 'unknown_call', why: 'a bridge withd
 
 /** The requests that bridge to Sonic: the built ones. */
 const BRIDGES_TO_SONIC = new Set([...BRIDGES.evm, ...BRIDGES.stellar, ...BRIDGES.sui, ...BRIDGES.solana].map((p) => p.name));
+const NOT_USDC = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC' };
+const NOT_EITHER = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC or USDT' };
 const differed = new Set<string>();
 const text = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x));
 
@@ -57,6 +59,9 @@ function same(name: string, hub: boolean, now: unknown, before: unknown, what: s
     differed.add(name);
     return;
   }
+  // Since the USDT bridge piece a `hub` member that lists Sonic's USDT (the Sonic tokens do) also reads the USDT bridge, so a
+  // bridge-shaped deposit of neither token is refused with words naming both (sodax-s6d5a-differential.test.ts).
+  if (hub && text(before) === text(NOT_USDC) && text(now) === text(NOT_EITHER)) return;
   expect(now, what).toStrictEqual(before);
 }
 

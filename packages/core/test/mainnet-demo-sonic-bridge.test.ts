@@ -26,6 +26,11 @@ import {
 } from '../src/mainnet-demo.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
+import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
+import { type DecodedApproval, decodeApprovalRequest } from '../src/decode/request.ts';
+import type { DecodedEvmTx } from '../src/decode/evm.ts';
+import { SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
+import { readSodaxSonicBridge } from '../src/sodax-sonic-bridge.ts';
 
 interface BuiltBridge {
   name: string;
@@ -46,6 +51,8 @@ const WS = '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38' as Hex;
 const WETH = '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b' as Hex;
 const INTENTS = SODAX_SONIC.intents as Hex;
 const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex;
+/** Base's USDT (Tether's token on Base). */
+const BASE_USDT_ADDRESS = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2' as Hex;
 /** The Sonic config once the Tech Lead has reviewed Sonic's four tokens (none awaiting). */
 const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
 const CAP = MAINNET_DEMO.txCapUsdMicros;
@@ -243,6 +250,17 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(Object.hasOwn(FULL.evm[146]!.tokens, USDT)).toBe(true);
     const calls = callsOf(fromSonic('Base').tx.data).map((c, i) => (i <= 1 ? { ...c, addr: USDT } : c));
     expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+  });
+
+  it('USDT is never bridged, even with Base’s USDT listed too (the shared reader would read that USDT bridge)', () => {
+    const route = USDT_BRIDGES.sonic.find((b) => b.to === 'base' && b.amount === '1000000')!;
+    const baseUsdt = { symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: 1_000_000n, sodaxHubAsset: SODAX_USDT_VAULT_MEMBERS.find((m) => m.network === 'base')!.hubAsset };
+    const base = FULL.evm[8453]!;
+    const demo = Object.freeze({ ...FULL, evm: Object.freeze({ ...FULL.evm, 8453: Object.freeze({ ...base, tokens: Object.freeze({ ...base.tokens, [BASE_USDT_ADDRESS]: baseUsdt }) }) }) }) as unknown as MainnetDemoConfig;
+    const tx: Tx = { to: route.tx.to as Hex, value: BigInt(route.tx.value), data: route.tx.data as Hex };
+    // The shared reader, given this listing as is, reads it as a USDT bridge; the demo doesn't.
+    expect(readSodaxSonicBridge((decodeApprovalRequest(subject(tx, 146)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx as DecodedEvmTx, USER, { listing: demo, receivers: { wallets: WALLETS } })).toMatchObject({ kind: 'bridge', bridge: { symbol: 'USDT' } });
+    expect(refusal(onSonic(tx, { demo }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
   });
 
   it('the listing’s `hub.tokens` counts only as an own property, both directions', () => {

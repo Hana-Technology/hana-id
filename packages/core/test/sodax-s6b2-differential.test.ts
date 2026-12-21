@@ -44,6 +44,8 @@ const NOT_LISTED = { kind: 'unread', reason: 'wrong_destination', why: 'a swap t
 
 /** The requests that pay out on Sonic: the built ones and one real Sui deposit (its intent's destination is 146). */
 const PAYS_ON_SONIC = new Set([...[...PAYOUTS.evm, ...PAYOUTS.stellar, ...PAYOUTS.sui, ...PAYOUTS.solana].map((p) => p.name), '4VpdPg1vgJo7Z4WrndGmy5mQeQS4GfqVBQZw4hRiwr6d']);
+const NOT_USDC = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC' };
+const NOT_EITHER = { kind: 'unread', reason: 'unknown_call', why: 'a bridge of an asset other than USDC or USDT' };
 const differed = new Set<string>();
 const text = (v: unknown): string => JSON.stringify(v, (_, x: unknown) => (typeof x === 'bigint' ? `${x}n` : x));
 
@@ -57,6 +59,9 @@ function same(name: string, hub: boolean, now: unknown, before: unknown, what: s
     differed.add(name);
     return;
   }
+  // Since the USDT bridge piece a `hub` member that lists Sonic's USDT (the Sonic tokens do) also reads the USDT bridge, so a
+  // bridge-shaped deposit of neither token is refused with words naming both (sodax-s6d5a-differential.test.ts).
+  if (hub && text(before) === text(NOT_USDC) && text(now) === text(NOT_EITHER)) return;
   expect(now, what).toStrictEqual(before);
 }
 

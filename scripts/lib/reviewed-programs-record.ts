@@ -1082,6 +1082,30 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8',
       implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22',
     }),
+    // The USDT bridge piece (read 2026-12-21 at Sonic block 84,405,578, both providers): the sodaUSDT vault is the sodaUSDC vault's
+    // code at another proxy (the same proxy build, implementation, code hash and owner Safe), and both vaults' one
+    // rate-limit contract, which any of its admins can pause (stopping both vaults). Then the USDT members' hub assets:
+    // Base's runs the Sodax proxies' own build, Arbitrum's the hub assets' usual one; both the hub assets' implementation.
+    proxy({
+      id: 'sodax-usdt-vault',
+      name: 'Sodax sodaUSDT vault',
+      network: 'sonic',
+      proxy: '0xbdf1f453fcb61424011bbddcb96cfdb30f3fe876',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8',
+      implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22',
+    }),
+    proxy({
+      id: 'sodax-vault-rate-limits',
+      name: 'Sodax vault rate limits (both vaults)',
+      network: 'sonic',
+      proxy: '0xa1986e8b7fe5657822e593297cfa1a85354911cc',
+      proxyCodeHash: ERC1967_PROXY_CODE_HASH,
+      implementation: '0xda891dcefab4c8faa85be7e66d952e01d9d6e41a',
+      implementationCodeHash: '0xd278361e9db9c7e29eff6bdc1c78a9286298cf4a0dce3d1cab265d1a995e9265',
+    }),
+    hubAsset({ id: 'sodax-hub-asset-base-usdt', name: 'Sodax hub asset: Base USDT', proxy: '0x23889bd0e8e718d47a72fdd8b82da39ec856240f', proxyCodeHash: ERC1967_PROXY_CODE_HASH }),
+    hubAsset({ id: 'sodax-hub-asset-arbitrum-usdt', name: 'Sodax hub asset: Arbitrum USDT', proxy: '0x3c0a80c6a1110fc80309382b3989ec626c135ee9', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     // The hub manager (added 2026-12-21): it sends the hub's admin messages to the Solana and Sui rate limits, which
     // take them from it alone, so whoever runs it can change or pause their payout limits. A UUPS proxy (the ERC-1967
     // build above; `proxiableUUID` refuses a call through the proxy) whose implementation (8,108 bytes, not on

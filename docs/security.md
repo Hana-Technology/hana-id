@@ -9618,7 +9618,11 @@ Fixed:
   and, once the environment exists, unless all three settings hold (a ruleset's bypass list isn't shown to a workflow
   token: it is checked by hand). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
   The publish job also checks the tarballs against the build job's SHA-256 sums and skips a version already on npm
-  with the same contents. Required reviewers and rulesets are free only while the repository is public. **Still to do
+  with the same contents. Required reviewers and rulesets are free only while the repository is public. **Residual
+  risk:** an admin credential defeats all three, since an admin can bypass the ruleset, edit the environment, and
+  approve their own run (self-review is allowed, as the Tech Lead is the only reviewer). That includes the Tech Lead's
+  local `gh` token, which the deploy console and agents use: anything running with it could push an `sdk-v*` tag and
+  approve the publish. The mitigations are the Tech Lead's own: approve only a run they started, for a tag they made. **Still to do
   by a person before publishing**: the three settings and the trusted publishers (`docs/operations.md` "Releasing the
   SDK packages", "Release day").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner

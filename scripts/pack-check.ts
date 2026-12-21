@@ -7,7 +7,8 @@
 //      with relative, inlined sources; no local absolute path and nothing shaped like a secret in any file; the packed
 //      package.json's exports, version and @hana-id ranges; every bare import in a packed .js or .d.ts listed in the
 //      package's dependencies or peerDependencies; and that it can go to public npm (not private, public
-//      access, this repository at the package's directory for provenance, no workspace:/catalog: specifier left).
+//      access, this repository at the package's directory for provenance, no workspace:/catalog: specifier left,
+//      dependency keys sorted); and that a second pack of each is byte-identical to the first.
 //   3. Installs the tarballs with plain npm into a fresh project in the system temp dir (outside the workspace), with
 //      the peer versions this repo tests (react, react-dom, @types/react*, @sodax/types).
 //   4. Type-checks pack-smoke/types.ts and app.tsx there (NodeNext and Bundler resolution, skipLibCheck off), and
@@ -86,8 +87,10 @@ const guideModules = GUIDE_PARTS.map((part) => ({ file: part.file, text: guideMo
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'hana-pack-check-')));
 if (tmp === repoRoot || tmp.startsWith(repoRoot + sep)) throw new Error(`The temp dir ${tmp} is inside the workspace; set TMPDIR elsewhere`);
 const packs = join(tmp, 'packs');
+const packsAgain = join(tmp, 'packs-again');
 const project = join(tmp, 'project');
 mkdirSync(packs);
+mkdirSync(packsAgain);
 mkdirSync(project);
 
 try {
@@ -102,6 +105,10 @@ try {
     process.stdout.write(`packing ${pkg.name} … `);
     pnpm(['pack', '--pack-destination', packs], join(repoRoot, pkg.dir));
     const tarball = join(packs, `hana-id-${short}-${version}.tgz`);
+    // A second pack of the same tree must be byte-identical: a re-run of a half-finished publish compares its tarball
+    // with the one already on npm.
+    pnpm(['pack', '--pack-destination', packsAgain], join(repoRoot, pkg.dir));
+    if (!readFileSync(tarball).equals(readFileSync(join(packsAgain, `hana-id-${short}-${version}.tgz`)))) problems.push(`${pkg.name}: two packs of the same tree differ (the tarball is not reproducible)`);
     const extracted = join(tmp, 'extract', short);
     mkdirSync(extracted, { recursive: true });
     run('tar', ['-xzf', tarball, '-C', extracted], tmp);

@@ -192,6 +192,21 @@ describe('publishableProblems', () => {
     ]);
   });
 
+  it('refuses unsorted dependency keys in a packed manifest (a pack must be reproducible)', () => {
+    const unsorted = { ...good, dependencies: { '@hana-id/web': '^0.1.0', '@hana-id/core': '^0.1.0' } };
+    expect(publishableProblems(web, unsorted, { packed: true })).toEqual(['@hana-id/web: dependencies keys are not sorted (the tarball would not be reproducible)']);
+    expect(publishableProblems(web, unsorted)).toEqual([]);
+  });
+
+  it('pack:check packs each package twice and compares the bytes; .pnpmfile.mjs sorts the keys at pack time', async () => {
+    const src = readFileSync(join(repoRoot, 'scripts', 'pack-check.ts'), 'utf8');
+    expect(src).toContain("pnpm(['pack', '--pack-destination', packsAgain], join(repoRoot, pkg.dir));");
+    expect(src).toContain('two packs of the same tree differ');
+    const { beforePacking } = (await import(pathToFileURL(join(repoRoot, '.pnpmfile.mjs')).href)) as { beforePacking: (m: Record<string, unknown>) => Record<string, unknown> };
+    const out = beforePacking({ name: 'x', version: '1.0.0', dependencies: { b: '1', a: '2' }, peerDependencies: { z: '1', y: '2' }, files: ['b', 'a'] });
+    expect(JSON.stringify(out)).toBe(JSON.stringify({ name: 'x', version: '1.0.0', dependencies: { a: '2', b: '1' }, peerDependencies: { y: '2', z: '1' }, files: ['b', 'a'] }));
+  });
+
   it('refuses a workspace-only specifier left in a packed manifest', () => {
     const deps = { dependencies: { '@hana-id/core': 'workspace:^', viem: 'catalog:' }, peerDependencies: { react: 'catalog:react' } };
     expect(publishableProblems(web, { ...good, ...deps }, { packed: true })).toEqual([

@@ -138,7 +138,8 @@ jobs:
           name: sdk-tarballs
           path: ${{ runner.temp }}/packs/
           if-no-files-found: error
-          retention-days: 1
+          # Kept a week, so "Re-run failed jobs" after a half-finished publish reuses these exact tarballs and sums.
+          retention-days: 7
 
   # Only this job gets the OIDC permission, and it runs none of the repo's code: it publishes the tarballs the build job
   # made. GitHub starts a job in the npm-publish environment only on a ref its rule allows (tags sdk-v*), however this

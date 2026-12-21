@@ -15316,10 +15316,14 @@ changes.
   credential, accepted only for a package whose trusted publisher names this repository, `publish-sdk.yml` and
   `npm-publish`.
 
-**A half-finished publish** (the run stopped after some packages went out: a network error, a timeout). Re-run the
-workflow against the same tag, without dry run. Packages already on npm with these contents are skipped, and the rest
-are published. If it fails with "already on npm with other contents", the tarballs built this time differ from the
-ones published (a rebuild is not byte-identical, or the tag moved): never unpublish. Cut the next patch version
+**A half-finished publish** (the run stopped after some packages went out: a network error, a timeout). First use
+**Re-run failed jobs** on that same run (the run's page, top right): it re-runs only the publish job, with the
+tarballs and sums the build job stored (the artifact is kept 7 days); approve it again when asked. Packages already on npm with
+these contents are skipped, and the rest are published. Only if that run can't be re-run (the artifact expired), run
+the workflow again against the same tag, without dry run: the tarballs are rebuilt, and a pack of the same tree is
+byte-identical (`.pnpmfile.mjs` sorts the dependency keys at pack time; `pack:check` packs each package twice and
+compares), so they match what is on npm. If it fails with "already on npm with other contents", the tarballs built
+this time differ from the ones published (the tag moved, or the build changed): never unpublish. Cut the next patch version
 (`sdk-version`, a new tag) and publish all four at it; `@hana-id/*` dependencies are `^` ranges, so the new version
 installs together. On release day (by hand) the same applies: publish only the packages `npm view @hana-id/<p>@<x>
 version` doesn't show yet, from the same tarballs.
@@ -15332,7 +15336,8 @@ script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts
 versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
 for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
 manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
-`^<version>`; `pack:check` refuses a tarball that still has one, and a bare import in a packed `.js` or `.d.ts` that
+`^<version>`; `pack:check` refuses a tarball that still has one, or whose dependency keys aren't sorted, or that a second
+pack doesn't reproduce byte for byte, and a bare import in a packed `.js` or `.d.ts` that
 its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
 Dropping `private` before release day is safe: publishing needs the `hana-id` organisation's credentials (only the
 Tech Lead's) or a linked trusted publisher, and the workflow skips while the environment doesn't exist.
@@ -15367,7 +15372,8 @@ release" step 2) and its tarballs passed `pack:check` (step 3). `<x>` is the ver
      ```sh
      gh api repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies   # one policy: "sdk-v*", "tag"
      gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '.protection_rules'    # required_reviewers, the Tech Lead
-     gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.target == "tag")'      # the ruleset, active
+     gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.target == "tag") | {id, name, enforcement}'
+     # one: "SDK release tags", "active"
      gh api repos/Hana-Technology/hana-id/rulesets/<its id> --jq '{conditions, rules, bypass_actors}'
      # include ["refs/tags/sdk-v*"]; creation, update, deletion; bypass only {actor_id: 5, actor_type: "RepositoryRole"}
      gh secret list; gh secret list --env npm-publish; gh secret list --org Hana-Technology     # no NPM_TOKEN anywhere
@@ -15414,7 +15420,9 @@ release" step 2) and its tarballs passed `pack:check` (step 3). `<x>` is the ver
    npm view @hana-id/core@<x> license repository.url                       # BUSL-1.1, the repo
    ```
 
-   Each package page shows the version, its licence and the README. The provenance badge ("Built and signed on GitHub
+   Each package page shows the version, its licence and the README. A GitHub pre-release tarball of the same version
+   may have another hash than npm's (`npm view @hana-id/<p>@<x> dist.integrity`): it was packed separately, perhaps
+   from another build; the partner's `SHA256SUMS` are for the release files only. The provenance badge ("Built and signed on GitHub
    Actions", linking the run) appears from the first version the workflow publishes; `<x>` has none, by design (step
    4 ran outside CI).
 7. **Delete every token, then log out.** `npm token list`, then `npm token revoke <id>` for each one listed; on

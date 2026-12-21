@@ -17,7 +17,9 @@
   together: the tag ruleset (only admins make or move a release tag), the environment's tag rule (GitHub gives the
   environment, and so the OIDC identity npm checks, only to a run on such a tag) and the required reviewer (the Tech
   Lead approves each publish run). The gate catches a lost setting; it is not a control, since it runs from the tag's
-  own checkout. Required reviewers and rulesets are free only while the repository is public.
+  own checkout. Required reviewers and rulesets are free only while the repository is public. Residual risk: an
+  admin credential (including the Tech Lead's local `gh` token, which the deploy console and agents use) can bypass the
+  ruleset and approve its own run; the Tech Lead approves only a run they started, for a tag they made.
 - **Rejected.** Creating `main` only for publishing (a branch to keep in step with `develop`, for no extra safety);
   publishing from `develop` (every merge would be a candidate release); a version input checked against the tag (one
   more value to type, and the tag already says it).

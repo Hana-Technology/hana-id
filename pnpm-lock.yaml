@@ -8,6 +8,8 @@ overrides:
   ws@>=8.0.0 <8.23.0: ^8.23.0
   semver@>=7.0.0 <7.8.6: ^7.8.6
 
+pnpmfileChecksum: sha256-cMEUh6kGCEp5bxhy27Yi6Hl7JUR9ksUj2vuVB/f5L3o=
+
 importers:
 
   .: {}

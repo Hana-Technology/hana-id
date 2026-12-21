@@ -195,7 +195,8 @@ const LOCAL_PROTOCOL = /^(workspace|catalog|link|file|portal):/u;
 /**
  * Problems that stop a package from being published to public npm as intended, in its source or packed package.json:
  * `"private": true`, a `publishConfig.access` other than `public`, a `repository` other than this one at the package's
- * directory (npm provenance refuses a mismatch), no licence, or (`packed`) a workspace-only dependency protocol left in.
+ * directory (npm provenance refuses a mismatch), no licence, or (`packed`) a workspace-only dependency protocol left in
+ * or dependency keys out of order.
  */
 export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Json>, { packed = false } = {}): string[] {
   const problems: string[] = [];
@@ -215,6 +216,11 @@ export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Js
       for (const [dep, range] of isRecord(deps) ? Object.entries(deps) : []) {
         if (typeof range === 'string' && LOCAL_PROTOCOL.test(range)) p(`${field}.${dep} is ${JSON.stringify(range)}, which only resolves inside this workspace`);
       }
+    }
+    // .pnpmfile.mjs sorts them at pack time, so the same tree always packs to the same bytes.
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'] as const) {
+      const keys = isRecord(manifest[field]) ? Object.keys(manifest[field]) : [];
+      if (keys.join('\n') !== [...keys].sort().join('\n')) p(`${field} keys are not sorted (the tarball would not be reproducible)`);
     }
   }
   return problems;

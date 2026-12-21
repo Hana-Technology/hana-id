@@ -6489,7 +6489,7 @@ Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev
 may sign on **Base (8453)** and **Stellar's public network**, nothing else, **at most $9.99 per transaction** (its
 maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
 value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174). It exists only in a
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a Sonic swap with S or wS on either side while S's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -6526,7 +6526,10 @@ chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused ev
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` are listed (today none: S alone). The block is refused today by the page build,
 `gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
-comes later together.
+comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
+book), every swap with S or wS on either side is refused ("The demo can’t value this, so it won’t sign it", D1216): with
+S fixed there is no 80% floor. It signs again once the API reads S live; plain S sends, the USDC bridges and swaps with S
+on neither side carry on as before.
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
 Base or Arbitrum to the user's own EVM address on Sonic (a deposit on Base or Arbitrum, as every bridge today) and a

@@ -6,6 +6,7 @@ import { checksumEvmAddress } from '../src/addresses.ts';
 import { from0xHex } from '../src/bytes.ts';
 import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_SDK_EVM_CHAINS, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN } from '../src/demo-config.ts';
 import {
+  DEMO_CANT_VALUE_WORDS,
   type DemoAsset,
   MAINNET_DEMO,
   type SwapTerms,
@@ -312,8 +313,8 @@ describe('the swap floor prices both sides by price asset, never by symbol', () 
     expect(liveSwapFloor(terms(WS_HUB, 32n * WEI - 1n), LIVE, LISTED)).toMatchObject({ below: true });
   });
 
-  it('wS out with S on the fixed table: no floor; with ETH or USDT fixed instead: the floor holds', () => {
-    expect(liveSwapFloor(terms(WS_HUB, 1n), book(['S']), LISTED)).toBeNull();
+  it('wS out with S on the fixed table: refused (no floor to hold it to); with ETH or USDT fixed instead: the floor holds', () => {
+    expect(() => liveSwapFloor(terms(WS_HUB, 1n), book(['S']), LISTED)).toThrow(DEMO_CANT_VALUE_WORDS);
     expect(liveSwapFloor(terms(WS_HUB, 1n), book(['ETH', 'USDT']), LISTED)).toMatchObject({ below: true });
   });
 
@@ -321,7 +322,7 @@ describe('the swap floor prices both sides by price asset, never by symbol', () 
     expect(liveSwapFloor(terms(HOSTILE_HUB, 32n * WEI), LIVE, LISTED)).toEqual({ inputUsdMicros: 1_000_000n, minimumUsdMicros: 800_000n, below: false });
     // At USDC's price 1 unit (10^-18) would be worth nothing either way; 1 whole unit at $1 would pass, at S's $0.025 it doesn't.
     expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), LIVE, LISTED)).toMatchObject({ below: true, minimumUsdMicros: 25_000n });
-    expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), book(['S']), LISTED)).toBeNull();
+    expect(() => liveSwapFloor(terms(HOSTILE_HUB, WEI), book(['S']), LISTED)).toThrow(DEMO_CANT_VALUE_WORDS);
     expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), book(['USDC']), LISTED)).toBeNull();
     expect(liveSwapFloor(terms(HOSTILE_HUB, 32n * WEI), book(['USDT', 'ETH']), LISTED)).toMatchObject({ below: false });
   });

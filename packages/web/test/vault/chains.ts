@@ -4,6 +4,7 @@ import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, Transact
 import { base64Decode, eip191Hash, evmTxSigningHash, from0xHex, hashTypedData, normalizeTypedData, parseEvmTxRequest, recoverEvmAddress, toHex } from '@hana-id/core';
 import { decodeRlp, functionSelector } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
+import { USER as FIXTURE_STELLAR_USER } from '../../../core/test/stellar-fixtures.ts';
 import { sep53MessageHash, verifyStellarSignature } from '@hana-id/core/signers/stellar';
 import { type Hex, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters } from 'viem';
 
@@ -154,6 +155,23 @@ export function sodaxStellarSwapCalls(over: { outputToken?: string; minOutput?: 
   return SDK_SWAP_FROM_STELLAR_CALLS.replace(SDK_SWAP_BASE_USDC_HUB, (over.outputToken ?? `0x${SDK_SWAP_BASE_USDC_HUB}`).slice(2).toLowerCase())
     .replace(SDK_SWAP_MIN_OUTPUT, abiWord(over.minOutput ?? 900_000n))
     .replace(SDK_SWAP_DEADLINE, abiWord(SWAP_DEADLINE));
+}
+
+/**
+ * The SDK's hub calls for a swap of 1 USDC Stellar → Base (sodaxStellarSwapCalls), retargeted at the Stellar account
+ * `signer` (its hub wallet as the creator, its key as the source address), delivering to `recipient` on Base, with
+ * `deadline` as the intent's.
+ */
+export function sodaxStellarSwapCallsFor(signer: string, recipient: string, deadline: bigint): string {
+  const fixtureKey = Buffer.from(StrKey.decodeEd25519PublicKey(FIXTURE_STELLAR_USER)).toString('hex');
+  const fixtureHub = sodaxHubWalletOf('stellar', FIXTURE_STELLAR_USER).slice(2).toLowerCase();
+  const calls = SDK_SWAP_FROM_STELLAR_CALLS.toLowerCase();
+  for (const part of [fixtureKey, fixtureHub, SDK_SWAP_SIGNER, SDK_SWAP_DEADLINE]) if (!calls.includes(part)) throw new Error('the swap fixture changed');
+  return calls
+    .replaceAll(fixtureKey, Buffer.from(StrKey.decodeEd25519PublicKey(signer)).toString('hex'))
+    .replaceAll(fixtureHub, sodaxHubWalletOf('stellar', signer).slice(2).toLowerCase())
+    .replaceAll(SDK_SWAP_SIGNER, recipient.slice(2).toLowerCase())
+    .replace(SDK_SWAP_DEADLINE, abiWord(deadline));
 }
 
 /** A Sodax USDC deposit on Base with no hub calls, from `signer`'s own hub wallet unless `hubWallet` names another (D492). */

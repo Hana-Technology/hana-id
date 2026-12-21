@@ -1148,6 +1148,9 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+Sonic testnet (14601) is on `TEST_EVM_CHAINS` ("Sonic (test network)", coin S); Sonic (146) is only in
+`KNOWN_EVM_MAINNETS` ("Sonic (real money)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
+is on neither list (D1197): a test app refuses it like any unknown chain.
 
 Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
 `sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
@@ -1394,7 +1397,9 @@ it. Rules in `docs/security.md`. The consent screen (`packages/web/src/auth/rend
 contract as "✓ {verified name}" when `(chain, address)` is on Hana's verified list, otherwise as "{partner name} ·
 named by {app}" (flagged "— not the verified …" when the name imitates a verified one), always with the short address
 and a "View on {explorer}" link when the chain's explorer is known. The list and the explorer URLs are pinned data in
-`packages/core/src/verified-contracts.ts`, built into the popup bundle; nothing reads them from D1 or the API. Besides
+`packages/core/src/verified-contracts.ts` (`EVM_EXPLORERS`: viem's explorer for each chain; Sonic testnet 14601 links
+to `testnet.sonicscan.org` under the name `SONIC_TESTNET_EXPLORER_NAME`; local chains have no
+link), built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads
 in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058; on in sandbox-dev's
@@ -4777,7 +4782,7 @@ read the field, with their switch on ("Reviewed program calls").
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
-  swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
+  swap to someone else, a deadline at or before now or over an hour away, anything that isn't Sodax) carries no field, so its message is
   exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
   carry it.
 - **What the window takes** (`isOwnAddresses`, in the message's validator): exactly the two keys, the EVM address in
@@ -4792,6 +4797,13 @@ read the field, with their switch on ("Reviewed program calls").
   `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which took hub calls with no contract or network check,
   are gone): every caller goes through `readSodaxDeposit` or a per-chain reader that checks the contract and network
   first.
+- A swap's deadline, in the shared hub-call reading (so on every source network: EVM, Stellar, Sui and Solana), must be
+  after the caller's `nowMs` and at most an hour after it, else `unknown_call` ("a swap with no deadline, a past one,
+  or one more than an hour away"); with the receivers only shown (`'shown'`) neither limit applies. The vault passes its
+  server-corrected clock, before the popup and again after Approve (the demo's whole assessment runs again with the
+  fresh time and prices, on every chain; a Sui deposit's signer gets the same time); the window passes the device's,
+  read once per render for both the card check and the view, and only for the card. No margin: Sodax's SDK sets a deadline
+  5 minutes after the hub's latest block, the sample 10 minutes after the device's clock.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vault/sodax-own-addresses.test.ts`,
 `packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),

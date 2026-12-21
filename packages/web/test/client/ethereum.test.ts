@@ -144,6 +144,34 @@ describe('chains', () => {
     await expect(p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0xaa36a7' }] })).resolves.toBeNull();
   });
 
+  it('a test app (pk_test_) may switch to and add Sonic testnet (14601), and is refused Sonic (146) before anything is filled or asked', async () => {
+    const rpc = rpcFetch(CHAIN);
+    const chains = [{ id: 14601, rpcUrl: 'https://sonic-testnet.rpc.test' }, { id: 146, rpcUrl: 'https://sonic.rpc.test' }, ...EVM_CONFIG.chains];
+    s = setup({ config: { evm: { chains, defaultChainId: SEPOLIA } }, fetch: rpc });
+    await s.vault.connect(LOGGED_IN);
+    const p = s.client.ethereum;
+    await expect(p.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0x3909' }] })).resolves.toBeNull();
+    await expect(p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x3909' }] })).resolves.toBeNull();
+    expect(await p.request({ method: 'eth_chainId' })).toBe('0x3909');
+    for (const method of ['wallet_switchEthereumChain', 'wallet_addEthereumChain']) {
+      const e = await refused(p.request({ method, params: [{ chainId: '0x92' }] }), 4100);
+      expect(e.data).toEqual({ reason: 'mainnet_not_allowed', chainId: '0x92' });
+    }
+    expect(await p.request({ method: 'eth_chainId' })).toBe('0x3909');
+    s.client.destroy();
+
+    const mainnetRpc = rpcFetch(CHAIN);
+    s = setup({ config: { evm: { chains, defaultChainId: 146 } }, fetch: mainnetRpc });
+    await s.vault.connect(LOGGED_IN);
+    const calls = mainnetRpc.calls.length;
+    for (const method of ['eth_sendTransaction', 'eth_signTransaction']) {
+      const e = await refused(s.client.ethereum.request({ method, params: [{ from: EVM, to: TO, value: '0x1' }] }), 4100);
+      expect(e.data).toEqual({ reason: 'mainnet_not_allowed', chainId: '0x92' });
+    }
+    expect(mainnetRpc.calls.length).toBe(calls);
+    expect(s.vault.requests.filter((r) => r.method === 'eth_signTransaction')).toHaveLength(0);
+  });
+
   it('a test app uses Base only while its vault says the mainnet demo is on (D428): exactly the chains it names', async () => {
     const rpc = rpcFetch(CHAIN);
     s = setup({ config: { evm: { chains: [{ id: 8453, rpcUrl: 'https://base.rpc.test' }, { id: 10, rpcUrl: 'https://op.rpc.test' }, ...EVM_CONFIG.chains], defaultChainId: SEPOLIA } }, fetch: rpc });

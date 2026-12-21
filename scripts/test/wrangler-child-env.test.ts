@@ -5,7 +5,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls = vi.hoisted(() => [] as { cmd: string; env: NodeJS.ProcessEnv | undefined }[]);
 vi.mock('node:child_process', async (actual) => {
@@ -48,6 +48,12 @@ const M = {
 
 const last = () => calls.at(-1)!.env!;
 
+// The folder the spawners are pointed at, empty: they list it for wrangler's .env files (wranglerChildEnv). Not the
+// shared tmpdir() itself, which can hold hundreds of thousands of entries (a second or more to list, past the 5 s test
+// timeout under load) and any process's `.env`.
+const empty = mkdtempSync(join(tmpdir(), 'wrangler-child-env-cwd-'));
+afterAll(() => rmSync(empty, { recursive: true, force: true }));
+
 beforeEach(() => {
   calls.length = 0;
   vi.stubEnv('WRANGLER_LOG_SANITIZE', 'false');
@@ -69,7 +75,7 @@ describe('the secret uploaders: no log file, sanitized logs', () => {
     expect(env.WRANGLER_WRITE_LOGS).toBe('false');
   };
   it('env-secrets (secret put)', () => {
-    defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: tmpdir(), input: 'v', env: { CLOUDFLARE_ACCOUNT_ID: 'a' } });
+    defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: empty, input: 'v', env: { CLOUDFLARE_ACCOUNT_ID: 'a' } });
     secret(last());
     expect(last().CLOUDFLARE_ACCOUNT_ID).toBe('a');
   });
@@ -102,17 +108,17 @@ describe('the secret uploaders: no log file, sanitized logs', () => {
 describe('the other wrangler children: sanitized logs', () => {
   const pinned = (env: NodeJS.ProcessEnv) => expect(env.WRANGLER_LOG_SANITIZE).toBe('true');
   it('env-secrets (secret list)', () => {
-    defaultSecretNames('w', tmpdir(), {});
+    defaultSecretNames('w', empty, {});
     pinned(last());
   });
   it('cloudflare-account (secret list)', () => {
-    defaultListSecrets('w', tmpdir(), {});
+    defaultListSecrets('w', empty, {});
     pinned(last());
   });
   it('deploy-check (wrangler reads, pnpm reads)', () => {
     defaultWrangler('api', ['whoami'], {});
     pinned(last());
-    defaultPnpm(tmpdir(), ['exec', 'wrangler', 'whoami']);
+    defaultPnpm(empty, ['exec', 'wrangler', 'whoami']);
     pinned(last());
   });
   it('instant-signin-check (migrations list)', () => {
@@ -129,7 +135,7 @@ describe('the other wrangler children: sanitized logs', () => {
     pinned(last());
   });
   it('require-migrations', () => {
-    requireMigrations({ configPath: join(tmpdir(), 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_LOG_SANITIZE: 'false' } });
+    requireMigrations({ configPath: join(empty, 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_LOG_SANITIZE: 'false' } });
     pinned(last());
   });
 });
@@ -230,23 +236,23 @@ describe("wrangler's endpoint settings: every wrangler child refuses them (D1159
 
   // Each spawner, with a different name in the shell: refused before anything is spawned.
   const spawners: [string, () => unknown][] = [
-    ['env-secrets (secret put)', () => defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: tmpdir(), input: 'v', env: {} })],
+    ['env-secrets (secret put)', () => defaultEnvSecretsDeps().spawn(['exec', 'wrangler', 'secret', 'put', 'X'], { cwd: empty, input: 'v', env: {} })],
     ['email-issuer (secret put)', () => defaultEmailIssuerDeps().putSecret(M, 'ISSUER_SIGNING_KEY' as never, 'v', {})],
     ['vault-kek (secret put)', () => defaultVaultKekDeps().putSecret(M, 'VAULT_KEK' as never, 'v', {})],
     ['identity-key (secret put)', () => defaultIdentityKeyDeps().putSecret(M, 'IDENTITY_SIGNING_KEY' as never, 'v', {})],
     ['identity-key (secret bulk)', () => defaultIdentityKeyDeps().putSecretsBulk!(M, { A: 'v' } as never, {})],
     ['usage-setup (wrangler)', () => defaultUsageSetupDeps((() => undefined) as never, (() => undefined) as never).wrangler(['secret', 'put', 'X'], 'v')],
-    ['env-secrets (secret list)', () => defaultSecretNames('w', tmpdir(), {})],
-    ['cloudflare-account (secret list)', () => defaultListSecrets('w', tmpdir(), {})],
+    ['env-secrets (secret list)', () => defaultSecretNames('w', empty, {})],
+    ['cloudflare-account (secret list)', () => defaultListSecrets('w', empty, {})],
     ['deploy-check (wrangler)', () => defaultWrangler('api', ['whoami'], {})],
-    ['deploy-check (pnpm)', () => defaultPnpm(tmpdir(), ['exec', 'wrangler', 'whoami'])],
+    ['deploy-check (pnpm)', () => defaultPnpm(empty, ['exec', 'wrangler', 'whoami'])],
     ['instant-signin-check', () => defaultPending(M as never)],
     ['d1 (issuer database)', () => defaultIssuerD1Deps().wrangler(['d1', 'list'])],
     ['d1-move', () => defaultD1MoveDeps().wrangler(['d1', 'list'], {})],
-    ['require-migrations', () => requireMigrations({ configPath: join(tmpdir(), 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_AUTH_URL: VALUE } })],
+    ['require-migrations', () => requireMigrations({ configPath: join(empty, 'wrangler.json'), config: { d1_databases: [{ binding: 'DB', database_name: 'db' }] }, binding: 'DB', required: '0001_x.sql', exists: () => true, env: { WRANGLER_AUTH_URL: VALUE } })],
     ['wranglerEnv (the stamped deploy)', () => wranglerEnv({ WRANGLER_AUTH_URL: VALUE })],
-    ['deploy-env spawnRunner', () => spawnRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(tmpdir(), 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, stdin: 'ignore', quiet: true })],
-    ['deploy-env terminalRunner', () => terminalRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(tmpdir(), 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, useScript: false, stdio: 'ignore' })],
+    ['deploy-env spawnRunner', () => spawnRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(empty, 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, stdin: 'ignore', quiet: true })],
+    ['deploy-env terminalRunner', () => terminalRunner({ argv: [process.execPath, '-e', ''], env: {} }, join(empty, 'never.log'), { env: { WRANGLER_AUTH_URL: VALUE }, useScript: false, stdio: 'ignore' })],
     ['deploy-prepare spawnCapture', () => spawnCapture({ argv: [process.execPath, '-e', ''], env: {} }, { show: false }, { env: { WRANGLER_AUTH_URL: VALUE } })],
   ];
   it.each(spawners.map(([what, f], i) => [what, f, ENDPOINTS[i % ENDPOINTS.length]!] as const))('%s', async (_what, f, name) => {

@@ -22,7 +22,7 @@ export const POINTER = 'Last verified: one note per branch in `docs/verified/`; 
 export const PARTNER_POINTER = 'Last verified against code with every change.';
 /** The newest SDK release a partner can get: tagged, with tarballs. It is the packages' version except while a version
  * bump waits for its release (0.10.0 waits for the Sonic-start swaps); set it to the packages' version when that release
- * is tagged, with the steps in docs/operations.md "A release", step 4. */
+ * is tagged, with the steps in docs/operations.md "A release", step 1. */
 export const RELEASED_SDK_VERSION = '0.9.0';
 /** The partner guide's, which also names the current SDK release. */
 export const integrationPointer = (releasedVersion) => `${PARTNER_POINTER} Current release: SDK ${releasedVersion}.`;

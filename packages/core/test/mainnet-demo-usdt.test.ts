@@ -26,6 +26,7 @@ import { SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
+import { asListed, withListed } from './reviewed-rows.ts';
 import { type Captured, EVM_USER, NOW as SWAP_NOW, SDK_FIXTURES, WALLETS as SWAP_WALLETS, baseSwapWith, evmSubject } from './sodax-subjects.ts';
 
 const BASE_USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2';
@@ -33,17 +34,27 @@ const ARB_USDT = '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9';
 const SONIC_USDT = '0x6047828dc181963ba44974801FF68e538dA5eaF9';
 const USDT_ROWS: Readonly<Record<number, string>> = { 146: SONIC_USDT, 8453: BASE_USDT, 42161: ARB_USDT };
 
-const state = vi.hoisted(() => ({ original: {} as Record<number, Record<string, unknown>>, awaiting: { evm: {} as Record<number, Record<string, unknown>> } }));
+const state = vi.hoisted(() => ({
+  original: {} as Record<number, Record<string, unknown>>,
+  awaiting: { evm: {} as Record<number, Record<string, unknown>> },
+  listedOriginal: {} as Record<number, Record<string, unknown>>,
+  listed: { evm: {} } as { evm: Record<number, Record<string, unknown>> },
+}));
 vi.mock('../src/known-tokens.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
   state.original = original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm as Record<number, Record<string, unknown>>;
-  state.awaiting.evm = withUsdtAwaiting([]);
-  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: state.awaiting };
+  state.listedOriginal = original.KNOWN_TOKENS.evm as Record<number, Record<string, unknown>>;
+  state.listed = { ...original.KNOWN_TOKENS, evm: {} };
+  usdtRowsAwaitingOn([]);
+  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: state.awaiting, KNOWN_TOKENS: state.listed };
 });
+/** The three USDT rows, by chain (literal here: the mock runs before this file's constants exist). */
+function usdtRowsByChain(): Record<number, string> {
+  return { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
+}
 /** Today's awaiting rows with the three USDT rows off, but for those on chains `still` (the mock's list, read per request). */
 function withUsdtAwaiting(still: readonly number[]): Record<number, Record<string, unknown>> {
-  // The three USDT rows, by chain (literal here: the mock runs before this file's constants exist).
-  const rows: Record<number, string> = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
+  const rows = usdtRowsByChain();
   const out: Record<number, Record<string, unknown>> = {};
   for (const [id, r] of Object.entries(state.original)) {
     out[Number(id)] = { ...r };
@@ -51,9 +62,21 @@ function withUsdtAwaiting(still: readonly number[]): Record<number, Record<strin
   }
   return out;
 }
-const awaitingUsdtOn = (...chains: number[]) => {
-  state.awaiting.evm = withUsdtAwaiting(chains);
-};
+/** Today's KNOWN_TOKENS rows with the USDT rows off the awaiting list moved on (as the reviewed change lists them). */
+function withUsdtListed(still: readonly number[]): Record<number, Record<string, unknown>> {
+  const out: Record<number, Record<string, unknown>> = Object.fromEntries(Object.entries(state.listedOriginal).map(([id, r]) => [Number(id), { ...r }]));
+  for (const [id, address] of Object.entries(usdtRowsByChain())) {
+    if (still.includes(Number(id))) continue;
+    const { owed: _owed, ...row } = state.original[Number(id)]![address] as { readonly owed: string };
+    out[Number(id)] = { ...(out[Number(id)] ?? {}), [address]: row };
+  }
+  return out;
+}
+function usdtRowsAwaitingOn(still: readonly number[]): void {
+  state.awaiting.evm = withUsdtAwaiting(still);
+  state.listed.evm = withUsdtListed(still);
+}
+const awaitingUsdtOn = (...chains: number[]) => usdtRowsAwaitingOn(chains);
 afterEach(() => awaitingUsdtOn());
 
 const USER = USDT_BRIDGES.user;
@@ -69,7 +92,7 @@ const CAP = MAINNET_DEMO.txCapUsdMicros;
 /** The build's Sonic config once the three USDT rows are checked (Sonic's USDC, wS and WETH still await). */
 const ON = MAINNET_DEMO_WITH_SONIC;
 /** Every Sonic token and both spoke USDT listed (a config no build makes while rows await: the read-time rule's test). */
-const ALL = mainnetDemoWithSonic(mainnetDemoSonicListing({}), {});
+const ALL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(state.original[146])), {}, withListed(state.listedOriginal as never, state.original));
 const USDT = MAINNET_DEMO_SPOKE_USDT[8453]![BASE_USDT]!;
 const S = ON.evm[146]!.native;
 const ETH = MAINNET_DEMO.evm[8453]!.native;
@@ -217,7 +240,7 @@ describe('the USDT data', () => {
     expect(Object.keys(ON.hub!.tokens)).toEqual([SONIC_USDT]);
     // Any one of the three still awaiting (any letter case): neither chain gains USDT, each is MAINNET_DEMO's own.
     for (const still of [146, 8453, 42161]) {
-      const demo = mainnetDemoWithSonic(mainnetDemoSonicListing({}), { [still]: { [USDT_ROWS[still]!.toLowerCase()]: {} } });
+      const demo = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(state.original[146])), { [still]: { [USDT_ROWS[still]!.toLowerCase()]: {} } }, withListed(state.listedOriginal as never, state.original));
       expect(demo.evm[8453], String(still)).toBe(MAINNET_DEMO.evm[8453]);
       expect(demo.evm[42161], String(still)).toBe(MAINNET_DEMO.evm[42161]);
     }
@@ -526,5 +549,56 @@ describe('without the Sonic switch, all of it is refused, the rows cleared or no
     }
     expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1n), 146), { demo: MAINNET_DEMO }))[0]).toBe('mainnet_not_allowed');
     for (const id of [8453, 42161]) expect(refusal(assess(subject(approve(USDT_ROWS[id]!, OTHER, 1n), id), { demo: MAINNET_DEMO }))).toEqual(unpriced(USDT_ROWS[id]!));
+  });
+});
+
+describe('cleared means listed: off the awaiting list AND on KNOWN_TOKENS as USDT, 6 decimals, at the exact address', () => {
+  /** Sets `id`'s USDT row on KNOWN_TOKENS, at `address` (undefined: not listed, as a deletion leaves it); none of the three awaits. */
+  const listUsdt = (id: number, row: Record<string, unknown> | undefined, address = USDT_ROWS[id]!): void => {
+    const { [USDT_ROWS[id]!]: _was, ...others } = state.listed.evm[id] ?? {};
+    state.listed.evm = { ...state.listed.evm, [id]: row === undefined ? others : { ...others, [address]: row } };
+  };
+  const reviewedRow = (id: number) => asListed({ row: state.original[id]![USDT_ROWS[id]!] }).row!;
+  /** No spoke USDT in the config, and every USDT send, router-wallet approval and bridge refused (`ALL` lists them all). */
+  const allRefused = (why: string): void => {
+    const demo = mainnetDemoWithSonic();
+    expect(demo.evm[8453], why).toBe(MAINNET_DEMO.evm[8453]);
+    expect(demo.evm[42161], why).toBe(MAINNET_DEMO.evm[42161]);
+    for (const id of [146, 8453, 42161]) expect(refusal(assess(subject(transfer(USDT_ROWS[id]!, OTHER, 1_000_000n), id), { demo: ALL })), `${why}: ${id}`).toEqual(unpriced(USDT_ROWS[id]!));
+    expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1_000_000n), 146), { demo: ALL })), why).toEqual(unpriced(SONIC_USDT));
+    for (const [from, to] of DIRECTIONS) expect(run(built(from, to), { demo: ALL }).ok, `${why}: ${from} → ${to}`).toBe(false);
+  };
+
+  it('all three moved onto KNOWN_TOKENS: cleared, so the config lists both spoke USDT and every direction reads', () => {
+    const demo = mainnetDemoWithSonic();
+    expect(Object.hasOwn(demo.evm[8453]!.tokens, BASE_USDT) && Object.hasOwn(demo.evm[42161]!.tokens, ARB_USDT)).toBe(true);
+    expect(Object.keys(mainnetDemoSonicListing().tokens)).toEqual([SONIC_USDT]);
+    for (const [from, to] of DIRECTIONS) expect(run(built(from, to), { demo: ALL }).ok, `${from} → ${to}`).toBe(true);
+    // The same by argument: all three deleted (off both lists), nothing; moved, both spoke USDT.
+    expect(mainnetDemoWithSonic(mainnetDemoSonicListing({}, {}), {}, {}).evm[8453]).toBe(MAINNET_DEMO.evm[8453]);
+    expect(Object.hasOwn(mainnetDemoWithSonic(mainnetDemoSonicListing({}, {}), {}, withListed({}, state.original)).evm[8453]!.tokens, BASE_USDT)).toBe(true);
+  });
+
+  it.each([146, 8453, 42161])('the row on %s deleted without being listed: refused, as while it awaited', (id) => {
+    listUsdt(id, undefined);
+    allRefused(`${id} deleted`);
+    if (id === 146) expect(mainnetDemoSonicListing().tokens).toEqual({});
+  });
+
+  it.each([146, 8453, 42161])('the row on %s listed, but not as USDT with 6 decimals at the exact address: refused', (id) => {
+    const row = reviewedRow(id);
+    const address = USDT_ROWS[id]!;
+    const other = `${address.slice(0, -1)}${address.endsWith('0') ? '1' : '0'}`;
+    for (const [why, r, at] of [
+      ['18 decimals', { ...row, decimals: 18 }, address],
+      ['5 decimals', { ...row, decimals: 5 }, address],
+      ['another symbol', { ...row, symbol: 'USDC' }, address],
+      ['a collectible', { ...row, kind: 'collectible' }, address],
+      ['another address', row, other],
+      ['the address in lower case, not as the demo names it', row, address.toLowerCase()],
+    ] as const) {
+      listUsdt(id, r, at);
+      allRefused(`${id}: ${why}`);
+    }
   });
 });

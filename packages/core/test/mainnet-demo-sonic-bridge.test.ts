@@ -28,6 +28,8 @@ import {
   sonicPreviewTarget,
   usdOf,
 } from '../src/mainnet-demo.ts';
+import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
+import { asListed } from './reviewed-rows.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
@@ -59,7 +61,7 @@ const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Hex;
 /** Base's USDT (Tether's token on Base). */
 const BASE_USDT_ADDRESS = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2' as Hex;
 /** The Sonic config once the Tech Lead has reviewed Sonic's four tokens (none awaiting). */
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
 const CAP = MAINNET_DEMO.txCapUsdMicros;
 const S = FULL.evm[146]!.native;
 const ETH = MAINNET_DEMO.evm[8453]!.native;

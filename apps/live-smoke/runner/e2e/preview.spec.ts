@@ -12,7 +12,6 @@ import { E2E_ENV, LIVE_SMOKE_PREVIEW_UPSTREAM, PREVIEW_RPCS } from '../../../e2e
 import { WETH9, WETH9_DEPOSIT_SELECTOR } from '../../src/calls.ts';
 import { Budget, capsFor, readBudgetFile } from '../budget.ts';
 import { defaultChecks } from '../checks/index.ts';
-import { DEPOSIT_TOPIC } from '../../../../packages/core/src/evm-preview/harmless-notes.ts';
 import type { PageServer } from '../page-server.ts';
 import { profileDir } from '../profiles.ts';
 import { defaultLaunch, runSmoke, type Launch } from '../run.ts';
@@ -44,6 +43,9 @@ const depositWorld = (chainId: number, me: string): World => {
   return world({ chainId, before: { native: 10n ** 18n }, change: { native: -1n, [weth]: 1n }, user: { kind: 'ok', gasUsed: 45_000n, logs: [{ address: weth, topics: [DEPOSIT_TOPIC, `0x${word(me)}`], data: `0x${word(1n)}` }] } });
 };
 const plainWorld = (chainId: number): World => world({ chainId, before: { native: 10n ** 18n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [] } });
+
+/** keccak-256 of `Deposit(address,uint256)`, WETH9's event (copied: only the approval window may import the preview module). */
+const DEPOSIT_TOPIC = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c';
 
 let scenario: Scenario = {};
 

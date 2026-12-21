@@ -130,6 +130,8 @@ describe('the module in the package', () => {
       p === 'apps/e2e/test/stack.test.ts' ||
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       p === 'apps/e2e/tests/approval-preview-mainnet-demo.spec.ts' ||
+      // The live smoke runner's own e2e test: the scripted node answers its stand-in providers.
+      p === 'apps/live-smoke/runner/e2e/preview.spec.ts' ||
       PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
     // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table (and the

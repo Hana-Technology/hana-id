@@ -1,0 +1,77 @@
+{
+  "_about": "Read-only JSON-RPC reads on Sonic mainnet (146), 2026-12-21, for piece D1 of the Sonic swaps plan (the USDC bridge to Sonic): Sodax's sodaUSDC vault's entry for Sonic's own USDC and the vault's rate-limit contract. Nothing was signed or sent. Both providers answered every read identically (each at its own latest block). The rate-limit contract's source and settings are from the D5 reading (SonicScan's verified source), not from this file. Used by test/sodax-bridge-to-sonic.test.ts.",
+  "read": "2026-12-21",
+  "providers": [
+    {
+      "url": "https://rpc.soniclabs.com",
+      "operator": "Sonic Labs",
+      "block": 84405035,
+      "blockHash": "0xd84fd2b0e59c93fc84f4a37b2ff9b30494d37752fc82ce8362c07b3b0a3d0f05"
+    },
+    {
+      "url": "https://sonic-rpc.publicnode.com",
+      "operator": "Allnodes (PublicNode)",
+      "block": 84405037,
+      "blockHash": "0xe9939733081fdf8e47741e27ada239f16ba3b49b1d55c89a9b325c04639d759d"
+    }
+  ],
+  "chainId": 146,
+  "vault": "0xAbbb91c0617090F0028BDC27597Cd0D038F3A833",
+  "usdc": "0x29219dd400f2Bf60E5a23d13Be72B486D4038894",
+  "tokenInfo(usdc)": {
+    "decimals": 6,
+    "depositFee": "0",
+    "withdrawalFee": "0",
+    "maxDeposit": "1000000000000",
+    "isSupported": true
+  },
+  "usdc.balanceOf(vault)": "37042629113",
+  "rateLimits()": {
+    "_about": "The vault's `rateLimits()` (IRateLimits): an ERC-1967 proxy (the same 163-byte proxy build as the other Sodax proxies on Sonic), owned by Sodax's Safe on Sonic, read a few blocks later (84,405,053 and 84,405,056). From its verified source (the D5 reading, SonicScan): it limits a vault's share supply and a holder's share balance, nothing per token; any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults; the USDC vault has a supply floor of 100,000 sodaUSDC, which a bridge (minting then burning the same shares) can't trip. Not yet on the upgrade watch.",
+    "proxy": "0xA1986e8B7FE5657822e593297cfA1A85354911CC",
+    "proxyBytes": 163,
+    "proxyCodeHash": "0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2",
+    "eip1967Implementation": "0xda891dcefab4c8faa85be7e66d952e01d9d6e41a",
+    "eip1967Admin": "0x0000000000000000000000000000000000000000",
+    "implementationBytes": 11422,
+    "implementationCodeHash": "0xd278361e9db9c7e29eff6bdc1c78a9286298cf4a0dce3d1cab265d1a995e9265",
+    "owner()": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f"
+  },
+  "maxDeposit": {
+    "_about": "`tokenInfo(usdc).maxDeposit` caps what the vault may hold of Sonic's USDC in total (VaultToken.sol: currentBalance + amount <= maxDeposit), not one deposit. A deposit of Sonic's USDC (a bridge from Sonic) fails on the hub once the vault is full; a bridge to Sonic deposits the source's hub asset (its own member's cap) and needs the vault to hold the USDC it withdraws.",
+    "heldUsdc": "37042629113",
+    "roomUsdc": "962957370887"
+  },
+  "withdrawPaysTheCaller": {
+    "_about": "A real vault withdrawal on Sonic, read 2026-12-21 from both providers (the same receipt, block and logs): the account that burns its sodaUSDC receives Sonic's USDC straight from the vault, rounded down to 6 decimals. So `withdraw` pays the hub wallet that calls it, and a bridge to Sonic needs its fourth call (the transfer to the user) to deliver anything.",
+    "tx": "0xd40868b4d4ffb904b10d1cd8e963fecf0eb6c922c1d883884f616893b4b3fc60",
+    "block": 84400837,
+    "blockHash": "0x577e6be2a84049b5e28a564a4fef6342b235ba62695b5c2e69ec4009b516d588",
+    "status": "0x1",
+    "caller": "0xe77e9642c0953f804f5051e12b36b4adf86fd0ef",
+    "sharesBurned": "4924999999999999999",
+    "usdcReceived": "4924999",
+    "logs": {
+      "burn": {
+        "logIndex": "0x8",
+        "address": "0xabbb91c0617090f0028bdc27597cd0d038f3a833",
+        "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000e77e9642c0953f804f5051e12b36b4adf86fd0ef",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000000044591d67fecc7fff"
+      },
+      "payout": {
+        "logIndex": "0x9",
+        "address": "0x29219dd400f2bf60e5a23d13be72b486d4038894",
+        "topics": [
+          "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+          "0x000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a833",
+          "0x000000000000000000000000e77e9642c0953f804f5051e12b36b4adf86fd0ef"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000000000000000004b2647"
+      }
+    }
+  }
+}

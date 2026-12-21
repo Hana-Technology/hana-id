@@ -852,3 +852,39 @@ function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDeposit
     hubWallet: d.hubWallet,
   };
 }
+
+/**
+ * What a bridge that starts on Sonic is read against (sodax-sonic-bridge.ts readSodaxSonicBridge): Sodax's wallet
+ * router and the code its wallets run, read from their source on 2026-12-21 (the Sodax integration doc, section 13),
+ * and the sodaUSDC vault and hub asset manager its last four calls go through, as every bridge's do. What the reader
+ * rests on: `route` takes the wallet from the sender alone (salt = keccak256(router ‖ sender)) and nothing in the calls
+ * can name another; only the router may make a wallet run calls, and the router's owner (Sodax's Safe on Sonic); a
+ * call that reverts reverts the whole `route`, while one that returns `false`, or a call to an address with no code,
+ * is not caught, so each call's target is pinned to a contract that reverts on failure. `records` are the upgrade
+ * watch's records of all of it: the router, the wallet code and the router's pending owner; the hub asset manager, its
+ * settings, its message layer and validators and the owner Safe on Sonic; the vault and every member's USDC hub asset;
+ * and every member network's own records (where the bridge may deliver). A change in any of them names this reading;
+ * the record and this pin change together, after the new code has been read again.
+ */
+export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
+  router: Object.freeze({ code: 'sodax-sonic-wallet-router', proxy: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733', implementation: '0x6325cdcbfa700ce5bf662e273a65a54ad1d435fa', implementationCodeHash: '0x6f46bfb818e45977e78368d44c3226b475fe66d97a1d8b4c8bc70beb7a53f7d2' }),
+  /** The code every router wallet runs: the router's slot 0, and the code at that address. */
+  routerWallet: Object.freeze({ code: 'sodax-sonic-router-wallet', holder: '0xc67c3e55c665e78b25dc9829b3aa5af47d914733', implementation: '0x213de7fa4f664c3551bb040a8bdafab4513071fa', implementationCodeHash: '0xadefa2f090b587abfc8d4454a2cb35eb2eef3249cf2bc5a943b29a96249e94b2' }),
+  vault: Object.freeze({ code: 'sodax-usdc-vault', proxy: '0xabbb91c0617090f0028bdc27597cd0d038f3a833', implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8', implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22' }),
+  hubAssetManager: Object.freeze({ code: 'sodax-hub-asset-manager', proxy: '0x60c5681bd1db4e50735c4ca3386005a4ba4937c0', implementation: '0xe2cac39dc98b690e96aa0926ed48dbc8933b427b', implementationCodeHash: '0x63232785591059f647154aa606ca0e551a6876c277282ef506d587b992ebd8ca' }),
+  records: Object.freeze([
+    'sodax-sonic-wallet-router',
+    'sodax-sonic-router-wallet',
+    'sodax-sonic-wallet-router-settings',
+    'sodax-hub-asset-manager',
+    'sodax-hub-asset-manager-settings',
+    'sodax-message-layer-sonic',
+    'sodax-message-validators-sonic',
+    'sodax-owner-safe-sonic',
+    'sodax-usdc-vault',
+    ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
+    ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
+  ]) as readonly string[],
+  /** The day of the reading. */
+  date: '2026-12-21',
+});

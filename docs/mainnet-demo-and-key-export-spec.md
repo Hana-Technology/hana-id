@@ -59,6 +59,12 @@ Lead. With it: a plain S send, `approve(Intents, exact)` on a listed Sonic token
 (`createIntent`) to Base, Arbitrum or Stellar, and payouts on Sonic from Base, Arbitrum and Stellar, all under the
 $9.99 cap. Every Solana and Sui leg on Sonic (either way) stays refused.
 
+**Current state (piece D4, the USDC bridge, built and off behind the same switch):** a USDC bridge from Base or
+Arbitrum to Sonic, and from Sonic to Base, Arbitrum or Stellar (a `route` on Sodax's wallet router, signed on Sonic,
+valued as the USDC amount plus its fee), with the exact approval before it to the user's own Sodax wallet on Sonic
+(Sonic's USDC only, counted in full). One bridge or swap per request; no USDT. Both directions need Sonic's USDC off the
+list awaiting the Tech Lead, so today none is signed.
+
 ### The rule, end to end
 
 The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `mainnet_not_allowed`, as D39 says,

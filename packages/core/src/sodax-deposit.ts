@@ -753,14 +753,14 @@ function swapFeeEntry(data: Uint8Array): SodaxSwapFee {
 
 /**
  * Whether a bridge's withdrawal names the vault's member on Sonic itself (SODAX_USDC_VAULT_HUB_MEMBER, Sonic's USDC)
- * and the caller takes it there: its listing has a `hub` member (an own property) that lists Sonic's USDC, and the
+ * and the caller takes it there: its listing has a `hub` member (an own property, its `tokens` one too) that lists Sonic's USDC, and the
  * source isn't that member (a bridge from Sonic back to Sonic is not read, as a bridge back to any source's own
  * network isn't).
  */
 function deliversOnSonic(listing: SodaxAssetListing, src: { readonly hubAsset: string }, withdrawAsset: string): boolean {
   const member = SODAX_USDC_VAULT_HUB_MEMBER.hubAsset;
   const hub = Object.hasOwn(listing, 'hub') ? listing.hub : undefined;
-  return hub !== undefined && eq(withdrawAsset, member) && !eq(src.hubAsset, member) && Object.keys(hub.tokens).some((a) => eq(a, member));
+  return hub !== undefined && Object.hasOwn(hub, 'tokens') && eq(withdrawAsset, member) && !eq(src.hubAsset, member) && Object.keys(hub.tokens).some((a) => eq(a, member));
 }
 
 /**

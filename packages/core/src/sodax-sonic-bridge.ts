@@ -2,7 +2,8 @@
 // own address on Sodax's wallet router, as @sodax/sdk builds it (BridgeService `createBridgeIntent`, SonicSpokeService
 // `deposit`). The router runs the calls from the sender's own Sodax wallet on Sonic (its router wallet), all or nothing.
 // Pure: it reads only the signed bytes, the signing address and the caller's listing, and derives the user's router
-// wallet offline. Nothing calls it yet, and no build signs anything on 146 because of it.
+// wallet offline. Its one caller is the staff mainnet demo (mainnet-demo.ts assessEvm), with the Sonic config only (its
+// one Sonic switch).
 //
 // A bridge is read completely or not read: `not_sodax` (not a call to the wallet router on Sonic), `unread` with the
 // reason and the words (the deposit reader's reasons), or `bridge`, the same bridge reading a deposit's hub calls give
@@ -110,7 +111,8 @@ export function readSodaxSonicBridge<H extends SodaxListedAsset>(tx: DecodedEvmT
   if (tx.chainId !== BigInt(SODAX_SONIC.chainId) || tx.to === null || !eq(tx.to, SODAX_SONIC.walletRouter)) return { kind: 'not_sodax' };
   return reading(() => {
     const hub = (Object.hasOwn(options.listing, 'hub') ? options.listing.hub : undefined) ?? unknownCall('a Sodax bridge on a chain Journear doesn’t list');
-    const asset = tokenOf(hub.tokens, SODAX_SONIC_USDC.address);
+    // `tokens` as an own property too, as `hub` is: an inherited list is no listing.
+    const asset = tokenOf(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}, SODAX_SONIC_USDC.address);
     if (tx.selector !== ROUTE.selector || tx.value !== 0n) unknownCall('a Sodax call other than a bridge');
     const [list] = decodeOr(ROUTE, from0xHex(tx.data), 'a Sodax call other than a bridge');
     if (!list || list.kind !== 'array' || list.items.length !== ROUTE_CALLS) return unknownCall('a Sodax call other than a bridge');

@@ -15472,11 +15472,20 @@ What follows is the original checklist; where it disagrees with the state above,
     never counts in this one. `--rerun` runs every
     step (and keeps the new pass). `--full` never reads or writes one, and `pnpm deploy:env` reads only
     `full-<tree>.json`, so a routine pass never stands in for a full one.
-  - **The unit tests' vitest workers follow it too (D985, 2026-12-09).** The unit stage runs 4 packages at a time,
-    each with vitest's own number of workers (the cores less one). Up to half the cores busy that is unchanged; from
-    there to every core busy each package's workers fall in step, to 2 (1 on a 1- or 2-core machine: never more than
-    vitest's own number). The header says what it chose (`unit:     7 vitest workers per package, 4 packages at a time
-    (load 12.0 on 16 cores; HANA_TEST_WORKERS sets it)`).
+  - **The unit tests' vitest workers follow it too (D985, 2026-12-09; capped 2026-12-21).** The unit stage runs 4
+    packages at a time (the API in its own lane, 3 more beside it). Together they get at most 2 vitest workers a core:
+    a quarter of that each, so 5 per package on the Mac mini's 10 cores (20 in all) and 8 on 16 cores, never more than
+    vitest's own number (the cores less one), at least 1. Before the cap each package took vitest's own number, 4 × 9 =
+    36 workers on the mini, and tests of about 0.4 s alone went past vitest's 5 s there, a different test each time
+    (2026-12-21: `approval-preview.test.ts` in verify-bm650, `reviewed-programs-solana.test.ts` in bm650c). Not 1 a
+    core: 3 per package made the unit stage 51 s longer on the mini (5m05s to 5m56s; much of a worker's time is waiting
+    for its workerd or its imports). From more than half the cores busy at the start to every core busy each package's
+    workers fall in step from the cap, to 2 (or the cap, if less). The header says what it chose (`unit:     5 vitest
+    workers per package, 4 packages at a time (at most 2 a core in all; load 1.3 on 10 cores; HANA_TEST_WORKERS sets
+    it)`). Under verify a test's time limit is also 15 s instead of vitest's 5 s, where its config sets none
+    (`VERIFY_TEST_TIMEOUT` in `scripts/vitest-retry.mjs`; each config spreads `verifyRetry()` first, so its own
+    `testTimeout` wins, and a test checks that order): a second layer for a busy moment, while a test that hangs still
+    fails. A plain `pnpm test` keeps 5 s.
     `HANA_TEST_WORKERS=<n>` (1 to 64) sets the number outright. verify sets it on the unit steps only; vitest reads it
     through `scripts/vitest-retry.mjs` (its `maxWorkers`), and only beside `HANA_TEST_RETRY=1`, so a plain `pnpm test`
     is unchanged. The same tests run, fewer at a time, and the number is no part of a step's fingerprint (`--resume`).

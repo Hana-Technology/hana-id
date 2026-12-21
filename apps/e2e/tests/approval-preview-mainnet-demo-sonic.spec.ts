@@ -10,6 +10,7 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
+import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../../../packages/core/src/known-tokens.ts';
 import { sodaxSonicRouterWallet } from '../../../packages/core/src/sodax-sonic.ts';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
@@ -25,6 +26,16 @@ const SONIC = SONIC_PREVIEW_RPCS[146];
 const BASE = MAINNET_PREVIEW_RPCS[8453];
 const SONIC_ON = { testApp: true, mainnetDemo: true, mainnetDemoSonic: true } as const;
 const GAS = { nonce: '0x1', gas: '0x7a120', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', type: '0x2' };
+/**
+ * The demo's price book as the vault sends it, with S's price live (at its fixed value): a swap valued at S's price is
+ * refused while S is on the fixed table, so the allowed swap needs S live.
+ */
+const sLivePrices = () => {
+  const b = fixedMainnetDemoPrices();
+  return { atMs: Date.now(), assets: { ...b.assets, S: { usdMicros: b.assets.S.usdMicros, source: 'live' } } };
+};
+/** The same book with every price on the fixed table, S's included. */
+const fixedPrices = () => ({ ...fixedMainnetDemoPrices(), atMs: Date.now() });
 /** Sonic's USDC (core known-tokens.ts): awaiting the Tech Lead's check of Circle's page until its row moves. */
 const SONIC_USDC = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
 const usdcAwaiting = Object.keys(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] ?? {}).some((a) => a.toLowerCase() === SONIC_USDC.toLowerCase());
@@ -83,8 +94,8 @@ async function openWindow(page: Page): Promise<Page> {
   return popup;
 }
 
-/** Posts `tx` from `address` to the window as its vault would, with the Sonic switch's flags. */
-async function show(popup: Page, tx: Record<string, string>, address: string): Promise<string> {
+/** Posts `tx` from `address` to the window as its vault would, with the Sonic switch's flags and `extra` (its prices). */
+async function show(popup: Page, tx: Record<string, string>, address: string, extra: Record<string, unknown> = {}): Promise<string> {
   const { bytes } = approvalContent({ v: 1, id: 'e2e', method: 'eth_signTransaction', params: { tx: tx as never } });
   const chainId = Number(tx.chainId);
   return popup.evaluate(
@@ -96,7 +107,7 @@ async function show(popup: Page, tx: Record<string, string>, address: string): P
       window.dispatchEvent(event);
       return id;
     },
-    { bytes: Array.from(bytes), address, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN, flags: SONIC_ON, chainId },
+    { bytes: Array.from(bytes), address, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN, flags: { ...SONIC_ON, ...extra }, chainId },
   );
 }
 
@@ -118,17 +129,32 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     for (const o of [SONIC.rpc, SONIC.rpcFallback, BASE.rpc, BASE.rpcFallback]) expect(policy, o).toContain(o);
   });
 
-  test('a Sonic swap (10 S → USDC on Base): the demo’s banner, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
+  test('a Sonic swap (10 S → USDC on Base), S’s price live: the demo’s banner, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(146);
     const popup = await openWindow(page);
-    const id = await show(popup, sonicSwap(), ME);
+    const id = await show(popup, sonicSwap(), ME, { demoPrices: sLivePrices() });
+    await expect(popup.getByText(/This can move about \$/u)).toBeVisible();
     await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
     await expect(popup.locator('.preview-slot')).toBeVisible();
     await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([SONIC.rpc, SONIC.rpcFallback].sort());
     await arm(popup);
     await popup.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
+  });
+
+  test('the same swap with S’s price on the fixed table: the can’t-value state (no amount), and no preview', async ({ page, context }) => {
+    const providers = await provide(context);
+    providers.script = () => chainWorld(146);
+    const popup = await openWindow(page);
+    await show(popup, sonicSwap(), ME, { demoPrices: fixedPrices() });
+    // The window can't value it, so it shows the limit alone and previews nothing; the vault refuses it in the demo's
+    // can't-value words before the key is used (core mainnet-demo-sonic-fixed-s.test.ts).
+    await expect(popup.locator('.mainnet-demo')).toContainText('Journear’s limit is $9.99 each time.');
+    await expect(popup.getByText(/This can move about/u)).toHaveCount(0);
+    await popup.waitForTimeout(500);
+    await expect(popup.locator('.preview-slot')).toHaveCount(0);
+    expect(providers.calls).toEqual([]);
   });
 
   test(`the USDC bridge Base → Sonic: ${usdcAwaiting ? 'Sonic’s USDC awaits the Tech Lead, so it can’t be valued: no amount, no bridge line, no preview' : 'the bridge line, previewed on Base'}`, async ({ page, context }) => {

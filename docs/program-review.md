@@ -236,7 +236,8 @@ The record watches each of them:
 - an upgradeable proxy: its EIP-1967 implementation and both code hashes, its admin and beacon slots, its owner (the
   Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through; for the hub manager on
   Sonic, which the Solana and Sui rate limits take their admin messages from, one plain key, `hubAdmin`, a known risk
-  and the record check's one exception), and where recorded its pending owner (the hub manager's: none);
+  and the record check's one exception), and where recorded its pending owner (the hub manager's: none; its slot 0, the message layer it sends
+  through, is pinned as a raw storage word, its code being unverified);
 - a program's settings that change what it does with no upgrade: each recorded storage word (`evm-storage`), its
   slot derived from the storage layout and confirmed against the getter;
 - the hub wallet's code, which has no upgrade path of its own: the address the wallet factory's slot 0 names (every

@@ -1085,6 +1085,20 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       owner: HUB_ADMIN,
       pendingOwner: ZERO_ADDRESS,
     }),
+    {
+      // The hub manager's slot 0, pinned as a raw word: it holds the message layer the hub manager sends through (its
+      // `connection`, one clean address word; slots 1 to 7 are zero). Its code isn't verified, so no layout is derived
+      // and no other slot is named; the owner could re-point it with no upgrade. Read 2026-12-21 at block 84,406,211
+      // from Sonic Labs and PublicNode, which agreed (chain 146).
+      kind: 'evm-storage',
+      id: 'sodax-hub-manager-settings',
+      name: 'Sodax hub manager slot 0',
+      network: 'sonic',
+      contract: HUB_MANAGER,
+      layout:
+        'Unverified code (not on Sourcify): slot 0 read raw. It holds the message layer the hub manager sends through (`connection()` answers the same address); slots 1 to 7 were zero when read. The record check holds it to the hub asset manager settings’ `connection`.',
+      words: [{ label: 'hub manager slot 0 (message layer)', slot: '0x0', value: addressWord(MESSAGE_LAYER) }],
+    },
     hubAsset({ id: 'sodax-hub-asset-base-eth', name: 'Sodax hub asset: Base ETH', proxy: '0x70178089842be7f8e4726b33f0d1569db8021faa', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-base-usdc', name: 'Sodax hub asset: Base USDC', proxy: '0x72e852545b024ddcbc5b70c1bcbdaa025164259c', proxyCodeHash: HUB_ASSET_PROXY_CODE_HASH }),
     hubAsset({ id: 'sodax-hub-asset-base-eurc', name: 'Sodax hub asset: Base EURC', proxy: '0x228615a4e0cb4cb1a8931605301661db2782adb8', proxyCodeHash: HUB_ASSET_EURC_PROXY_CODE_HASH }),

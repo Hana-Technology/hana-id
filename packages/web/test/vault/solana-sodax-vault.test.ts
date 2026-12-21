@@ -579,6 +579,8 @@ describe('the signer’s time and prices are read after the popup', () => {
       EURC: { usdMicros: '1165500', source: 'live' },
       SOL: { usdMicros: sol, source: 'live' },
       SUI: { usdMicros: '1617000', source: 'live' },
+      S: { usdMicros: '25935', source: 'live' },
+      USDT: { usdMicros: '1049790', source: 'live' },
     },
   });
   /**

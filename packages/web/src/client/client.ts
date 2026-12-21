@@ -256,10 +256,11 @@ export interface MainnetDemoPrices {
    */
   atMs: number | null;
   /**
-   * ETH, XLM, USDC and EURC; SOL and SUI too (since SDK 0.10.0), absent only while Journear Passport's side of your
-   * environment is older than this SDK.
+   * ETH, XLM, USDC and EURC; SOL, SUI, S (Sonic's coin) and USDT too (since SDK 0.10.0), absent only while Journear
+   * Passport's side of your environment is older than this SDK. A token is valued at its asset's price: wS at S's,
+   * WETH on Sonic at ETH's.
    */
-  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice> & { SOL?: MainnetDemoPrice; SUI?: MainnetDemoPrice };
+  assets: Record<MainnetDemoPageAsset, MainnetDemoPrice> & { SOL?: MainnetDemoPrice; SUI?: MainnetDemoPrice; S?: MainnetDemoPrice; USDT?: MainnetDemoPrice };
 }
 
 /**

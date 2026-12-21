@@ -177,8 +177,8 @@ describe('auth origin Worker', () => {
     }
   });
 
-  it('the approval popup reaches the mainnet demo’s balance endpoints (Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
-    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org`);
+  it('the approval popup reaches the mainnet demo’s balance endpoints (Sonic’s pair, Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
+    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org`);
     expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.
     for (const path of ['/login', '/login/callback', '/export']) {
@@ -186,11 +186,25 @@ describe('auth origin Worker', () => {
     }
   });
 
+  it('Sonic’s two balance providers are in /approve’s header only with MAINNET_DEMO_BALANCE set, and on no other page', async () => {
+    const sonic = ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'];
+    const on = csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`));
+    for (const origin of sonic) expect(on).toContain(origin);
+    for (const vars of [{}, { MAINNET_DEMO_BALANCE: undefined }, { EVM_PREVIEW_ORIGINS: 'https://a.preview.test' }]) {
+      const off = csp(await call(authWorker, authEnv(vars), `${AUTH}/approve`));
+      for (const origin of sonic) expect(off).not.toContain(origin);
+    }
+    for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/approve')) {
+      const header = csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`));
+      for (const origin of sonic) expect(header, path).not.toContain(origin);
+    }
+  });
+
   it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set, after the demo’s origins', async () => {
     const preview = 'https://a.preview.test https://b.preview-two.test';
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview, MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(
-      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
+      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
     );
     // Off (unset or empty): /approve as before.
     for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
@@ -470,6 +484,21 @@ describe('auth origin Worker', () => {
       expect(res.status).toBe(405);
       expect(res.headers.get('allow')).toBe('GET, HEAD');
     }
+  });
+
+  it('adds the spares after rpcFallback to the export and home pages’ connect-src; an unusable value is a 503', async () => {
+    const both = { NEAR_RPC_FALLBACK: 'https://rpc.fallback.test/v1', NEAR_RPC_FALLBACK_SPARES: JSON.stringify(['https://rpc.spare.test/near-testnet']) };
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/export`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com`);
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/home`))).toContain('connect-src https://api.test https://rpc.test https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com');
+    // Pages that read no NEAR never list one.
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/login/callback`))).not.toContain('rpc.spare.test');
+    expect(csp(await call(authWorker, authEnv({ NEAR_RPC_FALLBACK_SPARES: both.NEAR_RPC_FALLBACK_SPARES }), `${AUTH}/export`))).not.toContain('rpc.spare.test');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const bad of ['["not a url"]', '["https://*"]', '["https://a;b.zan.top"]']) {
+      expect((await call(authWorker, authEnv({ ...both, NEAR_RPC_FALLBACK_SPARES: bad }), `${AUTH}/export`)).status, bad).toBe(503);
+    }
+    expect(errors).toHaveBeenCalledTimes(3);
+    errors.mockRestore();
   });
 
   it('adds rpcFallback to the export page’s connect-src when set; an unusable value is a 503', async () => {

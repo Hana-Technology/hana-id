@@ -164,6 +164,7 @@ describe('manifestSchema: emailIssuer', () => {
     const m = block();
     expect(issues(m)).toEqual([]);
     delete (m as Record<string, unknown>).rpcFallback;
+    delete (m as Record<string, unknown>).rpcFallbackSpares;
     expect(issues(m).join()).toContain('needs rpcFallback');
   });
 
@@ -172,6 +173,7 @@ describe('manifestSchema: emailIssuer', () => {
     const local = { name: 'local-dev', apiUrl: 'http://127.0.0.1:8787', rpc: 'http://127.0.0.1:3030' };
     const m = { ...raw(), ...local };
     delete (m as Record<string, unknown>).rpcFallback;
+    delete (m as Record<string, unknown>).rpcFallbackSpares;
     delete (m as Record<string, unknown>).ckdNetworkKeySource;
     delete (m as Record<string, unknown>).vaultOrigin;
     delete (m as Record<string, unknown>).authOrigin;

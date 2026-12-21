@@ -42,7 +42,7 @@ jobs:
       web: ${{ steps.changes.outputs.web }}
       e2e: ${{ steps.changes.outputs.e2e }}
       evm: ${{ steps.changes.outputs.evm }}
-      playwright_args: ${{ steps.changes.outputs.playwright_args }}
+      playwright_browsers: ${{ steps.changes.outputs.playwright_browsers }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -140,7 +140,8 @@ jobs:
           persist-credentials: false
       # rustup installs the toolchain pinned in rust-toolchain.toml (incl. wasm32 target) on first use.
       - run: rustup show active-toolchain
-      # Saved by pushes only: a PR restores its base branch's cache and adds none (the repository's 10 GB, D857).
+      # The Rust cache is saved by pushes only: a PR restores its base branch's cache and adds none of this one (the
+      # repository's 10 GB, D857). setup-node's pnpm cache does save on PRs, in the PR's own scope.
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
         with:
           workspaces: |
@@ -222,10 +223,12 @@ jobs:
       - run: forge test
       - run: node scripts/generate.mjs --check
 
+  # 45 minutes (2026-12-21; was 30): the last run, 2026-11-04, took 10 min, and the unit tests have grown since (about
+  # 6 min on the 16-core dev Mac in `pnpm verify --full`, 2026-12-18), so a 4-vCPU runner may need 20-35.
   typescript:
     name: TypeScript (typecheck + tests)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -283,12 +286,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run pack:check
 
+  # One job per browser, side by side (2026-12-21): on a 4-vCPU runner with the config's 2 workers Chromium alone is
+  # expected to take about 20-30 min (17 min on the dev Mac in `pnpm verify --full`, 2026-12-18, with three stacks
+  # sharing 16 cores), so the three one after another could not finish in the old single job's 40 minutes. 55 minutes
+  # each: the install, the build and a retry's worth on top. If a browser still runs out, split it with `--shard`.
+  # Chromium on PRs; all three after a merge (a push to next, develop or main) and on manual runs (D857;
+  # scripts/ci-changes.mjs `playwright_browsers`). fail-fast off: one browser's failure doesn't cancel the others.
   playwright:
-    name: Playwright
+    name: Playwright (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: ${{ fromJSON(needs.changes.outputs.playwright_browsers) }}
     defaults:
       run:
         working-directory: apps/e2e
@@ -303,22 +316,17 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         working-directory: .
-      # The browsers Playwright 1.64.1 pins, with their system libraries: only the ones this run tests.
-      - name: Install the browsers
+      # The browser Playwright 1.64.1 pins, with its system libraries (apt): only this job's.
+      - name: Install the browser
         env:
-          PLAYWRIGHT_ARGS: ${{ needs.changes.outputs.playwright_args }}
-        run: |
-          read -ra browsers <<< "${PLAYWRIGHT_ARGS//--project /}"
-          if [ "${#browsers[@]}" -eq 0 ]; then pnpm run e2e:install; else pnpm exec playwright install --with-deps "${browsers[@]}"; fi
-      # The suite builds the vault and auth bundles for its local env and starts the local stack itself. Chromium on
-      # PRs; all three after a merge (a push to next, develop or main) and on manual runs (D857).
+          BROWSER: ${{ matrix.browser }}
+        run: pnpm exec playwright install --with-deps "$BROWSER"
+      # The suite builds the vault and auth bundles for its local env and starts the local stack itself.
       - name: Playwright
         id: e2e
         env:
-          PLAYWRIGHT_ARGS: ${{ needs.changes.outputs.playwright_args }}
-        run: |
-          read -ra args <<< "$PLAYWRIGHT_ARGS"
-          pnpm run e2e --forbid-only "${args[@]}"
+          BROWSER: ${{ matrix.browser }}
+        run: pnpm run e2e --forbid-only --project "$BROWSER"
       # On a failure only, and small (D857): the HTML report with the failed tests' traces (the config records no video
       # and no screenshots; test-results/ holds the same traces again, so it is not uploaded). About 1 MB plus a few
       # MB per failed attempt; over 25 MB the traces are dropped and the report and error contexts kept.
@@ -336,17 +344,19 @@ jobs:
         if: failure() && steps.e2e.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report-${{ github.run_attempt }}
+          name: playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}
           path: apps/e2e/playwright-report/
           if-no-files-found: ignore
           retention-days: 3
 
+  # 60 minutes (2026-12-21; was 45), the cap: 21 min on 2026-11-04, and the suite has grown since (governance,
+  # passkeys, upgrade tests that build older commits); a cold cache builds every crate first.
   e2e:
     name: Sandbox e2e (near-workspaces)
     needs: [changes, contract]
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: contracts/integration-tests

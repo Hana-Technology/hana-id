@@ -23,6 +23,7 @@ export const EVM_SPONSOR_BOUNDS = Object.freeze({
   maxFeePerGasGwei: 100,
   maxCallsPerBatch: 8,
   deadlineMaxS: { min: 60, max: 300 },
+  /** In the chain's own coin (ETH, S on Sonic testnet; the names say Eth for every chain). */
   dailyBudgetEth: 1,
   lowBalanceEth: 10,
   perUserPerDay: 10_000,
@@ -35,7 +36,7 @@ export const EVM_SPONSOR_BOUNDS = Object.freeze({
  * The EVM test chains sponsorship may name: the IDs of @hana-id/core's TEST_EVM_CHAINS, as the schema's
  * SPONSOR_TEST_EVM_CHAIN_IDS (tests check all three agree).
  */
-export const SPONSOR_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 17000, 84532, 421614, 11155420, 57054, 14601, 560048, 97, 80002, 43113, 31337, 1337]);
+export const SPONSOR_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([11155111, 17000, 84532, 421614, 11155420, 14601, 560048, 97, 80002, 43113, 31337, 1337]);
 /** Local dev chains (anvil, Hardhat, Ganache, geth --dev): only in `local*` envs (as the schema's LOCAL_EVM_CHAIN_IDS). */
 export const LOCAL_EVM_CHAIN_IDS: readonly number[] = Object.freeze([31337, 1337]);
 /** OP Stack test chains, where `opStack` must be true (and only there): as the schema's OP_STACK_TEST_CHAIN_IDS. */

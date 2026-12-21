@@ -797,6 +797,8 @@ describe('what a failing program carries (piece D: the partner fee row rests on 
   it('names the reviewed calls whose records include it, and the fee row for the intents contract the fee was read from', () => {
     const ALL = ALL_IDS;
     expect(readingsOn('sodax-intents')).toEqual([...SWAP_IDS, 'the partner fee row (SODAX_FEE_READING)']);
+    // The Sonic router (piece A1 of the Sonic swaps plan): no reviewed call names it yet, only the router wallet's derivation.
+    expect(readingsOn('sodax-sonic-wallet-router')).toEqual(['the Sonic router wallet (SODAX_SONIC_ROUTER_READING)']);
     // Each asset manager carries the entries that go to it and the ones it delivers for.
     expect(readingsOn('sodax-asset-manager-base')).toEqual(ALL);
     expect(readingsOn('sodax-asset-manager-stellar')).toEqual(ALL);

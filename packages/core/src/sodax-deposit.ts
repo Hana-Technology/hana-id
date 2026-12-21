@@ -17,7 +17,7 @@
 // (its relay id; checked before the hub calls are read); a swap's intent must be the user's own (creator, source chain
 // and address), with no named solver, no intent data (no partner fee, no delivery hook; a caller that passes
 // `fees: 'read'` also takes exactly one partner fee entry, read whole, and nothing else), not partly fillable, and a
-// deadline that exists and, unless the caller only shows the receiver, is at most an hour away; a bridge spends exactly
+// deadline that exists and, unless the caller only shows the receiver, is still ahead and at most an hour away; a bridge spends exactly
 // the deposit. A swap or bridge may deliver only to a network the caller's listing has, and a swap's output is a listed
 // asset of that destination network, never another network's. What comes out goes to the user's own wallet when the
 // caller passes the user's wallets, and is only read (canonically) when it passes 'shown'.
@@ -224,6 +224,18 @@ export interface SodaxAssetListing<A extends SodaxListedAsset = SodaxListedAsset
    * (readSodaxSuiDeposit) spends one of these. Absent: neither.
    */
   readonly sui?: SodaxSuiListing<S>;
+  /**
+   * The hub's own network, Sonic (146): its coin S and its tokens by EIP-55 address (sodax-sonic.ts lists them), for a
+   * swap that starts or pays out on Sonic itself. Optional, and nothing reads it yet: a listing with it reads every
+   * request exactly as one without it.
+   */
+  readonly hub?: SodaxHubListing;
+}
+
+/** What may be spent and paid out on the hub's own network, Sonic: S, and tokens by their own EIP-55 address. */
+export interface SodaxHubListing<H extends SodaxListedAsset = SodaxListedAsset> {
+  readonly native: H;
+  readonly tokens: Readonly<Record<string, H>>;
 }
 
 /** What may be deposited on Sui and paid out there: SUI, and coins by their full coin type. */
@@ -252,7 +264,8 @@ export interface SodaxPayoutListing {
  * the encoded form the hub receives). This is the only mode that checks where the output goes.
  *
  * `'shown'` is NOT a safety check: it skips two checks. The recipient is only read (canonically, so it can be shown),
- * never bound to the user's wallets, and a swap's deadline isn't held to the hour (the device's clock could disagree).
+ * never bound to the user's wallets, and a swap's deadline isn't held to be still ahead and within the hour (the
+ * device's clock could disagree).
  * It is only for a caller that shows the recipient and the deadline to the user after another party (the vault) has
  * read the same bytes with `wallets` and refused anything else. Omitted: a bridge or a swap is `unread`. In every mode
  * the deposit's spoke `to` must be the signing address's own hub wallet (checked offline from the signing address).
@@ -540,16 +553,45 @@ function outputAsset(listing: SodaxAssetListing, to: SodaxDestination, hubAsset:
  * own hub wallet, from the signing address on the deposit's chain, for a listed asset on a Sodax chain, delivered to the
  * user's own wallet there, with no named solver and no intent data (with `fees: 'read'`: none, or exactly one partner
  * fee entry, swapFeeEntry, whose fee and the input together are at most the approval), not partly fillable (so the
- * minimum is a total), and with a deadline that exists and is at most an hour away (an intent must expire: nothing here
+ * minimum is a total), and with a deadline that exists, is still ahead and is at most an hour away (an intent must expire: nothing here
  * reads a cancel). The intent's id, minimum output and fee aren't checked against a value; they are returned to be shown.
+ *
+ * Three parts, in this order (the order decides which refusal a request gets): the source (checkDepositSwapSource,
+ * the deposit's own), the destination (checkSwapDestination) and the intent's terms (checkSwapTerms). A reader for an
+ * intent created some other way checks its own source and shares the other two.
  */
 function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: SodaxSpokeDeposit, listing: SodaxAssetListing, receivers: SodaxReceivers | undefined, fees?: 'read'): SodaxSwap {
   if (!receivers) return unknownCall('a swap whose recipient can’t be checked');
+  checkDepositSwapSource(items, spoke);
+  const to = checkSwapDestination(items, listing, receivers);
+  return checkSwapTerms(items, gross, spoke.nowMs, receivers, to, fees);
+}
+
+/**
+ * A deposit's swap intent comes from the deposit itself: created by the signing address's own hub wallet on the
+ * deposit's network, naming that network's relay id as its source chain and the signing address (as Sodax encodes it
+ * there) as its source address.
+ */
+function checkDepositSwapSource(items: readonly AbiValue[], spoke: SodaxSpokeDeposit): void {
   // The source is the deposit's own network: its relay id, as the hub wallet derives from it.
   const src = spoke.network;
   if (!eq(addressOf(items[1]), sodaxHubWalletOf(src.id, spoke.signer))) wrongDestination('a swap created for another hub wallet');
   if (uintOf(items[8]) !== BigInt(src.relayChainId)) wrongDestination('a swap that names another source chain');
   if (!eq(bytesOf(items[10]), `0x${toHex(encodedSodaxAddress(src.kind, spoke.signer))}`)) wrongDestination('a swap that names another source address');
+}
+
+/** Where a swap pays out, as checkSwapDestination read it. */
+interface SwapDestination {
+  readonly dst: SodaxDestination;
+  readonly recipient: string;
+  readonly output: SodaxListedAsset;
+}
+
+/**
+ * A swap intent's destination: a network the caller lists (its relay id), the user's own wallet there (ownRecipient),
+ * and an asset the listing has on that network (outputAsset, by hub asset).
+ */
+function checkSwapDestination(items: readonly AbiValue[], listing: SodaxAssetListing, receivers: SodaxReceivers): SwapDestination {
   const dstChain = uintOf(items[9]);
   // The destination by its relay id, among the networks the caller lists only.
   const dst = listedNetworks(listing, receivers).find((n) => BigInt(n.relayChainId) === dstChain);
@@ -557,6 +599,16 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   const recipient = ownRecipient(bytesOf(items[11]), dst.kind, receivers);
   const output = outputAsset(listing, dst, addressOf(items[3]));
   if (!output) return unknownCall('a swap into an asset the demo doesn’t list');
+  return { dst, recipient, output };
+}
+
+/**
+ * A swap intent's terms, whatever its source: no named solver, no intent data but (with `fees: 'read'`) one partner fee
+ * entry within the approval `gross`, not partly fillable, and a deadline that exists and (unless `receivers` is
+ * 'shown') is after `nowMs` and at most an hour away. Returns the swap's reading, paid out to `to`.
+ */
+function checkSwapTerms(items: readonly AbiValue[], gross: bigint, nowMs: number, receivers: SodaxReceivers, to: SwapDestination, fees?: 'read'): SodaxSwap {
+  const { dst, recipient, output } = to;
   if (!eq(addressOf(items[12]), ZERO_ADDRESS)) unknownCall('a swap only a named solver can fill');
   const data = from0xHex(bytesOf(items[13]));
   const fee = data.length === 0 ? undefined : fees === 'read' ? swapFeeEntry(data) : unknownCall('a swap carrying a fee or delivery data');
@@ -565,10 +617,14 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   const partial = items[7];
   if (!partial || partial.kind !== 'bool' || partial.value) unknownCall('a swap that can be partly filled');
   const deadline = uintOf(items[6]);
-  // The popup's clock is the device's: it could disagree with the vault's and hide a swap's details, so only the vault
-  // applies the upper limit (it has already done so by the time the popup shows the request). 'shown' skips it: it is
-  // not a check (SodaxReceivers).
-  if (deadline === 0n || (receivers !== 'shown' && deadline > BigInt(Math.floor(spoke.nowMs / 1000) + SWAP_DEADLINE_LIMIT_SECONDS))) unknownCall('a swap with no deadline, or one more than an hour away');
+  // The deadline must be after now (one that has come leaves no time to fill the intent, and the deposit would only sit
+  // in the user's hub wallet) and at most an hour away. No margin: Sodax's SDK sets a deadline 5 minutes after the hub's
+  // latest block and Hana's sample 10 minutes after the device's clock, far more than the server-corrected clock is
+  // off from either. The popup's clock is the device's: it could disagree with the vault's and hide a swap's details,
+  // so only the vault applies both limits (it has already done so by the time the popup shows the request). 'shown'
+  // skips them: it is not a check (SodaxReceivers).
+  const nowSeconds = BigInt(Math.floor(nowMs / 1000));
+  if (deadline === 0n || (receivers !== 'shown' && (deadline <= nowSeconds || deadline > nowSeconds + BigInt(SWAP_DEADLINE_LIMIT_SECONDS)))) unknownCall('a swap with no deadline, a past one, or one more than an hour away');
   const minOutputAmount = uintOf(items[5]);
   return {
     toChain: dst.name,
@@ -669,7 +725,7 @@ const STELLAR_RECIPIENT_PREFIX = '0x000000120000000000000000';
 const SWAP_DEADLINE_LIMIT_SECONDS = 3_600;
 
 /** The init-code hash of the CREATE3 proxy the factory deploys through (`67363d3d37363d34f03d5260086018f3`). */
-const CREATE3_PROXY_INITCODE_HASH = '0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f';
+export const CREATE3_PROXY_INITCODE_HASH = '0x21c35dbe1b344a2488cf3321d6ce542f8e9f305544ff09e4993a62319a497c1f';
 
 /**
  * The address Sodax's factory answers from `getDeployedAddress(relayChainId, user)` (read from its UUPS implementation

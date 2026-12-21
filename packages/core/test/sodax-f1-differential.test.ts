@@ -45,6 +45,7 @@ import { STELLAR_TESTNET_PASSPHRASE } from '../src/verified-contracts.ts';
 import * as B from './sodax-before-f1/reviewed-programs.ts';
 import { reviewedSummaryBefore } from './sodax-before-f1/reviewed-summary.ts';
 import { readSodaxDeposit as readBefore, sodaxHubWalletOf as hubWalletBefore } from './sodax-before-f1/sodax-deposit.ts';
+import { expiredSwap, flooredReading } from './deadline-floor.ts';
 import { REVIEWED_SODAX_LISTING as LISTING_BEFORE, SODAX_HUB_ASSETS as HUB_ASSETS_BEFORE } from './sodax-before-f1/sodax-hub-assets.ts';
 import { sodaxOwnAddresses as ownBefore } from './sodax-before-f1/sodax-own-addresses.ts';
 import {
@@ -156,7 +157,7 @@ function sameReadings(s: ApprovalSubject, full = true): void {
       for (const fees of [undefined, 'read'] as const) {
         for (const nowMs of full ? [NOW, LATER] : [NOW]) {
           const o = { ...(receivers ? { receivers } : {}), nowMs, ...(fees ? { fees } : {}) };
-          const before = readBefore(decoded, s.address, { listing: lb, ...o });
+          const before = flooredReading(readBefore(decoded, s.address, { listing: lb, ...o }), expiredSwap(decoded, s.address, nowMs), receivers);
           const after = readSodaxDeposit(decoded, s.address, { listing: la, ...o });
           expect(withoutOutputHubAsset(after, la)).toStrictEqual(renamed(before));
         }
@@ -192,22 +193,29 @@ function summaryBefore(s: ApprovalSubject, own: (typeof OWNS)[number], list: rea
 /** The reviewed reading and the window's whole summary, before and after, for every list and every set of addresses. */
 function sameReviewed(s: ApprovalSubject, lists: Lists = LISTS, owns: readonly (typeof OWNS)[number][] = OWNS): void {
   const decoded = decodeApprovalRequest(s);
+  // A swap whose deadline has passed gets no card today (the reader refuses it with the user's wallets): as with no
+  // addresses before.
+  const expired = expiredSwap(decoded, s.address, NOW);
   for (const [name, lb, la] of lists) {
     for (const own of owns) {
-      const before = B.sodaxReviewedReading(decoded, s.address, { own, nowMs: NOW, list: lb, notes: NOTES });
+      const ownBefore = expired ? null : own;
+      const before = B.sodaxReviewedReading(decoded, s.address, { own: ownBefore, nowMs: NOW, list: lb, notes: NOTES });
       const after = sodaxReviewedReading(decoded, s.address, { own, nowMs: NOW, list: la, notes: NOTES });
       expect(readingAfter(after), name).toStrictEqual(readingBefore(before));
-      expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own, list: la, notes: NOTES } })), name).toStrictEqual(summaryBefore(s, own, lb));
+      expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own, list: la, notes: NOTES } })), name).toStrictEqual(summaryBefore(s, ownBefore, lb));
     }
   }
 }
 
 /** The vault's own-address rule, before and after. */
 function sameOwnAddresses(s: ApprovalSubject): void {
+  const decoded = decodeApprovalRequest(s);
   for (const nowMs of [NOW, LATER]) {
+    // A swap whose deadline has passed gets no addresses today.
+    const expired = expiredSwap(decoded, s.address, nowMs);
     for (const wallets of [WALLETS, { evm: OTHER_EVM, stellar: OTHER }]) {
-      expect(sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs })).toStrictEqual(ownBefore(s, wallets, { listing: MAINNET_DEMO, nowMs }));
-      expect(sodaxOwnAddresses(s, wallets, { listing: F1_LISTING, nowMs })).toStrictEqual(ownBefore(s, wallets, { listing: LISTING_BEFORE, nowMs }));
+      expect(sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs })).toStrictEqual(expired ? null : ownBefore(s, wallets, { listing: MAINNET_DEMO, nowMs }));
+      expect(sodaxOwnAddresses(s, wallets, { listing: F1_LISTING, nowMs })).toStrictEqual(expired ? null : ownBefore(s, wallets, { listing: LISTING_BEFORE, nowMs }));
     }
   }
 }

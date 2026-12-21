@@ -276,12 +276,12 @@ function evmRecords(now: number, s: Scenario | 'fees-resumed'): EvmRelayRecordVi
 
 const previewStaff = { actor: { kind: 'hana' as const, id: 'access-sub-1', email: 'tze@hana.example' }, requestId: 'req_preview_fees', clientIp: '127.0.0.1' };
 
-/** `GET /api/evm-relay/84532` for a fees scenario (any other scenario: the env has no sponsorship: not found). */
-export async function previewEvmDetail(s: Scenario | 'fees-resumed', now = Date.now()): Promise<{ status: number; body: unknown }> {
+/** `GET /api/evm-relay/84532` (or `chainId`'s) for a fees scenario (any other scenario: the env has no sponsorship: not found). */
+export async function previewEvmDetail(s: Scenario | 'fees-resumed', now = Date.now(), chainId = 84532): Promise<{ status: number; body: unknown }> {
   const on = s.startsWith('fees-');
-  const detail: EvmRelayDetail = { chain: evmView(now, s), records: evmRecords(now, s), apps: 'recorded', chainCount: s === 'fees-paused-key' ? { ok: true, latest: 47, pending: 47 } : { ok: true, latest: 41, pending: 44 } };
+  const detail: EvmRelayDetail = { chain: { ...evmView(now, s), chainId }, records: evmRecords(now, s), apps: 'recorded', chainCount: s === 'fees-paused-key' ? { ok: true, latest: 47, pending: 47 } : { ok: true, latest: 41, pending: 44 } };
   const env = { API: { evmRelayDetail: async () => (on ? { ok: true, detail } : { ok: false, code: 'not_found', error: 'EVM sponsorship is not set up in this environment' }) } } as unknown as Env;
-  const res = await evmRelayDetailRoute({ env, staff: previewStaff, params: { chain: '84532' }, body: {} } as unknown as RouteCtx);
+  const res = await evmRelayDetailRoute({ env, staff: previewStaff, params: { chain: String(chainId) }, body: {} } as unknown as RouteCtx);
   return { status: res.status, body: await res.json() };
 }
 

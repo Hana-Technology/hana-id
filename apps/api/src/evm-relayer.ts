@@ -416,6 +416,12 @@ export function digestOf(execute: ExecuteInput): Hex {
 }
 
 type Payload = { to: Hex; data: Hex; gas: bigint; authorization: StoredAuthorization | null };
+/**
+ * The pinned delegate table this object checks its config and requests against: core's SPONSOR_DELEGATES. A port only
+ * so the tests can run the object on a chain the real table doesn't pin yet (an OP Stack fixture); nothing else sets it.
+ */
+export const relayerPins: { table: Readonly<Record<number, { readonly address: string; readonly placeholder: boolean }>> } = { table: SPONSOR_DELEGATES };
+
 export interface VerifyContext { chain: Readonly<EvmSponsorChainConfig>; /** This relayer's address (the key's). */ relayer: Hex; pinned: Readonly<Record<number, { readonly address: string; readonly placeholder: boolean }>>; nowMs: number }
 
 /**
@@ -781,7 +787,7 @@ export class EvmRelayer extends DurableObject<Env> {
     if (meta?.halted) refuse('relayer_halted');
     if (!c.key) refuse('relayer_misconfigured');
     const now = Date.now();
-    const v = verifySend(req, { chain: c.chain, relayer: c.keyAddress!, pinned: SPONSOR_DELEGATES, nowMs: now });
+    const v = verifySend(req, { chain: c.chain, relayer: c.keyAddress!, pinned: relayerPins.table, nowMs: now });
     this.#ops.recoveries += v.authorization ? 2 : 1;
     const records = this.#records();
     if (meta && meta.address !== c.keyAddress) {
@@ -1016,7 +1022,7 @@ export class EvmRelayer extends DurableObject<Env> {
       if (found.found) {
         const { version: v, receipt } = found.found;
         // Never above what this version could have been charged: its own max fee per gas (a receipt can misreport).
-        const cost = receiptCostWei({ ...receipt, effectiveGasPrice: receipt.effectiveGasPrice > BigInt(v.maxFeePerGas) ? BigInt(v.maxFeePerGas) : receipt.effectiveGasPrice });
+        const cost = receiptCostWei({ ...receipt, effectiveGasPrice: receipt.effectiveGasPrice > BigInt(v.maxFeePerGas) ? BigInt(v.maxFeePerGas) : receipt.effectiveGasPrice }, c.chain.opStack);
         // Final only with both: the receipt at confirmed depth AND the confirmed count past the nonce.
         if (receipt.blockNumber <= BigInt(n.confirmedBlock) && r.nonce < n.confirmed) {
           this.#resolve(r, { state: 'mined', hash: v.hash, minedHash: v.hash, outcome: v.kind, costWei: cost.toString() }, BigInt(r.worstWei) - cost);
@@ -1299,7 +1305,7 @@ export class EvmRelayer extends DurableObject<Env> {
   /** The chain's settings, or null when the env's block is refused or lacks the chain (no throw, no log: for views). */
   #chainSettings(chainId: number | undefined): Readonly<EvmSponsorChainConfig> | null {
     if (chainId === undefined) return null;
-    const setting = parseEvmSponsorConfig(this.env.EVM_SPONSOR, { network: this.env.NETWORK, envName: this.env.ENV_NAME, pinnedDelegates: SPONSOR_DELEGATES });
+    const setting = parseEvmSponsorConfig(this.env.EVM_SPONSOR, { network: this.env.NETWORK, envName: this.env.ENV_NAME, pinnedDelegates: relayerPins.table });
     return setting.status === 'configured' ? (sponsorChain((setting as { config: EvmSponsorConfig }).config, chainId) ?? null) : null;
   }
 
@@ -1335,7 +1341,7 @@ export class EvmRelayer extends DurableObject<Env> {
   }
 
   #context(chainId: number): Ctx {
-    const setting = parseEvmSponsorConfig(this.env.EVM_SPONSOR, { network: this.env.NETWORK, envName: this.env.ENV_NAME, pinnedDelegates: SPONSOR_DELEGATES });
+    const setting = parseEvmSponsorConfig(this.env.EVM_SPONSOR, { network: this.env.NETWORK, envName: this.env.ENV_NAME, pinnedDelegates: relayerPins.table });
     if (setting.status !== 'configured') refuse('relayer_unconfigured');
     const config = (setting as { config: EvmSponsorConfig }).config;
     const chain = sponsorChain(config, chainId) ?? refuse('relayer_unconfigured');

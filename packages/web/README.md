@@ -25,8 +25,10 @@ you set and the user accepted.
 The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
 install them together (`@hana-id/core` too, from its tarball, never from a registry):
 
+> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+
 ```sh
-npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz
+npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with

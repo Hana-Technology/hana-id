@@ -13,8 +13,10 @@ Optional Sodax wallet-provider adapters over `@hana-id/web` (Journear Passport's
 The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
 install them together:
 
+> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+
 ```sh
-npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0
+npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz ./hana-id-sodax-0.10.0.tgz @sodax/types@2.4.0
 ```
 
 Peer dependency: `@sodax/types` `^2.4.0` (tested with 2.4.0; releases up to 0.8.0 took `^2.2.0`). Install the version
@@ -64,7 +66,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'http
 Two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (releases after 0.8.0), hold Journear
 Passport's Solana and Sui wallet for Sodax apps: an entry in the wallet lists of Sodax's wallet kit, and a provider
 for apps that call `@sodax/sdk` themselves. Solana devnet and Sui testnet, plain and token sends only; Sodax's own
-actions on these chains stay refused. From the release after 0.9.0 each also takes `network: 'mainnet'` (listed on
+actions on these chains stay refused. From 0.10.0 each also takes `network: 'mainnet'` (listed on
 `solana:mainnet` or `sui:mainnet`; it shows the account only in Journear's own demo, and outside it connecting is
 refused with the line below, without a sign-in window), for Journear's own mainnet demo
 only: for your app a mainnet request is refused (`4100`, `data.reason: 'mainnet_not_allowed'`, "Journear doesn’t sign

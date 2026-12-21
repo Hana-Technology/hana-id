@@ -328,7 +328,8 @@ it may sit here; a `pk_test_` key only, and only with `near.demoStamps`. sandbox
 (`docs/operations.md` "Hosted stamps demo").
 
 `evm.sponsor` (optional, D834–D836; **not live**: no env sets it, and the API has no sponsored route yet). Core's
-pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) yet**, only the local
+pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) or Sonic testnet (14601)
+yet**, only the local
 chain 31337 (the delegate's deterministic deployment, which only `local*` envs may use), so today the API's `gen` and
 the page build refuse any non-local env that carries the block (until the delegate is deployed and pinned): don't add
 it to a manifest yet. EVM gas sponsorship, where Journear's own
@@ -383,7 +384,8 @@ with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything 
   and `maxCallsPerBatch` × the largest target `maxDataBytes` on the chain at most 30 720 bytes, the relayer's calldata
   limit for a batch's calls), `deadlineMaxS` (60 to 300: a user's action is cancelled at its deadline, so a short one
   frees the relayer sooner); `dailyBudgetEth` and `appDailyBudgetEth` (above 0, at most 1, to 1 gwei; the app's below the env's) and
-  `lowBalanceEth` (at most 10); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
+  `lowBalanceEth` (at most 10), all three in the chain's own coin whatever their names say (ETH; S on Sonic testnet,
+14601, where `opStack` is `false`); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
   `sendsPerDay` (to 10 000 000), `sendsPerMinute` (to 100 000). One transaction's worst case, `maxGasPerTx` ×
   `maxFeePerGasGwei`, must fit in `appDailyBudgetEth`. `requireKnownAccount` (default true): sponsor only accounts the
   wallet directory holds for the app's users; `false` only in `local*` envs (the relayer would otherwise pay for

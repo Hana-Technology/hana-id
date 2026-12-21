@@ -10,6 +10,9 @@ import { repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = join(repoRoot, 'scripts', 'ci-changes.mjs');
+/** The `playwright_browsers` output: Chromium on a PR, all three otherwise (one CI job each). */
+const CHROMIUM = '["chromium"]';
+const ALL = '["chromium","firefox","webkit"]';
 type Classification = { rust: boolean; web: boolean; e2e: boolean };
 type Decision = { rust: boolean; web: boolean; e2e: boolean; evm: boolean; reason: string; files: string[] | null };
 type Reach = { reach: Set<string>; pkgs: { name: string; dir: string }[]; files?: Set<string> };
@@ -195,7 +198,7 @@ describe('base commit', { timeout: 30_000 }, () => {
     const good = repo();
     commit('contracts/hana-signer/src/lib.rs'); // its run was cancelled by the next push
     commit('docs/b.md');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: ALL });
   });
 
   it('the command line (CI_EVENT, CI_REF, CI_BASE in; $GITHUB_OUTPUT and the log out) gives the decision’s outputs', () => {
@@ -204,15 +207,15 @@ describe('base commit', { timeout: 30_000 }, () => {
     commit('docs/b.md');
     const env = { CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: good };
     const cli = runCli(env);
-    expect(cli.outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_args: '--project chromium' });
+    expect(cli.outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: CHROMIUM });
     expect(run(env).outputs).toEqual(cli.outputs);
-    expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\ne2e=false\nevm=false\nplaywright_args=--project chromium\n`);
+    expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\ne2e=false\nevm=false\nplaywright_browsers=["chromium"]\n`);
   });
 
   it('a develop push of docs only, measured from the last good run, skips both', () => {
     const good = repo();
     commit('docs/b.md');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: ALL });
   });
 
   it('runs everything with no base, a malformed one, an unknown one, or one that is not an ancestor', () => {
@@ -222,7 +225,7 @@ describe('base commit', { timeout: 30_000 }, () => {
     commit('docs/c.md');
     for (const base of ['', 'HEAD~1', 'f'.repeat(40), side]) {
       const { outputs, log } = run({ ...push, CI_BASE: base });
-      expect(outputs, base).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
+      expect(outputs, base).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_browsers: ALL });
       expect(log).toMatch(/everything runs/u);
     }
   });
@@ -230,8 +233,8 @@ describe('base commit', { timeout: 30_000 }, () => {
   it('main and a manual run: everything, all three browsers', () => {
     const good = repo();
     commit('docs/b.md');
-    expect(run({ CI_EVENT: 'push', CI_REF: 'refs/heads/main', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
-    expect(run({ CI_EVENT: 'workflow_dispatch', CI_REF: 'refs/heads/develop', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
+    expect(run({ CI_EVENT: 'push', CI_REF: 'refs/heads/main', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_browsers: ALL });
+    expect(run({ CI_EVENT: 'workflow_dispatch', CI_REF: 'refs/heads/develop', CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'true', playwright_browsers: ALL });
   });
 
   it('a PR is measured from where it branched, not from its base branch’s newer commits', () => {
@@ -242,32 +245,32 @@ describe('base commit', { timeout: 30_000 }, () => {
     git('checkout', '-q', 'develop');
     const baseHead = commit('contracts/x.rs'); // on develop after the fork, not part of the PR
     git('checkout', '-q', 'feature');
-    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: baseHead }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_args: '--project chromium' });
+    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/1/merge', CI_BASE: baseHead }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: CHROMIUM });
     expect(fork).toMatch(/^[0-9a-f]{40}$/u);
   });
 
   it('a change to the wallet fingerprint vectors alone runs the Rust jobs (the contract’s unit tests read the file) and the web jobs', () => {
     const good = repo();
     commit('packages/core/test/vectors/wallet-fingerprint-v1.json');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'false', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'true', e2e: 'true', evm: 'false', playwright_browsers: ALL });
   });
 
   it('a push to next measures from its own last good run; all three browsers after a merge, Chromium on a PR (D857)', () => {
     const good = repo();
     commit('apps/api/src/login.ts');
     const next = { CI_EVENT: 'push', CI_REF: 'refs/heads/next' };
-    expect(run({ ...next, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_args: '' });
-    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/2/merge', CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_args: '--project chromium' });
+    expect(run({ ...next, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_browsers: ALL });
+    expect(run({ CI_EVENT: 'pull_request', CI_REF: 'refs/pull/2/merge', CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'false', playwright_browsers: CHROMIUM });
   });
 
   it('the EVM delegate job: a change under contracts/evm-delegate/ or one of its outside inputs, measured like the rest', () => {
     const good = repo();
     commit('contracts/evm-delegate/src/HanaDelegateExecutor.sol');
-    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'true', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'false', web: 'false', e2e: 'false', evm: 'true', playwright_browsers: ALL });
     const after = commit('docs/d.md');
     expect(run({ ...push, CI_BASE: after }).outputs.evm).toBe('false');
     commit('packages/core/test/vectors/evm-sponsor-v1.json');
-    expect(run({ ...push, CI_BASE: after }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'true', playwright_args: '' });
+    expect(run({ ...push, CI_BASE: after }).outputs).toEqual({ rust: 'false', web: 'true', e2e: 'true', evm: 'true', playwright_browsers: ALL });
   });
 });
 
@@ -348,8 +351,10 @@ describe('.github/workflows/ci.yml', () => {
     expect(yml).not.toContain("'schedule'");
   });
 
-  it('passes the Playwright projects through and runs the changes script', () => {
-    expect(job('playwright')).toContain('needs.changes.outputs.playwright_args');
+  it('runs one Playwright job per browser from the changes job\'s list, and runs the changes script', () => {
+    expect(job('changes')).toContain('playwright_browsers: ${{ steps.changes.outputs.playwright_browsers }}');
+    expect(job('playwright')).toContain('browser: ${{ fromJSON(needs.changes.outputs.playwright_browsers) }}');
+    expect(job('playwright')).toContain('--project "$BROWSER"');
     expect(job('changes')).toContain('node scripts/ci-changes.mjs');
   });
 });

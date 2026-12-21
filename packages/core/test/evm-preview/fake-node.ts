@@ -71,7 +71,12 @@ export interface World {
    * ArbSys.arbBlockHash(arbBlockNumber() - 1) (the base block's hash), NUMBER (the base block's `l1BlockNumber`) and
    * ArbSys.arbBlockNumber() (the simulated block's number); PREVRANDAO is 1 whatever was sent.
    */
-  family: 'ethereum' | 'arbitrum';
+  family: 'ethereum' | 'arbitrum' | 'sonic';
+  /**
+   * 'sonic' only: the node honours a `time` override (Sonic doesn't: its simulated block is always the base block's
+   * time + 12, whatever is sent). For the test of a provider that starts honouring it.
+   */
+  honoursTime?: boolean;
   /** Changes a reading's 10 header words (64 hex each, no `0x`) before they are sent: one test, one lie. */
   readingWords?: (words: string[], after: boolean) => void;
 }
@@ -107,6 +112,24 @@ export function arbWorld(over: Partial<World> = {}): World {
   const latest = over.latest ?? 1000n;
   const headers = over.headers ?? new Map(Array.from({ length: 20 }, (_, i) => [latest - BigInt(i), arbHeader(latest - BigInt(i))]));
   return world({ chainId: ARBITRUM_CHAIN, family: 'arbitrum', latest, headers, before: { native: 10n ** 18n }, ...over });
+}
+
+/** Sonic testnet's chain id, and the simulated block's fixed step there (s). */
+export const SONIC_CHAIN = 14601;
+export const SONIC_STEP = 12n;
+
+/** A Sonic header: 5,000,000,000 gas limit, the zero address as miner, about 1 gwei base fee, blocks about 6 s apart. */
+export const sonicHeader = (n: bigint, salt = 'a'): Header => ({ ...header(n, salt), timestamp: 1_700_000_000n + n * 6n, gasLimit: 5_000_000_000n, miner: `0x${'00'.repeat(20)}`, baseFee: 1_000_000_000n });
+
+/**
+ * A Sonic node's world: Sonic testnet, Sonic headers, Sonic's answers: the simulated block's time is the base block's
+ * + 12 whatever is sent, and each call is charged its real use plus a tenth of the gas it left unused (rounded down).
+ * `user.gasUsed` is the user's call's real use.
+ */
+export function sonicWorld(over: Partial<World> = {}): World {
+  const latest = over.latest ?? 1000n;
+  const headers = over.headers ?? new Map(Array.from({ length: 20 }, (_, i) => [latest - BigInt(i), sonicHeader(latest - BigInt(i))]));
+  return world({ chainId: SONIC_CHAIN, family: 'sonic', latest, headers, before: { native: 10n ** 18n }, ...over });
 }
 
 export const transferLog = (token: string, from: string, to: string, value: bigint): Log => ({ address: token, topics: [TRANSFER, word(from), word(to)], data: `0x${w(value)}` });
@@ -226,7 +249,13 @@ export function answer(world: World, body: string): Json {
     return tip < cap ? tip : cap;
   })();
   const ok = world.user.kind === 'ok';
-  const fee = world.user.gasUsed * price;
+  const sonic = world.family === 'sonic';
+  // Sonic: a call is charged its real use plus a tenth of what it left unused; elsewhere its real use.
+  const charged = (used: bigint, limit: bigint): bigint => (sonic ? used + (limit - used) / 10n : used);
+  const userGas = charged(world.user.gasUsed, BigInt(user.gas as string));
+  const fee = userGas * price;
+  // Sonic ignores the `time` override (unless the test says this node honours it): always the base block's + 12.
+  const time = sonic && !(world.honoursTime === true && o.time !== undefined) ? base.timestamp + 12n : BigInt(o.time as string);
   const bal = (k: string, after: boolean) => (world.before[k] ?? 0n) + (after && ok ? (world.change[k] ?? 0n) : 0n) - (after && k === 'native' ? fee : 0n);
   const arbitrum = world.family === 'arbitrum';
   const headerWords = (after: boolean): string[] => {
@@ -235,7 +264,7 @@ export function answer(world: World, body: string): Json {
       base.hash.slice(2),
       // Nitro: NUMBER is the L1 block number, which the simulated block keeps from the base block.
       arbitrum ? w(base.l1BlockNumber ?? 0n) : w(BigInt(o.number as string)),
-      w(BigInt(o.time as string)),
+      w(time),
       w(baseFee),
       word(o.feeRecipient as string).slice(2),
       // Nitro ignores a prevRandao override: PREVRANDAO is 1.
@@ -261,23 +290,24 @@ export function answer(world: World, body: string): Json {
         return [w(1n), ...[0, 1, 2].map((i) => w(i < qy.n ? (v[i] ?? 0n) : 0n))];
       }),
     ].join('');
-  const readCall = (after: boolean) => ({ returnData: reading(after), logs: [], gasUsed: '0x7530', status: '0x1', ...(world.dialect === 'geth' ? { maxUsedGas: '0x7530' } : {}) });
+  const readGas = q(charged(30_000n, BigInt(r0.gas as string)));
+  const readCall = (after: boolean) => ({ returnData: reading(after), logs: [], gasUsed: readGas, status: '0x1', ...(world.dialect === 'geth' ? { maxUsedGas: '0x7530' } : {}) });
   let userResult: Json;
   if (world.user.kind === 'ok') {
     userResult = {
       returnData: '0x',
       logs: world.user.logs.map((l, i) => ({ ...l, blockNumber: o.number, logIndex: q(i), transactionIndex: '0x1', removed: false })),
-      gasUsed: q(world.user.gasUsed),
+      gasUsed: q(userGas),
       status: '0x1',
     };
   } else {
     const code = world.dialect === 'geth' ? (/out of gas/u.test(world.user.message) ? -32015 : 3) : -3200;
-    userResult = { returnData: world.user.returnData, logs: [], gasUsed: q(world.user.gasUsed), status: '0x0', error: { code, message: world.user.message } };
+    userResult = { returnData: world.user.returnData, logs: [], gasUsed: q(userGas), status: '0x0', error: { code, message: world.user.message } };
   }
   void r2;
   return reply([
     {
-      ...headerJson({ number: BigInt(o.number as string), hash: `0x${'ab'.repeat(32)}`, timestamp: BigInt(o.time as string), gasLimit: BigInt(o.gasLimit as string), miner: o.feeRecipient as string, baseFee }),
+      ...headerJson({ number: BigInt(o.number as string), hash: `0x${'ab'.repeat(32)}`, timestamp: time, gasLimit: BigInt(o.gasLimit as string), miner: o.feeRecipient as string, baseFee }),
       calls: [readCall(false), userResult, readCall(true)],
     },
   ]);

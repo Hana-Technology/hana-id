@@ -2,8 +2,9 @@
 // bounds, failing closed to `unconfigured`; the allowlist lookup. gen-wrangler's tests check the generated var parses
 // here and that these bounds and chain lists equal the schema's.
 import { describe, expect, it } from 'vitest';
+import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { checksumEvmAddress, EVM_SPONSOR_BOUNDS, evmSponsorVar, parseEvmSponsorConfig, sponsorChain, sponsorDecimalUnits, sponsoredTarget, type EvmSponsorManifest, type EvmSponsorWhere } from '../src/evm/sponsor-config.ts';
-import { CHECK_IN_SELECTOR, FIXTURE_APP, FIXTURE_CHECK_IN, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../../packages/env/src/evm-sponsor.fixture.ts';
+import { CHECK_IN_SELECTOR, FIXTURE_APP, FIXTURE_CHECK_IN, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../../packages/env/src/evm-sponsor.fixture.ts';
 
 const SANDBOX: EvmSponsorWhere = { network: 'testnet', envName: 'sandbox-test', pinnedDelegates: FIXTURE_PINNED_DELEGATES };
 const LOCAL: EvmSponsorWhere = { ...SANDBOX, envName: 'local-dev', pinnedDelegates: { ...FIXTURE_PINNED_DELEGATES, 31337: { address: FIXTURE_DELEGATE } } };
@@ -287,6 +288,39 @@ describe('parseEvmSponsorConfig', () => {
       expect(parse(withTargets([target({ exactCalldata })])).status, JSON.stringify(exactCalldata)).toBe('unconfigured');
     }
     expect(problem(withTargets([target({ exactCalldata: ['0xa9059cbb'] })]))).toBe(`apps.${FIXTURE_APP}.84532[0].exactCalldata: an entry's first 4 bytes are not one of selectors`);
+  });
+});
+
+describe('parseEvmSponsorConfig on Sonic testnet (14601): supported, off without a pinned delegate', () => {
+  const sonic = (): EvmSponsorManifest => sonicSponsorFixture() as EvmSponsorManifest;
+  const SONIC: EvmSponsorWhere = { ...SANDBOX, pinnedDelegates: FIXTURE_PINNED_DELEGATES_SONIC };
+
+  it('reads a 14601 block (fixture pin) into exact units: not OP Stack, its caps in S as wei', () => {
+    const r = parse(evmSponsorVar(sonic()), SONIC);
+    expect(r.status).toBe('configured');
+    if (r.status !== 'configured') return;
+    expect(sponsorChain(r.config, 14601)).toMatchObject({
+      chainId: 14601,
+      rpc: 'https://rpc.testnet.soniclabs.com',
+      rpcFallback: 'https://sonic-testnet-v2.drpc.org',
+      opStack: false,
+      maxFeePerGasWei: 5_000_000_000n,
+      dailyBudgetWei: 10n ** 18n,
+      appDailyBudgetWei: 5n * 10n ** 17n,
+      lowBalanceWei: 2n * 10n ** 18n,
+    });
+  });
+
+  it('is unconfigured with core’s real table (no 14601 entry), and with a table that pins only Base Sepolia', () => {
+    expect(Object.hasOwn(SPONSOR_DELEGATES, 14601)).toBe(false);
+    expect(problem(evmSponsorVar(sonic()), { ...SANDBOX, pinnedDelegates: SPONSOR_DELEGATES })).toBe('chains.14601.delegate: no pinned delegate for the chain');
+    expect(problem(evmSponsorVar(sonic()), SANDBOX)).toBe('chains.14601.delegate: no pinned delegate for the chain');
+  });
+
+  it('refuses opStack true on 14601, and Sonic mainnet (146) outright', () => {
+    const s = sonic();
+    expect(problem({ ...s, chains: { '14601': { ...s.chains['14601']!, opStack: true } } }, SONIC)).toBe('chains.14601.opStack is wrong for the chain');
+    expect(problem({ ...s, chains: { '146': s.chains['14601'] }, apps: {} }, { ...SONIC, pinnedDelegates: { 146: { address: FIXTURE_DELEGATE } } })).toBe('chains.146: not a known EVM test chain');
   });
 });
 

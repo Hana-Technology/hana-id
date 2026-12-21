@@ -190,11 +190,11 @@ for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a p
 its bundler set up for that.
 
 **npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answered "not found" on the public npm
-registry (checked 2026-11-24). Sodax gets SDK 0.9.0 as a GitHub pre-release of the public repository (four tarballs and
+registry (checked 2026-11-24). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
 `SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
-2026-12-21 (D1195). Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
-The Tech Lead claims the npm scope meanwhile, to stop a look-alike package (`operations.md`, "Publishing: what is left
-to enable it").
+2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then). Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
+The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204; the registry shows the scope with no
+packages), to stop a look-alike package (`operations.md`, "Publishing: what is left to enable it").
 
 ## 3. The portal switch: what our side lacks
 
@@ -334,6 +334,21 @@ registries. Naming a chain is display only: test apps still refuse all of them, 
 Arbitrum and Stellar, and an unknown token or call on a named chain is still unknown. A transaction counts HBAR in 18 decimals
 (Hedera's relay takes weibars), which is how the window shows it, its folded details and the auto-approve consent
 screen writing the raw number as weibars (D922); Sodax's own token list gives HBAR 8 (tinybars, as programs see it). Hedera's own account and fee rules through its relay: not checked.
+
+**Sonic testnet (14601):** a test app signs there ("Sonic (test network)", coin S, links to `testnet.sonicscan.org`),
+but none of Sodax's contracts are on it: it tests signing and sending, not swaps. Sonic charges 10% of a
+transaction's unused gas (seen on testnet), so a padded gas limit costs the user more; the SDK fills `gas` from
+`eth_estimateGas` unpadded.
+
+**Sonic mainnet (146) as a swap's start or end: the data only (piece A1 of the Sonic swaps plan).** A swap that
+starts on Sonic is an `approve` to Sodax's intents contract and a `createIntent` sent straight to it, created by the
+user's own Sodax wallet on Sonic, which Sodax's wallet router (`0xC67C…4733`) deploys. Journear now has, built and
+read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts` `sodaxSonicRouterWallet`, equal to the
+router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
+6, USDT 6, WETH 18; S 18). The four tokens' rows on Journear's token list await the Tech Lead: USDC's address against
+Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
+a token with none found is dropped). Nothing signs on Sonic mainnet yet; the reader, the payout on Sonic and the
+switch-on are later pieces.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
@@ -582,7 +597,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK, needed before Sodax can depend on it: decided 2026-12-21 (D1195): a GitHub pre-release now (SDK 0.9.0, after its tag), public npm later; `@hana-id/core` stays BUSL-1.1.
+- Publishing the SDK, needed before Sodax can depend on it: decided 2026-12-21 (D1195): a GitHub pre-release (SDK 0.10.0, held for Sonic, D1202; 0.9.0 gets its tag but no pre-release), public npm later; `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

@@ -15,6 +15,7 @@ import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainne
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { DEADLINE_WHY, expiredRequest, flooredAssessment } from './deadline-floor.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
 import { FIXTURE_FEE_RECEIVER, baseSwapWith, feeEntry, stellarSwapWith, stellarSubject as stellarSubjectOf } from './sodax-subjects.ts';
 import { OTHER, USER, addressAuth, feeBumpBytes, i128, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
@@ -382,10 +383,46 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     }
   });
 
+  // The deadline must be after the vault's clock and at most an hour after it, on every source network (the rule is the
+  // shared hub-call reading's); 'shown' applies neither limit (the popup's clock is the device's).
+  describe.each([
+    ['Base', 'Base USDC → Stellar XLM', 8453],
+    ['Arbitrum', 'Arbitrum ETH → Base USDC', 42161],
+    ['Stellar', 'Stellar USDC → Base ETH', 0],
+  ] as const)('a swap’s deadline, from %s', (_network, name, chainId) => {
+    const nowS = BigInt(NOW / 1000);
+    const at = (deadline: bigint): ApprovalSubject => {
+      const c = [...FIXTURES.swaps, ...(FIXTURES as unknown as { arbitrumSwaps: Captured[] }).arbitrumSwaps].find((f) => f.name === name && (f.fee ?? 'none') === 'none')!;
+      const change = (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, deadline });
+      return c.chain === 'stellar' ? stellarSubjectOf([stellarSwapWith(c, change)]) : evmSubject(baseSwapWith(c, change), chainId);
+    };
+    const refused = unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away');
+    it.each([
+      ['a minute past', nowS - 60n, false],
+      ['exactly now', nowS, false],
+      ['one second after now', nowS + 1n, true],
+      ['exactly an hour away', nowS + 3_600n, true],
+      ['one second over the hour', nowS + 3_601n, false],
+    ] as const)('%s', (_n, deadline, reads) => {
+      const s = at(deadline);
+      if (reads) expect(read(s, { listing: MAINNET_DEMO })).toMatchObject({ kind: 'swap', swap: { deadline } });
+      else expect(read(s, { listing: MAINNET_DEMO })).toEqual(refused);
+      expect(read(s, { listing: MAINNET_DEMO, receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline } });
+    });
+
+    it('within a second, the clock counts in whole seconds (rounded down): 999 ms past a second is still that second', () => {
+      const late = NOW + 999;
+      expect(read(at(nowS), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+      expect(read(at(nowS + 1n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 1n } });
+      expect(read(at(nowS + 3_600n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 3_600n } });
+      expect(read(at(nowS + 3_601n), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+    });
+  });
+
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {
     const c = fixture('Stellar EURC → Base EURC');
     const later = NOW - 3_600_000;
-    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, or one more than an hour away'));
+    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away'));
     expect(read(subjectOf(c), { nowMs: later, receivers: 'shown' })).toMatchObject({ kind: 'swap' });
   });
 
@@ -467,7 +504,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 function same(s: ApprovalSubject, label: string): void {
   for (const now of [NOW, NOW - 3_600_000]) {
     for (const mode of MODES) {
-      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(assessMainnetDemoBefore(s, now, PRICES, mode));
+      // The deadline refusal's words name a past deadline today (the frozen demo's don't); nothing here is past at these clocks.
+      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, now, PRICES, mode), false, mode));
     }
   }
 }
@@ -623,7 +661,8 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
       const data = Buffer.from(tx.data.slice(2), 'hex');
       for (const [i, mask, m] of flips(data, [0xff])) {
         const s = evmSubject({ ...tx, data: `0x${Buffer.from(m).toString('hex')}` });
-        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+        const expired = expiredRequest(s, NOW);
+        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
         // The reader never throws, and what it reads in the vault's mode still goes to the user's own wallets.
         const r = readSodaxDeposit(decodeApprovalRequest(s), EVM_USER, OPTIONS);
         if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} byte ${i}`).toEqual([BASE_HUB_WALLET, USER]);
@@ -642,7 +681,8 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
         for (const [i, mask, m] of flips(args[at]!.bytes(), [0xff])) {
           const changed = args.map((a, n) => (n === at ? xdr.ScVal.scvBytes(Buffer.from(m)) : a));
           const s = stellarSubject([depositOp(changed)]);
-          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+          const expired = expiredRequest(s, NOW);
+          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
           const r = readSodaxDeposit(decodeApprovalRequest(s), USER, OPTIONS);
           if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
           if (r.kind === 'bridge') expect([r.hubWallet, r.bridge.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
@@ -655,7 +695,13 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
     const s = subjectOf(fixture('Stellar XLM → Base EURC'));
     for (const [i, mask, m] of flips(s.bytes, [0x01])) {
       const changed = { ...s, bytes: m };
-      expect(assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS }), `byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }));
+      const before = flooredAssessment(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }), expiredRequest(changed, NOW), { wallets: WALLETS });
+      const after = assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS });
+      // A change to the hub calls' deadline also breaks the auth tree's copy of the call. Before, that was refused for the
+      // authorization (checked after the hub calls, and no deadline was too early); today a deadline it moves into the
+      // past is refused first. Still a refusal, for the same reason, on the same network.
+      if (!before.ok && before.message.includes('(an authorization for another call)') && !after.ok && after.message.includes(DEADLINE_WHY)) expect([after.reason, after.network]).toEqual([before.reason, before.network]);
+      else expect(after, `byte ${i} mask ${mask}`).toEqual(before);
       let decoded: DecodedApproval | null = null;
       try {
         decoded = decodeApprovalRequest(changed);

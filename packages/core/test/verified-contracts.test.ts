@@ -11,6 +11,7 @@ import { POLICY_NAME_MAX } from '../src/policy/validate.ts';
 import {
   type ContractChain,
   EVM_EXPLORERS,
+  SONIC_TESTNET_EXPLORER_NAME,
   STELLAR_EXPLORERS,
   STELLAR_TESTNET_PASSPHRASE,
   VERIFIED_CONTRACTS,
@@ -183,6 +184,18 @@ describe('explorers', () => {
     expect(explorerContractUrl({ kind: 'evm', chainId: 84532 }, OTHER)).toBe(`https://sepolia.basescan.org/address/${OTHER}`);
   });
 
+  it('links Sonic testnet (14601) to testnet.sonicscan.org and Sonic (146) to sonicscan.org; the retired Sonic Blaze testnet (57054) has no link', () => {
+    expect(EVM_EXPLORERS[14601]).toEqual({ name: SONIC_TESTNET_EXPLORER_NAME, contractUrl: 'https://testnet.sonicscan.org/address/' });
+    expect(SONIC_TESTNET_EXPLORER_NAME).toBe('SonicScan (testnet)');
+    expect(explorerContractUrl({ kind: 'evm', chainId: 14601 }, OTHER)).toBe(`https://testnet.sonicscan.org/address/${OTHER}`);
+    expect(EVM_EXPLORERS[146]).toEqual({ name: 'SonicScan', contractUrl: 'https://sonicscan.org/address/' });
+    expect(explorerContractUrl({ kind: 'evm', chainId: 146 }, OTHER)).toBe(`https://sonicscan.org/address/${OTHER}`);
+    expect(Object.hasOwn(EVM_EXPLORERS, 57054)).toBe(false);
+    expect(explorerContractUrl({ kind: 'evm', chainId: 57054 }, OTHER)).toBeNull();
+    // No other chain points at Sonic testnet's explorer.
+    expect(Object.entries(EVM_EXPLORERS).filter(([, x]) => x.contractUrl.includes('testnet.sonicscan.org')).map(([id]) => Number(id))).toEqual([14601]);
+  });
+
   it('links Stellar contracts per network', () => {
     expect(explorerContractUrl(STELLAR, STELLAR_ASSET_MANAGER)).toBe(`https://stellar.expert/explorer/public/contract/${STELLAR_ASSET_MANAGER}`);
     expect(explorerContractUrl(STELLAR_TEST, STELLAR_ASSET_MANAGER)).toBe(`https://stellar.expert/explorer/testnet/contract/${STELLAR_ASSET_MANAGER}`);
@@ -221,7 +234,6 @@ describe('explorers', () => {
   it('has no link for an unknown chain or network', () => {
     expect(explorerContractUrl({ kind: 'evm', chainId: 999_999 }, OTHER)).toBeNull();
     expect(explorerContractUrl({ kind: 'evm', chainId: 31337 }, OTHER)).toBeNull();
-    expect(explorerContractUrl({ kind: 'evm', chainId: 14601 }, OTHER)).toBeNull();
     expect(explorerContractUrl({ kind: 'stellar', networkPassphrase: 'Test SDF Future Network ; October 2022' }, STELLAR_ASSET_MANAGER)).toBeNull();
     // Prototype keys are not chains.
     expect(explorerContractUrl({ kind: 'stellar', networkPassphrase: 'toString' }, STELLAR_ASSET_MANAGER)).toBeNull();
@@ -242,7 +254,7 @@ describe('explorers', () => {
   });
 
   it('every test EVM chain with a public explorer has one', () => {
-    const local = new Set([31337, 1337, 14601]);
+    const local = new Set([31337, 1337]);
     for (const id of Object.keys(TEST_EVM_CHAINS).map(Number)) if (!local.has(id)) expect(Object.hasOwn(EVM_EXPLORERS, id), String(id)).toBe(true);
   });
 });

@@ -204,6 +204,7 @@ import {
   type SolanaSodaxSigning,
   type SubjectRules,
   approvalSubject,
+  demoRefusal,
   demoRefusalFlash,
   requestSodaxData,
   signRequest,
@@ -5272,11 +5273,19 @@ export class Vault {
     // A mainnet demo request (every chain's): the staff switch is confirmed again now, after the popup, which can stay
     // up for minutes. Usually free (the read before the popup is still fresh). Switched off meanwhile: refused as a
     // switched-off demo is before the popup (approvalSubject); unconfirmable: mainnet_demo_unconfirmed. Nothing signed.
+    // Then the demo's whole assessment again on the same subject with that fresh time and those prices (every chain's):
+    // a swap whose deadline came while the popup was up, or a price book that expired meanwhile, signs nothing. A Sui
+    // deposit's signer reads it again with the same fresh time.
     if (demo) {
       const still = await this.freshMainnetDemo();
       if (this.live() !== s) throw sessionEnded(s);
       const mainnet = mainnetOfRequest(request);
       if (!still) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet?.chain ?? 'evm'), { reason: 'mainnet_not_allowed', ...mainnet });
+      if (mainnet) {
+        const assessed = assessMainnetDemo(subject, still.nowMs, still.prices, { wallets: signingAddresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request));
+        if (!assessed.ok) throw demoRefusal(assessed, mainnet);
+      }
+      if (suiSodax) suiSodax = { ...suiSodax, nowMs: still.nowMs };
     }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
     // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet

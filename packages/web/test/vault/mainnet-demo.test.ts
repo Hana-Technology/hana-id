@@ -258,7 +258,7 @@ describe('the mainnet demo in the vault', () => {
   describe('a swap whose deadline comes while the popup is up', () => {
     const STELLAR_AM = 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3';
     const STELLAR_USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75';
-    const DEADLINE_WORDS = 'a swap with no deadline, or one more than an hour away';
+    const DEADLINE_WORDS = 'a swap with no deadline, a past one, or one more than an hour away';
     type S = { evm: string; stellar: string };
     const base = (s: S, deadline: bigint) => ['eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'base', s.evm, s.evm, deadline) }) }] as const;
     const stellar = (s: S, deadline: bigint) => {

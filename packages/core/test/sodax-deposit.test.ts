@@ -396,7 +396,7 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
       const change = (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, deadline });
       return c.chain === 'stellar' ? stellarSubjectOf([stellarSwapWith(c, change)]) : evmSubject(baseSwapWith(c, change), chainId);
     };
-    const refused = unread('unknown_call', 'a swap with no deadline, or one more than an hour away');
+    const refused = unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away');
     it.each([
       ['a minute past', nowS - 60n, false],
       ['exactly now', nowS, false],
@@ -422,7 +422,7 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {
     const c = fixture('Stellar EURC → Base EURC');
     const later = NOW - 3_600_000;
-    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, or one more than an hour away'));
+    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away'));
     expect(read(subjectOf(c), { nowMs: later, receivers: 'shown' })).toMatchObject({ kind: 'swap' });
   });
 
@@ -504,7 +504,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 function same(s: ApprovalSubject, label: string): void {
   for (const now of [NOW, NOW - 3_600_000]) {
     for (const mode of MODES) {
-      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(assessMainnetDemoBefore(s, now, PRICES, mode));
+      // The deadline refusal's words name a past deadline today (the frozen demo's don't); nothing here is past at these clocks.
+      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, now, PRICES, mode), false, mode));
     }
   }
 }

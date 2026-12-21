@@ -573,7 +573,7 @@ function checkSwapIntent(items: readonly AbiValue[], gross: bigint, spoke: Sodax
   // so only the vault applies both limits (it has already done so by the time the popup shows the request). 'shown'
   // skips them: it is not a check (SodaxReceivers).
   const nowSeconds = BigInt(Math.floor(spoke.nowMs / 1000));
-  if (deadline === 0n || (receivers !== 'shown' && (deadline <= nowSeconds || deadline > nowSeconds + BigInt(SWAP_DEADLINE_LIMIT_SECONDS)))) unknownCall('a swap with no deadline, or one more than an hour away');
+  if (deadline === 0n || (receivers !== 'shown' && (deadline <= nowSeconds || deadline > nowSeconds + BigInt(SWAP_DEADLINE_LIMIT_SECONDS)))) unknownCall('a swap with no deadline, a past one, or one more than an hour away');
   const minOutputAmount = uintOf(items[5]);
   return {
     toChain: dst.name,

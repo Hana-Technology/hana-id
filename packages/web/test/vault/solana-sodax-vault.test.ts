@@ -179,7 +179,7 @@ describe('both ends forced live, and a window that takes the details (own: 3)', 
     const r = await reply;
     expect(r.result).toBeUndefined();
     expect(r.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', chain: 'solana' } });
-    expect((r.error as { message: string }).message).toContain('a swap with no deadline, or one more than an hour away');
+    expect((r.error as { message: string }).message).toContain('a swap with no deadline, a past one, or one more than an hour away');
   });
 
   it('the window’s hello as M6h sends it ({own: 2}, then {own: 3}): the last one counts, so the details go to it and it is signed', async () => {

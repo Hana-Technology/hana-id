@@ -193,8 +193,8 @@ its bundler set up for that.
 registry (checked 2026-11-24). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
 `SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
 2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then). Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
-The Tech Lead claims the npm scope meanwhile, to stop a look-alike package (`operations.md`, "Publishing: what is left
-to enable it").
+The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204; the registry shows the scope with no
+packages), to stop a look-alike package (`operations.md`, "Publishing: what is left to enable it").
 
 ## 3. The portal switch: what our side lacks
 

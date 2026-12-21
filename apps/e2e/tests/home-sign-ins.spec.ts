@@ -62,8 +62,18 @@ const ALLOWED_BROWSER_LINES: readonly RegExp[] = [
 ];
 
 /**
+ * The one uncaught "error" allowed, as the whole message and nothing wider: the browser's own report that a resize
+ * observer was left with a size change to deliver in the next frame. It is no exception in the page's code and nothing
+ * is lost (the observation comes one frame later). Seen once in CI on Linux WebKit, on Home, as the sign-in window
+ * closed and the cancel panel was redrawn: the bar kept its height, so Home's observers (home-page.ts `sizeWatch`)
+ * wrote nothing in that frame; they only write when a watched height changes. Should one of them ever write to what
+ * it watches on every call, this line would hide it here: look at `sizeWatch` first.
+ */
+const RESIZE_OBSERVER_DEFERRED = 'ResizeObserver loop completed with undelivered notifications.';
+
+/**
  * Every page of the sign-in origin in this context (Passport Home and the sign-in windows): console errors other than
- * the two browser lines above, uncaught errors, and CSP violations (an init script reports each as a console error, and
+ * the two browser lines above, uncaught errors other than the one named above, and CSP violations (an init script reports each as a console error, and
  * none is ever allowed). Returns what was seen so far.
  */
 async function watchAuthPages(context: BrowserContext): Promise<() => string[]> {
@@ -78,7 +88,7 @@ async function watchAuthPages(context: BrowserContext): Promise<() => string[]> 
       if (t.includes('CSP violation') || !ALLOWED_BROWSER_LINES.some((r) => r.test(t))) seen.push(`${p.url()}: ${t}`);
     });
     p.on('pageerror', (e) => {
-      if (p.url().startsWith(AUTH_ORIGIN)) seen.push(`${p.url()}: ${e.message}`);
+      if (p.url().startsWith(AUTH_ORIGIN) && e.message !== RESIZE_OBSERVER_DEFERRED) seen.push(`${p.url()}: ${e.message}`);
     });
   };
   for (const p of context.pages()) watch(p);

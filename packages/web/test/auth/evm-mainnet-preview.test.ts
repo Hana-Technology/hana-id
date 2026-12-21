@@ -301,10 +301,13 @@ describe('/approve’s CSP: the block’s origins only in a build with it', () =
     expect(previewOrigins({ ...MAINNET_ENV, network: 'mainnet' } as unknown as HanaEnv)).toEqual([]);
   });
 
-  it('every checked-in build: no `evmMainnetPreview`, no mainnet preview origin in its preview list, and never Base’s or Sonic’s second provider', () => {
+  it('every checked-in build but sandbox-dev’s (the switch): no `evmMainnetPreview`, no mainnet preview origin in its preview list, and never Base’s or Sonic’s second provider', () => {
     const envs = Object.values(HANA_ENVS);
     expect(envs.length).toBeGreaterThan(0);
-    for (const e of envs) {
+    const dev = HANA_ENVS['sandbox-dev']!;
+    expect(Object.keys(dev.evmMainnetPreview ?? {}).sort()).toEqual(['146', '8453']);
+    expect(connectSources(dev, 'approve')).toEqual(expect.arrayContaining(['https://base-rpc.publicnode.com', 'https://sonic-rpc.publicnode.com']));
+    for (const e of envs.filter((x) => x.name !== 'sandbox-dev')) {
       expect(e.evmMainnetPreview, e.name).toBeUndefined();
       for (const o of MAINNET_RPC_ORIGINS) expect(previewOrigins(e), `${e.name} ${o}`).not.toContain(o);
       // connect-src is the demo balance line's pinned origins and the test runs' providers, nothing more.

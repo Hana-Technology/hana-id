@@ -99,7 +99,7 @@ describe('the module in the package', () => {
   // D976 phase 2: the approval window (packages/web src/auth/preview/, and the page build's env check in
   // scripts/gen-envs.ts) is its one caller, with that package's tests and the e2e suite's preview spec. D1076: the
   // auth Worker's config generator and deploy:env's pre-flight read the pinned Permit2 table only (PINS_ONLY).
-  const PINS_ONLY: readonly string[] = ['apps/api/scripts/gen-wrangler.ts', 'apps/api/scripts/test/gen-wrangler.test.ts', 'apps/api/scripts/test/gen-mainnet-demo-sonic.test.ts', 'apps/api/scripts/test/pages-wrangler.test.ts', 'scripts/lib/deploy-env.ts'];
+  const PINS_ONLY: readonly string[] = ['apps/api/scripts/gen-wrangler.ts', 'apps/api/scripts/test/gen-wrangler.test.ts', 'apps/api/scripts/test/gen-mainnet-demo-sonic.test.ts', 'apps/api/scripts/test/pages-wrangler.test.ts', 'scripts/lib/deploy-env.ts', 'scripts/test/deploy-env.test.ts', 'scripts/test/sonic-switch-manifest.ts'];
   it('nothing else in the repository imports it but its tests, the probe script and the approval window', () => {
     const repo = join(root, '..', '..');
     const users: string[] = [];
@@ -130,6 +130,7 @@ describe('the module in the package', () => {
       p === 'apps/e2e/test/stack.test.ts' ||
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       p === 'apps/e2e/tests/approval-preview-mainnet-demo.spec.ts' ||
+      p === 'apps/e2e/tests/approval-preview-mainnet-demo-sonic.spec.ts' ||
       PINS_ONLY.includes(p);
     expect(users.filter((p) => !allowed(p))).toEqual([]);
     // D1076: the checks that refuse to build or deploy the switch without a Permit2 pin take the pinned table (and the
@@ -141,7 +142,7 @@ describe('the module in the package', () => {
       for (const sp of specifiers) expect(sp, p).toBe('@hana-id/core/evm-preview/permit2-pins');
       const named = [...text.matchAll(/\{([^}]*)\}\s*(?:from\s*|=\s*await\s+import\s*\(\s*)['"`]@hana-id\/core\/evm-preview\/permit2-pins['"`]/gu)].map((m) => m[1]!.trim());
       expect(named.length, p).toBe(specifiers.length);
-      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD'], p).toContain(n);
+      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_PINS_AWAITING_TECH_LEAD', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD'], p).toContain(n);
     }
   });
 });

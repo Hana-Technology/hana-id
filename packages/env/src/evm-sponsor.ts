@@ -214,7 +214,7 @@ export const evmSponsorChainSchema = z
     deadlineMaxS: z.number().int().min(B.deadlineMaxS.min).max(B.deadlineMaxS.max),
     /** The gas the delegate must still have before the calls (signed by the user as `minGas`); below maxGasPerTx. */
     minGas: z.number().int().min(B.minGas.min).max(B.minGas.max),
-    /** The chain's own coin the relayer may spend per UTC day on this chain, across the env (D836); ETH, or S on Sonic testnet. */
+    /** The chain's own coin the relayer may spend per UTC day on this chain, across the env; ETH, or S on Sonic testnet. */
     dailyBudgetEth: eth(B.dailyBudgetEth),
     /** The chain's coin one app may spend per UTC day; below dailyBudgetEth. */
     appDailyBudgetEth: eth(B.dailyBudgetEth),

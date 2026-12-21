@@ -72,7 +72,7 @@ export function testCoin(w: bigint, coin: string): string {
   if (whole === 0n && !shown && w > 0n) shown = frac.slice(0, 8).replace(/0+$/u, '') || '00000001';
   return `${whole}${shown ? `.${shown}` : ''} ${coin}`;
 }
-/** "0.0103 test ETH": as testCoin but rounded UP to 4 decimals, for an amount someone must send at least (D890). */
+/** "0.0103 test ETH": as testCoin but rounded UP to 4 decimals, for an amount someone must send at least. */
 export function testCoinUp(w: bigint, coin: string): string {
   const step = ETH / 10_000n;
   return testCoin(w <= 0n ? 0n : ((w + step - 1n) / step) * step, coin);

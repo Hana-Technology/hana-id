@@ -20,7 +20,7 @@ export default defineConfig(() => {
       ...verifyRetry(),
       // No live network: every host but the loopback is refused (scripts/vitest-network.mjs).
       setupFiles: [NETWORK_GUARD],
-      include: ['test/**/*.test.ts', 'runner/**/*.test.ts'],
+      include: ['test/**/*.test.ts', 'runner/test/**/*.test.ts', 'runner/signin/test/**/*.test.ts'],
       environment: 'node',
     },
   };

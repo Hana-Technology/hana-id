@@ -14,6 +14,8 @@ import type { LiveSmokeConfig } from './config.ts';
 /** The slice of @hana-id/web's HanaClient the page uses (a structural type, so the tests can hand in a fake). */
 export interface LiveSmokeClient {
   readonly addresses: { evm: string } | null;
+  /** Settles once the vault is up and a kept session is restored (HanaClient.ready). */
+  readonly ready?: Promise<unknown>;
   login(options: { method: 'email' }): Promise<{ evm: string }>;
   readonly ethereum: { request(args: CallRequest): Promise<unknown> };
 }
@@ -107,6 +109,24 @@ export function startLiveSmoke(deps: LiveSmokeDeps): LiveSmokeClient | null {
     setState(evm === null ? 'signed-out' : 'signed-in');
   };
   signedIn(client.addresses?.evm ?? null);
+  // A kept session is restored only once the client is ready: until then the page is still loading (so a runner
+  // doesn't sign in a profile that is already signed in), and a client that never gets ready is an error.
+  const ready = client.ready;
+  if (ready) {
+    const c = client;
+    setState('loading');
+    login.disabled = true;
+    ready.then(
+      () => {
+        login.disabled = false;
+        signedIn(c.addresses?.evm ?? null);
+      },
+      (e: unknown) => {
+        status.textContent = `Could not load: ${errorMessage(e)}`;
+        setState('error');
+      },
+    );
+  }
 
   login.addEventListener('click', () => {
     setState('signing-in');

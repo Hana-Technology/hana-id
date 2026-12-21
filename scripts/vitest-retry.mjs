@@ -8,9 +8,15 @@
 //                                        scripts/test/no-retry-races.test.ts) is still never retried
 //   HANA_VERIFY_TEST_LOG=<path>          where each test that passed only on its retry, and each test that failed,
 //                                        is written, one JSON line each
-//   HANA_TEST_WORKERS=<n>                the unit tests only, on a loaded machine (verify's unitWorkers): at most n
-//                                        vitest workers for the package (vitest's `maxWorkers`); unset, vitest's own
-//                                        number (the cores less one)
+//   HANA_TEST_WORKERS=<n>                the unit tests only (verify's unitWorkers: at most 2 workers a core across
+//                                        the packages run side by side, fewer on a loaded machine): at most n vitest
+//                                        workers for the package (vitest's `maxWorkers`); unset, vitest's own number
+//                                        (the cores less one)
+//
+// Beside the retry, a test's time limit is VERIFY_TEST_TIMEOUT (15 s) instead of vitest's 5 s, unless the config sets
+// its own (each config spreads `verifyRetry()` first, so its own `testTimeout` wins): under verify the whole repo's
+// suites run side by side, and on 2026-12-21 tests of about 0.4 s alone went past 5 s on the Mac mini, both attempts.
+// A test that hangs still fails, after 15 s.
 //
 // verify reads that file after the step: it lists each test that passed only on its retry, loudly, at the end of the
 // run, and keeps the failed ones for `--full --resume` (scripts/verify.mjs). Files are named from the repo root. A
@@ -26,12 +32,15 @@ export const RETRY_ENV = 'HANA_TEST_RETRY';
 export const TEST_LOG_ENV = 'HANA_VERIFY_TEST_LOG';
 /** At most this many vitest workers for the package (read only beside HANA_TEST_RETRY=1: under verify). */
 export const TEST_WORKERS_ENV = 'HANA_TEST_WORKERS';
+/** A test's time limit under verify, in ms, where its config sets none (vitest's own is 5 s). */
+export const VERIFY_TEST_TIMEOUT = 15_000;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * The test options verify needs: `{}` when HANA_TEST_RETRY is off; otherwise `retry: 1` and, beside vitest's default
- * reporter, one that records each test that passed only on its retry and each test that failed; and `maxWorkers` when
+ * reporter, one that records each test that passed only on its retry and each test that failed; `testTimeout`
+ * VERIFY_TEST_TIMEOUT (a config's own, set after the spread, wins); and `maxWorkers` when
  * HANA_TEST_WORKERS is set (a whole number, 1 to 64). Throws on any other value, so a typo can't silently retry more or
  * run with a number nobody chose.
  *
@@ -42,7 +51,7 @@ export function verifyRetry(env = process.env) {
   if (value === undefined || value === '' || value === '0') return {};
   if (value !== '1') throw new Error(`${RETRY_ENV} must be 0 or 1 (one retry at most), not ${JSON.stringify(value)}`);
   const workers = parseTestWorkers(env[TEST_WORKERS_ENV]);
-  return { retry: 1, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)], ...(workers === null ? {} : { maxWorkers: workers }) };
+  return { retry: 1, testTimeout: VERIFY_TEST_TIMEOUT, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)], ...(workers === null ? {} : { maxWorkers: workers }) };
 }
 
 /**

@@ -124,8 +124,9 @@ interface VerifyModule {
   loadShare(cpus: number, load: number): number;
   parseWorkers(value: string | undefined): number | null;
   E2E_MIN_WORKERS: number;
-  unitWorkers(cpus: number, load?: number, override?: number | null): number | null;
+  unitWorkers(cpus: number, load?: number, override?: number | null): number;
   UNIT_MIN_WORKERS: number;
+  UNIT_WORKERS_PER_CORE: number;
   WORKERS_ENV: string;
   sandboxBinaries(root?: string): string[];
   STACK_PORT_OFFSETS: readonly number[];
@@ -631,7 +632,8 @@ describe('the plan', () => {
     const p = plan('quick', ['docs/operations.md']);
     const unit = step(p, 'unit').run;
     expect(unit).toHaveLength(1);
-    expect(unit[0]!.env).toEqual({ CI: 'true', HANA_TEST_RETRY: '1' });
+    // 8 cores, 4 packages side by side: 4 vitest workers each (2 a core in all, unitWorkers).
+    expect(unit[0]!.env).toEqual({ CI: 'true', HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '4' });
     expect(unit[0]!.args).toContain('--workspace-concurrency=4');
     expect(p.steps.some((s) => s.id === 'unit-api')).toBe(false);
     expect(unit[0]!.args).toContain('@hana-id/scripts');
@@ -646,7 +648,7 @@ describe('the plan', () => {
 
   it(`unit tests: the API's suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)`, () => {
     const all = plan('full', null);
-    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1' }]]);
+    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '4' }]]);
     expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
     expect(step(all, 'unit').title).toBe(`unit tests (all packages but ${V.UNIT_LEAD})`);
     // A selection with the API in it: the API alone, the rest by name without it, every one of them once.
@@ -1447,32 +1449,46 @@ describe('Playwright workers: load-aware, or set by HANA_E2E_WORKERS (D985)', ()
   });
 });
 
-describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', () => {
+describe('unit-test workers: at most 2 a core in all, load-aware, or set by HANA_TEST_WORKERS (D985)', () => {
   const pkgs = V.workspacePackages();
   const reads = V.scanReads(pkgs);
   const unitSteps = (p: Plan) => p.steps.filter((s) => s.id === 'unit' || s.id === 'unit-api');
   const envOf = (p: Plan) => unitSteps(p).map((s) => s.run[0]!.env.HANA_TEST_WORKERS ?? null);
 
-  it('up to half the cores busy: vitest\'s own number, as on an idle machine', () => {
-    for (const load of [0, 4, 8]) expect(V.unitWorkers(16, load)).toBeNull();
-    expect(V.unitWorkers(1, 0)).toBeNull();
+  it('up to half the cores busy: the packages side by side share 2 workers a core (5 each on the mini\'s 10 cores, not vitest\'s 9)', () => {
+    expect(V.UNIT_WORKERS_PER_CORE).toBe(2);
+    expect(V.UNIT_CONCURRENCY).toBe(4);
+    for (const load of [0, 2, 5]) expect(V.unitWorkers(10, load)).toBe(5);
+    for (const load of [0, 4, 8]) expect(V.unitWorkers(16, load)).toBe(8);
+    // In all, never more than 2 a core (vitest's own number would be 4 × 9 = 36 on 10 cores, 4 × 15 = 60 on 16).
+    for (const cpus of [1, 2, 3, 4, 8, 10, 12, 16, 24, 64]) {
+      expect(V.unitWorkers(cpus, 0) * V.UNIT_CONCURRENCY, `${cpus} cores`).toBeLessThanOrEqual(Math.max(V.UNIT_CONCURRENCY, cpus * V.UNIT_WORKERS_PER_CORE));
+      expect(V.unitWorkers(cpus, 0), `${cpus} cores`).toBeGreaterThanOrEqual(1);
+    }
+    // Small machines: at least 1, never more than vitest's own number (the cores less one).
+    expect(V.unitWorkers(1, 0)).toBe(1);
+    expect(V.unitWorkers(2, 0)).toBe(1);
+    expect(V.unitWorkers(3, 0)).toBe(1);
+    expect(V.unitWorkers(4, 0)).toBe(2);
   });
 
-  it('from there to every core busy, fewer workers per package in step (of the cores less one), never under 2 unless vitest\'s own number is less', () => {
-    expect(V.unitWorkers(16, 9)).toBe(13);
-    expect(V.unitWorkers(16, 12)).toBe(7);
-    expect(V.unitWorkers(16, 14)).toBe(3);
+  it('from there to every core busy, fewer workers per package in step (of that cap), never under 2 unless the cap is less', () => {
+    expect(V.unitWorkers(16, 9)).toBe(7);
+    expect(V.unitWorkers(16, 12)).toBe(4);
+    expect(V.unitWorkers(16, 14)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.unitWorkers(16, 16)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.unitWorkers(16, 180)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.UNIT_MIN_WORKERS).toBe(2);
-    // On 1 or 2 cores vitest's own number is 1, under the floor: it stays 1.
+    // On 1 or 2 cores vitest's own number (and the cap) is 1, under the floor: it stays 1.
     expect(V.unitWorkers(2, 40)).toBe(1);
     expect(V.unitWorkers(1, 40)).toBe(1);
-    expect(V.unitWorkers(3, 40)).toBe(V.UNIT_MIN_WORKERS);
+    // On 3 cores the cap is 1 (2 a core × 3 cores / 4 packages, rounded down): it stays 1.
+    expect(V.unitWorkers(3, 40)).toBe(1);
+    expect(V.unitWorkers(4, 40)).toBe(V.UNIT_MIN_WORKERS);
     // Never more than vitest's own number (the cores less one, at least 1).
     for (const cpus of [1, 2, 16]) {
       const own = Math.max(cpus - 1, 1);
-      for (let load = 0; load <= 40; load++) expect(V.unitWorkers(cpus, load) ?? own, `${cpus} cores, load ${load}`).toBeLessThanOrEqual(own);
+      for (let load = 0; load <= 40; load++) expect(V.unitWorkers(cpus, load), `${cpus} cores, load ${load}`).toBeLessThanOrEqual(own);
     }
   });
 
@@ -1488,12 +1504,12 @@ describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', ()
   it('the plan gives the unit steps (only) the number; the same commands otherwise, so the same tests run', () => {
     const at = (o: { load?: number; testWorkers?: number | null }) => V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 16, forge: true, evmDeps: true, anvil: true, portBase: 4830, load: o.load, testWorkers: o.testWorkers });
     const idle = at({});
-    expect(envOf(idle)).toEqual([null, null]);
-    expect(idle.testWorkers).toBeNull();
+    expect(envOf(idle)).toEqual(['8', '8']);
+    expect(idle.testWorkers).toBe(8);
     const busy = at({ load: 30 });
     expect(envOf(busy)).toEqual(['2', '2']);
     expect(busy.testWorkers).toBe(2);
-    expect(envOf(at({ load: 12 }))).toEqual(['7', '7']);
+    expect(envOf(at({ load: 12 }))).toEqual(['4', '4']);
     expect(envOf(at({ load: 0, testWorkers: 4 }))).toEqual(['4', '4']);
     // Nothing else changes: every step's commands, arguments and env, but for the workers (Playwright's are load-aware too).
     const strip = (p: Plan) => p.steps.map((s) => ({ ...s, run: s.run.map((c) => ({ ...c, args: c.args.filter((a) => !a.startsWith('--workers=')), env: Object.fromEntries(Object.entries(c.env).filter(([k]) => k !== 'HANA_TEST_WORKERS')) })) }));
@@ -1507,6 +1523,22 @@ describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', ()
     expect(R.verifyRetry({ HANA_TEST_WORKERS: '3' })).toEqual({});
     expect(R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '3' }).maxWorkers).toBe(3);
     expect(R.verifyRetry({ HANA_TEST_RETRY: '1' })).not.toHaveProperty('maxWorkers');
+  });
+
+  it('under verify a test\'s limit is 15 s, not vitest\'s 5 s, unless its config sets its own after the spread', () => {
+    expect(R.VERIFY_TEST_TIMEOUT).toBe(15_000);
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '1' }).testTimeout).toBe(15_000);
+    expect(R.verifyRetry({})).not.toHaveProperty('testTimeout');
+    // A config's own testTimeout comes after `...verifyRetry()`, so it wins (a longer limit is never cut to 15 s).
+    const configs = spawnSync('git', ['ls-files', '*vitest*.config.*', '*vite.config.*'], { cwd: repoRoot, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    const wrong = configs.filter((f) => {
+      const text = readFileSync(join(repoRoot, f), 'utf8');
+      const spread = text.indexOf('...verifyRetry()');
+      const own = text.indexOf('testTimeout');
+      return spread >= 0 && own >= 0 && own < spread;
+    });
+    expect(configs.length).toBeGreaterThan(30);
+    expect(wrong).toEqual([]);
     expect(() => R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: 'many' })).toThrow(/HANA_TEST_WORKERS must be a whole number/u);
   });
 });
@@ -2058,7 +2090,8 @@ process.exit(101);
 });
 
 type RetryModule = {
-  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: unknown[]; maxWorkers?: number };
+  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; testTimeout?: number; reporters?: unknown[]; maxWorkers?: number };
+  VERIFY_TEST_TIMEOUT: number;
   parseTestWorkers(value: string | undefined): number | null;
   retryReporter(path: string | null, root?: string): { onTestCaseResult(t: unknown): void; onTestRunEnd(modules: unknown[], unhandled?: unknown[]): void };
 };

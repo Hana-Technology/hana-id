@@ -615,7 +615,7 @@ describe('a one-byte mutation fuzz (seeded)', () => {
   // are the mutant's own, checked below), the fee bound (the compute budget's bytes) and the blockhash.
   const bound = (r: ReturnType<typeof read>) =>
     r.kind === 'swap' || r.kind === 'bridge' || r.kind === 'deposit'
-      ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, solana: { ...r.solana, hubMessage: null }, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, r.swap.outputHubAsset] : null }
+      ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, solana: { ...r.solana, hubMessage: null }, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, 'outputHubAsset' in r.swap ? r.swap.outputHubAsset : r.swap.outputToken] : null }
       : r;
   it.each(BUILT.map(([n, m, d]) => [n, m, d] as const))('%s: the message’s bytes', (_n, m, d) => {
     const bytes = encodeMessage(m);

@@ -5145,19 +5145,24 @@ listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only
 `KNOWN_TOKENS_AWAITING_TECH_LEAD`. In the demo (piece D5b, `mainnet-demo.ts`):
 - **The tokens.** `MAINNET_DEMO_SPOKE_USDT`: Base's USDT `0xfde4…9bb2` and Arbitrum's `0xFd08…Cbb9` (6 decimals,
   USDT's price asset, $0.95 to $1.05; hub assets the vault's spoke members; Arbitrum's shown "USDT", D1214), marked
-  `bridgeOnly`. `MAINNET_DEMO` never lists them; `mainnetDemoWithSonic(hub, awaiting)` adds each to its chain only once
-  its row (`known-tokens.ts`, 8453 and 42161, beside Sonic's) is off the awaiting list. Today all three USDT rows await
-  their issuer pages, so no config lists any USDT and every USDT request is refused (unpriced, or `mainnet_not_allowed`
-  on 146 without the switch).
+  `bridgeOnly`. `MAINNET_DEMO` never lists them; `mainnetDemoWithSonic(hub, awaiting)` adds both only once all three
+  USDT rows (`known-tokens.ts`: Sonic's, and Base's and Arbitrum's at 8453 and 42161) are off the awaiting list. Today
+  all three await their issuer pages, so no config lists Base's or Arbitrum's USDT and every USDT request is refused
+  (unpriced, or `mainnet_not_allowed` on 146 without the switch).
+- **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits, every call
+  of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the
+  intents contract and the router wallet included), a swap from Sonic spending Sonic's USDT, and a payout of it on
+  Sonic.
 - **The rule** (`checkBridgeToken`, after every bridge the demo reads, the asset-manager deposit branch and the
   wallet-router branch alike): USDC as before; USDT only when both ends' USDT and Sonic's (the vault's own member, the
-  shared reader's gate) are listed in the config the request is read with and off the awaiting list at the time of the
-  request (`usdtCleared`). Anything else is "a bridge of an asset other than USDC". So a config that lists a USDT still
-  awaiting signs nothing with it, in either direction.
-- **Bridge-only.** A swap that spends Base's or Arbitrum's USDT, or pays it out (by its hub asset), is "a Sodax call
-  other than a bridge". Sends and approvals of them on Base and Arbitrum are read as any priced token's (the spoke
+  shared reader's gate) are listed in the config the request is read with and all three USDT rows are off the awaiting
+  list at the time of the request (`usdtCleared`). Anything else is "a bridge of an asset other than USDC". So a config
+  that lists a USDT still awaiting signs nothing with it, in either direction.
+- **Bridge-only.** A swap that spends Base's or Arbitrum's USDT, or pays it out (by its hub asset, from any network,
+  Sonic's intents contract included), and a plain deposit of it (no hub calls, which would leave it in the hub wallet),
+  are "a Sodax call other than a bridge". Sends and approvals of them on Base and Arbitrum are read as any priced token's (the spoke
   approval `approve(asset manager, exact amount)` included; unlimited is over the cap).
-- **The approval on Sonic.** The router-wallet spender takes Sonic's USDT too, once cleared, on USDC's terms (the
+- **The approval on Sonic.** The router-wallet spender takes Sonic's USDT too, once all three rows are cleared, on USDC's terms (the
   amount in full toward the cap; 0 allowed; another token, another wallet or S beside it refused).
 - **The window.** The demo's bridge line names the token ("Moves 1 USDT from Base to Sonic…"); the reviewed card's
   title (`cardTitle`) takes the bridged symbol ("Move USDT to Sonic"), though no reviewed listing reads USDT.

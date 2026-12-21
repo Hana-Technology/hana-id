@@ -374,8 +374,8 @@ the tokens changed. The vault holds at most a set amount of each member in total
 USDT token and a USDC token (it deposits into one vault and withdraws from the other); on chain that withdrawal spends
 shares the wallet doesn't hold, and Journear refuses it. Journear's shared reader reads a USDT bridge (Base or
 Arbitrum to Sonic, Sonic to Base or Arbitrum, Base to Arbitrum and back) only for a caller whose listing's `hub`
-member lists Sonic's USDT. The partner cards' listing never has it; the staff demo's Sonic config has it only once
-Sonic's, Base's and Arbitrum's USDT rows are cleared by the Tech Lead (none is yet), so today every USDT bridge is
+member lists Sonic's USDT. The partner cards' listing never has it; the staff demo signs a USDT bridge only once
+Sonic's, Base's and Arbitrum's USDT rows are all cleared by the Tech Lead (none is yet), so today every USDT bridge is
 refused.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron

@@ -67,9 +67,10 @@ list awaiting the Tech Lead, so today none is signed.
 
 **Current state (piece D5b, the USDT bridge, built and off behind the same switch):** USDT moves the same way, to and
 from Sonic and directly between Base and Arbitrum, through Sodax's USDT vault, valued at USDT's price ($0.95 to $1.05)
-plus its fee under the same cap. Base's and Arbitrum's USDT join the demo for the bridge only; the approval before a
-bridge from Sonic may be Sonic's USDT, counted in full. Each needs its USDT row (Sonic's, Base's, Arbitrum's) off the
-list awaiting the Tech Lead, both ends and Sonic's at once; today all three await, so none is signed.
+plus its fee under the same cap. Base's and Arbitrum's USDT join the demo for the bridge only (no swap, no plain
+deposit); the approval before a bridge from Sonic may be Sonic's USDT, counted in full. All of it, Sonic's USDT swaps
+included, waits for all three USDT rows (Sonic's, Base's, Arbitrum's) to be off the list awaiting the Tech Lead; today
+all three await, so none is signed.
 
 ### The rule, end to end
 

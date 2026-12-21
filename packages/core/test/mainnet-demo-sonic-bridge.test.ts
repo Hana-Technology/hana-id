@@ -314,11 +314,14 @@ describe('the approval before a bridge from Sonic: to the user’s own router wa
     expect(onSonic(approve(USDC, ROUTER_WALLET, maxUint256))).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
   });
 
-  it('another token to the router wallet is refused: USDT, wS and WETH, each listed, even at zero', () => {
-    for (const token of [USDT, WS, WETH]) {
+  it('another token to the router wallet is refused: wS and WETH, each listed, even at zero; USDT, its rows awaiting, has no price', () => {
+    for (const token of [WS, WETH]) {
       expect(Object.hasOwn(FULL.evm[146]!.tokens, token)).toBe(true);
       for (const amount of [1_000_000n, 0n]) expect(refusal(onSonic(approve(token, ROUTER_WALLET, amount))), token).toEqual(unknownCall('a bridge of an asset other than USDC'));
     }
+    // Listed by this config, but the three USDT rows still await: every USDT call is unpriced at the time of the request.
+    expect(Object.hasOwn(FULL.evm[146]!.tokens, USDT)).toBe(true);
+    for (const amount of [1_000_000n, 0n]) expect(refusal(onSonic(approve(USDT, ROUTER_WALLET, amount)))).toEqual(unpriced(`the token ${USDT}`));
   });
 
   it('another wallet is refused: a stranger’s router wallet, the user’s hub wallet, the router, the user, a stranger', () => {
@@ -332,7 +335,8 @@ describe('the approval before a bridge from Sonic: to the user’s own router wa
   it('S sent beside it is refused; the intents rule is unchanged', () => {
     expect(refusal(onSonic(approve(USDC, ROUTER_WALLET, 1_000_000n, 1n)))[0]).toBe('mainnet_demo_unknown_call');
     expect(onSonic(approve(USDC, INTENTS, 1_000_000n)).ok).toBe(true);
-    expect(onSonic(approve(USDT, INTENTS, 1_000_000n)).ok).toBe(true);
+    // Sonic's USDT to the intents contract waits for the three USDT rows (mainnet-demo-usdt.test.ts has them cleared).
+    expect(refusal(onSonic(approve(USDT, INTENTS, 1_000_000n)))).toEqual(unpriced(`the token ${USDT}`));
   });
 
   it('Base’s rule is unchanged: any spender, the router wallet’s address included, the amount in full', () => {

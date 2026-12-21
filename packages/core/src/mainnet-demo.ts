@@ -292,7 +292,7 @@ const spokeUsdt = (network: 'base' | 'arbitrum'): DemoAsset =>
  * chain id and EIP-55 address. Bridge-only (`bridgeOnly`): no swap spends or pays out either. Priced by USDT's price
  * asset ($0.95 to $1.05), never by symbol; the hub assets are the USDT vault's spoke members (sodax-networks.ts). Arbitrum's
  * token calls itself "USD₮0"; the window says "USDT", as Sodax's SDK does. Listed only in the Sonic config
- * (mainnetDemoWithSonic), and each only once its row is off the list awaiting the Tech Lead.
+ * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are off the list awaiting the Tech Lead.
  */
 export const MAINNET_DEMO_SPOKE_USDT: Readonly<Record<number, Readonly<Record<string, DemoAsset>>>> = Object.freeze({
   8453: Object.freeze({ '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt('base') }),
@@ -312,6 +312,23 @@ export type MainnetDemoConfig = typeof MAINNET_DEMO & { readonly hub?: SodaxHubL
 
 const sonicDemoAsset = (t: SodaxSonicAsset, priceAsset: MainnetDemoAsset): DemoAsset =>
   Object.freeze({ symbol: t.symbol, priceAsset, decimals: t.decimals, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS[priceAsset].ceilingUsdMicros });
+
+/** Each network's USDT a bridge may move, by chain id: Sonic's (the USDT vault's member there), Base's and Arbitrum's. */
+const BRIDGE_USDT: Readonly<Record<number, string>> = Object.freeze({
+  [MAINNET_DEMO_SONIC_CHAIN_ID]: SODAX_USDT_VAULT_HUB_MEMBER.hubAsset,
+  ...Object.fromEntries(Object.entries(MAINNET_DEMO_SPOKE_USDT).flatMap(([id, t]) => Object.keys(t).map((a) => [Number(id), a] as const))),
+});
+
+/**
+ * Whether none of the three USDT rows (BRIDGE_USDT) is in `awaiting` (by chain id, compared without letter case): by
+ * default the list awaiting the Tech Lead as it is at the time of the call.
+ */
+function allUsdtCleared(awaiting: Readonly<Record<number, Readonly<Record<string, unknown>> | undefined>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm): boolean {
+  return Object.entries(BRIDGE_USDT).every(([id, address]) => {
+    const rows = Object.hasOwn(awaiting, Number(id)) ? (awaiting[Number(id)] ?? {}) : {};
+    return !Object.keys(rows).some((a) => a.toLowerCase() === address.toLowerCase());
+  });
+}
 
 /**
  * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row on Journear's token list is no
@@ -334,19 +351,19 @@ export function mainnetDemoSonicListing(awaiting: Readonly<Record<string, unknow
 /**
  * MAINNET_DEMO with Sonic: the 146 chain (S and `hub`'s tokens, the intents contract, the wallet router, the balance pair) and the
  * listing's `hub` member, the same assets, so the readers read a swap from Sonic and a payout on Sonic, from every
- * source; and Base's and Arbitrum's USDT (MAINNET_DEMO_SPOKE_USDT) on their chains, each only when `awaiting` (the rows
- * awaiting the Tech Lead by chain id, compared without letter case) no longer has it. Nothing else differs: a chain that
- * gains no USDT is MAINNET_DEMO's own.
+ * source; and Base's and Arbitrum's USDT (MAINNET_DEMO_SPOKE_USDT) on their chains, only when `awaiting` (the rows
+ * awaiting the Tech Lead by chain id, compared without letter case) has none of the three USDT rows (Sonic's, Base's,
+ * Arbitrum's). Nothing else differs: a chain that gains no USDT is MAINNET_DEMO's own.
  */
 export function mainnetDemoWithSonic(hub: SodaxHubListing<DemoAsset> = mainnetDemoSonicListing(), awaiting: Readonly<Record<number, Readonly<Record<string, unknown>>>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm): MainnetDemoConfig {
   const evm: Record<number, DemoEvmChain> = { ...MAINNET_DEMO.evm };
-  for (const [id, usdt] of Object.entries(MAINNET_DEMO_SPOKE_USDT)) {
-    const chainId = Number(id);
-    const waiting = Object.keys(Object.hasOwn(awaiting, chainId) ? (awaiting[chainId] ?? {}) : {}).map((a) => a.toLowerCase());
-    const cleared = Object.entries(usdt).filter(([address]) => !waiting.includes(address.toLowerCase()));
-    const chain = Object.hasOwn(evm, chainId) ? evm[chainId] : undefined;
-    if (cleared.length === 0 || chain === undefined) continue;
-    evm[chainId] = Object.freeze({ ...chain, tokens: Object.freeze({ ...chain.tokens, ...Object.fromEntries(cleared) }) });
+  // All three USDT rows at once (Sonic's, Base's, Arbitrum's): with any of them awaiting, no spoke USDT is listed.
+  if (allUsdtCleared(awaiting)) {
+    for (const [id, usdt] of Object.entries(MAINNET_DEMO_SPOKE_USDT)) {
+      const chainId = Number(id);
+      const chain = Object.hasOwn(evm, chainId) ? evm[chainId] : undefined;
+      if (chain !== undefined) evm[chainId] = Object.freeze({ ...chain, tokens: Object.freeze({ ...chain.tokens, ...usdt }) });
+    }
   }
   const sonic: DemoEvmChain = Object.freeze({
     chainId: MAINNET_DEMO_SONIC_CHAIN_ID,
@@ -663,23 +680,27 @@ const unpriced = (what: string): never => {
 };
 
 const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-/** Each network's USDT a bridge may move, by chain id: Sonic's (the USDT vault's member there), Base's and Arbitrum's. */
-const BRIDGE_USDT: Readonly<Record<number, string>> = Object.freeze({
-  [MAINNET_DEMO_SONIC_CHAIN_ID]: SODAX_USDT_VAULT_HUB_MEMBER.hubAsset,
-  ...Object.fromEntries(Object.entries(MAINNET_DEMO_SPOKE_USDT).flatMap(([id, t]) => Object.keys(t).map((a) => [Number(id), a] as const))),
-});
-
 /**
  * Whether `chainId`'s USDT is both listed in `demo` (its chain's own `tokens`; on Sonic those are the `hub` member's) and
- * off the list awaiting the Tech Lead, read at the time of the request. Either alone is not enough.
+ * cleared: all three USDT rows off the list awaiting the Tech Lead, read at the time of the request. The listed half
+ * repeats what the shared reader already requires of each end (a token the listing lacks is never read), and stays as
+ * a second check.
  */
 function usdtCleared(demo: MainnetDemoConfig, chainId: number): boolean {
   const address = Object.hasOwn(BRIDGE_USDT, chainId) ? BRIDGE_USDT[chainId] : undefined;
   const chain = Object.hasOwn(demo.evm, chainId) ? demo.evm[chainId] : undefined;
   if (address === undefined || chain === undefined || !Object.keys(chain.tokens).some((a) => eq(a, address))) return false;
-  const rows = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm;
-  const waiting = Object.hasOwn(rows, chainId) ? (rows[chainId] ?? {}) : {};
-  return !Object.keys(waiting).some((a) => eq(a, address));
+  return allUsdtCleared();
+}
+
+/**
+ * Refuses one of the three USDTs (by its chain and address) as a token without a price while any USDT row awaits the
+ * Tech Lead, read at the time of the request, whatever the config lists: a send, an approval, a swap's input or a
+ * payout of it.
+ */
+function refuseHeldUsdt(chainId: number, address: string): void {
+  const usdt = Object.hasOwn(BRIDGE_USDT, chainId) ? BRIDGE_USDT[chainId] : undefined;
+  if (usdt !== undefined && eq(address, usdt) && !allUsdtCleared()) unpriced(`the token ${address}`);
 }
 
 /** The words for a bridge of a token the demo doesn't bridge: USDC, and USDT once Sonic's is cleared. */
@@ -761,8 +782,10 @@ interface BridgeContext {
 
 /** Records a read swap, the request's only bridge or swap (the popup describes it; the floor values it). */
 function foundSwap(ctx: BridgeContext, input: DemoAsset, amount: bigint, swap: SodaxSwap): void {
-  // A bridge-only asset (Base's and Arbitrum's USDT) is never spent or paid out by a swap.
+  // A bridge-only asset (Base's and Arbitrum's USDT) is never spent or paid out by a swap; Sonic's USDT is paid out
+  // only once every USDT row is cleared.
   if (input.bridgeOnly === true || (!paysOutOnSonic(swap) && bridgeOnlyHubAsset(ctx.demo, swap.outputHubAsset))) unknownCall('a Sodax call other than a bridge');
+  if (paysOutOnSonic(swap)) refuseHeldUsdt(MAINNET_DEMO_SONIC_CHAIN_ID, swap.outputToken);
   if (ctx.found) unknownCall('more than one bridge or swap in a request');
   ctx.found = demoRoute({ swap });
   ctx.swap = paysOutOnSonic(swap)
@@ -774,6 +797,8 @@ function foundSwap(ctx: BridgeContext, input: DemoAsset, amount: bigint, swap: S
 function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepositReading<A>, fromChainId: number | null = null): SodaxDepositFacts<A> {
   if (reading.kind === 'unread') return refuse(reading);
   if (reading.kind === 'not_sodax') return unknownCall('a Sodax call other than a deposit');
+  // A bridge-only asset is deposited only as a bridge: a plain deposit would leave it in the hub wallet with no way out.
+  if (reading.kind === 'deposit' && reading.asset.bridgeOnly === true) unknownCall('a Sodax call other than a bridge');
   if (reading.kind === 'swap') foundSwap(ctx, reading.asset, reading.amount, reading.swap);
   else if (reading.kind === 'bridge') {
     checkBridgeToken(reading.bridge, fromChainId, ctx.demo);
@@ -815,6 +840,9 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
     if (r.kind === 'unread') return refuse(r);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic, both ways (paysOnSonic for the other).
     if (heldBackFromSonic(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
+    // The token it spends, by the listing's own entry: Sonic's USDT only once every USDT row is cleared.
+    const spent = Object.entries(chain.tokens).find(([, t]) => t === r.asset)?.[0];
+    if (spent !== undefined) refuseHeldUsdt(chain.chainId, spent);
     foundSwap(ctx, r.asset, r.amount, r.swap);
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
     return out;
@@ -852,6 +880,8 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   const erc20 = [ERC20_TRANSFER, ERC20_TRANSFER_FROM, ERC20_APPROVE].find((f) => f.selector === tx.selector);
   if (!erc20) return unknownCall('a contract call Journear can’t read');
   const asset = tokenOf(chain, to);
+  // Any of the three USDTs while a USDT row awaits: no price, whatever the config lists.
+  refuseHeldUsdt(chain.chainId, to);
   const args = decodeOr(erc20, data, 'a token call that doesn’t decode');
   // Sonic: an approval only to Sodax's intents contract (what a swap from Sonic spends through) or, of Sonic's USDC or
   // (once cleared) its USDT only, to the signer's own router wallet (what a bridge from Sonic pulls from), with no S

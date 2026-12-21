@@ -5,6 +5,7 @@
 // mocked: the three USDT rows are taken off the list awaiting the Tech Lead (as their checked rows will be), the rest
 // stays, and a test may put any of the three back to see that each end counts on its own.
 import { type Hex, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, maxUint256, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import {
@@ -24,6 +25,7 @@ import { MAINNET_DEMO_PRICE_BOUNDS } from '../src/mainnet-demo-prices.ts';
 import { SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
+import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 import { type Captured, EVM_USER, NOW as SWAP_NOW, SDK_FIXTURES, WALLETS as SWAP_WALLETS, baseSwapWith, evmSubject } from './sodax-subjects.ts';
 
 const BASE_USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2';
@@ -157,6 +159,13 @@ function routeAmount(to: string, amount: bigint): Tx {
 }
 const approve = (token: string, spender: string, amount: bigint, value = 0n): Tx => ({ to: token as Hex, value, data: encodeFunctionData({ abi: CALLS, functionName: 'approve', args: [spender as Hex, amount] }) });
 
+// ---- swaps from Sonic (the SDK's built ones, fixtures/sodax-sonic-sdk-built.json) ----
+const SONIC_SWAPS = JSON.parse(readFileSync(new URL('./fixtures/sodax-sonic-sdk-built.json', import.meta.url), 'utf8')) as { nowSeconds: string; swaps: { name: string; tx: { to: string; value: string; data: string } }[] };
+const SONIC_INTENT = parseAbi([
+  'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
+]);
+type SonicIntent = { inputAmount: bigint; outputToken: Hex; dstChain: bigint; dstAddress: Hex } & Record<string, unknown>;
+
 // ---- swaps (the SDK's captured Base swaps, sodax-subjects.ts) ----
 const named = (name: string): Captured => SDK_FIXTURES.arbitrumSwaps.find((c) => c.name === name && c.fee === 'none')!;
 const ARB_USDC_HUB = '0xdB7BdA65c3a1C51D64dC4444e418684677334109' as Hex;
@@ -202,15 +211,18 @@ describe('the USDT data', () => {
     expect(Object.isFrozen(MAINNET_DEMO_SPOKE_USDT) && Object.isFrozen(MAINNET_DEMO_SPOKE_USDT[8453]) && Object.isFrozen(USDT)).toBe(true);
   });
 
-  it('MAINNET_DEMO never lists them; the Sonic config adds each only once its row is cleared', () => {
+  it('MAINNET_DEMO never lists them; the Sonic config adds both only once all three USDT rows are cleared', () => {
     for (const id of [8453, 42161]) expect(Object.keys(MAINNET_DEMO.evm[id]!.tokens).some((a) => a === USDT_ROWS[id])).toBe(false);
     expect(Object.hasOwn(ON.evm[8453]!.tokens, BASE_USDT) && Object.hasOwn(ON.evm[42161]!.tokens, ARB_USDT)).toBe(true);
     expect(Object.keys(ON.hub!.tokens)).toEqual([SONIC_USDT]);
-    // Base still awaiting (any letter case): Base's chain is MAINNET_DEMO's own; Arbitrum's gains its USDT.
-    const one = mainnetDemoWithSonic(mainnetDemoSonicListing({}), { 8453: { [BASE_USDT.toLowerCase()]: {} } });
-    expect(one.evm[8453]).toBe(MAINNET_DEMO.evm[8453]);
-    expect(Object.keys(one.evm[42161]!.tokens)).toEqual([...Object.keys(MAINNET_DEMO.evm[42161]!.tokens), ARB_USDT]);
-    expect(Object.isFrozen(one.evm[42161]) && Object.isFrozen(one.evm[42161]!.tokens)).toBe(true);
+    // Any one of the three still awaiting (any letter case): neither chain gains USDT, each is MAINNET_DEMO's own.
+    for (const still of [146, 8453, 42161]) {
+      const demo = mainnetDemoWithSonic(mainnetDemoSonicListing({}), { [still]: { [USDT_ROWS[still]!.toLowerCase()]: {} } });
+      expect(demo.evm[8453], String(still)).toBe(MAINNET_DEMO.evm[8453]);
+      expect(demo.evm[42161], String(still)).toBe(MAINNET_DEMO.evm[42161]);
+    }
+    expect(Object.keys(ALL.evm[42161]!.tokens)).toEqual([...Object.keys(MAINNET_DEMO.evm[42161]!.tokens), ARB_USDT]);
+    expect(Object.isFrozen(ALL.evm[42161]) && Object.isFrozen(ALL.evm[42161]!.tokens)).toBe(true);
   });
 });
 
@@ -278,39 +290,125 @@ describe('the USDT bridge, all three rows cleared, under the Sonic switch', () =
   });
 });
 
-describe('a USDT bridge needs both ends’ USDT listed and cleared, each direction on its own', () => {
-  it.each(DIRECTIONS)('%s → %s: refused while either end’s row (or Sonic’s) still awaits, even when the config lists it', (from, to) => {
+/** `ALL` without `chainId`'s USDT in its tokens (its row cleared, but the config doesn't list it). */
+function withoutUsdtOn(chainId: number): MainnetDemoConfig {
+  const chain = ALL.evm[chainId]!;
+  const tokens = Object.fromEntries(Object.entries(chain.tokens).filter(([a]) => a !== USDT_ROWS[chainId]));
+  const evm = { ...ALL.evm, [chainId]: { ...chain, tokens } };
+  return { ...ALL, evm, ...(chainId === 146 ? { hub: { ...ALL.hub!, tokens } } : {}) } as MainnetDemoConfig;
+}
+/** A plain deposit (no hub calls) of 1 unit-million of `token` on `chainId` to the user's own hub wallet there. */
+const plainDeposit = (chainId: number, token: string): Tx => ({
+  to: MAINNET_DEMO.evm[chainId]!.sodaxAssetManager as Hex,
+  value: 0n,
+  data: encodeFunctionData({ abi: SPOKE, functionName: 'transfer', args: [token as Hex, (chainId === 8453 ? USDT_BRIDGES.hubWallets.base : USDT_BRIDGES.hubWallets.arbitrum) as Hex, 1_000_000n, '0x'] }),
+});
+const transfer = (token: string, to: string, amount: bigint): Tx => ({ to: token as Hex, value: 0n, data: encodeFunctionData({ abi: parseAbi(['function transfer(address to, uint256 amount)']), functionName: 'transfer', args: [to as Hex, amount] }) });
+
+describe('every USDT waits for all three USDT rows, at the time of the request, whatever the config lists', () => {
+  it.each(DIRECTIONS)('%s → %s: refused while any one of the three rows awaits, even when the config lists every USDT', (from, to) => {
     const b = built(from, to);
     expect(run(b, { demo: ALL }).ok, 'all cleared').toBe(true);
     for (const still of [146, 8453, 42161]) {
       awaitingUsdtOn(still);
-      const r = run(b, { demo: ALL });
-      // Sonic's row counts for every USDT bridge (its vault's own member); another network's only as an end.
-      const involved = still === 146 || still === CHAIN_IDS[from] || still === CHAIN_IDS[to];
-      expect(r.ok, `${b.name}, ${still} awaiting`).toBe(!involved);
-      if (involved) expect(refusal(r), `${b.name}, ${still} awaiting`).toEqual(unknownCall('a bridge of an asset other than USDC'));
+      expect(refusal(run(b, { demo: ALL })), `${b.name}, ${still} awaiting`).toEqual(unknownCall('a bridge of an asset other than USDC'));
     }
   });
 
-  it.each(DIRECTIONS)('%s → %s: refused when either end’s USDT is cleared but not listed', (from, to) => {
-    for (const unlisted of [8453, 42161]) {
-      const demo = mainnetDemoWithSonic(mainnetDemoSonicListing({}), { [unlisted]: { [USDT_ROWS[unlisted]!]: {} } });
-      const r = run(built(from, to), { demo });
-      const involved = [CHAIN_IDS[from], CHAIN_IDS[to]].includes(unlisted);
+  it.each(DIRECTIONS)('%s → %s: refused when an end’s USDT (or Sonic’s) is cleared but not listed', (from, to) => {
+    for (const unlisted of [146, 8453, 42161]) {
+      const r = run(built(from, to), { demo: withoutUsdtOn(unlisted) });
+      const involved = unlisted === 146 || [CHAIN_IDS[from], CHAIN_IDS[to]].includes(unlisted);
       expect(r.ok, `${from} → ${to}, ${unlisted} unlisted`).toBe(!involved);
-      if (involved && CHAIN_IDS[from] === unlisted) expect(refusal(r)).toEqual(unpriced(USDT_ROWS[unlisted]!));
+      if (from !== 'sonic' && CHAIN_IDS[from] === unlisted) expect(refusal(r)).toEqual(unpriced(USDT_ROWS[unlisted]!));
     }
-    // Sonic's USDT not listed (its row awaiting when the config was built): every direction refused.
-    const noSonic = mainnetDemoWithSonic(mainnetDemoSonicListing({ [SONIC_USDT]: {} }), {});
-    expect(run(built(from, to), { demo: noSonic }).ok).toBe(false);
   });
 
-  it('the build’s own Sonic config, made with a row still awaiting: nothing about that end is listed', () => {
-    awaitingUsdtOn(8453);
+  it.each([146, 8453, 42161])('only the row on %s cleared: no spoke USDT listed, and every send, approval and deposit of any USDT refused', (cleared) => {
+    awaitingUsdtOn(...[146, 8453, 42161].filter((id) => id !== cleared));
     const demo = mainnetDemoWithSonic(mainnetDemoSonicListing(state.awaiting.evm[146]), state.awaiting.evm);
     expect(demo.evm[8453]).toBe(MAINNET_DEMO.evm[8453]);
-    expect(run(built('sonic', 'arbitrum'), { demo }).ok).toBe(true);
-    for (const [from, to] of DIRECTIONS.filter(([f, t]) => f === 'base' || t === 'base')) expect(run(built(from, to), { demo }).ok, `${from} → ${to}`).toBe(false);
+    expect(demo.evm[42161]).toBe(MAINNET_DEMO.evm[42161]);
+    for (const d of [demo, ALL]) {
+      for (const id of [146, 8453, 42161]) {
+        const token = USDT_ROWS[id]!;
+        for (const tx of [transfer(token, USER, 1_000_000n), approve(token, OTHER, 1_000_000n), approve(token, id === 146 ? INTENTS : MAINNET_DEMO.evm[id]!.sodaxAssetManager!, 1_000_000n)]) {
+          expect(refusal(assess(subject(tx, id), { demo: d })), `${id} ${cleared}`).toEqual(unpriced(token));
+        }
+      }
+      expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1_000_000n), 146), { demo: d }))).toEqual(unpriced(SONIC_USDT));
+      for (const id of [8453, 42161]) expect(assess(subject(plainDeposit(id, USDT_ROWS[id]!), id), { demo: d }).ok).toBe(false);
+      for (const [from, to] of DIRECTIONS) expect(run(built(from, to), { demo: d }).ok, `${from} → ${to}`).toBe(false);
+    }
+  });
+
+  it('with every row awaiting and a config listing all three: a plain deposit, a send, approvals to a stranger and to the intents contract, all refused', () => {
+    awaitingUsdtOn(146, 8453, 42161);
+    expect(assess(subject(plainDeposit(8453, BASE_USDT), 8453), { demo: ALL }).ok).toBe(false);
+    expect(refusal(assess(subject(transfer(BASE_USDT, OTHER, 1_000_000n), 8453), { demo: ALL }))).toEqual(unpriced(BASE_USDT));
+    expect(refusal(assess(subject(approve(BASE_USDT, OTHER, 1_000_000n), 8453), { demo: ALL }))).toEqual(unpriced(BASE_USDT));
+    expect(refusal(assess(subject(approve(SONIC_USDT, INTENTS, 1_000_000n), 146), { demo: ALL }))).toEqual(unpriced(SONIC_USDT));
+    expect(refusal(assess(subject(approve(ARB_USDT, OTHER, 0n), 42161), { demo: ALL }))).toEqual(unpriced(ARB_USDT));
+  });
+});
+
+describe('Sonic’s USDT as a swap’s input or payout also waits for all three rows', () => {
+  const PAYOUT = (PAYOUTS.evm as unknown as { name: string; tx: { to: string; value: string; data: string } }[]).find((c) => c.name === 'Base ETH → Sonic USDT')!;
+  const payout = () => assessMainnetDemo(subject({ to: PAYOUT.tx.to as Hex, value: BigInt(PAYOUT.tx.value), data: PAYOUT.tx.data as Hex }, 8453), Number(PAYOUTS.nowSeconds.evm) * 1000, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ALL);
+  /** Sonic's built USDT → Solana swap, 1 USDT in, paying out Base's USDC to the user instead. */
+  const spend = (): Tx => {
+    const usdt = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic USDT → Solana SOL')!;
+    const base = decodeFunctionData({ abi: SONIC_INTENT, data: SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic S → Base USDC')!.tx.data as Hex }).args[0] as SonicIntent;
+    const i = decodeFunctionData({ abi: SONIC_INTENT, data: usdt.tx.data as Hex }).args[0] as SonicIntent;
+    const intent = { ...i, inputAmount: 1_000_000n, minOutputAmount: 1n, dstChain: base.dstChain, dstAddress: base.dstAddress, outputToken: base.outputToken };
+    return { to: usdt.tx.to as Hex, value: 0n, data: encodeFunctionData({ abi: SONIC_INTENT, functionName: 'createIntent', args: [intent as never] }) };
+  };
+  const swapFromSonic = () => assessMainnetDemo(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ALL);
+
+  it('all three cleared: a payout of Sonic’s USDT and a swap spending it are read', () => {
+    expect(refusal(payout())).toEqual(['ok']);
+    expect(refusal(swapFromSonic())).toEqual(['ok']);
+  });
+
+  it.each([146, 8453, 42161])('the row on %s back on the list: both refused, no price, whatever the config lists', (still) => {
+    awaitingUsdtOn(still);
+    expect(refusal(payout())).toEqual(unpriced(SONIC_USDT));
+    expect(refusal(swapFromSonic())).toEqual(unpriced(SONIC_USDT));
+  });
+});
+
+describe('a plain deposit of a bridge-only USDT (no hub calls: it would stay in the hub wallet)', () => {
+  it('refused with only Base’s row cleared, and with all three cleared; USDC and ETH plain deposits as today', () => {
+    awaitingUsdtOn(146, 42161);
+    expect(refusal(assess(subject(plainDeposit(8453, BASE_USDT), 8453), { demo: ALL }))).toEqual(NOT_A_BRIDGE);
+    awaitingUsdtOn();
+    for (const [id, token] of [
+      [8453, BASE_USDT],
+      [42161, ARB_USDT],
+    ] as const) {
+      expect(refusal(assess(subject(plainDeposit(id, token), id))), String(id)).toEqual(NOT_A_BRIDGE);
+    }
+    const usdc = assess(subject(plainDeposit(8453, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'), 8453));
+    expect(usdc).toMatchObject({ ok: true, movements: [{ what: 'fee' }, { what: 'deposit', symbol: 'USDC', amount: 1_000_000n }] });
+    const eth: Tx = { ...plainDeposit(8453, '0x0000000000000000000000000000000000000000'), value: 1_000_000n };
+    expect(assess(subject(eth, 8453))).toMatchObject({ ok: true, movements: [{ what: 'fee' }, { what: 'deposit', symbol: 'ETH', amount: 1_000_000n }] });
+  });
+});
+
+describe('a swap from Sonic (the intents contract) never pays out Base’s or Arbitrum’s USDT', () => {
+  it('Sonic S → Base USDC is read; the same swap paying out Base’s or Arbitrum’s USDT is refused', () => {
+    const swap = (change: (i: SonicIntent) => SonicIntent): Tx => {
+      const s = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
+      // 1 S in, so the swap is under the cap whatever it pays out.
+      const intent = change({ ...(decodeFunctionData({ abi: SONIC_INTENT, data: s.tx.data as Hex }).args[0] as SonicIntent), inputAmount: 10n ** 18n });
+      return { to: s.tx.to as Hex, value: intent.inputAmount, data: encodeFunctionData({ abi: SONIC_INTENT, functionName: 'createIntent', args: [intent as never] }) };
+    };
+    const at = Number(SONIC_SWAPS.nowSeconds) * 1000;
+    const onSonic = (tx: Tx) => assessMainnetDemo(subject(tx, 146), at, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ON);
+    expect(refusal(onSonic(swap((i) => i)))).toEqual(['ok']);
+    expect(refusal(onSonic(swap((i) => ({ ...i, outputToken: BASE_USDT_HUB }))))).toEqual(NOT_A_BRIDGE);
+    const arb = decodeFunctionData({ abi: SONIC_INTENT, data: SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic USDC → Arbitrum ETH')!.tx.data as Hex }).args[0] as SonicIntent;
+    expect(refusal(onSonic(swap((i) => ({ ...i, dstChain: arb.dstChain, dstAddress: arb.dstAddress, outputToken: ARB_USDT_HUB }))))).toEqual(NOT_A_BRIDGE);
   });
 });
 
@@ -340,9 +438,12 @@ describe('the approvals before a USDT bridge', () => {
     expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1_000_000n, 1n), 146)))[0]).toBe('mainnet_demo_unknown_call');
     // wS listed (ALL) to the router wallet: not a bridged token.
     expect(refusal(assess(subject(approve(WS, ROUTER_WALLET, 1_000_000n), 146), { demo: ALL }))).toEqual(unknownCall('a bridge of an asset other than USDC or USDT'));
-    // Sonic's USDT listed by the config but its row back on the list: refused at the time of the request.
-    awaitingUsdtOn(146);
-    expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1_000_000n), 146), { demo: ALL }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+    // Sonic's USDT listed by the config but a USDT row back on the list: no price at the time of the request.
+    for (const still of [146, 8453, 42161]) {
+      awaitingUsdtOn(still);
+      expect(refusal(assess(subject(approve(SONIC_USDT, ROUTER_WALLET, 1_000_000n), 146), { demo: ALL })), String(still)).toEqual(unpriced(SONIC_USDT));
+    }
+    awaitingUsdtOn();
     // The intents contract stays a spender of any listed Sonic token (a swap from Sonic).
     expect(assess(subject(approve(SONIC_USDT, INTENTS, 1_000_000n), 146), { demo: ALL }).ok).toBe(true);
   });

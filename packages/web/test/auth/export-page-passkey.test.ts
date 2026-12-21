@@ -595,6 +595,8 @@ describe('/export for a passkey’s wallet: a removal and the key already held, 
     vi.useRealTimers();
   });
 
+  // Its own limit: it waits in real time for the removal’s moment (2 s), so most of vitest’s default 5 s is gone before a slow
+  // machine has done any of the work around it. The wait is what is tested; there is nothing to split.
   it('a held key never outlives the waiting removal: at the removal’s time it is erased and the export stops as removed', async () => {
     // In force in 3 minutes: sooner than the key's 5 minutes and the session's end.
     const r = run({ retirement: retirement(NOW + 3 * 60_000, false) });
@@ -612,7 +614,7 @@ describe('/export for a passkey’s wallet: a removal and the key already held, 
     expect(document.querySelector('#export-passkey-removed')).not.toBeNull();
     expect(document.querySelector('.secret')).toBeNull();
     expect(button(/./u)).toBeNull();
-  });
+  }, 15_000);
 
   it('the key’s own timer is set to the removal’s time when that is the soonest (a timer, not only the regular check)', async () => {
     const timeouts: number[] = [];

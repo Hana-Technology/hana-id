@@ -227,6 +227,8 @@ describe('a request that ends while its window shows it: the window closes or sa
     w.page.stop();
   });
 
+  // Its own limit: it waits out the real 3 s answer wait, so most of vitest’s default 5 s is gone before a slow
+  // machine has done any of the work around it. The wait is what is tested; there is nothing to split.
   it.each([
     ['EVM message', false],
     ['automatic-approvals consent', true],
@@ -256,7 +258,7 @@ describe('a request that ends while its window shows it: the window closes or sa
     expect(w.drawn).toContain(STILL_CHECKING_TEXT.heading);
     expect(pageText()).not.toContain('Nothing was sent');
     w.page.stop();
-  });
+  }, 15_000);
 
   it('the answer delivered and taken, then the vault disappears before its "approved" reaches the window: never "Nothing was sent"; the late "approved" → Approved (D1055)', async () => {
     const { t, a } = await session();
@@ -383,6 +385,8 @@ describe('D1064: the real vault and the real window: "Allowed" only once the con
     w.page.stop();
   });
 
+  // Its own limit: it waits out the real 3 s answer wait, so most of vitest’s default 5 s is gone before a slow
+  // machine has done any of the work around it. The wait is what is tested; there is nothing to split.
   it('a slow save: "Still checking" after 3 s, then "Allowed" once it is recorded and stored', async () => {
     const { t } = await session(true);
     let release!: () => void;
@@ -401,7 +405,7 @@ describe('D1064: the real vault and the real window: "Allowed" only once the con
     await until(w, () => w.heading() === 'Allowed', 'Allowed shown');
     expect(w.drawn).not.toContain(NOT_ALLOWED_TEXT.heading);
     w.page.stop();
-  });
+  }, 15_000);
 
   it('the register times out: the window says Not allowed, the consent is revoked, the app gets granted: false', async () => {
     const { t } = await session(true);

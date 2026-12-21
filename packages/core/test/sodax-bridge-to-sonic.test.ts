@@ -362,25 +362,24 @@ describe('every single-byte change of the hub calls', () => {
   const built = read(BASE);
   const data = from0xHex(decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: (BASE.tx as { data: Hex }).data }).args[3]);
 
-  it('none is read with the user’s wallets; with \'shown\' only a recipient changes', () => {
+  // One test per mask: both over every byte in one test ran for over 2 s on a CI runner.
+  it.each([0x01, 0x80])('none is read with the user’s wallets; with \'shown\' only a recipient changes: each byte ^ %i', (mask) => {
     expect(built.kind).toBe('bridge');
     let shownRead = 0;
     for (let i = 0; i < data.length; i++) {
-      for (const mask of [0x01, 0x80]) {
-        const changed = Uint8Array.from(data);
-        changed[i]! ^= mask;
-        const tx = baseOuterWith(BASE, (o) => ({ ...o, data: `0x${Buffer.from(changed).toString('hex')}` as Hex }));
-        const s = evmSubject(tx, 8453);
-        expect(readSubject(s).kind, `byte ${i} ^ ${mask}`).not.toBe('bridge');
-        const shown = readSubject(s, { receivers: 'shown' });
-        if (shown.kind === 'bridge' && built.kind === 'bridge') {
-          shownRead++;
-          expect(shown.bridge.recipient.toLowerCase(), `byte ${i} ^ ${mask}`).not.toBe(EVM_USER.toLowerCase());
-          expect({ ...shown, bridge: { ...shown.bridge, recipient: EVM_USER } }, `byte ${i} ^ ${mask}`).toStrictEqual(built);
-        }
+      const changed = Uint8Array.from(data);
+      changed[i]! ^= mask;
+      const tx = baseOuterWith(BASE, (o) => ({ ...o, data: `0x${Buffer.from(changed).toString('hex')}` as Hex }));
+      const s = evmSubject(tx, 8453);
+      expect(readSubject(s).kind, `byte ${i} ^ ${mask}`).not.toBe('bridge');
+      const shown = readSubject(s, { receivers: 'shown' });
+      if (shown.kind === 'bridge' && built.kind === 'bridge') {
+        shownRead++;
+        expect(shown.bridge.recipient.toLowerCase(), `byte ${i} ^ ${mask}`).not.toBe(EVM_USER.toLowerCase());
+        expect({ ...shown, bridge: { ...shown.bridge, recipient: EVM_USER } }, `byte ${i} ^ ${mask}`).toStrictEqual(built);
       }
     }
-    // The recipient's 20 bytes, two masks each: exactly the flips 'shown' reads.
-    expect(shownRead).toBe(40);
+    // The recipient's 20 bytes: exactly the flips 'shown' reads.
+    expect(shownRead).toBe(20);
   });
 });

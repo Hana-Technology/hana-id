@@ -1384,7 +1384,8 @@ describe('a sign-out the page did not live to finish is finished by the next loa
     expect(prkOf(next)).toBeUndefined();
     expect(await stored(browser)).toBeUndefined();
     await until(() => liveShares(browser).length === 0, 'the share revoked');
-    expect(marks.map.has(MARK)).toBe(false);
+    // The mark goes once the finished sign-out is recorded, a step after the revoke (it raced the check on GitHub CI).
+    await until(() => !marks.map.has(MARK), 'the mark cleared');
   });
 
   it('a sign-out asked for while the vault is still starting, and the page stays: the unlock in flight finishes, then the logout ends it; nothing stays stored, live or marked', { retry: 0 }, async () => {

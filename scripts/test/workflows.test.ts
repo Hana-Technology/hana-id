@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 type Step = { uses?: string; with?: Record<string, unknown>; if?: string; run?: string; env?: Record<string, unknown> };
-type Job = { 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
+type Job = { strategy?: { 'fail-fast'?: unknown; matrix?: Record<string, unknown> }; needs?: unknown; if?: string; 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
 type Workflow = { on?: unknown; permissions?: unknown; jobs?: Record<string, Job> };
 
 const DIR = join(repoRoot, '.github', 'workflows');
@@ -141,6 +141,23 @@ describe('ci.yml', () => {
     const uploads = steps(w).filter(({ s }) => s.uses?.startsWith('actions/upload-artifact@'));
     expect(uploads.length).toBeGreaterThan(0);
     for (const { id, s } of uploads) expect(s.if, id).toMatch(/^failure\(\)/u);
+  });
+
+  it('runs Playwright as one job per browser, side by side, none cancelling the others (2026-12-21)', () => {
+    const pw = w.jobs?.playwright;
+    expect(pw?.needs).toBe('changes');
+    expect(pw?.if).toBe("needs.changes.outputs.web == 'true'");
+    expect(pw?.strategy?.['fail-fast']).toBe(false);
+    expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}' });
+    // Each browser alone, with time for the install, the build and a retry on a 4-vCPU runner, under the hour cap.
+    expect(pw?.['timeout-minutes']).toBe(55);
+    const runs = (pw?.steps ?? []).map((s) => s.run ?? '');
+    expect(runs).toContain('pnpm exec playwright install --with-deps "$BROWSER"');
+    expect(runs).toContain('pnpm run e2e --forbid-only --project "$BROWSER"');
+    for (const s of pw?.steps ?? []) if (s.run?.includes('$BROWSER')) expect(s.env?.BROWSER, s.run).toBe('${{ matrix.browser }}');
+    // upload-artifact refuses a name another job of the run already used: one per browser and attempt.
+    const upload = (pw?.steps ?? []).find((s) => s.uses?.startsWith('actions/upload-artifact@'));
+    expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}');
   });
 
   it('cancels a superseded run of the same PR or branch', () => {

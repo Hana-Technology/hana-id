@@ -189,6 +189,71 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
 }) as KnownTokenList;
 
 /**
+ * Rows read but not yet reviewed by the Tech Lead, the only signer (an agent's read never counts as the review). Not on
+ * KNOWN_TOKENS: knownToken and every reader of the list never see them, so they change nothing. A row moves into
+ * KNOWN_TOKENS in the reviewed change that records the Tech Lead's check (its `owed` done, its sources then the ones
+ * the check confirmed), or is deleted if the check fails; each row stands alone, so dropping one touches nothing else.
+ */
+export interface KnownTokenAwaiting extends KnownTokenEntry {
+  /** What the Tech Lead still has to check before the row can be listed. */
+  readonly owed: string;
+}
+
+/** The day the Sonic rows were read (piece A1 of the Sonic swaps plan). */
+const READ_SONIC = '2026-12-21';
+/**
+ * Sonic Labs' contract addresses page, section "Sonic Mainnet" (read 2026-12-21): Wrapped S, Wrapped Ether, USDC, and
+ * USDT "(Bridged)". Sonic Labs issues wS; the page names no issuer for USDT or WETH.
+ */
+const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses';
+/** Sodax's packaged Sonic tokens (`SONIC_MAINNET`: wS, WETH, USDC, USDT with these addresses and decimals). */
+const SODAX_TYPES_SONIC = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Sonic mainnet tokens)';
+const awaiting = (e: Omit<KnownTokenAwaiting, 'kind' | 'read'>): KnownTokenAwaiting => Object.freeze({ ...e, kind: 'token', read: READ_SONIC });
+
+/**
+ * The rows awaiting the Tech Lead, by network as KNOWN_TOKENS is. Sonic mainnet (146): its four tokens, each also read
+ * from the chain by two providers (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals).
+ */
+export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenAwaiting>>>> } = Object.freeze({
+  evm: Object.freeze({
+    146: Object.freeze({
+      // wS: Sonic Labs' own page. Owed: the Tech Lead's re-read of it, and a look at the code (S in and out at 1:1 only).
+      '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': awaiting({
+        symbol: 'wS',
+        name: 'Wrapped Sonic',
+        decimals: 18,
+        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
+        owed: 'the Tech Lead re-reads Sonic Labs’ page for this address and looks at the code: deposit and withdraw at 1:1 only, no owner, no proxy',
+      }),
+      // USDC: Circle's page, row "Sonic" (an agent read the same address there on 2026-12-21; that is not the check).
+      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': awaiting({
+        symbol: 'USDC',
+        name: 'USD Coin',
+        decimals: 6,
+        sources: [CIRCLE_USDC, CIRCLE_DECIMALS, SONIC_LABS_CONTRACTS],
+        owed: 'a person checks this address against Circle’s USDC contract addresses page, row “Sonic”',
+      }),
+      // USDT (bridged): no issuer's page found. Dropped if none is found (the Tech Lead's answer, 2026-12-21).
+      '0x6047828dc181963ba44974801FF68e538dA5eaF9': awaiting({
+        symbol: 'USDT',
+        name: 'Tether USD',
+        decimals: 6,
+        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
+        owed: 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted',
+      }),
+      // WETH (bridged, "Wrapped Ether on Sonic"): no issuer's page found. Dropped if none is found, as USDT.
+      '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': awaiting({
+        symbol: 'WETH',
+        name: 'Wrapped Ether',
+        decimals: 18,
+        sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
+        owed: 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted',
+      }),
+    }),
+  }),
+});
+
+/**
  * The entry for exactly this id on exactly this network, or null. EVM addresses match in any letter case (one
  * address); Stellar, NEAR, Solana and Sui ids match exactly. `list` is for tests.
  */

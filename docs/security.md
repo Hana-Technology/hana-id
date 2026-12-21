@@ -5038,7 +5038,8 @@ into one). Off,
   account and everything in it. Reject it unless you know exactly why you’re signing."), red where what can't be read could move value or control with no
   visible bound, amber otherwise. A user who approves without opening them relies on that line alone. A Soroban contract creation lists every call its authorizations hold and is red when it has any or runs a constructor; a NEAR function-call key states its fee allowance. A token gets a symbol and decimals only from Journear's reviewed list
   (`known-tokens.ts`, D860: issuer-published ids only, each with its source and date; the mainnet demo's tokens on it,
-  tested), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
+  tested; Sonic mainnet's wS, USDC, USDT and WETH are held apart in `KNOWN_TOKENS_AWAITING_TECH_LEAD` until the Tech
+  Lead's check, and no lookup answers for them), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
   collectible on the list never gives an amount a symbol; the line beside a listed token, "This is the real USDC token
   (…).", speaks about the token only, never the request; a Stellar asset whose code is a listed symbol, or has its
   shape (case, trailing digits, 0/O-style characters), but whose issuer isn't the listed one gets an amber "This is
@@ -8094,10 +8095,12 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   candidates, OP Sepolia, Arbitrum Sepolia and Sonic testnet (`PREVIEW_CANDIDATE_CHAINS`), run only for the provider probe, which
   asks for them by name (`probeCandidate`); the window never does (web tests read the pages' source for the names and
   the chain ids), and the manifest's list, the build's check and the window still refuse them. The probe fails a
-  candidate with no Permit2 code (a chain without Permit2 is left out, D1096; on Sonic testnet today, `Permit2
-  missing`) and any candidate whose code hash isn't pinned. There is no mode without Permit2: a chain is switched on
+  candidate with no Permit2 code (a chain without Permit2 is left out, D1096) and any candidate whose code hash isn't
+  pinned. There is no mode without Permit2: a chain is switched on
   only once the standard Permit2 is deployed there and pinned. Arbitrum Sepolia's pin is committed but awaits the Tech Lead's re-derive (operations.md "Permit2 code
-  hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. No mainnet is a candidate
+  hash pins"); it reaches no window until the chain moves to `PREVIEW_CHAINS`, which needs that re-derive first. Sonic testnet's pin was
+  re-derived by the Tech Lead on 2026-12-21, yet it too reaches no window: moving a chain into `PREVIEW_CHAINS` is a later reviewed change, after
+  a person's passing probe run. No mainnet is a candidate
   (a test over every mainnet Journear knows).
 - **The double-check compares raw units from the transaction itself** (phase 5, D1096): `cardPromise` pairs each row of
   the exact card one to one with what the transaction's own bytes promise (its value, the call's recipient and amount),
@@ -8372,9 +8375,11 @@ information, and the engine's runs fail closed on another), the charge on a call
 on a real transfer charged for its unused gas (a limit 10 or more over 21,000), replayed against its receipt (the probe searches up to 1,200 blocks for one,
 since few leave gas unused, and fails `not proven` without one). If Sonic starts honouring the override or changes either rule, runs
 fail closed (`unavailable`) until a reviewed change follows. Only two keyless providers with CORS answered
-`eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. Permit2 is not deployed on 14601, so the
-probe fails there and the chain stays out until the standard Permit2 is deployed and its pin re-derived by the Tech
-Lead (operations.md "Sonic testnet").
+`eth_simulateV1` there (Sonic Labs', dRPC's); either down gives the amber line. The standard Permit2 was deployed on 14601 on
+2026-12-21 and its pin is committed, re-derived by the Tech Lead the same day (no explorer has its source verified there:
+the check is the code against Base Sepolia's pinned code, only the two immutables differing). The chain still stays out
+(not in `PREVIEW_CHAINS` or the manifest's list) until a person's passing probe run and a reviewed change that moves it
+(operations.md "Sonic testnet").
 The security review of PR 230, its re-review and their fixes: D976's dated blocks.
 
 ## The mainnet demo and key export (D428–D430)
@@ -9200,6 +9205,12 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   contracts' own stored limits, or the code behind the
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
+- **Sodax's wallet router on Sonic** (`0xC67C…4733`, read 2026-12-21, two providers agreeing): a UUPS proxy owned by
+  the same Safe, the factory of each user's own Sodax wallet on Sonic, the creator a swap that starts on Sonic will
+  have to name. Journear derives that wallet offline (`sodaxSonicRouterWallet`, equal to the router's own answers for
+  six addresses); an upgrade could change what the router deploys at that address, so it is on the watch
+  (`sodax-sonic-wallet-router`, whose failure names "the Sonic router wallet"). Nothing reads it yet: no request on
+  146 is signed. The router's source was not read (its explorer answers a bot check), only its code hash and answers.
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset

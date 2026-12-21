@@ -84,9 +84,11 @@ describe('the chain profile', () => {
     expect(() => previewChain(12, 146, 'sonic')).toThrow('no MAX_TX_GAS');
   });
 
-  it('no Permit2 pin for it, and none awaiting: the probe’s Permit2 check fails there, and the build refuses a chain with no pin', () => {
-    expect(Object.hasOwn(PERMIT2_CODE_HASHES, SONIC_CHAIN)).toBe(false);
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(SONIC_CHAIN);
+  it('its Permit2 pin is committed but awaits the Tech Lead’s re-derive: the build and deploy checks refuse it, and it is still no preview chain', () => {
+    expect(PERMIT2_CODE_HASHES[SONIC_CHAIN]).toBe('0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7');
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(SONIC_CHAIN);
+    expect(isPreviewChain(SONIC_CHAIN)).toBe(false);
+    expect(() => previewSource({ chainId: SONIC_CHAIN, endpoints: pair() })).toThrow('chain not covered');
   });
 });
 

@@ -4606,6 +4606,7 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Ethereum Sepolia (11155111) | `0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751` | `ethereum-sepolia-rpc.publicnode.com`, `sepolia.drpc.org`, `sepolia.gateway.tenderly.co` | `eth-sepolia.blockscout.com` (verified as `Permit2`, `src/Permit2.sol`, solc 0.8.17) |
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 | Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
+| Sonic testnet (14601), a candidate: **awaiting the Tech Lead's re-derive** | `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` | read on 2026-12-21, after its deploy ("Sonic testnet (14601)" below), from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network`, `sonic-testnet.gateway.tenderly.co` | none: Sourcify had no verified copy for 14601 on 2026-12-21, so the check is the byte comparison with Base Sepolia's pinned code (only the two immutables differ) and the deploy transaction's input being Sepolia's |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -4651,6 +4652,40 @@ Sourcify's line must read `match src/Permit2.sol:Permit2 0.8.17+commit.8df45f5f`
 that `sepolia.arbiscan.io` shows the address's contract verified as `Permit2` (its "Contract" tab), and that Uniswap's
 deployments page lists Permit2 on Arbitrum Sepolia at that address. When all agree, the Tech Lead says so in the
 PR (or a later one) and this paragraph and the table's marking are updated to "re-derived by <who> on <date>".
+
+**Sonic testnet's pin awaits the Tech Lead's re-derive.** It is committed so the probe can run the candidate (it
+reaches no window: the chain is not in `PREVIEW_CHAINS`, and it is on `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the build,
+deploy:env and gen-wrangler refuse it). No explorer has Permit2's source verified there, so instead of an explorer line
+the re-derive checks the deploy transaction and compares the code with Base Sepolia's pinned code. On their own
+machine, with `P`, `code`, `codehash` and `chain` as above:
+
+```
+for u in https://rpc.testnet.soniclabs.com https://rpc.testnet.soniclabs.network \
+         https://sonic-testnet.gateway.tenderly.co https://sonic-testnet-v2.drpc.org; do
+  echo "$u $(cast to-dec "$(chain "$u")" 2>/dev/null || echo '?') $(codehash "$(code "$u")")"; done
+# The deploy: status 1, block 20544169, sent to the deterministic deployment proxy, with Permit2's Sepolia deploy input.
+TX=0x087604c2a0127cf0968d5d6a0e987bf31c70a98bf155494aa9c4668008ac2c98
+cast receipt "$TX" --json --rpc-url https://rpc.testnet.soniclabs.com | jq -r '"\(.status) \(.blockNumber) \(.to)"'
+cast to-dec 0x1397aa9                                     # 20544169
+cast keccak "$(cast tx "$TX" input --rpc-url https://sonic-testnet.gateway.tenderly.co)"   # 0x2e7b6978…dad67e, as "Sonic testnet (14601)" below
+# Only the two immutables differ from Base Sepolia's pinned code: the chain id, then the domain separator.
+B=$(code https://sepolia.base.org); S=$(code https://rpc.testnet.soniclabs.com); codehash "$B"   # Base Sepolia's pin
+cmp -l <(echo "${B:2}" | xxd -r -p) <(echo "${S:2}" | xxd -r -p) | awk '{print $1}' | tr '\n' ' '; echo
+echo "${S:$((2+6945*2)):64}" | sed 's/^/0x/' | xargs cast to-dec               # 14601
+echo "0x${S:$((2+6983*2)):64}"                                                 # the domain separator in the code
+cast keccak "$(cast abi-encode 'f(bytes32,bytes32,uint256,address)' \
+  "$(cast keccak 'EIP712Domain(string name,uint256 chainId,address verifyingContract)')" "$(cast keccak Permit2)" 14601 "$P")"
+cast call "$P" 'DOMAIN_SEPARATOR()(bytes32)' --rpc-url https://rpc.testnet.soniclabs.com
+```
+
+Every provider's line must print `14601` and the pin (a provider error, such as dRPC's free plan answering 429, is a
+failed read: retry it or rely on the others). The receipt line must read `0x1 0x1397aa9
+0x4e59b44847b379578588920ca78fbf26c0b4956c`, the input's hash the one shown. `codehash "$B"` must print Base Sepolia's
+pin; `cmp` must list only offsets between 6,975 and 7,015 (an agent saw `6975 6976 6977 6984` to `7015` on 2026-12-21:
+the chain id's last three bytes and the separator's 32); the chain id word must read `14601`; and the last three lines
+must each print `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. When all agree, the Tech Lead says
+so in the PR (or a later one), 14601 leaves `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change, and this paragraph and
+the table's marking are updated to "re-derived by <who> on <date>".
 
 `cast keccak 0x…` hashes the bytes, as the probe does (`keccak_256(hexToBytes(code))`). Then compare, by eye on the
 explorers' pages, that the contract at the address is verified as Uniswap's Permit2 (`sepolia.etherscan.io` and
@@ -4716,10 +4751,12 @@ but no `time` sent and the simulated block required at exactly the base block's 
 ignores the override and always uses that; measured 2026-12-21 on both providers, with and without an override), a
 tenth of the unused gas charged in a run as on the chain, the blocks' `miner` the zero address. `maxTxGas` is the
 engine's own 16,777,216 (Sonic has no such rule; a larger transaction gets the amber line), and the round's room is
-checked against Sonic Labs' endpoint's cap (`PROVIDER_GAS_CAPS`: a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call). **Permit2 is not deployed there**
-(no code at its address from three providers, 2026-12-21), so today the probe's Permit2 line reads `Permit2 missing: …`
-and the run fails: the chain stays out. There is no "without Permit2" mode: the Tech Lead deploys the standard Permit2
-(below), then the pin is read and re-derived as in "Permit2 code hash pins", then steps 2 to 6. The two keyless
+checked against Sonic Labs' endpoint's cap (`PROVIDER_GAS_CAPS`: a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call). **The standard Permit2
+was deployed there on 2026-12-21** (below: transaction `0x087604c2a0127cf0968d5d6a0e987bf31c70a98bf155494aa9c4668008ac2c98`,
+block 20,544,169, status 1) and its pin `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` is committed,
+**awaiting the Tech Lead's re-derive** ("Permit2 code hash pins" above, Sonic testnet's paragraph), so the probe's Permit2
+line reads `Permit2: the pinned code (…), awaiting the Tech Lead's re-derive …` and the chain stays out. There is no
+"without Permit2" mode. Next: the Tech Lead's re-derive, then steps 2 to 6. The two keyless
 providers with CORS that answered `eth_simulateV1` (2026-12-21): `https://rpc.testnet.soniclabs.com` (Sonic Labs) and
 `https://sonic-testnet-v2.drpc.org` (dRPC). The probe, run by a person with the env's real auth origin:
 
@@ -4734,7 +4771,7 @@ over` count. The base-fee, tipped and data runs need test S at the burn address 
 enough for all three). Nothing in any env switches the preview on for 14601: the
 manifest's list, the build and the window refuse it.
 
-**Deploying the standard Permit2 on Sonic testnet (the Tech Lead; one testnet transaction).** Permit2's address is a
+**Deploying the standard Permit2 on Sonic testnet (the Tech Lead; one testnet transaction; done on 2026-12-21).** Permit2's address is a
 CREATE2 address: the deterministic deployment proxy `0x4e59b44847b379578588920ca78fbf26c0b4956c` (present on 14601,
 the same 69 bytes as on Sepolia) deploys the same init code with the same salt to the same address on every chain. The
 transaction sends the proxy `salt ++ initCode`, exactly the input of Permit2's own deploy on Sepolia
@@ -4783,9 +4820,19 @@ chainId,address verifyingContract)"), keccak256("Permit2"), chainId, Permit2's a
 deploy time from `block.chainid` and `address(this)`; nothing else in the code depends on the chain. To see the
 differing bytes yourself, with `B` Base Sepolia's code and `S` Sonic testnet's (`cast code "$P" --rpc-url
 https://sepolia.base.org` and `--rpc-url "$SONIC"`): `cmp -l <(echo "${B:2}" | xxd -r -p) <(echo "${S:2}" | xxd -r -p)`
-lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the two words). Then the pin goes into
-`PERMIT2_CODE_HASHES` in a reviewed change, re-derived by the Tech Lead ("Permit2 code hash pins"), and the probe is run
-(steps 2 and 4).
+lists the differing bytes (1-based offsets 6,975 to 7,015 at most, within the two words).
+
+The deploy record (2026-12-21): transaction `0x087604c2a0127cf0968d5d6a0e987bf31c70a98bf155494aa9c4668008ac2c98`, block
+20,544,169, status 1, to the proxy, gas used 2,028,634, its input's keccak `0x2e7b6978…dad67e` (Sepolia's deploy input,
+as above). An agent then read, read-only, from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network` and
+`sonic-testnet.gateway.tenderly.co` (`sonic-testnet-v2.drpc.org` answered 429 that hour): the same receipt from the first
+and third; Permit2's code at the address 9,152 bytes and byte for byte equal on all three, keccak
+`0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7`; against Base Sepolia's code from `sepolia.base.org`
+(its pin, `0xdcde6555…b9ebe`) only 1-based offsets 6,975 to 6,977 and 6,984 to 7,015 differ, the chain id word reads
+14601, and the separator in the code, `cast`'s derivation for 14601 and `DOMAIN_SEPARATOR()` on two providers all read
+`0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. The pin is in `PERMIT2_CODE_HASHES` and on
+`PERMIT2_PINS_AWAITING_TECH_LEAD` (and the code in `scripts/test/fixtures/permit2-code.json`); an agent's read is a check,
+never the re-derive. Next: the Tech Lead's re-derive ("Permit2 code hash pins"), then the probe (steps 2 and 4).
 
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 

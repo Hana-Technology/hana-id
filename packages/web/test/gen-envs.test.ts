@@ -275,10 +275,10 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
-    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and a candidate's (Arbitrum Sepolia,
-    // probe only: the manifest's list refuses it, so no build can switch it on).
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and candidates' (Arbitrum Sepolia and
+    // Sonic testnet, probe only: the manifest's list refuses them, so no build can switch them on).
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
-    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['421614']);
+    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['14601', '421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
     expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);
@@ -291,14 +291,15 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
   });
 
   it('a Permit2 pin awaiting the Tech Lead’s re-derive: refused for any chain the engine covers (every build), and for any env naming it', () => {
-    // Today only Arbitrum Sepolia, a candidate: nothing the engine covers, so every build goes ahead.
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([421614]);
+    // Today Arbitrum Sepolia and Sonic testnet, candidates: nothing the engine covers, so every build goes ahead.
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([421614, 14601]);
     expect(Object.isFrozen(PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(true);
     expect(awaitingPinProblems()).toEqual([]);
     // Moved into PREVIEW_CHAINS while still awaiting: the build refuses, whatever the manifests.
     const refused = 'chain 421614 is in the preview\'s PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").';
     expect(awaitingPinProblems([11155111, 84532, 421614])).toEqual([refused]);
     expect(awaitingPinProblems([11155111, 84532], [84532])).toEqual([refused.replace('421614', '84532')]);
+    expect(awaitingPinProblems([11155111, 84532, 14601])).toEqual([refused.replace('421614', '14601')]);
     // An env naming a chain whose pin awaits: refused, as the build and deploy:env's pre-flight both check.
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
     expect(previewProblems(both, PERMIT2_CODE_HASHES, [84532])).toEqual([`envs/sandbox-preview.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`]);

@@ -426,7 +426,10 @@ describe('a swap from Sonic (the intents contract) never pays out Base’s or Ar
       return { to: s.tx.to as Hex, value: intent.inputAmount, data: encodeFunctionData({ abi: SONIC_INTENT, functionName: 'createIntent', args: [intent as never] }) };
     };
     const at = Number(SONIC_SWAPS.nowSeconds) * 1000;
-    const onSonic = (tx: Tx) => assessMainnetDemo(subject(tx, 146), at, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ON);
+    // S's price live: an S swap is refused while S is on the fixed table (mainnet-demo-sonic-fixed-s.test.ts).
+    const fixed = fixedMainnetDemoPrices();
+    const sLive = { ...fixed, assets: { ...fixed.assets, S: { ...fixed.assets.S, source: 'live' as const } } };
+    const onSonic = (tx: Tx) => assessMainnetDemo(subject(tx, 146), at, sLive, { wallets: WALLETS }, undefined, undefined, ON);
     expect(refusal(onSonic(swap((i) => i)))).toEqual(['ok']);
     expect(refusal(onSonic(swap((i) => ({ ...i, outputToken: BASE_USDT_HUB }))))).toEqual(NOT_A_BRIDGE);
     const arb = decodeFunctionData({ abi: SONIC_INTENT, data: SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic USDC → Arbitrum ETH')!.tx.data as Hex }).args[0] as SonicIntent;

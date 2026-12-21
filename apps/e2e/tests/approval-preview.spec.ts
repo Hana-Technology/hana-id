@@ -22,7 +22,7 @@ import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
-import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, expect, fontsLoaded, test, unlessLinuxCi, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -524,7 +524,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       await expect(summary.locator('.preview-summary-end')).toHaveText('No limiton all of themSee all 18 ›');
       await expect(summary.locator('.tok')).toHaveCount(4);
       await expect(summary.locator('.tok.more')).toHaveText(`+${V2 ? 14 : 15}`);
-      await firstScreen(popup);
+      await unlessLinuxCi('the fee above the fold with 18 allowances', () => firstScreen(popup));
     });
     await seeAll(popup, popup.locator('.preview-slot button.preview-summary.allow'), 'section.preview-more-allowed', 'keyboard');
     await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(18);

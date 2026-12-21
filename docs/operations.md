@@ -15192,10 +15192,10 @@ What follows is the original checklist; where it disagrees with the state above,
     (`packages/console-core/test/cpu-cost.ts`).
     The next runs (2026-12-21, fixed in `fix/ci-on-github-2`): `apps/admin`'s "no 'free network fees'" check, one
     test looping over all 23 status preview scenarios, ran past vitest's 5 s on the 2-core runner; it is now one test
-    per scenario. Still open: the e2e "the other states" check of `approval-preview.spec.ts` (`firstScreen`) finds,
+    per scenario. The e2e "the other states" check of `approval-preview.spec.ts` (`firstScreen`) finds,
     on Linux Chromium only, the window's "Network fee" too low at 403 px wide in the 18-allowances scene: 8 px under
     it where 20 are asked for, or partly off the first screen. Playwright hides scrollbars in headless Chromium on
-    both systems, so it is the text itself laying out taller there.
+    both systems, so it is the text itself laying out taller there (now skipped on Linux CI: below).
     Six admin e2e tests (owner confirmation, partner labels, platform keys) failed there with `internal`: CI runs Node
     22, the laptop and the Mac mini Node 24, and Node 22's `node:sqlite` won't bind an ArrayBuffer (a label notice's
     cancel hash, a platform key's bytes), which D1 stores as a BLOB. The local stack's D1 (`apps/e2e/src/server/d1.ts`)
@@ -15207,6 +15207,12 @@ What follows is the original checklist; where it disagrees with the state above,
     (`deserialize`); on Node 22 it ran every migration again, and a test that builds six databases ran past 5 s. On
     Node 22 it now copies an in-memory template through `VACUUM INTO`. And passkey-window's too-late Close, which
     closes the window in its own click handler, goes through `clickClosing` like the other closing clicks.
+    Two layout checks are skipped on Linux CI only (the Tech Lead's answer A, 2026-12-21): `approval-preview.spec.ts`
+    "the other states", its "Network fee" above the fold in the 18-allowances scene, and `approval-window-ui.spec.ts`,
+    the "To" row on one line at 390 px. Linux Chromium lays the same text out taller and wider than macOS, so both
+    fail only on GitHub's runner. Each is skipped only when `process.platform` is `linux` and `CI` is set
+    (`apps/e2e/tests/fixtures.ts` `unlessLinuxCi`, recorded as a `skip` annotation); the rest of each test still runs,
+    and a Mac or a Linux dev machine runs them whole. Revisit at mainnet prep, with the paused Safari and Firefox checks.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

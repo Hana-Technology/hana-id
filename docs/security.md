@@ -3885,9 +3885,8 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   write-once (`docs/architecture.md` "When a window's files fail to load"). While the line shows on `/login/callback`
   (its files failed twice), Google's token stays in that window's URL fragment, in a window that runs no other script,
   as it did in the stuck window before D1118; it is cleared the moment a reload starts the page. Changing the watcher
-  changes the hash in both policies, which deploy together (one Worker serves the page and its header). `/approve`'s `connect-src` is the mainnet demo's two balance
-  origins in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (none today, D976 phase
-  2), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
+  changes the hash in both policies, which deploy together (one Worker serves the page and its header). `/approve`'s `connect-src` is the mainnet demo's three balance
+  origins (Base, Arbitrum and Stellar) in a dev testnet env (D429), plus, only in an env whose manifest has `evm.preview` (sandbox-dev's only, D976, D1076), exactly the preview providers' origins, in both policies (the header from `EVM_PREVIEW_ORIGINS`, refused whole
   unless it is a sorted, unique list of https origins; the Solana and Sui test runs' providers join it, and with a
   `mainnet.preview` sub-block, M2b, D1164, its two mainnet providers too, none in any env); otherwise none. Batch C11 (D306): on the pages that show the app's name (`/login`,
   `/login/email`, `/approve`, `/export`) `img-src` also names the files origin, in place and in both policies (a test

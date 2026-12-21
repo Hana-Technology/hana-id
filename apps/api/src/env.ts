@@ -13,6 +13,12 @@ export interface Env {
    */
   NEAR_RPC_FALLBACK?: string;
   /**
+   * Manifest `rpcFallbackSpares`, when set (a JSON array of URLs): the second NEAR providers the vault asks after
+   * NEAR_RPC_FALLBACK when it fails a two-provider read, so the vault page's CSP `connect-src` lists them too. The
+   * API itself never reads them.
+   */
+  NEAR_RPC_FALLBACK_SPARES?: string;
+  /**
    * The API's own NEAR RPC fallbacks, in order after NEAR_RPC (D435): a JSON array of URLs, from the manifest's
    * `apiRpcFallbacks`, or `[rpcFallback]` when that is unset; written only when non-empty. A call moves to the next
    * one only when an endpoint gives no JSON-RPC answer (near/rpc.ts Rpc).

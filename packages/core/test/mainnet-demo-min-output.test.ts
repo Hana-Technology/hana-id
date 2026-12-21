@@ -27,7 +27,7 @@ const ALL_WALLETS = { ...WALLETS, solana: SDK_FIXTURES.solanaUser, sui: SDK_FIXT
 const RECIPIENTS: DemoBridgeRecipients = { wallets: ALL_WALLETS };
 
 /** Round live prices (each inside its band), so the expected values below are easy to check by hand. */
-const LIVE_PRICES: Record<MainnetDemoAsset, bigint> = { ETH: 2_000_000_000n, XLM: 200_000n, USDC: 1_000_000n, EURC: 1_100_000n, SOL: 100_000_000n, SUI: 1_000_000n };
+const LIVE_PRICES: Record<MainnetDemoAsset, bigint> = { ETH: 2_000_000_000n, XLM: 200_000n, USDC: 1_000_000n, EURC: 1_100_000n, SOL: 100_000_000n, SUI: 1_000_000n, S: 25_000n, USDT: 1_000_000n };
 const book = (fixed: readonly MainnetDemoAsset[] = []): MainnetDemoPriceBook => {
   const table = fixedMainnetDemoPrices();
   const assets = Object.fromEntries(

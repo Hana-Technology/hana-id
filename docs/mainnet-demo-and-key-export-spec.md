@@ -142,6 +142,14 @@ earlier): a higher price makes the cap stricter and the balance warning earlier,
 | SUI on Sui (M3a, D1137 point 4) | native | 9 | $3.00 |
 | USDC on Solana, on Sui | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`; `0xdba3…900e7::usdc::USDC` (from @sodax/types 2.4.0; not yet checked against Circle's page by a person) | 6 | $1.05 |
 
+**S and USDT (Sonic mainnet, the Tech Lead's ranges of 2026-12-21):** priced in the vault's book, fixed at their
+ceilings ($0.15 and $1.05), live between $0.008 and $0.15 and between $0.95 and $1.05, under the table's same review
+date and expiry. Each listed token names its price asset (`DemoAsset.priceAsset`): on Sonic wS is valued as S and WETH
+as ETH (`MAINNET_DEMO_SONIC_PRICE_ASSETS`), so the valuation, the stale-prices rule and the swap floor key on the
+asset, never the symbol. A price enables nothing: the demo doesn't sign on Sonic (146 is not in
+`MAINNET_DEMO_EVM_CHAINS`). The vault names 146 and sends the eight-asset book only to an SDK at 0.10.0 or later
+(`MAINNET_DEMO_SONIC_SDK_MIN`).
+
 **SOL and SUI (M3a of Solana and Sui mainnet, D1167):** priced in the vault's book (fixed at the ceilings above, live
 between $35 and $300 and between $0.30 and $3.00) under the table's same review date and expiry (2027-01-28). A price
 enables nothing: a Solana or Sui mainnet request is signed only under the staff demo's rule (M3d, M3e) after the Tech

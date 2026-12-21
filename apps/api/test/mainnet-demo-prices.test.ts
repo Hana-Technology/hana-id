@@ -18,6 +18,8 @@ const market = (ageS = 30) => ({
   'euro-coin': { usd: 1.11, last_updated_at: nowS() - ageS },
   solana: { usd: 53.44, last_updated_at: nowS() - ageS },
   sui: { usd: 1.54, last_updated_at: nowS() - ageS },
+  'sonic-3': { usd: 0.0247, last_updated_at: nowS() - ageS },
+  tether: { usd: 0.9998, last_updated_at: nowS() - ageS },
 });
 const LIVE_ASSETS = {
   ETH: { usdMicros: '2251798500', source: 'live' },
@@ -26,6 +28,8 @@ const LIVE_ASSETS = {
   EURC: { usdMicros: '1165500', source: 'live' },
   SOL: { usdMicros: '56112000', source: 'live' },
   SUI: { usdMicros: '1617000', source: 'live' },
+  S: { usdMicros: '25935', source: 'live' },
+  USDT: { usdMicros: '1049790', source: 'live' },
 };
 const FIXED = fixedMainnetDemoPrices();
 
@@ -174,8 +178,20 @@ describe('the key stays in its header', () => {
 });
 
 describe('caching', () => {
-  it('an entry cached by the four-asset build (the old key) is never read', async () => {
-    expect(CACHE_KEY_URL).toBe('https://mainnet-demo-prices.hana-id.invalid/v2');
+  it('an entry cached by the six-asset build (the old key) is never read', async () => {
+    expect(CACHE_KEY_URL).toBe('https://mainnet-demo-prices.hana-id.invalid/v3');
+    const six = { ...LIVE_ASSETS } as Record<string, unknown>;
+    delete six.S;
+    delete six.USDT;
+    const old = { fetchedAtMs: Date.now(), book: { atMs: Date.now(), assets: six } };
+    await caches.default.put(new Request('https://mainnet-demo-prices.hana-id.invalid/v2'), new Response(JSON.stringify(old), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=900' } }));
+    const seen = stub(() => answer(503, { error: 'down' }));
+    expect(await run()).toEqual(FIXED);
+    expect(seen.length).toBeGreaterThan(0);
+    await caches.default.delete(new Request('https://mainnet-demo-prices.hana-id.invalid/v2'));
+  });
+
+  it('an entry cached by the four-asset build (the oldest key) is never read', async () => {
     const old = { fetchedAtMs: Date.now(), book: { atMs: Date.now(), assets: { ETH: LIVE_ASSETS.ETH, XLM: LIVE_ASSETS.XLM, USDC: LIVE_ASSETS.USDC, EURC: LIVE_ASSETS.EURC } } };
     await caches.default.put(new Request('https://mainnet-demo-prices.hana-id.invalid/v1'), new Response(JSON.stringify(old), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=900' } }));
     const seen = stub(() => answer(503, { error: 'down' }));
@@ -280,15 +296,16 @@ describe('what a price becomes', () => {
       },
       Date.now(),
     );
-    expect(book?.assets).toEqual({ ETH: LIVE_ASSETS.ETH, XLM: FIXED.assets.XLM, USDC: FIXED.assets.USDC, EURC: FIXED.assets.EURC, SOL: FIXED.assets.SOL, SUI: FIXED.assets.SUI });
+    expect(book?.assets).toEqual({ ETH: LIVE_ASSETS.ETH, XLM: FIXED.assets.XLM, USDC: FIXED.assets.USDC, EURC: FIXED.assets.EURC, SOL: FIXED.assets.SOL, SUI: FIXED.assets.SUI, S: FIXED.assets.S, USDT: FIXED.assets.USDT });
   });
 
-  it('asks for the six ids in one call, and a full answer makes six live prices', async () => {
+  it('asks for the eight ids in one call, and a full answer makes eight live prices', async () => {
     const seen = stub(() => answer(200, market()));
     const book = await run();
     expect(seen).toHaveLength(1);
-    expect(new URL(seen[0]!.url).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui');
-    expect(new URL(COINGECKO_PUBLIC_URL).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui');
+    expect(new URL(seen[0]!.url).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui,sonic-3,tether');
+    expect(new URL(COINGECKO_PUBLIC_URL).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui,sonic-3,tether');
+    expect(new URL(COINGECKO_PRO_URL).searchParams.get('ids')).toBe('ethereum,stellar,usd-coin,euro-coin,solana,sui,sonic-3,tether');
     expect(book.assets).toEqual(LIVE_ASSETS);
     expect(Object.values(book.assets).every((a) => a.source === 'live')).toBe(true);
   });
@@ -303,7 +320,7 @@ describe('what a price becomes', () => {
     ['an infinite price', { usd: Number.POSITIVE_INFINITY, last_updated_at: 0 }],
     ['no time', { usd: 53.44 }],
     ['16 minutes old', { usd: 53.44, last_updated_at: -16 * 60 }],
-  ])('SOL %s: SOL falls back to the fixed table alone, the other five stay live', (_name, row) => {
+  ])('SOL %s: SOL falls back to the fixed table alone, the other seven stay live', (_name, row) => {
     const fixRow = (r: unknown) => (r && typeof r === 'object' && 'last_updated_at' in r ? { ...r, last_updated_at: at() + (r.last_updated_at as number) } : r);
     const m: Record<string, unknown> = { ...market(), solana: fixRow(row) };
     if (row === undefined) delete m.solana;
@@ -318,6 +335,54 @@ describe('what a price becomes', () => {
     delete m.sui;
     expect(bookFromCoinGecko(m, Date.now())?.assets).toEqual({ ...LIVE_ASSETS, SUI: FIXED.assets.SUI });
     expect(bookFromCoinGecko({ ...market(), sui: { usd: 1.54, last_updated_at: nowS() - 16 * 60 } }, Date.now())?.assets).toEqual({ ...LIVE_ASSETS, SUI: FIXED.assets.SUI });
+  });
+
+  const odd: [string, unknown][] = [
+    ['missing', undefined],
+    ['not an object', 'x'],
+    ['a string price', { usd: '0.0247', last_updated_at: 0 }],
+    ['a zero price', { usd: 0, last_updated_at: 0 }],
+    ['a negative price', { usd: -1, last_updated_at: 0 }],
+    ['a NaN-like null price', { usd: null, last_updated_at: 0 }],
+    ['no time', { usd: 0.0247 }],
+    ['16 minutes old', { usd: 0.0247, last_updated_at: -16 * 60 }],
+  ];
+  it.each<[string, 'S' | 'USDT', string, [string, unknown]]>([
+    ...odd.map((o) => ['S', 'S', 'sonic-3', o] as [string, 'S', string, [string, unknown]]),
+    ...odd.map((o) => ['USDT', 'USDT', 'tether', o] as [string, 'USDT', string, [string, unknown]]),
+  ])('%s’s row %j: it alone falls back to the fixed table, the other seven stay live', (_label, asset, id, [, row]) => {
+    const fixRow = (r: unknown) => (r && typeof r === 'object' && 'last_updated_at' in r ? { ...r, last_updated_at: at() + (r.last_updated_at as number) } : r);
+    const m: Record<string, unknown> = { ...market(), [id]: fixRow(row) };
+    if (row === undefined) delete m[id];
+    const getLogs = logs();
+    const book = bookFromCoinGecko(m, Date.now());
+    expect(book?.assets).toEqual({ ...LIVE_ASSETS, [asset]: FIXED.assets[asset] });
+    expect(getLogs()).toContain(`"what":"${asset}"`);
+  });
+
+  it('CoinGecko’s old `sonic` id (another token) is never read for S', () => {
+    const m: Record<string, unknown> = { ...market(), sonic: { usd: 0.0063, last_updated_at: nowS() } };
+    delete m['sonic-3'];
+    expect(bookFromCoinGecko(m, Date.now())?.assets.S).toEqual(FIXED.assets.S);
+  });
+
+  it('S at $0.001 or $10 and USDT at $0.50 or $2 are clamped to their band and logged, never outside it', () => {
+    const getLogs = logs();
+    const low = bookFromCoinGecko({ ...market(), 'sonic-3': { usd: 0.001, last_updated_at: nowS() }, tether: { usd: 0.5, last_updated_at: nowS() } }, Date.now());
+    expect(low?.assets.S).toEqual({ usdMicros: '8000', source: 'live' });
+    expect(low?.assets.USDT).toEqual({ usdMicros: '950000', source: 'live' });
+    const high = bookFromCoinGecko({ ...market(), 'sonic-3': { usd: 10, last_updated_at: nowS() }, tether: { usd: 2, last_updated_at: nowS() } }, Date.now());
+    expect(high?.assets.S).toEqual({ usdMicros: '150000', source: 'live' });
+    expect(high?.assets.USDT).toEqual({ usdMicros: '1050000', source: 'live' });
+    expect({ ...high?.assets, S: undefined, USDT: undefined }).toEqual({ ...LIVE_ASSETS, S: undefined, USDT: undefined });
+    const out = getLogs();
+    expect(out).toContain('"what":"S"');
+    expect(out).toContain('"what":"USDT"');
+  });
+
+  it('only S and USDT usable: a book, live in those two, fixed in the rest', () => {
+    const book = bookFromCoinGecko({ 'sonic-3': { usd: 0.0247, last_updated_at: nowS() }, tether: { usd: 0.9998, last_updated_at: nowS() } }, Date.now());
+    expect(book?.assets).toEqual({ ...FIXED.assets, S: LIVE_ASSETS.S, USDT: LIVE_ASSETS.USDT });
   });
 
   it('SOL at $1 or $1,000,000 and SUI at $0.001 or $1,000 are clamped to their band and logged, never outside it', () => {
@@ -381,7 +446,7 @@ describe('where it fetches at all', () => {
     const b = await body(res);
     expect(b.mainnetDemo).toBe(true);
     expect((b.mainnetDemoPrices as { assets: unknown }).assets).toEqual(LIVE_ASSETS);
-    expect(Object.keys((b.mainnetDemoPrices as { assets: object }).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI']);
+    expect(Object.keys((b.mainnetDemoPrices as { assets: object }).assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
   });
 
   it('every source down: the book is the fixed table and GET /v1/app is still 200', async () => {

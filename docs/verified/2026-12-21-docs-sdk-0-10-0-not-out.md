@@ -1,0 +1,6 @@
+# Verified on 2026-12-21: `docs/sdk-0-10-0-not-out`
+
+- `docs/integration.md`: "Current release" now says SDK 0.9.0 and the section 2 install lines name the 0.9.0 tarballs, checked against `git ls-remote --tags origin` (`sdk-v0.9.0` is tagged on `3ab7bedae`; no `sdk-v0.10.0`) and `gh release list` (no GitHub release yet, so "Journear sends you the tarballs" stays the route); a short "coming" line lists what 0.10.0 adds from its release notes; the 0.9.0 note no longer says "not yet published" (not merged, not deployed)
+- `docs/operations.md`: "A release" step 1 gains the sub-step for a bump merged before its release (remove the READMEs' note, set `RELEASED_SDK_VERSION`, the install lines and the "coming" line); checked against `scripts/lib/docs-records.mjs` and `packages/core/test/integration-doc.test.ts` (not merged, not deployed)
+- `packages/core/README.md`: a one-line "0.10.0 isn't released yet" note above the install block, the same in `packages/web/README.md`, `packages/react/README.md` and `packages/sodax/README.md`; their 0.10.0 install lines stay, as they ship in that tarball (not merged, not deployed)
+- `docs/partner-start-here.md`: the SDK bullet says the GitHub release isn't out yet and Journear sends the four files until it is, checked against `gh release list` (no release) and `git ls-remote --tags origin` (not merged, not deployed)

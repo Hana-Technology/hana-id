@@ -11402,8 +11402,22 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Request ledger, continued: a request the browser reports failed after its answer came (the preview cancels the
     body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a provider's
     429 or 403 is seen as one.
-  - Checks are registered in `runner/checks/index.ts`, in this order (`--check <id>` picks some):
-    - `personal-sign`: approve `personal_sign`, expect `signed`; no provider call.
+  - Checks are registered in `runner/checks/index.ts`, and run in this order (`--check <id>` picks some). The first
+    four use the page's `personal_sign` button, which makes no provider call:
+    - `personal-sign` (the example): Approve, expect `signed`.
+    - `window-reload`: with the request on show, reload the window. The same request must show again within 2 s of the
+      reload starting, still pending 3 s later. Approve: exactly one result reaches the page, `signed`, with one signature.
+    - `window-close`: with the request on show, close the window. The page must get `rejected` with code 4001 within
+      6 s (the local suite's bound is 3 s).
+    - `window-try-again`: with the request on show, the window's own script files on the auth origin are blocked
+      (`route.abort`) and the window reloaded. It must reload itself once, then show "Couldn’t load." and "Try again",
+      with the request still pending. The block is lifted, Try again pressed: the same request shows, still pending,
+      and Approve signs it once. In Playwright WebKit (later) a line that stays after Try again is a harness verdict.
+
+    These are timing checks and are never retried. Each first closes any window left open by an earlier one and waits
+    for its 4001, and leaves none open itself. A window that doesn't reload or a Try again that can't be pressed is "ours". A failure is
+    "ours" unless the ledger names a provider (the vault's NEAR reads) or one of our hosts; the files the check
+    blocked itself don't count. Bounds and rules: `runner/checks/window-rules.ts`.
     - The EVM preview, per chain (84532, then 11155111), each in the real approval window (`runner/checks/preview.ts`):
       - `unknown-call-<chain>` (1 wei into the chain's pinned WETH9): "Checking what this would do…" first, then the
         "Test run" card, complete, with two rows: "You send less than 0.000001 ETH" and "You get 1 unit of an

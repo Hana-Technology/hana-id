@@ -137,9 +137,9 @@ describe('the plain send’s window', () => {
 });
 
 describe('the checks', () => {
-  it('four, per chain the unknown call then the plain send, registered after personal-sign', () => {
+  it('four, per chain the unknown call then the plain send, registered last, after the checks that call no provider', () => {
     expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111']);
-    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', ...previewChecks.map((c) => c.id)]);
+    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again', ...previewChecks.map((c) => c.id)]);
   });
 
   it('each plans its calls on its own chain’s two providers only, and a chain’s two windows fit the cap per provider', () => {

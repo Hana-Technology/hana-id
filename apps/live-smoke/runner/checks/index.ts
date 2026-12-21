@@ -2,9 +2,7 @@
 import { CheckRegistry } from '../checks.ts';
 import { personalSignCheck } from './personal-sign.ts';
 import { previewChecks } from './preview.ts';
+import { windowChecks } from './window-checks.ts';
 
-export const defaultChecks = (): CheckRegistry => {
-  const r = new CheckRegistry().register(personalSignCheck);
-  for (const c of previewChecks) r.register(c);
-  return r;
-};
+/** personal_sign and the window checks first (no provider call), then the preview checks. */
+export const defaultChecks = (): CheckRegistry => [...windowChecks, ...previewChecks].reduce((r, c) => r.register(c), new CheckRegistry().register(personalSignCheck));

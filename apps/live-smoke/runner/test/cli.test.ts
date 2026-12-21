@@ -38,9 +38,9 @@ describe('the check registry', () => {
     expect(() => r.register(check('Bad id'))).toThrow(/lower-case/u);
     expect(() => r.select(['nope'])).toThrow(/unknown check/u);
   });
-  it('the default checks: the personal_sign example first, calling no provider, then the four preview checks', () => {
+  it('the default checks: the personal_sign example first, calling no provider', () => {
     const checks = defaultChecks().select();
-    expect(checks.map((c) => c.id)).toEqual(['personal-sign', 'unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111']);
+    expect(checks[0]?.id).toBe('personal-sign');
     expect(checks[0]?.uses).toBeUndefined();
   });
 });

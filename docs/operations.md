@@ -6488,9 +6488,19 @@ the fee at its most, under the same $9.99 cap. Before it, the user approves the 
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
 Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
 or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
-refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. USDT is never bridged in the
-demo. Both need Sonic's USDC off `KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today
-every bridge to or from Sonic is refused, even with the switch.
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
+refused, even with the switch.
+
+**The USDT bridge: built, behind the same switch, waiting for three issuer pages.** USDT moves the same way through
+Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
+the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
+a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
+says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
+Base's, Arbitrum's) to be off `KNOWN_TOKENS_AWAITING_TECH_LEAD`: with any one still there, every USDT request is
+refused, Sonic's USDT swaps included. To switch USDT on, for each row: the Tech Lead names the issuer and records its
+own page for that address, then the row moves to `KNOWN_TOKENS` in a reviewed change (or is deleted, and USDT stays
+out). Today all three await, so every USDT request is refused.
 
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
@@ -15222,6 +15232,23 @@ What follows is the original checklist; where it disagrees with the state above,
     CPU time moves only at the scheduler's tick, so the tests now time with the first clock that moves in steps of
     at most 0.05 ms in each of several measurements where they run, the whole-process CPU time first on Linux
     (`packages/console-core/test/cpu-cost.ts`).
+    The next runs (2026-12-21, fixed in `fix/ci-on-github-2`): `apps/admin`'s "no 'free network fees'" check, one
+    test looping over all 23 status preview scenarios, ran past vitest's 5 s on the 2-core runner; it is now one test
+    per scenario. Still open: the e2e "the other states" check of `approval-preview.spec.ts` (`firstScreen`) finds,
+    on Linux Chromium only, the window's "Network fee" too low at 403 px wide in the 18-allowances scene: 8 px under
+    it where 20 are asked for, or partly off the first screen. Playwright hides scrollbars in headless Chromium on
+    both systems, so it is the text itself laying out taller there.
+    Six admin e2e tests (owner confirmation, partner labels, platform keys) failed there with `internal`: CI runs Node
+    22, the laptop and the Mac mini Node 24, and Node 22's `node:sqlite` won't bind an ArrayBuffer (a label notice's
+    cancel hash, a platform key's bytes), which D1 stores as a BLOB. The local stack's D1 (`apps/e2e/src/server/d1.ts`)
+    now binds one as its bytes on both.
+    And the admin staff-page tests' teardown (`apps/admin/test-spa/boot.ts` `closeWindow`) now lets the page finish
+    what a test's last step started (a tool's answer and its re-render) before closing the window: on the slower
+    runner that work landed on the closed window, two unhandled rejections that failed the package.
+    The CLI tests' hot DB (`scripts/test/hot-db.ts`) copied one migrated image per database only on Node 24
+    (`deserialize`); on Node 22 it ran every migration again, and a test that builds six databases ran past 5 s. On
+    Node 22 it now copies an in-memory template through `VACUUM INTO`. And passkey-window's too-late Close, which
+    closes the window in its own click handler, goes through `clickClosing` like the other closing clicks.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

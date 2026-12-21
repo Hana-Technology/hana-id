@@ -11,6 +11,9 @@ afterEach(closeWindow);
 type Scenario = 'green' | 'fees-working' | 'fees-paused-money' | 'fees-money-arrived' | 'fees-auto-restarted' | 'fees-money-limit' | 'fees-money-limit-refilled' | 'fees-paused-money-leak' | 'fees-paused-key' | 'fees-low';
 type Fake = { status: number; body: unknown };
 const MODULE = './preview-status.ts';
+// The scenario names at collection, for one test each: loaded here, outside any timed hook, and through a name
+// (not a static import), so this project's typecheck doesn't take in the Worker's sources.
+const { SCENARIOS } = (await import(MODULE)) as { SCENARIOS: readonly string[] };
 const status = {} as Record<Scenario, Record<string, unknown>>;
 const detail = {} as Record<Scenario, Fake>;
 /** The Worker's answers to the two tool calls the tests make (boot's fetch answers synchronously). */
@@ -417,25 +420,29 @@ describe('the Gas sponsorship page', () => {
 
 describe('no "free network fees" on the staff side (D879)', () => {
   const OLD = /free.network.fee/iu;
-  it('every preview scenario: the status answer, the detail answer and the rendered status and detail pages', async () => {
-    const m = (await import(MODULE)) as { SCENARIOS: readonly string[]; previewStatus: (s: string) => Promise<Record<string, unknown>>; previewEvmDetail: (s: string) => Promise<Fake> };
-    expect(m.SCENARIOS.length).toBeGreaterThan(10);
-    for (const s of m.SCENARIOS) {
-      const st = await m.previewStatus(s);
-      const de = await m.previewEvmDetail(s);
-      expect(JSON.stringify(st), s).not.toMatch(OLD);
-      expect(JSON.stringify(de.body), s).not.toMatch(OLD);
-      const sp = boot('/', (c: Call): Answer => (c.path === '/api/status' ? { body: st } : { status: 404, body: { error: { code: 'not_found' } } }));
-      await vi.waitFor(() => expect(sp.main().querySelector('.verdict')).not.toBeNull());
-      expect(sp.text(), s).not.toMatch(OLD);
-      await closeWindow();
-      if (de.status !== 200) continue;
+  it('every preview scenario is checked below (more than ten)', () => {
+    expect(SCENARIOS.length).toBeGreaterThan(10);
+  });
+  // One test per scenario, its findings gathered and compared once (2026-12-21): one test looping over all of them
+  // (two renders each) outran vitest's 5 s limit on GitHub's 2-core runner. The same checks over the same pages.
+  it.each(SCENARIOS)('every preview scenario: the status answer, the detail answer and the rendered status and detail pages: %s', async (s) => {
+    const m = (await import(MODULE)) as { previewStatus: (s: string) => Promise<Record<string, unknown>>; previewEvmDetail: (s: string) => Promise<Fake> };
+    const st = await m.previewStatus(s);
+    const de = await m.previewEvmDetail(s);
+    const found: string[] = [];
+    if (OLD.test(JSON.stringify(st))) found.push('status answer');
+    if (OLD.test(JSON.stringify(de.body))) found.push('detail answer');
+    const sp = boot('/', (c: Call): Answer => (c.path === '/api/status' ? { body: st } : { status: 404, body: { error: { code: 'not_found' } } }));
+    await vi.waitFor(() => expect(sp.main().querySelector('.verdict')).not.toBeNull());
+    if (OLD.test(sp.text())) found.push('status page');
+    await closeWindow();
+    if (de.status === 200) {
       const dp = boot('/gas-sponsorship/84532', (c: Call): Answer => (c.path === '/api/evm-relay/84532' ? (de as Answer) : { status: 404, body: { error: { code: 'not_found' } } }));
       await vi.waitFor(() => expect(dp.main().querySelector('h1')?.textContent).toBe('Gas sponsorship (Base Sepolia)'));
       // The text includes the folded Advanced tools and every confirmation's words (in the page's source below).
-      expect(dp.text(), s).not.toMatch(OLD);
-      await closeWindow();
+      if (OLD.test(dp.text())) found.push('detail page');
     }
+    expect(found, s).toEqual([]);
   });
 
   it('the eight gas sponsorship playbooks and event titles (D890’s restart included), and the page’s own code', async () => {

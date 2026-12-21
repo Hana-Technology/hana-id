@@ -9,7 +9,7 @@
 // - Base, Arbitrum and Stellar read the same with or without it (every SDK fixture).
 import { type Hex, decodeFunctionData, encodeFunctionData, maxUint256, parseAbi, serializeTransaction } from 'viem';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_EVM_CHAINS_WITH_SONIC, MAINNET_DEMO_SONIC_CHAIN_ID, mainnetDemoEvmChains } from '../src/demo-config.ts';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
@@ -52,6 +52,24 @@ const USDC = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
 const USDT = '0x6047828dc181963ba44974801FF68e538dA5eaF9';
 const WETH = '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b';
 /** The Sonic config as it will be once the Tech Lead has reviewed all four tokens (none awaiting). */
+// The list awaiting the Tech Lead as it is, but for the describes below that take the three USDT rows (Sonic's,
+// Base's, Arbitrum's) off it for their tests (`usdtRowsCleared`): every USDT call waits for all three, at request time.
+const awaitingList = vi.hoisted(() => ({ evm: {} as Record<number, Record<string, unknown>>, original: {} as Record<number, Record<string, unknown>> }));
+vi.mock('../src/known-tokens.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
+  awaitingList.original = original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm as Record<number, Record<string, unknown>>;
+  awaitingList.evm = awaitingList.original;
+  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: awaitingList };
+});
+const USDT_ROWS: Readonly<Record<number, string>> = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
+/** Takes the three USDT rows off the awaiting list until the test ends (each describe below restores it after). */
+function usdtRowsCleared(): void {
+  awaitingList.evm = Object.fromEntries(Object.entries(awaitingList.original).map(([id, rows]) => [id, Object.fromEntries(Object.entries(rows).filter(([a]) => a !== USDT_ROWS[Number(id)]))]));
+}
+const usdtRowsBack = (): void => {
+  awaitingList.evm = awaitingList.original;
+};
+
 const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
 /** Every gas unit at its most: the fee each request here can pay, in wei of S. */
 const GAS = 300_000n;
@@ -188,6 +206,8 @@ describe('the one Sonic switch', () => {
 });
 
 describe('a swap from Sonic, with the Sonic config', () => {
+  beforeEach(usdtRowsCleared);
+  afterEach(usdtRowsBack);
   /** The S → Base USDC swap's payout (Base, its USDC, the user's address there), put on another fixture's input. */
   const toBase = (i: Intent): Intent => {
     const b = intentOf(built('Sonic S → Base USDC').tx.data);
@@ -335,6 +355,8 @@ describe('a swap from Sonic, with the Sonic config', () => {
 });
 
 describe('the approval rule on Sonic', () => {
+  beforeEach(usdtRowsCleared);
+  afterEach(usdtRowsBack);
   it('approve(intents, exact amount) on a listed token: valued in full', () => {
     const r = assess(approve(USDC, INTENTS, 5_000_000n));
     expect(r.ok && r.movements[1]).toEqual({ what: 'approval', symbol: 'USDC', amount: 5_000_000n, usdMicros: (5_000_000n * MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros) / 1_000_000n });
@@ -344,8 +366,10 @@ describe('the approval rule on Sonic', () => {
   });
   it('another spender: refused in the approved words', () => {
     for (const spender of [OTHER, USER, sodaxSonicRouterWallet(OTHER), SODAX_SONIC.walletRouter]) expect(refusal(assess(approve(USDC, spender, 1n))), spender).toEqual(unknownCall('an approval to another spender'));
-    // The user's own router wallet is the bridge's spender, for Sonic's USDC alone (mainnet-demo-sonic-bridge.test.ts).
-    expect(refusal(assess(approve(USDT, sodaxSonicRouterWallet(USER), 1n)))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+    // The user's own router wallet is the bridge's spender, for Sonic's USDC and (its rows cleared, as here) its USDT
+    // (mainnet-demo-sonic-bridge.test.ts, mainnet-demo-usdt.test.ts); for wS, never.
+    expect(refusal(assess(approve(WS, sodaxSonicRouterWallet(USER), 1n)))).toEqual(unknownCall('a bridge of an asset other than USDC or USDT'));
+    expect(assess(approve(USDT, sodaxSonicRouterWallet(USER), 1n)).ok).toBe(true);
   });
   it('approve(intents, 0), the reset Sodax’s SDK may send first: allowed, moving nothing but the fee', () => {
     const r = assess(approve(USDT, INTENTS, 0n));

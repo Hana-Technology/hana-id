@@ -2,7 +2,9 @@
 // them), and a `d1` function that runs a command as `wrangler d1 execute --command` would, but without a transaction
 // around it (each statement commits on its own), so the tests also show the write order needs no `changes()` and stops
 // at the first failing statement. On D1 each query is one implicit transaction (D207).
-import { readdirSync, readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { repoRoot } from '@hana-id/env';
@@ -27,14 +29,14 @@ const images = new Map<string, Uint8Array>();
  *
  * The migrations run once per test file and `before`; each call gets its own copy of that image (deserialize copies the
  * bytes, so no database shares state with another). Applying all ~50 migrations takes ~70 ms idle and seconds on a
- * loaded machine, so a test that built several databases ran past its 5 s (D985). Without deserialize (Node 22), the
- * migrations run each time, as before.
+ * loaded machine, so a test that built several databases ran past its 5 s (D985). Without deserialize (Node 22), a copy
+ * of an in-memory template instead (fromTemplate).
  */
 export function newHotDb(opts: { before?: string } = {}): DatabaseSync {
   const db = new DatabaseSync(':memory:') as Imageable;
   if (typeof db.deserialize !== 'function') {
-    migrate(db, opts.before);
-    return db;
+    db.close();
+    return fromTemplate(opts.before);
   }
   const key = opts.before ?? '';
   let image = images.get(key);
@@ -46,6 +48,32 @@ export function newHotDb(opts: { before?: string } = {}): DatabaseSync {
     images.set(key, image);
   }
   db.deserialize(image);
+  return db;
+}
+
+/** Node 22 (GitHub CI's): the migrated templates, in memory, per `before`. */
+const templates = new Map<string, DatabaseSync>();
+
+/**
+ * Without deserialize: the migrations run once per test file and `before` into an in-memory template, and each call
+ * gets its own copy of it (VACUUM INTO, a plain SQLite feature: a file, opened and then unlinked at once, so nothing is
+ * left behind and no database shares state with another). 2026-12-21: re-running the migrations for each of six
+ * databases in one test took it past 5 s on GitHub's runner. The journal stays in memory (a ROLLBACK still works).
+ */
+function fromTemplate(before: string | undefined): DatabaseSync {
+  const key = before ?? '';
+  let template = templates.get(key);
+  if (template === undefined) {
+    template = new DatabaseSync(':memory:');
+    migrate(template, before);
+    templates.set(key, template);
+  }
+  // A fresh name each time: no clash between worker threads, nor with a file a crashed run left.
+  const file = join(tmpdir(), `hana-hot-db-${randomUUID()}.db`);
+  template.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`);
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF');
+  rmSync(file, { force: true });
   return db;
 }
 

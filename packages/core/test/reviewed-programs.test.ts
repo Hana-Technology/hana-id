@@ -31,7 +31,7 @@ import { KNOWN_TOKENS, knownToken } from '../src/known-tokens.ts';
 import { MAINNET_DEMO, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE, evmChainInfo } from '../src/networks.ts';
-import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
+import { PROGRAM_REVIEW_NOTES, PROGRAM_SIGNER, type ProgramReview, REVIEWED_PROGRAMS, type ReviewedProgramCall, SODAX_FEE_READING, cardTitle, isLiveReviewedCall, isSignedReview, liveReviewedCalls, reviewCoversFees, reviewNotePath, sodaxReviewedReading } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS, SODAX_HUB_ASSET_NETWORKS } from '../src/sodax-hub-assets.ts';
 import { SOLANA_MAINNET_GENESIS_HASH } from '../src/solana/codec.ts';
 import { SUI_MAINNET_CHAIN_IDENTIFIER } from '../src/sui/codec.ts';
@@ -1473,5 +1473,14 @@ describe('the SDK’s own payouts on Sonic itself (piece B2), through the partne
     expect(sodaxReviewedReading(decode(s), s.address, { own: WALLETS, nowMs: NOW })).toBeNull();
     expect(summarizeApproval(decode(s), ctx(s, { reviewedPrograms: { own: WALLETS } }))).toEqual(today(s));
     expect(sodaxOwnAddresses(s, WALLETS, { listing: REVIEWED_SODAX_LISTING, nowMs: NOW })).toBeNull();
+  });
+});
+
+describe('the card’s title', () => {
+  it('names the bridged token and where it arrives: USDC by default, USDT as approved; a swap is "Swap on Sodax"', () => {
+    expect(cardTitle('bridge', { name: 'Base' })).toBe('Move USDC to Base');
+    expect(cardTitle('bridge', { name: 'Sonic' }, 'USDT')).toBe('Move USDT to Sonic');
+    expect(cardTitle('bridge', { name: 'Arbitrum' }, 'USDT')).toBe('Move USDT to Arbitrum');
+    expect(cardTitle('swap', { name: 'Base' }, 'USDT')).toBe('Swap on Sodax');
   });
 });

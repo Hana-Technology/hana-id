@@ -5137,17 +5137,36 @@ single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differen
 built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
 only the bridges to Sonic differ, and only with it).
 
-### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge piece; built, no listing reads it, nothing signs on 146)
+### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch, its three USDT rows awaiting the Tech Lead)
 
 The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
 Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault
-`0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: neither the demo's
-listing nor the partner cards' has a `hub` member, and neither lists Base's or Arbitrum's USDT, so every caller reads
-every request exactly as before. The demo's branch for Sodax's wallet router on Sonic (`mainnet-demo.ts`) reads a
-route with Sonic's USDT left out of its `hub` member (`withoutUsdtBridge`) and refuses any bridge whose symbol isn't
-USDC, so the demo signs no USDT route from Sonic even if it lists USDT. The other direction (Base's or Arbitrum's USDT
-to Sonic, through the asset manager) is not stripped: it stays closed today only because the demo lists no USDT on
-Base or Arbitrum. Piece D5b sets the demo's real rule for both directions (its tokens, approvals and window lines).
+`0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: the partner cards'
+listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only once its row is off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD`. In the demo (piece D5b, `mainnet-demo.ts`):
+- **The tokens.** `MAINNET_DEMO_SPOKE_USDT`: Base's USDT `0xfde4…9bb2` and Arbitrum's `0xFd08…Cbb9` (6 decimals,
+  USDT's price asset, $0.95 to $1.05; hub assets the vault's spoke members; Arbitrum's shown "USDT", D1214), marked
+  `bridgeOnly`. `MAINNET_DEMO` never lists them; `mainnetDemoWithSonic(hub, awaiting)` adds both only once all three
+  USDT rows (`known-tokens.ts`: Sonic's, and Base's and Arbitrum's at 8453 and 42161) are off the awaiting list. Today
+  all three await their issuer pages, so no config lists Base's or Arbitrum's USDT and every USDT request is refused
+  (unpriced, or `mainnet_not_allowed` on 146 without the switch).
+- **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits, every call
+  of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the
+  intents contract and the router wallet included), a swap from Sonic spending Sonic's USDT, and a payout of it on
+  Sonic.
+- **The rule** (`checkBridgeToken`, after every bridge the demo reads, the asset-manager deposit branch and the
+  wallet-router branch alike): USDC as before; USDT only when both ends' USDT and Sonic's (the vault's own member, the
+  shared reader's gate) are listed in the config the request is read with and all three USDT rows are off the awaiting
+  list at the time of the request (`usdtCleared`). Anything else is "a bridge of an asset other than USDC". So a config
+  that lists a USDT still awaiting signs nothing with it, in either direction.
+- **Bridge-only.** A swap that spends Base's or Arbitrum's USDT, or pays it out (by its hub asset, from any network,
+  Sonic's intents contract included), and a plain deposit of it (no hub calls, which would leave it in the hub wallet),
+  are "a Sodax call other than a bridge". Sends and approvals of them on Base and Arbitrum are read as any priced token's (the spoke
+  approval `approve(asset manager, exact amount)` included; unlimited is over the cap).
+- **The approval on Sonic.** The router-wallet spender takes Sonic's USDT too, once all three rows are cleared, on USDC's terms (the
+  amount in full toward the cap; 0 allowed; another token, another wallet or S beside it refused).
+- **The window.** The demo's bridge line names the token ("Moves 1 USDT from Base to Sonic…"); the reviewed card's
+  title (`cardTitle`) takes the bridged symbol ("Move USDT to Sonic"), though no reviewed listing reads USDT.
 - **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
   hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
   `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with

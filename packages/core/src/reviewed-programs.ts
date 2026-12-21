@@ -705,9 +705,10 @@ export function destinationCovered(entry: ReviewedProgramCall, to: SodaxNetwork,
 
 /**
  * The window's title for a card, in Journear's own words approved by the Tech Lead: "Swap on Sodax" for a swap, and
- * "Move USDC to {network}" for the bridge, naming the network the USDC arrives on.
+ * "Move USDC to {network}" for the bridge, naming the network the USDC arrives on ("Move USDT to {network}", "Move USDT
+ * to Sonic" for USDT, as approved for its bridge).
  */
-export const cardTitle = (reading: ReviewedProgramCall['reading'], to: SodaxNetwork): string => (reading === 'swap' ? 'Swap on Sodax' : `Move USDC to ${to.name}`);
+export const cardTitle = (reading: ReviewedProgramCall['reading'], to: { readonly name: string }, symbol: SodaxBridge['symbol'] = 'USDC'): string => (reading === 'swap' ? 'Swap on Sodax' : `Move ${symbol} to ${to.name}`);
 
 /**
  * What a live reviewed call makes of a decoded request (never throws): a card, a red line, or null for "read it as
@@ -846,7 +847,7 @@ function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDeposit
   return {
     kind: 'card',
     entry,
-    title: cardTitle('bridge', to),
+    title: cardTitle('bridge', to, b.symbol),
     program,
     send: sideOf(d.asset, d.amount),
     get: { network: out.network, token: out.spoke, symbol: out.symbol, decimals: out.decimals, amount: delivered, atLeast: false },

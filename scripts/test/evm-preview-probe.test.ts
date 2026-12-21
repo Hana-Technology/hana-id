@@ -18,6 +18,8 @@ const SEPOLIA = 11155111;
 /** Phase 6's candidate: the probe may try it; the preview doesn't run there. */
 const OP_SEPOLIA = 11155420;
 const BASE_MAINNET = 8453;
+/** The staff mainnet demo's Sonic mainnet: Sonic's family, as Sonic testnet. */
+const SONIC_MAINNET = 146;
 /** A candidate of the Sonic family: no `time` sent, a tenth of the unused gas charged; no Permit2 deployed there yet. */
 const SONIC_TESTNET = 14601;
 /** Permit2's runtime code as public endpoints returned it on 2026-12-15 (public chain data; docs/operations.md "Permit2 code hash pins"). */
@@ -42,12 +44,13 @@ describe('evm-preview-probe: arguments', () => {
     for (const bad of ['https://auth.example/', 'https://auth.example/x', 'http://auth.example', 'auth.example']) await expect(evmPreviewProbeCli(['--chain', '84532', '--rpc', 'https://a.example', '--rpc', 'https://b.example', '--origin', bad], log)).rejects.toThrow(/--origin/u);
   });
 
-  it('a mainnet: only the staff mainnet demo’s (Base mainnet) is taken; every other known mainnet is refused before any call, Sonic mainnet too until it joins the table', async () => {
-    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['8453']);
-    expect(EVM_PREVIEW_PROBE_USAGE).toContain('8453 Base mainnet');
+  it('a mainnet: only the staff mainnet demo’s (Base and Sonic mainnet) are taken; every other known mainnet is refused before any call', async () => {
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['146', '8453']);
+    expect(EVM_PREVIEW_PROBE_USAGE).toContain('8453 Base mainnet, 146 Sonic mainnet');
     const others = Object.keys(KNOWN_EVM_MAINNETS).filter((id) => !Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id));
-    expect(others).toContain('146');
+    expect(others).not.toContain('146');
     expect(others).toContain('1');
+    expect(others).toContain('42161');
     const sent: string[] = [];
     const fetchImpl: typeof fetch = async (url) => {
       sent.push(String(url));
@@ -429,11 +432,11 @@ describe('evm-preview-probe: arguments', () => {
       146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c',
     });
     expect(Object.isFrozen(PERMIT2_CODE_HASHES)).toBe(true);
-    // Every chain the preview covers has one; any other pin is a candidate's or the mainnet demo's (Sonic mainnet's
-    // ahead of its place in the table), and those all await the Tech Lead.
+    // Every chain the preview covers has one; any other pin is a candidate's or the mainnet demo's, and the mainnet
+    // demo's all await the Tech Lead.
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
-    for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id) || Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id) || id === '146', id).toBe(true);
-    for (const id of [...Object.keys(PREVIEW_MAINNET_DEMO_CHAINS), '146']) expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).toContain(Number(id));
+    for (const id of Object.keys(PERMIT2_CODE_HASHES)) expect(Object.hasOwn(PREVIEW_CHAINS, id) || Object.hasOwn(PREVIEW_CANDIDATE_CHAINS, id) || Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), id).toBe(true);
+    for (const id of Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)) expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).toContain(Number(id));
     for (const [chain, pin] of Object.entries(PERMIT2_CODE_HASHES)) {
       expect(pin).toMatch(/^0x[0-9a-f]{64}$/u);
       const code = PERMIT2_CODE[Number(chain)]!;
@@ -744,6 +747,41 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[BASE_SEPOLIA]]);
       const wrong: string[] = [];
       expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
+      expect(wrong.join('\n')).toContain(`expected ${pin}: not the known Permit2`);
+    } finally {
+      await Promise.all([c.stop(), d.stop()]);
+    }
+  });
+
+  it('the staff mainnet demo’s Sonic mainnet, on two local anvil nodes as chain 146 (which are not Sonic: no unused-gas charge; nothing reaches a network): said to be a mainnet for the demo only; its awaiting pin said to await; Sonic’s gas-cap check fails there, so the probe fails', async () => {
+    const c = await startAnvil({ chainId: SONIC_MAINNET, args: GAS_LIMIT });
+    await plainTransfers(c);
+    const d = await startAnvil({ chainId: SONIC_MAINNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
+      await c.stop();
+      throw e;
+    });
+    try {
+      for (const node of [c, d]) {
+        await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[SONIC_MAINNET]!]);
+        await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
+      }
+      const pin = PERMIT2_CODE_HASHES[SONIC_MAINNET]!;
+      const lines: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: SONIC_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
+      const text = lines.join('\n');
+      expect(text).toContain(`chain ${SONIC_MAINNET} is a mainnet, for the staff mainnet demo only: the preview doesn't run there yet; read-only calls, nothing is signed or sent`);
+      expect(text).not.toContain('is a candidate');
+      expect(text).toContain(`Permit2: the pinned code (${pin}), awaiting the Tech Lead's re-derive`);
+      // Sonic's rule: the call at the chain's limit must be charged its use plus a tenth of the gas left; anvil isn't.
+      expect(text).toMatch(/gas cap: a call asking for 16777216 started with \d+ and was charged \d+, not \d+ \(its use plus a tenth of the gas left, Sonic's rule\)/u);
+      // The simulated block's + 12 s, Sonic's fixed step, and the shared 8-block gap.
+      expect(text).toMatch(/the engine's simulated block is the base block's \+ 12 s/u);
+      expect(text).toContain(`(the engine allows ${MAX_BLOCK_GAP})`);
+      expect(lines.at(-1)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
+      // Other Permit2 code there fails: Sonic testnet's is not Sonic mainnet's.
+      for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[SONIC_TESTNET]!]);
+      const wrong: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: SONIC_MAINNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => wrong.push(l) })).toBe(1);
       expect(wrong.join('\n')).toContain(`expected ${pin}: not the known Permit2`);
     } finally {
       await Promise.all([c.stop(), d.stop()]);

@@ -61,11 +61,10 @@ describe('the chain profile', () => {
     expect(isPreviewChain(SONIC_CHAIN)).toBe(false);
     expect(Object.hasOwn(TEST_EVM_CHAINS, SONIC_CHAIN)).toBe(true);
     expect(Object.hasOwn(KNOWN_EVM_MAINNETS, SONIC_CHAIN)).toBe(false);
-    // Sonic mainnet: no candidate, no preview chain, no limit.
+    // Sonic mainnet: no candidate, no preview chain (the mainnet demo's table only: sonic-mainnet.test.ts).
     expect(Object.hasOwn(KNOWN_EVM_MAINNETS, 146)).toBe(true);
     expect(isPreviewCandidateChain(146)).toBe(false);
     expect(isPreviewChain(146)).toBe(false);
-    expect(Object.hasOwn(MAX_TX_GAS, 146)).toBe(false);
     // No other chain is of the Sonic family.
     const profiles = { ...PREVIEW_CHAINS, ...PREVIEW_CANDIDATE_CHAINS };
     expect(Object.entries(profiles).filter(([, p]) => p.family === 'sonic').map(([id]) => Number(id))).toEqual([SONIC_CHAIN]);
@@ -81,7 +80,8 @@ describe('the chain profile', () => {
     for (const s of [1, 2, 6, 11, 13]) expect(() => previewChain(s, SONIC_CHAIN, 'sonic')).toThrow('its block time is 12');
     // Other families keep their own block time; a chain with no MAX_TX_GAS has no profile.
     expect(previewChain(2, 84532).blockSeconds).toBe(2);
-    expect(() => previewChain(12, 146, 'sonic')).toThrow('no MAX_TX_GAS');
+    expect(() => previewChain(12, 999, 'sonic')).toThrow('no MAX_TX_GAS');
+    for (const s of [1, 2, 13]) expect(() => previewChain(s, 146, 'sonic'), String(s)).toThrow('its block time is 12');
   });
 
   it('its Permit2 pin is re-derived by the Tech Lead (off the awaiting list), yet it is still no preview chain: the window refuses it', () => {
@@ -118,11 +118,12 @@ describe('the gas rule: a tenth of the unused gas is charged', () => {
 
 describe('the room for a round: Sonic Labs’ 31,000,000 a request and a call', () => {
   it('the chain’s own provider cap is the lower one; a whole round at the chain’s limit fits under it', () => {
-    expect(PROVIDER_GAS_CAPS).toEqual({ [SONIC_CHAIN]: 31_000_000n });
+    expect(PROVIDER_GAS_CAPS).toEqual({ [SONIC_CHAIN]: 31_000_000n, 146: 40_000_000n });
     expect(Object.isFrozen(PROVIDER_GAS_CAPS)).toBe(true);
     expect(providerGasCap(SONIC_CHAIN)).toBe(31_000_000n);
     expect(providerGasCap(84532)).toBe(LOWEST_PROVIDER_GAS_CAP);
-    expect(providerGasCap(146)).toBe(LOWEST_PROVIDER_GAS_CAP);
+    expect(providerGasCap(146)).toBe(40_000_000n);
+    expect(providerGasCap(8453)).toBe(LOWEST_PROVIDER_GAS_CAP);
     // The reads are Ethereum's: 6.7 million each at most.
     expect(maxReaderGas('sonic')).toBe(maxReaderGas('ethereum'));
     for (const n of [0, 1, 60]) expect(readerGasOn('sonic', n)).toBe(readerGasOn('ethereum', n));

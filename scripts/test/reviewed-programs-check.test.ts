@@ -1906,7 +1906,7 @@ describe('the record', () => {
       ['sodax-solana-asset-manager', 'Sodax Asset Manager'],
       ['sodax-solana-connection', null],
       ['sodax-solana-rate-limit', null],
-      ['sodax-solana-squads-program', null],
+      ['squads-v4-program', null],
     ]);
     // The inner ones: the vault, all six hub assets of the table (each once, on Sonic), the hub wallet's code named by
     // the recorded wallet factory.
@@ -3236,8 +3236,9 @@ describe("a trusted partner's record (Sodax's): what differs is a note, never a 
     return { r, lines, code, store };
   };
 
-  it('the real record trusts every program it holds (all Sodax): the test record matches it', () => {
-    expect(TRUSTED.programs.every((p) => p.trusted === 'sodax')).toBe(true);
+  it("the test record trusts exactly the real record's Sodax programs (all but the Squads v4 program)", () => {
+    expect(TRUSTED.programs.filter((p) => p.trusted !== 'sodax').map((p) => p.id)).toEqual(['squads-v4-program']);
+    expect(TRUSTED.programs.every((p) => p.trusted === (p.id.startsWith('sodax-') ? 'sodax' : undefined))).toBe(true);
     expect(recordNetworkProblems(withForeign('circle-usdc-sonic'))).toEqual([]);
   });
 

@@ -15,6 +15,12 @@ describe("the upgrade watch's trusted records", () => {
     for (const p of REVIEWED_PROGRAM_RECORD.programs.filter((x) => !x.id.startsWith('sodax-'))) expect(p.trusted, p.id).toBeUndefined();
   });
 
+  it("the Squads v4 program Sodax's multisig runs on is Squads Protocol's, not Sodax's: recorded, and not trusted", () => {
+    const squads = REVIEWED_PROGRAM_RECORD.programs.find((p) => p.id === 'squads-v4-program');
+    expect(squads?.kind).toBe('solana-program');
+    expect(squads?.trusted).toBeUndefined();
+  });
+
   it('the field is the only trust: an unknown partner name is never there', () => {
     for (const p of REVIEWED_PROGRAM_RECORD.programs) expect([undefined, 'sodax'], p.id).toContain(p.trusted);
   });

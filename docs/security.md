@@ -9308,7 +9308,8 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   **What still fails on Sodax's records**, as before: a value that can't be read (an empty answer, a reader error;
   exit 1), the providers disagreeing on a value, a provider that doesn't answer (exit 2), a provider behind, stuck or
   on another chain, and a problem in the record file itself. A record that isn't a trusted partner's (Circle's USDC,
-  Tether's USDT, Permit2, NEAR, Journear's own contracts, a non-Sodax Solana or Sui program; none on the watch today)
+  Tether's USDT, Permit2, NEAR, Journear's own contracts, a non-Sodax Solana or Sui program; on the watch today, the
+  Squads v4 program Sodax's Solana multisig runs on, `squads-v4-program`: Squads Protocol's, frozen, kept blocking)
   fails on any difference. Trust comes only from each record's explicit field, never from its id; a load-time test
   holds every `sodax-` record trusted and no other. In the reads described below, "fails" for a difference from the
   record means "is a note" on a Sodax record; the paragraph after them says so for each case.
@@ -9467,7 +9468,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   record names the reviewed readings the program carries (every entry's `code` names all it relies on, the delivering
   asset manager on the other chain included; the partner fee row for the intents contract). On a record that isn't a
   trusted partner's it fails, and the runbook says to switch the reviewed calls off
-  (`approvalWindow.reviewedPrograms`) until a re-review. On a Sodax record (every record today) it is a note since
+  (`approvalWindow.reviewedPrograms`) until a re-review. On a Sodax record (every record today but the Squads v4 program's) it is a note since
   D1215: nothing is switched off. A
   change undone between two runs (an upgrade and back, the MPC relay on and off) matches the record again; the check
   also records the owner Safe's transaction counter (`nonce`) on Sonic and Base and the Stellar instance's last-change

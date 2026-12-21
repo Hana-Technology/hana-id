@@ -43,7 +43,7 @@ const LIMIT_USDC = acct('sodax-solana-rate-limit-usdc');
 const FEE = acct('sodax-solana-usdc-account-fee');
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const MS = sol.find((p): p is SolanaSquadsRecord => p.kind === 'solana-squads')!;
-const SQUADS = prog('sodax-solana-squads-program');
+const SQUADS = prog('squads-v4-program');
 const ROW = SODAX_NETWORKS.find((n): n is SodaxSolanaNetwork => n.kind === 'solana')!;
 const OTHER_KEY = 'So11111111111111111111111111111111111111112';
 
@@ -164,6 +164,17 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(one.verdict).toBe('failed');
     expect(one.failures).toContain(`reviewed-programs ${AM.id}: the two providers disagree (lastDeploySlot: ${AM.lastDeploySlot} on ${HOST(PN)}, ${AM.lastDeploySlot + 1} on ${HOST(SF)})`);
     expect(one.passed).not.toContain('solana');
+  });
+
+  it("the Squads v4 program isn't Sodax's: on the real record a change to it still fails, never a note", async () => {
+    const trusted = solanaTestRecord(REVIEWED_PROGRAM_RECORD);
+    expect(trusted.programs.find((p) => p.id === SQUADS.id)?.trusted).toBeUndefined();
+    const r = await run(and(fresh, slotPlus(SQUADS.programData)), undefined, trusted);
+    expect(r.verdict).toBe('failed');
+    expect(PROGRAMS_EXIT[r.verdict]).toBe(1);
+    expect(r.failures).toContain(`reviewed-programs squads-v4-program: lastDeploySlot is ${SQUADS.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${SQUADS.lastDeploySlot}`);
+    expect(r.trustedNotes).toEqual([]);
+    expect(r.passed).not.toContain('solana');
   });
 
   it('the two providers disagree (one shows an upgrade): fails, exit 1, even though one matches the record', async () => {

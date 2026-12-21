@@ -25,6 +25,13 @@
   3. Nothing switches off or alerts, and the 2-day limit doesn't catch it. The only signal is a `NOTE` line in a
      check run by hand.
   4. The exposure is limited to funds sent through Sodax calls. Journear's keys aren't touched.
+
+  **The Tech Lead's answers (2026-12-21, on PR 663):**
+  1. The approval window: accepted as above. The window keeps reading Sodax swaps and bridges after a Sodax upgrade;
+     the note is shown and nothing switches off. This was decided knowing that signs of a Sodax key takeover become
+     notes too, and that the exposure is limited to funds sent through Sodax calls.
+  2. The Squads v4 program that Sodax's Solana multisig runs on stays blocking: it isn't Sodax's code, and it is
+     frozen. Its record is `squads-v4-program`, outside the trusted Sodax list, so any change to it fails.
 - **Why.** Sodax is the first customer (D1126) and a trusted partner. Reviewing its code, and stopping deploys and
   demo sessions whenever Sodax upgrades its own contracts, cost time and protected nothing Sodax doesn't already
   control. Trust comes from an explicit field on each record, never from the id, so a non-Sodax record (a Circle or

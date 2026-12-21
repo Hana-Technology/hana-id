@@ -53,7 +53,7 @@ const SOLANA_RECORDS = [
   'sodax-solana-vault-usdc',
   'sodax-solana-usdc-account-fee',
   'sodax-solana-multisig',
-  'sodax-solana-squads-program',
+  'squads-v4-program',
   'sodax-solana-asset-manager-interface',
   'sodax-solana-connection-interface',
   'sodax-solana-rate-limit-interface',

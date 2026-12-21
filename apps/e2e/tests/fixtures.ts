@@ -686,6 +686,21 @@ export async function animationsDone(page: Page): Promise<void> {
 }
 
 /**
+ * The Tech Lead's answer A of 2026-12-21: two layout checks that only GitHub's Linux runner fails, because Linux
+ * Chromium lays the same text out taller and wider (Playwright hides scrollbars on both systems), are skipped there
+ * only: on Linux with CI set. A Linux dev machine and the Macs still run them. Revisit at mainnet prep, with the
+ * paused Safari and Firefox checks.
+ */
+export const LINUX_CI = process.platform === 'linux' && Boolean(process.env.CI);
+export const LINUX_TEXT_LAYOUT = 'Linux CI lays the text out taller and wider than macOS (a text-layout difference): revisit at mainnet prep';
+
+/** Runs `check` unless on Linux CI (LINUX_CI), where it is recorded as skipped with LINUX_TEXT_LAYOUT. */
+export async function unlessLinuxCi(what: string, check: () => Promise<void>): Promise<void> {
+  if (!LINUX_CI) return check();
+  test.info().annotations.push({ type: 'skip', description: `${what}: ${LINUX_TEXT_LAYOUT}` });
+}
+
+/**
  * Before a screenshot: every font the page uses has loaded, so two runs (a "before" and an "after") draw the same
  * text the same way. A font still loading would show the fallback face in one and not the other.
  */

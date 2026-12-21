@@ -10866,8 +10866,8 @@ the provider and what the record says. Then one `affected:` line per program lef
 or on another fork, or the record's providers of that network) says which case it is in, `<program> wasn’t checked:
 a provider didn’t answer` when every failure behind it is a provider not answering, else `<program> differs or wasn’t
 read`, and names the reviewed readings it carries (the
-reviewed calls whose `code` records name it, and "the partner fee row (SODAX_FEE_READING)" for `sodax-intents`, piece
-D); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
+reviewed calls whose `code` records name it, "the partner fee row (SODAX_FEE_READING)" (piece D) and "the Sonic-start
+swap reading (SODAX_SONIC_INTENT_READING)" for `sodax-intents`); deploy-check prints the same lines under its `reviewed-programs` group. Each reviewed call's `code` names every
 record it relies on: both asset managers (the one the user's transaction goes to and the one that delivers on the
 other chain), the hub programs, the hub wallet's code, the hub assets it can spend or pay out, the vault for a bridge,
 and both owner Safes; so every record carries at least one reading.
@@ -14951,8 +14951,11 @@ What follows is the original checklist; where it disagrees with the state above,
   amending D985): hosted CI goes back on.** The Tech Lead changed the three Actions settings and checked the $0 budget
   on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8); the workflow itself is still `disabled_manually` until they
   enable it, so until then the paragraph above holds. D1200 also moves batch checks to the Mac mini over SSH (the
-  laptop as fallback; `verify --full` before a deploy stays on the laptop, where the deploy stamp is). The mini is set
-  up except its near-sandbox lanes (they need Homebrew's `xz` there), so batch checks still run on the laptop today.
+  laptop as fallback; `verify --full` before a deploy stays on the laptop, where the deploy stamp is). The mini is fully
+  set up (Homebrew's `xz` for its near-sandbox lanes, 2026-12-21; a full check there took 14m17s against the laptop's
+  28m10s), and batch checks run there; the laptop only when the mini can't be reached, and then the Tech Lead is told.
+  D1211 (amending D1200) batches up to six reviewed PRs (or the oldest after 60 minutes), docs-only PRs riding along,
+  after merging every pair of the batch in memory first; a clashing pair waits for the following batch.
   - **Free only while both hold**: the repository is **public**, and every job runs on a **standard GitHub-hosted
     runner** (`runs-on: ubuntu-latest`). GitHub's billing docs (checked 2026-11-18): "Standard GitHub-hosted runners
     in public repositories" are free and don't use the included minutes; "Larger runners are billed for public

@@ -177,7 +177,7 @@ describe('auth origin Worker', () => {
     }
   });
 
-  it('the approval popup reaches the mainnet demo’s balance endpoints (Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
+  it('the approval popup reaches the mainnet demo’s balance endpoints (Sonic’s pair, Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
     expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org`);
     expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.

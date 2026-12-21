@@ -6352,7 +6352,7 @@ ETH (nothing signs on Sonic yet).
 mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publicnode.com`); dRPC is not used. Sonic's
 two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
 20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
-"Balance unknown". Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
+"Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
 only. Nothing reads Sonic's pair yet: the popup reads a balance only on a network the demo signs on, and Sonic isn't
 one until the Sonic demo piece adds it.
 

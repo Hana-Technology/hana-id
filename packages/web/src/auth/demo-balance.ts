@@ -43,7 +43,7 @@ import {
 
 export type DemoBalance = { readonly kind: 'known'; readonly usdMicros: UsdMicros } | { readonly kind: 'unknown' };
 
-/** Each read's limit: the popup shows "Balance unknown" after it. */
+/** Each read's limit: the popup shows "Couldn’t read the balance." after it. */
 export const DEMO_BALANCE_TIMEOUT_MS = 4_000;
 
 export type BalanceFetch = (url: string, init: RequestInit) => Promise<Response>;

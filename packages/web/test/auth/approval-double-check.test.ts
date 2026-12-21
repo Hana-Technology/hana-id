@@ -188,8 +188,9 @@ describe('test networks only', () => {
     for (const f of files) {
       const text = readFileSync(join(dir, f), 'utf8');
       for (const id of ids) expect(text, `${f} names ${id}`).not.toMatch(new RegExp(`(?<![0-9])${id}(?![0-9])`, 'u'));
-      // The preview's Sonic rules are named SONIC_…; the demo's Sonic data (MAINNET_DEMO_SONIC_…, SODAX_SONIC_…) may appear.
-      expect(text, f).not.toMatch(/ARBITRUM_|(?<![A-Z_])SONIC_|readerGasOn|maxReaderGas|ChainFamily|chargedGas|providerGasCap|PROVIDER_GAS_CAPS|roundFitsProviders|previewChain\(/u);
+      // The demo's Sonic data may appear (these names only); any other SONIC_ name, such as the preview's rules, may not.
+      const rest = text.replace(/\b(?:MAINNET_DEMO_SONIC_|SODAX_SONIC_|BALANCE_SONIC_|DEMO_BALANCE_SONIC_)/gu, '');
+      expect(rest, f).not.toMatch(/ARBITRUM_|SONIC_|readerGasOn|maxReaderGas|ChainFamily|chargedGas|providerGasCap|PROVIDER_GAS_CAPS|roundFitsProviders|previewChain\(/u);
     }
   });
 });

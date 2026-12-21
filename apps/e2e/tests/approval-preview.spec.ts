@@ -238,7 +238,7 @@ test.describe('the EVM transaction preview, switched off (every env today)', () 
     const res = await page.request.get(`${AUTH_ORIGIN}/approve`);
     const policy = res.headers()['content-security-policy'] ?? '';
     expect(policy).not.toMatch(/e2e-preview/u);
-    // A dev testnet env: the mainnet demo's balance reads (Base, Arbitrum, Stellar), nothing more (D429).
+    // A dev testnet env: the mainnet demo's balance reads (Sonic's pair, Base, Arbitrum, Stellar), nothing more (D429).
     expect(policy).toContain('connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org');
     const popup = await openWindow(page, AUTH_ORIGIN);
     let id = '';

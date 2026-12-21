@@ -2,7 +2,8 @@
 // The staff mainnet demo's window preview, the Tech Lead's answer "amber, never held": a fault of ours (here the page's
 // hook throwing) never holds Approve by itself in the demo, on a press waiting for the first run and on a re-check
 // alike. The answer is decided from the run first, so a result that found something worse still asks once more even
-// when showing it throws; the test networks still fail closed and hold it once. Driven on the controller itself.
+// when showing it throws; the test networks still fail closed and hold it once. A re-check fault holds a press at
+// most once: the next press within 10 s goes through. Driven on the controller itself.
 import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
 import { type ApprovalSummary, decodeApprovalRequest } from '@hana-id/core/decode';
 import type { PreviewRun, PreviewSource } from '@hana-id/core/evm-preview';
@@ -42,7 +43,8 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
   let calls = 0;
   const source = { name: 'scripted', run: () => Promise.resolve(o.runs[Math.min(calls++, o.runs.length - 1)]!) } as unknown as PreviewSource;
   let now = T0;
-  const fault = { on: false, stop: false };
+  // `clock`: the n-th reading of the clock from now on throws (a fault of ours inside the re-check, before its result is kept).
+  const fault = { on: false, stop: false, clock: 0 };
   const d = dom(document);
   const wp = windowPreview({
     d,
@@ -52,7 +54,10 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
     chains: [chainId],
     ...(o.demo ? { mainnetDemo: true as const } : {}),
     source: () => source,
-    now: () => now,
+    now: () => {
+      if (fault.clock > 0 && --fault.clock === 0) throw new Error('a fault of ours');
+      return now;
+    },
     onAdded: () => {
       // `stop`: the window moves on in the same moment (a new request, an answer), then the fault.
       if (fault.stop) wp.stop();
@@ -72,7 +77,16 @@ function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] })
     },
   });
   document.body.append(root);
-  return { wp, fault, placed: () => placed, later: (ms: number) => (now += ms), slotState: () => document.querySelector<HTMLElement>('.preview-slot')?.dataset.state };
+  const slotEl = () => document.querySelector<HTMLElement>('.preview-slot');
+  // The slot can't be drawn into (a fault of ours in showing anything at all) until it is mended.
+  const breakSlot = () => {
+    const el = slotEl() as HTMLElement;
+    el.replaceChildren = () => {
+      throw new Error('a fault of ours');
+    };
+    return () => Reflect.deleteProperty(el, 'replaceChildren');
+  };
+  return { wp, fault, placed: () => placed, later: (ms: number) => (now += ms), breakSlot, slotState: () => slotEl()?.dataset.state };
 }
 
 const settle = () => new Promise<void>((r) => setTimeout(r, 20));
@@ -137,6 +151,11 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
         s.later(RECHECK_AFTER_MS + 1);
         expect(await s.wp.beforeApprove()).toBe('ask');
         expect(s.slotState()).toBe('not-tried');
+        // Asked once only: the next press within 10 s goes through; after that it re-checks again.
+        s.later(RECHECK_AFTER_MS / 2);
+        expect(s.wp.beforeApprove()).toBeNull();
+        s.later(RECHECK_AFTER_MS);
+        expect(s.wp.beforeApprove()).not.toBeNull();
       });
 
       it('on the first run, a press waiting: asked, with the amber line', async () => {
@@ -158,6 +177,76 @@ describe('a fault of ours after the run, in the demo: Approve never held', () =>
         expect(s.slotState()).toBe('not-tried');
         expect(await s.wp.beforeApprove()).toBe('ask');
         expect(s.wp.beforeApprove()).toBeNull();
+      });
+    });
+  }
+
+  for (const demo of [true, false]) {
+    describe(`a re-check fault (demo: ${demo}): asked at most once, and only with something on show`, () => {
+      // The press reads the clock once, keeping the re-check's result the second time: that one throws.
+      const faultBeforeKept = async (s: ReturnType<typeof setup>) => {
+        s.wp.start();
+        await settle();
+        s.later(RECHECK_AFTER_MS + 1);
+        s.fault.clock = 2;
+        // Wrapped, so awaiting the setup doesn't await the press.
+        return { press: s.wp.beforeApprove() };
+      };
+
+      it('a worse result read but never kept: asked with the amber line, the next press within 10 s goes', async () => {
+        const s = setup({ demo, runs: [HONEST, MORE] });
+        const { press } = await faultBeforeKept(s);
+        expect(press).not.toBeNull();
+        expect(await press).toBe('ask');
+        expect(s.wp.busy).toBe(false);
+        expect(s.slotState()).toBe('not-tried');
+        s.later(RECHECK_AFTER_MS / 2);
+        expect(s.wp.beforeApprove()).toBeNull();
+        s.later(RECHECK_AFTER_MS);
+        expect(s.wp.beforeApprove()).not.toBeNull();
+      });
+
+      it('…and the amber line can’t be shown either: asked, and the next press re-checks', async () => {
+        const s = setup({ demo, runs: [HONEST, MORE] });
+        const { press } = await faultBeforeKept(s);
+        expect(press).not.toBeNull();
+        const mend = s.breakSlot();
+        expect(await press).toBe('ask');
+        expect(s.wp.busy).toBe(false);
+        mend();
+        s.later(RECHECK_AFTER_MS / 2);
+        expect(s.wp.beforeApprove()).not.toBeNull();
+      });
+
+      it('a fault after the worse result is on show: it stays on show, the next press within 10 s goes', async () => {
+        const s = setup({ demo, runs: [HONEST, MORE] });
+        s.wp.start();
+        await settle();
+        s.later(RECHECK_AFTER_MS + 1);
+        s.fault.on = true;
+        expect(await s.wp.beforeApprove()).toBe('ask');
+        expect(s.slotState()).toBe('changed');
+        s.later(RECHECK_AFTER_MS / 2);
+        expect(s.wp.beforeApprove()).toBeNull();
+      });
+
+      it('a worse result kept but never shown, and the amber line can’t be shown either: nothing unseen is kept, the next press re-checks and asks with it on show', async () => {
+        const s = setup({ demo, runs: [HONEST, MORE] });
+        s.wp.start();
+        await settle();
+        s.later(RECHECK_AFTER_MS + 1);
+        const press = s.wp.beforeApprove();
+        expect(press).not.toBeNull();
+        // Broken from here: showing the fresh worse result throws after it was kept, and so does the amber line.
+        const mend = s.breakSlot();
+        expect(await press).toBe('ask');
+        expect(s.wp.busy).toBe(false);
+        mend();
+        s.later(RECHECK_AFTER_MS / 2);
+        const again = s.wp.beforeApprove();
+        expect(again).not.toBeNull();
+        expect(await again).toBe('ask');
+        expect(s.slotState()).toBe('changed');
       });
     });
   }

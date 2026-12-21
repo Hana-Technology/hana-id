@@ -4664,7 +4664,12 @@ say so, it is worse (the security review of PR 455: a contract honest at the fir
 re-check off by blocking it): no answer; "This changed…" and the amber "Journear couldn’t try this out first. Approve
 only if you expected this from {App}." line (`notTriedView`, on every window), the guard restarted; a later press goes
 through. Slowness only (both providers still out at the 3 s limit: `why: 'timeout'`, D1100 point 3) holds the same
-way without "This changed…"; the second press goes through. Presses during the re-check are ignored; Reject still works. A double-check's silent
+way without "This changed…"; the second press goes through. A fault of ours in the re-check (a fresh result whose view
+couldn't be built, or a throw before the fresh result is kept or shown) holds the press once, with the amber line if the
+fresh result isn't on show (a fresh result never shown is never kept: the next re-check compares with what was on
+show); the next press within 10 s goes through. If not even the amber line can be shown, the next press re-checks. A
+worse result already on show stays on show. In the staff mainnet demo the answer decided from the run stands (see
+below); a window that moved on never goes. Presses during the re-check are ignored; Reject still works. A double-check's silent
 result counts as one to compare (it held the card's rows), so a press more than 10 s later re-checks it the same way.
 
 **Not changed**: the approval digest (the preview is never part of it), the vault, the request, the window's own
@@ -4906,7 +4911,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   and the router's pending owner (`sodax-sonic-wallet-router-settings`); each names the same reading when it
   differs (`SONIC_ROUTER_RECORDS`). The reading itself is `packages/core/test/fixtures/sodax-sonic-router-read.json`
   (`packages/core/test/sodax-sonic-router-read.test.ts`).
-- **The bridge from Sonic, read (piece D3; no caller).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
+- **The bridge from Sonic, read (piece D3; its caller the staff demo's `assessEvm`, piece D4, behind the Sonic switch).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
   { listing, receivers })`: `not_sodax` unless the chain is 146 and `tx.to` the wallet router; then exactly `route`
   with value 0 and five calls with no value, or `unread` (the deposit reader's reasons): call 1 `transferFrom(signer,
   the signer's router wallet, amount)` on Sonic's USDC (`SODAX_SONIC_USDC`, 6 decimals, which the listing's `hub`
@@ -4917,7 +4922,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   records by `packages/core/test/sodax-sonic-bridge.test.ts`, which also reads the five bridges @sodax/sdk 2.4.0
   builds (`fixtures/sodax-sonic-bridge-sdk-built.json`, rebuilt byte for byte by
   `packages/sodax/test/sonic-sodax-bridge.test.ts`), refuses each field one at a time, flips every byte, and holds
-  that nothing outside tests calls it.
+  that only the staff mainnet demo calls it (`mainnet-demo.ts`; its cases in `mainnet-demo-sonic-bridge.test.ts`).
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,

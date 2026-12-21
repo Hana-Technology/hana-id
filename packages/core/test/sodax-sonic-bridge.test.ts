@@ -4,7 +4,8 @@
 // rebuilt byte for byte by packages/sodax's sonic-sodax-bridge.test.ts) each read as a bridge with the right amount and
 // recipient; then one refusal per rule, each with its own words; every field of every call changed in turn; a
 // byte-flip test (no one-byte change is ever a different accepted reading); the reading's pin equal to the upgrade
-// watch's records; and nothing that switches it on: no caller outside tests, and the demo still refuses all of it.
+// watch's records; and nothing that switches it on: no caller but the staff demo, which without its Sonic config still
+// refuses all of it (the demo's own cases: mainnet-demo-sonic-bridge.test.ts).
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -606,7 +607,7 @@ describe('nothing switches on', () => {
     for (const [p, e] of entries) for (const name of names) expect(Object.hasOwn(e, name), `${p} ${name}`).toBe(false);
   });
 
-  it('no source outside tests imports the reader: it has no caller until the demo’s piece', () => {
+  it('no source outside tests imports the reader but the staff mainnet demo', () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const sources: string[] = [];
     const walk = (dir: string): void => {
@@ -625,11 +626,11 @@ describe('nothing switches on', () => {
     expect(sources).toContain(own);
     // An import of the module (static, dynamic or a re-export) or a use of the reader by name, anywhere but its own file.
     const importers = sources.filter((p) => p !== own && /(?:from\s*|import\s*\(\s*)['"][^'"]*sodax-sonic-bridge(?:\.[mc]?[jt]s)?['"]|readSodaxSonicBridge|checkBridgeVaultCalls/u.test(code(p))).map((p) => p.slice(root.length));
-    // The shared check's own file defines it; nothing else names it or the reader.
-    expect(importers).toEqual(['packages/core/src/sodax-deposit.ts']);
+    // The shared check's own file defines it; the staff mainnet demo is the reader's one caller (behind its Sonic config).
+    expect(importers.sort()).toEqual(['packages/core/src/mainnet-demo.ts', 'packages/core/src/sodax-deposit.ts']);
   });
 
-  it('the demo still refuses every one of these bridges on 146', () => {
+  it('the demo without its Sonic config still refuses every one of these bridges on 146', () => {
     for (const b of BUILT.bridges) for (const recipients of [{ wallets: WALLETS }, 'shown'] as const) expect(assessMainnetDemo(subject(txOf(b)), Date.UTC(2026, 11, 21, 12), undefined, recipients).ok, b.name).toBe(false);
   });
 });

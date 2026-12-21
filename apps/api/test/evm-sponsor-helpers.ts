@@ -50,6 +50,8 @@ export const testUser = (label = uid()): TestUser => {
 
 export const LOCAL_CHAIN = 31337;
 export const OP_CHAIN = 84532;
+/** Sonic testnet: not OP Stack; its receipts' gas used includes 10% of the unused gas. */
+export const SONIC_CHAIN = 14601;
 /** Core's pinned delegate on the local chain (the deterministic deployment). */
 export const DELEGATE: Hex = SPONSOR_DELEGATES[LOCAL_CHAIN]!.address;
 /** A made-up delegate for the OP Stack chain, pinned only by the fixture table the OP tests install. */
@@ -67,9 +69,9 @@ export type ChainFields = Record<string, unknown>;
 
 /** The chain's block with D836's numbers; `fields` override. */
 export const chainBlock = (chainId: number, fields: ChainFields = {}): ChainFields => ({
-  rpc: chainId === LOCAL_CHAIN ? 'http://127.0.0.1:8545' : 'https://sepolia.base.org',
+  rpc: chainId === LOCAL_CHAIN ? 'http://127.0.0.1:8545' : chainId === SONIC_CHAIN ? 'https://rpc.testnet.soniclabs.com' : 'https://sepolia.base.org',
   // Outside local* envs a second endpoint is required (the vault's setup reads both, D855).
-  ...(chainId === LOCAL_CHAIN ? {} : { rpcFallback: 'https://base-sepolia.fallback.example' }),
+  ...(chainId === LOCAL_CHAIN ? {} : { rpcFallback: chainId === SONIC_CHAIN ? 'https://sonic-testnet-v2.drpc.org' : 'https://base-sepolia.fallback.example' }),
   delegate: chainId === LOCAL_CHAIN ? DELEGATE : OP_DELEGATE,
   opStack: chainId === OP_CHAIN,
   maxGasPerTx: 300_000,

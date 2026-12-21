@@ -359,6 +359,31 @@ describe('the Gas sponsorship page', () => {
     expect(fill.querySelector('.confirm')!.textContent).toContain('Fill slot 41 with a harmless empty transfer? It costs a little ETH for gas, from the relayer wallet.');
   });
 
+  it('Sonic testnet (14601): its own title, amounts in test S, its explorer, and “a little S” in the tools; never ETH', async () => {
+    const m = (await import(MODULE)) as { previewEvmDetail: (s: Scenario, now?: number, chainId?: number) => Promise<Fake> };
+    const sonic = await m.previewEvmDetail('fees-paused-money', Date.now(), 14601);
+    expect(sonic.body).toMatchObject({ chainId: 14601, title: 'Gas sponsorship (Sonic testnet)', chainName: 'Sonic testnet', coin: 'test S', coinShort: 'S' });
+    expect((detail['fees-paused-money'].body as Record<string, unknown>)).toMatchObject({ coin: 'test ETH', coinShort: 'ETH' });
+    const p = boot('/gas-sponsorship/14601', (c: Call): Answer => (c.path === '/api/evm-relay/14601' && c.method === 'GET' ? (sonic as Answer) : { status: 404, body: { error: { code: 'not_found' } } }));
+    await vi.waitFor(() => expect(p.main().querySelector('h1')?.textContent).toBe('Gas sponsorship (Sonic testnet)'));
+    // The preview's staff log holds notes people typed on Base Sepolia: their text is theirs, not the page's.
+    const text = p.main().textContent!.replace(/Sent 0\.1 test ETH from the faucet; balance now 0\.\d+/gu, '');
+    expect(text).toContain('test S');
+    expect(text).not.toMatch(/\bETH\b/u);
+    expect(text).toContain('the Sonic testnet faucet (testnet.soniclabs.com/account)');
+    const links = [...p.main().querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '').filter((h) => h.startsWith('https://'));
+    expect(links.length).toBeGreaterThan(0);
+    for (const h of links) expect(h.startsWith('https://testnet.sonicscan.org/'), h).toBe(true);
+    const resume = [...p.main().querySelectorAll('.tool')].find((t) => t.querySelector('h3')!.textContent === 'Resume')!;
+    expect(resume.querySelector('input[name=note]')!.getAttribute('placeholder')).toBe('Sent 0.1 test S from the faucet; balance now 0.12');
+    const fill = [...p.main().querySelector('details.advanced')!.querySelectorAll('.tool')][0]!;
+    expect(fill.textContent).toContain('It costs a little S for gas, from the relayer wallet.');
+    (fill.querySelector('input[name=slot]') as unknown as HTMLInputElement).value = '41';
+    (fill.querySelector('input[name=note]') as unknown as HTMLInputElement).value = 'Slot 41 is empty after a transaction we did not send';
+    p.submit(fill.querySelector('form'));
+    expect(fill.querySelector('.confirm')!.textContent).toContain('Fill slot 41 with a harmless empty transfer? It costs a little S for gas, from the relayer wallet.');
+  });
+
   it('text only: a hostile note or app name stays text', async () => {
     const d = structuredClone(detail['fees-working']) as Fake & { body: { staffLog: { note: string }[]; records: { app: string }[] } };
     d.body.staffLog[0]!.note = '<img src=x onerror=alert(1)>';

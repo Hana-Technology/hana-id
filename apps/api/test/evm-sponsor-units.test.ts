@@ -5,7 +5,7 @@ import { env } from 'cloudflare:workers';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { describe, expect, it } from 'vitest';
 import { intrinsicGas, maxStartingFees as relayerStartingFees } from '../src/evm-relayer.ts';
-import { SponsorChain } from '../src/evm/sponsor-chain.ts';
+import { SponsorChain, receiptCostWei } from '../src/evm/sponsor-chain.ts';
 import {
   AUTHORIZATION_GAS,
   DELEGATION_ACCESS_GAS,
@@ -146,6 +146,48 @@ describe('fees and the worst case', () => {
     expect(seen[0]).toEqual({ from: RELAYER, to: '0x420000000000000000000000000000000000000f', data: `0xf1c7a58b${(548n + 200n + 128n).toString(16).padStart(64, '0')}` });
     const bad = { call: async () => '0x' } as unknown as Parameters<typeof l1FeeUpperBound>[0];
     await expect(l1FeeUpperBound(bad, true, RELAYER, 1n)).rejects.toThrow();
+  });
+});
+
+/**
+ * Sonic's gas used: the real use plus 10% of the gas left unused (rounded down), as its receipts report it (a call
+ * using 24,070 with a 1,000,000 limit reports 121,663; with 30,000, 24,663).
+ */
+const sonicGasUsed = (real: bigint, limit: bigint): bigint => real + (limit - real) / 10n;
+
+describe('Sonic testnet (14601): the 10% unused-gas charge in the accounting (not OP Stack)', () => {
+  it('the charge as Sonic receipts show it', () => {
+    expect(sonicGasUsed(24_070n, 1_000_000n)).toBe(121_663n);
+    expect(sonicGasUsed(24_070n, 30_000n)).toBe(24_663n);
+  });
+
+  it('a receipt with the charge settles at the receipt’s own gas used × price, never above the reservation, for any real use', () => {
+    // A first batch with its authorization, one call, as prepare sizes it; the agreed 5 gwei fee cap.
+    const gasLimit = sponsorGasLimit({ calldata: `0x${'ab'.repeat(548)}`, callData: ['0x183ff085'], minGas: 100_000n, authorizations: 1 });
+    const feeCap = 5_000_000_000n;
+    const reservedWei = worstCaseWei(gasLimit, feeCap, 0n, 0n);
+    const f = { gasLimit, feeCap, l1Bound: 0n, operatorBound: 0n, reservedWei };
+    const price = 1_000_000_010n; // Sonic testnet's base fee and tip, as a real receipt reports them
+    for (const real of [21_000n, 60_000n, gasLimit / 2n, gasLimit - 1n, gasLimit]) {
+      const gasUsed = sonicGasUsed(real, gasLimit);
+      expect(gasUsed, String(real)).toBeLessThanOrEqual(gasLimit);
+      const r = { gasUsed, effectiveGasPrice: price, l1Fee: null, operatorFee: null };
+      // The settlement's figure and the relayer's own: the same, the charge included, nothing else on top.
+      expect(receiptCost(r, false, f)).toEqual({ cost: gasUsed * price, odd: false });
+      expect(receiptCostWei({ ...r, transactionHash: `0x${'00'.repeat(32)}`, status: 1, blockNumber: 1n, logs: [] }, false)).toBe(gasUsed * price);
+      expect(gasUsed * price).toBeLessThanOrEqual(reservedWei);
+      // More than the real use alone: the charge is billed, not estimated away.
+      if (real < gasLimit - 9n) expect(gasUsed * price).toBeGreaterThan(real * price);
+    }
+    // At the fee cap and the whole limit: exactly the reservation, still not odd.
+    expect(receiptCost({ gasUsed: gasLimit, effectiveGasPrice: feeCap, l1Fee: null }, false, f)).toEqual({ cost: reservedWei, odd: false });
+  });
+
+  it('off the OP Stack an l1Fee or operator fee on the receipt is never charged; gas used above the limit settles at the reservation', () => {
+    const f = { gasLimit: 200_000n, feeCap: 5n, l1Bound: 0n, operatorBound: 0n, reservedWei: 1_000_000n };
+    expect(receiptCost({ gasUsed: 150_000n, effectiveGasPrice: 2n, l1Fee: 9_999n, operatorFee: 7n }, false, f)).toEqual({ cost: 300_000n, odd: false });
+    expect(receiptCost({ gasUsed: 200_001n, effectiveGasPrice: 2n, l1Fee: null }, false, f)).toEqual({ cost: 1_000_000n, odd: true });
+    expect(receiptCost({ gasUsed: 150_000n, effectiveGasPrice: 6n, l1Fee: null }, false, f)).toEqual({ cost: 1_000_000n, odd: true });
   });
 });
 

@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
 import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
-import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
+import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
 import { connectSources, previewOrigins } from '../src/auth/pages.ts';
 
@@ -232,6 +232,20 @@ describe('EVM gas sponsorship in the vault build (D834)', () => {
     dirs.push(dir);
     expect(() => main({ manifests: [sandbox, sponsored], out: join(dir, 'envs.generated.ts') })).toThrow(/no pinned delegate for chain 84532/u);
     expect(() => main({ manifests: [sandbox], out: join(dir, 'envs.generated.ts') })).not.toThrow();
+  });
+
+  it('Sonic testnet (14601): built into the env with a fixture pin; main refuses it with core’s real table, so it stays off', async () => {
+    const sonic = manifest({ name: 'sandbox-sonic', evm: { sponsor: sonicSponsorFixture() } });
+    const page = { '14601': { delegate: FIXTURE_DELEGATE, relayer: FIXTURE_RELAYER, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } };
+    expect(hanaEnv(sonic)?.evmSponsor).toEqual(page);
+    expect(() => envsModule([sonic], { sponsorDelegates: FIXTURE_PINNED_DELEGATES })).toThrow(/no pinned delegate for chain 14601/u);
+    const dir = mkdtempSync(join(tmpdir(), 'hana-gen-envs-evm-'));
+    dirs.push(dir);
+    const out = join(dir, 'envs.generated.ts');
+    expect(() => main({ manifests: [sandbox, sonic], out })).toThrow(/no pinned delegate for chain 14601/u);
+    main({ manifests: [sandbox, sonic], out, sponsorDelegates: FIXTURE_PINNED_DELEGATES_SONIC });
+    const envs = ((await import(pathToFileURL(out).href)) as { HANA_ENVS: Readonly<Record<string, HanaEnv>> }).HANA_ENVS;
+    expect(envs['sandbox-sonic']?.evmSponsor).toEqual(page);
   });
 
   it('skips the check for an env the pages aren’t built for', () => {

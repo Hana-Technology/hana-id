@@ -5808,7 +5808,7 @@ or a limit):
   of the queue (the launcher, if it came up after 3 s, hides again on the hello). The vault holds the guarantee
   anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
   the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
-  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, built, not deployed),
+  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, PR 524; live on sandbox-dev since its 2026-12-18 deploy),
   gives up nothing either: the page answers nothing at `pagehide` (a reload and a close look the same there) and only
   stops, its guard cleared, so the request stays on show in the vault and the reloaded page's hello gets it again,
   after the line and "Try again" too. A page shown again from the back/forward cache (`pageshow` with `persisted`)
@@ -5822,7 +5822,7 @@ or a limit):
   partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both openers, three browsers) and
   `network-change.spec.ts` "the Safari hand check" check it.
 
-**Why a request wasn't approved: the 4001's `data.reason` (D1156; built, not merged, not deployed).** The approval
+**Why a request wasn't approved: the 4001's `data.reason` (D1156, PR 531, SDK 0.9.0; live on sandbox-dev since its 2026-12-18 deploy).** The approval
 queue (`approvals.ts`) ends a request with its own `ApprovalOutcome`: `approved`; `rejected` (Reject, or Don't allow
 on a consent screen, whatever its digest); `window_closed` (the window seen closed with the request on show: the
 0.5 s poll, or a closed window found at a new partner window's hello, `partnerHello`); `timed_out` (its 5 min, the

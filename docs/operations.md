@@ -312,9 +312,10 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
 - **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1
   (Chromium, Firefox and WebKit, "EVM transaction preview", "Check after the deploy"); the Safari approval-reload
   check; the "Try again" stuck-popup check in real Safari; 3 timed passkey sign-ins with the demo's diagnostics; and
-  the optional stay-unlocked raise for the Sodax demo app. Also still open: the COOP canary and the `sdk-v0.9.0` tag
-  (D1193 point 1 asks for both on this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's
-  acknowledgement of the watchdog's governance alert for the upgrade.
+  the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
+  this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
+  governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
+  passed.
 - **The rollback point:** every Worker and site on `dc5f521f95cf` (tag `sandbox-dev-2026-12-17`). The migrations can
   stay. The contract has no way back by upgrade (a fault is fixed by a newer build).
 - `envs/sandbox-dev.json` unchanged.

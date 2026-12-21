@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import {
+  DEMO_CANT_VALUE_WORDS,
   type DemoAssessment,
   MAINNET_DEMO,
   MAINNET_DEMO_RULE,
@@ -142,7 +143,8 @@ const unknownCall = (why: string) => ['mainnet_demo_unknown_call', `Journear can
 const wrongDestination = (why: string) => ['mainnet_demo_wrong_destination', `This sends funds somewhere other than your own wallet (${why}), so the mainnet demo won’t sign it`];
 const unpriced = (what: string) => ['mainnet_demo_unpriced', `Journear has no price for ${what}, so the mainnet demo won’t sign it`];
 const NOT_A_BRIDGE = unknownCall('a Sodax call other than a bridge');
-const HELD_BACK = unknownCall('a Sodax bridge on a chain Journear doesn’t list');
+/** The held-back legs' line, a swap's and a bridge's alike: the demo can't value it. */
+const HELD_BACK = ['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS];
 
 describe('without the Sonic switch, all of it is refused', () => {
   it('a bridge from Sonic and an approval to the router wallet are any other mainnet’s requests', () => {
@@ -232,6 +234,7 @@ describe('a bridge from Sonic, with the Sonic config', () => {
   it('held back with the switch on: Sonic → Solana and Sonic → Sui, whatever the receivers', () => {
     for (const to of ['Solana', 'Sui']) {
       expect(refusal(onSonic(txOf(fromSonic(to)))), to).toEqual(HELD_BACK);
+      expect(onSonic(txOf(fromSonic(to))), to).toMatchObject({ ok: false, detail: 'no live review for a bridge from Sonic to Solana or Sui' });
       expect(refusal(onSonic(txOf(fromSonic(to)), { recipients: 'shown' })), to).toEqual(HELD_BACK);
     }
   });

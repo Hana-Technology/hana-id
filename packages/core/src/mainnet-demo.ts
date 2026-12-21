@@ -748,7 +748,7 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
     if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a bridge');
     if (r.kind === 'unread') return refuse(r);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic (as for a swap from Sonic, above).
-    if (heldBackFromSonic(r.bridge.toChain)) return unknownCall('a Sodax bridge on a chain Journear doesn’t list');
+    if (heldBackFromSonic(r.bridge.toChain)) return cantValue('no live review for a bridge from Sonic to Solana or Sui');
     if (ctx.found) unknownCall('more than one bridge or swap in a request');
     ctx.found = { bridge: r.bridge };
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });

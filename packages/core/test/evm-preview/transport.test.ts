@@ -127,6 +127,10 @@ describe('the module in the package', () => {
       p === 'packages/web/scripts/gen-envs.ts' ||
       p.startsWith('packages/web/test/auth/') ||
       p === 'packages/web/test/gen-envs.test.ts' ||
+      // Tests that mock core's awaiting list to prove the build and deploy checks default to it (mock specifiers only).
+      p === 'packages/web/test/gen-envs-awaiting-default.test.ts' ||
+      p === 'apps/api/scripts/test/gen-wrangler-awaiting-default.test.ts' ||
+      p === 'scripts/test/deploy-env-awaiting-default.test.ts' ||
       p === 'apps/e2e/test/stack.test.ts' ||
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       p === 'apps/e2e/tests/approval-preview-mainnet-demo.spec.ts' ||

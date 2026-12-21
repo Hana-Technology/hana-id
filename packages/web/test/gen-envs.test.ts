@@ -289,11 +289,11 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
-    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and a candidate's (Arbitrum Sepolia,
-    // probe only: the manifest's list refuses it, so no build can switch it on).
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and candidates' (Arbitrum Sepolia and
+    // Sonic testnet, probe only: the manifest's list refuses them, so no build can switch them on).
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
     // And the staff mainnet demo's Base and Sonic mainnet (awaiting the Tech Lead; never in a manifest's `evm.preview`).
-    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['146', '8453', '421614']);
+    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['146', '8453', '14601', '421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
     expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);
@@ -331,7 +331,8 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('a Permit2 pin awaiting the Tech Lead’s re-derive: refused for any chain the engine covers (every build), and for any env naming it', () => {
     // Today Arbitrum Sepolia, a candidate, and the staff mainnet demo's Base and Sonic mainnet: nothing the engine
-    // covers, so every build goes ahead.
+    // covers, so every build goes ahead. (Sonic testnet's pin left the list once the Tech Lead re-derived it,
+    // 2026-12-21.)
     expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([421614, 8453, 146]);
     expect(Object.isFrozen(PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(true);
     expect(awaitingPinProblems()).toEqual([]);
@@ -339,10 +340,20 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     const refused = 'chain 421614 is in the preview\'s PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").';
     expect(awaitingPinProblems([11155111, 84532, 421614])).toEqual([refused]);
     expect(awaitingPinProblems([11155111, 84532], [84532])).toEqual([refused.replace('421614', '84532')]);
+    expect(awaitingPinProblems([11155111, 84532, 14601])).toEqual([]);
     // An env naming a chain whose pin awaits: refused, as the build and deploy:env's pre-flight both check.
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
     expect(previewProblems(both, PERMIT2_CODE_HASHES, [84532])).toEqual([`envs/sandbox-preview.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`]);
     expect(previewProblems(both)).toEqual([]);
+  });
+
+  it('Sonic testnet (14601): its pin is re-derived, yet a manifest naming it (one that skipped the schema) is still refused, so the build stops', () => {
+    expect(PERMIT2_CODE_HASHES[14601]).toBe('0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7');
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(14601);
+    expect(Object.hasOwn(PREVIEW_CHAINS, '14601')).toBe(false);
+    const sonic = { ...on, evm: { preview: { chains: { '14601': { rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } } } } } as unknown as Manifest;
+    expect(previewProblems(sonic)).toEqual(['envs/sandbox-preview.json evm.preview.chains.14601: the preview\'s engine doesn\'t run on chain 14601.']);
+    expect(() => envsModule([sonic])).toThrow(/Can't build the Hana pages:\n.*engine doesn't run on chain 14601/u);
   });
 
   it('on: the two providers per chain, as written', async () => {

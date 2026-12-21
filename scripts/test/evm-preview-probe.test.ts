@@ -303,19 +303,24 @@ describe('evm-preview-probe: arguments', () => {
     expect(describePermit2(OP_SEPOLIA, [code, code], { [OP_SEPOLIA]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
   });
 
-  it('Sonic testnet (a candidate): named in the usage; no Permit2 there is "Permit2 missing", a fail on its own line; its code fails until pinned; pinned, it passes', () => {
+  it('Sonic testnet (a candidate): named in the usage; its deployed Permit2 is "the known code" (re-derived by the Tech Lead), and the probe alone switches nothing on; no code there fails', () => {
     expect(EVM_PREVIEW_PROBE_USAGE).toContain('14601 Sonic testnet');
     expect(PREVIEW_CANDIDATE_CHAINS[SONIC_TESTNET]).toEqual({ blockSeconds: 12, maxTxGas: 16_777_216n, family: 'sonic' });
-    expect(Object.hasOwn(PERMIT2_CODE_HASHES, SONIC_TESTNET)).toBe(false);
-    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'])).toEqual({ ok: false, line: `Permit2 missing: no code at its address on chain ${SONIC_TESTNET}: a chain without Permit2 is left out of the preview` });
-    // No "without Permit2" mode: an empty pin table or an awaiting list changes nothing.
-    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'], {}, [SONIC_TESTNET]).ok).toBe(false);
-    // Once deployed (question 3: the Tech Lead deploys the standard Permit2), its code fails until its hash is pinned.
-    const code = PERMIT2_CODE[BASE_SEPOLIA] as string;
-    const hash = `0x${bytesToHex(keccak_256(hexToBytes(code.slice(2))))}`;
-    expect(describePermit2(SONIC_TESTNET, [code, code]).line).toContain(`is not pinned for chain ${SONIC_TESTNET} yet`);
+    const code = PERMIT2_CODE[SONIC_TESTNET] as string;
+    const pin = PERMIT2_CODE_HASHES[SONIC_TESTNET]!;
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(SONIC_TESTNET);
+    expect(describePermit2(SONIC_TESTNET, [code, code])).toEqual({ ok: true, line: `Permit2: the known code (${pin})` });
+    // Still a candidate: the engine doesn't cover it, so a pass is a step towards switching it on, not the switch.
+    expect(Object.hasOwn(PREVIEW_CHAINS, SONIC_TESTNET)).toBe(false);
     expect(describePermit2(SONIC_TESTNET, [code, '0x']).ok).toBe(false);
-    expect(describePermit2(SONIC_TESTNET, [code, code], { [SONIC_TESTNET]: hash })).toEqual({ ok: true, line: `Permit2: the known code (${hash})` });
+    // Another chain's Permit2 is not Sonic testnet's.
+    expect(describePermit2(SONIC_TESTNET, [PERMIT2_CODE[BASE_SEPOLIA]!, PERMIT2_CODE[BASE_SEPOLIA]!]).ok).toBe(false);
+    // With the pin, no code there is a fail (these endpoints don't serve its real state); without one, "Permit2 missing".
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x']).line).toBe(`Permit2: no code at its address, expected ${pin}: chain ${SONIC_TESTNET} has a pinned Permit2, so these endpoints don't serve its real state`);
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x']).ok).toBe(false);
+    // No "without Permit2" mode: an empty pin table or an awaiting list changes nothing.
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'], {})).toEqual({ ok: false, line: `Permit2 missing: no code at its address on chain ${SONIC_TESTNET}: a chain without Permit2 is left out of the preview` });
+    expect(describePermit2(SONIC_TESTNET, ['0x', '0x'], {}, [SONIC_TESTNET]).ok).toBe(false);
   });
 
   it('Sonic’s gas-cap case: no `time` sent; a pass only when the call was charged its use plus a tenth of the gas left (the numbers measured on Sonic testnet)', () => {
@@ -411,12 +416,14 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeLargestGasLimit(0n, 0, 16_777_216n)).toBe('gas limits, for information: no transaction read');
   });
 
-  it('the Permit2 pins (2026-12-15; Arbitrum Sepolia’s candidate pin 2026-12-16; the mainnet demo’s 2026-12-21): one per chain the preview covers, the candidate’s and the mainnet demo’s, each the keccak-256 of the code read from the network', () => {
+  it('the Permit2 pins (2026-12-15; the candidates’ pins: Arbitrum Sepolia 2026-12-16, Sonic testnet 2026-12-21; the mainnet demo’s 2026-12-21): one per chain the preview covers, the candidates’ and the mainnet demo’s, each the keccak-256 of the code read from the network', () => {
     expect(PERMIT2_CODE_HASHES).toEqual({
       11155111: '0x96d9f5c3f0fb0423426b7f970186235b7347027f4e5c19c40c412b7d97fc3751',
       84532: '0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe',
-      // A candidate's (probe only), awaiting the Tech Lead's re-derive (docs/operations.md).
+      // The candidates' (probe only): Arbitrum Sepolia's awaiting the Tech Lead's re-derive (docs/operations.md),
+      // Sonic testnet's re-derived by the Tech Lead on 2026-12-21.
       421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
+      14601: '0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7',
       // The staff mainnet demo's Base and Sonic mainnet, awaiting the Tech Lead's re-derive (docs/operations.md).
       8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed',
       146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c',
@@ -459,6 +466,8 @@ describe('evm-preview-probe: arguments', () => {
     // The mainnet demo's Base and Sonic mainnet: the same again.
     expect(blanked(8453)).toBe(blanked(BASE_SEPOLIA));
     expect(blanked(146)).toBe(blanked(BASE_SEPOLIA));
+    // Sonic testnet's (deployed 2026-12-21): the same again.
+    expect(blanked(SONIC_TESTNET)).toBe(blanked(BASE_SEPOLIA));
   });
 
   it('a pin awaiting the Tech Lead’s re-derive (Arbitrum Sepolia’s): the code matching it passes, and the line says it awaits, never "the known code"', () => {
@@ -741,7 +750,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     }
   });
 
-  it('the candidate Sonic testnet on anvil (which is not Sonic: it has no unused-gas charge): said to be a candidate, "Permit2 missing", the gas-cap check fails, the probe fails', async () => {
+  it('the candidate Sonic testnet on anvil (which is not Sonic: it has no unused-gas charge, nor its Permit2): said to be a candidate, Permit2 missing against its pin (then, with its code set, the known code), the gas-cap check fails, the probe fails', async () => {
     const c = await startAnvil({ chainId: SONIC_TESTNET, args: GAS_LIMIT });
     await plainTransfers(c);
     const d = await startAnvil({ chainId: SONIC_TESTNET, args: [...GAS_LIMIT, '--fork-url', c.url] }).catch(async (e: unknown) => {
@@ -753,11 +762,18 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: SONIC_TESTNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => lines.push(l) })).toBe(1);
       const text = lines.join('\n');
       expect(text).toContain(`chain ${SONIC_TESTNET} is a candidate: the preview doesn't run there yet`);
-      expect(lines).toContain(`Permit2 missing: no code at its address on chain ${SONIC_TESTNET}: a chain without Permit2 is left out of the preview`);
+      expect(lines).toContain(`Permit2: no code at its address, expected ${PERMIT2_CODE_HASHES[SONIC_TESTNET]}: chain ${SONIC_TESTNET} has a pinned Permit2, so these endpoints don't serve its real state`);
       expect(text).toMatch(/gas cap: a call asking for 16777216 started with \d+ and was charged \d+, not \d+ \(its use plus a tenth of the gas left, Sonic's rule\)/u);
       expect(text).toContain('simulated block time, for information:');
       expect(text).toMatch(/gas limits, for information: the largest in the \d+ latest block\(s\) read was \d+/u);
       expect(lines.at(-1)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
+      // With Sonic testnet's real Permit2 code at its address: the known code, and the run still fails on the gas cap.
+      for (const node of [c, d]) await node.rpc('anvil_setCode', [PERMIT2_ADDRESS, PERMIT2_CODE[SONIC_TESTNET]!]);
+      const again: string[] = [];
+      expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: SONIC_TESTNET, rpcs: [c.url, d.url], origin: ORIGIN, log: (l) => again.push(l) })).toBe(1);
+      expect(again).toContain(`Permit2: the known code (${PERMIT2_CODE_HASHES[SONIC_TESTNET]})`);
+      expect(again.join('\n')).not.toContain('awaiting');
+      expect(again.at(-1)).toMatch(/^result: \d+ check\(s\) failed: see above$/u);
     } finally {
       await Promise.all([c.stop(), d.stop()]);
     }

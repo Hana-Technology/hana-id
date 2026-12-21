@@ -1328,7 +1328,9 @@ up, e.g. a Soroban call whose authorizations hold anything but that call, a pool
 risk in a plain line above them, red where what can't be read could move value or control with no visible bound
 (raw signing, unknown contract calls, unexplained typed data, extra authorizations, left-out value steps), amber
 otherwise. A token's symbol and decimals come only from Journear's reviewed list (`packages/core/src/known-tokens.ts`,
-D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts), with the line "This
+D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts; Sonic mainnet's
+four tokens are read but held apart until the Tech Lead's review, `KNOWN_TOKENS_AWAITING_TECH_LEAD`, which no lookup
+answers), with the line "This
 is the real USDC token (…)."; any other amount reads "N units of an unlisted token" with a line that
 Journear can't tell what it is worth. Addresses and keys in sentences are short, each written out once in its own
 labelled row (D859), the label above it, in one piece on nearly even lines (D876; spacing them in groups of four
@@ -4814,6 +4816,46 @@ Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vaul
 `packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),
 `apps/e2e/tests/approval-own-addresses.spec.ts`. `docs/security.md` "The approval window trusts the vault for the
 user's own addresses" has the trust and its limits.
+
+### Sodax on Sonic itself: the data (Sonic swaps piece A1; built, nothing reads it, nothing signs on 146)
+
+The data a swap that starts or pays out on Sonic mainnet (146) will be read with. No reader takes it yet and no build
+signs on 146 because of it; later pieces (the `createIntent` reader, the Sonic payout) use it.
+- **`packages/core/src/sodax-sonic.ts`.** `SODAX_SONIC`: chain 146, Sodax's intents contract (the shared reader's
+  `SODAX.intents`) and its wallet router `0xC67C…4733` (from `@sodax/sdk` 2.4.0's config, `walletRouter`).
+  `sodaxSonicRouterWallet(user)`: the address the router's `getDeployedAddress(user)` answers, derived offline:
+  salt = keccak256(router ‖ the user's 20 bytes), then the CREATE3 steps of `sodaxHubWallet` with the router as
+  deployer. It is Sodax's contract wallet for a user on Sonic (a Sonic-start intent's creator), never one of
+  Journear's addresses, and never the user's hub wallet for 146 (no relay id in its salt). `SODAX_SONIC_ROUTER_READING`:
+  the router implementation and code hash it was read against. `SODAX_SONIC_TOKENS`: S (18 decimals) and wS (18),
+  USDC (6), USDT (6) and WETH (18) by EIP-55 address, in the shape a listing's new optional `hub` member takes
+  (`SodaxAssetListing.hub`, `SodaxHubListing`); no hub asset (Sonic's own tokens aren't hub assets), so none can
+  match another network's output. Unpriced: S and USDT get prices, and WETH ETH's, in the prices piece.
+- **The token rows.** Each of the four tokens has a row in `known-tokens.ts` `KNOWN_TOKENS_AWAITING_TECH_LEAD`
+  (`evm[146]`, each with its sources, the day read and what is still `owed`), not in `KNOWN_TOKENS`: `knownToken`,
+  the preview's `listedTokens(146)` and every other reader of the list see none of them. A row moves into
+  `KNOWN_TOKENS` in the reviewed change that records the Tech Lead's check, or is deleted if it fails; each row and
+  each `SODAX_SONIC_TOKENS` entry stands alone, so dropping USDT or WETH touches nothing else.
+- **The shared intent check, split.** `sodax-deposit.ts` `checkSwapIntent` is now three parts, in the same order:
+  `checkDepositSwapSource` (the creator is the deposit's own hub wallet, the source chain its relay id, the source
+  address the signer), `checkSwapDestination` (a listed network, the user's own recipient there, a listed output) and
+  `checkSwapTerms` (no solver, the data and fee rule, no partial fill, the deadline). Every reading is unchanged:
+  `packages/core/test/sodax-s6a1-differential.test.ts` runs a frozen copy of the reader before the split
+  (`test/sodax-before-s6a1/`) and the new one over every recorded EVM, Stellar, Sui and Solana fixture, every listing
+  with and without a `hub` member, every receivers mode, with and without fees, now and later, and over every pair of
+  ten broken intent fields on Base and Stellar swaps (which refusal comes first).
+- **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
+  implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
+  Sonic router wallet" when it differs. A core test holds `SODAX_SONIC_ROUTER_READING` equal to it.
+- **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
+  (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
+  slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,
+  `decimals` and proxy slot. Sources: Sonic Labs' contract addresses page, Circle's USDC page (row "Sonic"), and
+  `@sodax/types` 2.4.0.
+
+Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the record, the token rows against the chain's
+answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
+and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
 
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 

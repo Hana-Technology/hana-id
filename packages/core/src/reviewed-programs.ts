@@ -438,8 +438,9 @@ function codeOf(from: SodaxNetworkId, reading: 'swap' | 'bridge', options: Sodax
   if (reading === 'swap') return [...spokeCode(from), 'sodax-intents', ...HUB, ...hubAssetsOn(from), ...to.flatMap(hubAssetsOn), ...to.flatMap(spokeCode)];
   // Every member's USDC hub asset, Solana's too whether or not it takes payouts: the vault holds them all.
   const members = SODAX_USDC_VAULT_MEMBERS.map((m) => SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset);
-  // The rate-limit contract the vault calls on every deposit and withdrawal (its `rateLimits()`).
-  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', 'sodax-vault-rate-limits', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
+  // The rate-limit contract the vault calls on every deposit and withdrawal (its `rateLimits()`), and the vault's word
+  // that names it.
+  return [...spokeCode(from), ...HUB, 'sodax-usdc-vault', 'sodax-usdc-vault-settings', 'sodax-vault-rate-limits', ...members.map(hubAssetCode), ...to.flatMap(spokeCode)];
 }
 /** The sources of one network's entry: the shared ones, then Sui's or Solana's own. */
 const sourcesOf = (network: SodaxNetworkId, reading: 'swap' | 'bridge'): readonly string[] => {
@@ -895,6 +896,7 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     'sodax-hub-admin-key',
     'sodax-hub-signers-key',
     'sodax-usdc-vault',
+    'sodax-usdc-vault-settings',
     ...SODAX_USDC_VAULT_MEMBERS.map((m) => hubAssetCode(SODAX_HUB_ASSETS.find((h) => h.network === m.network && h.hubAsset.toLowerCase() === m.hubAsset.toLowerCase()) as SodaxHubAsset)),
     ...SODAX_USDC_VAULT_MEMBERS.flatMap((m) => spokeCode(m.network)),
     // The USDT bridge piece: a route of Sonic's USDT runs through the sodaUSDT vault and its members (their networks are already

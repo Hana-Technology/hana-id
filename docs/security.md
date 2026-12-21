@@ -8477,8 +8477,10 @@ leaves the account, as on testnet. A call that ran but reports less gas than a p
 (21,000 plus a tenth of the rest) is malformed from that provider, so two providers that both dropped the unused-gas
 charge can't agree on a fee that is too low. Sonic Labs gives a simulated call at most 40,000,000 there, PublicNode 50,000,000,
 both silently (`PROVIDER_GAS_CAPS`: the round, at most 30.2 million, is held under the lower when the source is made).
-The providers' latest blocks may be 8 apart, the shared gap (whether that is about 5 s depends on mainnet's cadence,
-which the Tech Lead's probe run records before switch-on). **The + 12 s is a known tell on mainnet.** Sonic mainnet's
+The providers' latest blocks may be 3 apart (`MAX_BLOCK_GAPS`), about 5 s of mainnet's real blocks at the about 1.7 s a
+block recorded on 2026-12-15 (about 2 s from block numbers read 2026-12-16 to 2026-12-21); the shared 8 would be about
+14 s. Proposed before the Tech Lead's probe run records the cadence on the real pair: if that shows blocks under about
+0.6 s, the gap goes up to about 5 s of them (too small only makes runs stale: no estimate, never a wrong one). **The + 12 s is a known tell on mainnet.** Sonic mainnet's
 real blocks come far faster than 12 s, and Sonic ignores `time`, so a test run's block is always at least 12 s after
 the last one. A contract that records `block.timestamp` whenever it is touched can therefore tell a test run from the
 real send (a gap of 12 s or more is seen only in the run) and behave well in the run and differently when sent: a

@@ -1,0 +1,5 @@
+# Verified on 2026-12-21: `feat/sonic-pre-switch-gap-watch`
+
+- `docs/architecture.md`: the `source.ts` row's Sonic mainnet gap (3 blocks, `MAX_BLOCK_GAPS`) checked against `packages/core/src/evm-preview/limits.ts` (`maxBlockGap(146)`) and `packages/core/test/evm-preview/sonic-mainnet.test.ts` (3 apart runs, 4 apart is stale); the sodaUSDC vault paragraph's `rateLimits()` word checked against the `sodax-usdc-vault-settings` record in `scripts/lib/reviewed-programs-record.ts`, `codeOf` and `SODAX_SONIC_BRIDGE_READING.records` in `packages/core/src/reviewed-programs.ts`, and `scripts/test/reviewed-programs-check.test.ts` (not merged, not deployed)
+- `docs/security.md`: the Sonic mainnet preview paragraph's block gap (3 blocks, about 5 s at about 1.7 s a block, proposed before the probe's cadence line) checked against `limits.ts` (not merged, not deployed)
+- `docs/operations.md`: "Sonic mainnet (146)" (a 3-block gap; the probe's gap line against 3) checked against `limits.ts` and `scripts/test/evm-preview-probe.test.ts`; the deploy-check `reviewed-programs` row (the vault's `rateLimits()` word) checked against the record (not merged, not deployed)

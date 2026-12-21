@@ -59,7 +59,7 @@ type Sim = { method: string; params: [{ blockStateCalls: { blockOverrides: Recor
 const sims = (e: FakeEndpoint): Sim[] => e.bodies.map((b) => JSON.parse(b) as Sim).filter((b) => b.method === 'eth_simulateV1');
 
 describe('Sonic mainnet in the mainnet demo’s table', () => {
-  it('Sonic’s family, the simulation’s fixed 12 s, 2^24 gas a transaction, the shared 8-block gap; a known mainnet, never a test network or a candidate', () => {
+  it('Sonic’s family, the simulation’s fixed 12 s, 2^24 gas a transaction, its own 3-block gap; a known mainnet, never a test network or a candidate', () => {
     expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['146', '8453']);
     expect(PREVIEW_MAINNET_DEMO_CHAINS[SONIC]).toEqual({ blockSeconds: 12, maxTxGas: 16_777_216n, family: 'sonic' });
     expect(PREVIEW_MAINNET_DEMO_CHAINS[SONIC]!.blockSeconds).toBe(SONIC_SIMULATED_BLOCK_SECONDS);
@@ -67,7 +67,10 @@ describe('Sonic mainnet in the mainnet demo’s table', () => {
     expect(MAX_TX_GAS[SONIC]).toBe(1n << 24n);
     // As Sonic testnet's profile.
     expect(PREVIEW_MAINNET_DEMO_CHAINS[SONIC]).toEqual(PREVIEW_CANDIDATE_CHAINS[14601]);
-    expect(maxBlockGap(SONIC)).toBe(MAX_BLOCK_GAP);
+    // About 5 s of Sonic mainnet's real blocks (about 1.7 s each), not of the simulation's fixed 12 s: tighter than the shared 8.
+    expect(maxBlockGap(SONIC)).toBe(3n);
+    expect(maxBlockGap(SONIC)).toBeLessThan(MAX_BLOCK_GAP);
+    expect(maxBlockGap(14601)).toBe(MAX_BLOCK_GAP);
     expect(isPreviewMainnetDemoChain(SONIC)).toBe(true);
     expect(Object.hasOwn(KNOWN_EVM_MAINNETS, SONIC)).toBe(true);
     expect(Object.hasOwn(TEST_EVM_CHAINS, SONIC)).toBe(false);
@@ -274,13 +277,13 @@ describe('a run on a scripted Sonic mainnet node, as 146', () => {
     expect(eps.flatMap((e) => e.bodies)).toEqual([]);
   });
 
-  it('the two providers disagreeing on a balance: no result; on the base block: stale; latest blocks 8 apart run on the lower, 9 apart are stale', async () => {
+  it('the two providers disagreeing on a balance: no result; on the base block: stale; latest blocks 3 apart run on the lower, 4 apart are stale (Sonic mainnet’s own gap), as are 9', async () => {
     expect(await run(pair({ change: { native: -5n } }, { change: { native: -6n } }))).toEqual({ kind: 'disagree' });
     expect(await run(pair({}, { headers: mainnetHeaders(1000n, 'f') }))).toEqual({ kind: 'unavailable', why: 'stale' });
-    const ok = await run(pair({ headers: mainnetHeaders(1008n, 'a', 30) }, { latest: 1008n, headers: mainnetHeaders(1008n, 'a', 30) }));
+    const ok = await run(pair({ headers: mainnetHeaders(1003n, 'a', 30) }, { latest: 1003n, headers: mainnetHeaders(1003n, 'a', 30) }));
     if (ok.kind !== 'ok') throw new Error(json(ok));
     expect(ok.baseBlock).toBe(1000n);
-    expect(await run(pair({ headers: mainnetHeaders(1009n, 'a', 30) }, { latest: 1009n, headers: mainnetHeaders(1009n, 'a', 30) }))).toEqual({ kind: 'unavailable', why: 'stale' });
+    for (const ahead of [1004n, 1008n, 1009n]) expect(await run(pair({ headers: mainnetHeaders(ahead, 'a', 30) }, { latest: ahead, headers: mainnetHeaders(ahead, 'a', 30) })), String(ahead)).toEqual({ kind: 'unavailable', why: 'stale' });
   });
 
   it('out of gas is still found: a call that used all its gas is charged all of it; one that reverted earlier is a revert', async () => {

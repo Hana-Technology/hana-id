@@ -1124,6 +1124,19 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8',
       implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22',
     }),
+    // Which rate-limit contract the sodaUSDC vault calls on every deposit and withdrawal (its `rateLimits()`): the
+    // `sodax-vault-rate-limits` record below watches that contract's code and owner, this word that the vault still
+    // names it. A note when it differs, as every Sodax record.
+    {
+      kind: 'evm-storage',
+      id: 'sodax-usdc-vault-settings',
+      name: 'Sodax sodaUSDC vault settings',
+      network: 'sonic',
+      contract: '0xabbb91c0617090f0028bdc27597cd0d038f3a833',
+      layout:
+        'VaultToken as SonicScan shows it (an exact match; the implementation the `sodax-usdc-vault` record pins): OpenZeppelin v5’s ERC20, Ownable2Step, UUPS and Initializable bases keep their state in namespaced slots and FeeM has none, so its own variables start at slot 0: `xTokenManager` 0, `maxDebit` 1, `currentDebit` 2, `tokenInfo` 3, `supportedTokens` 4, `feeRecipient` 5, `rateLimits` 6 (set by `initialize` only; no setter, so only an upgrade can change it). The value is `rateLimits()` as both Sonic providers answered it on 2026-12-21 (packages/core/test/fixtures/sodax-sonic-vault-reads.json and sodax-usdt-vault-reads.json); the slot is from the source and is first read from the chain by the watch itself.',
+      words: [{ label: 'rateLimits', slot: '0x6', value: addressWord('0xa1986e8b7fe5657822e593297cfa1a85354911cc') }],
+    },
     // The USDT bridge piece (read 2026-12-21 at Sonic block 84,405,578, both providers): the sodaUSDT vault is the sodaUSDC vault's
     // code at another proxy (the same proxy build, implementation, code hash and owner Safe), and both vaults' one
     // rate-limit contract, which any of its admins can pause (stopping both vaults). Then the USDT members' hub assets:

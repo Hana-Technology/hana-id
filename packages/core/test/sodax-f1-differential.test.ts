@@ -109,7 +109,7 @@ const F1_LISTING = sodaxListingOf(F1_HUB_ASSETS);
 // And Sui's, a destination of every entry since its own entries (piece M5d). And the hub manager, the Solana and Sui
 // rate limits' admin on Sonic, watched since 2026-12-21. And the rate-limit contract both bridge vaults call, in every
 // bridge entry since the USDT bridge piece.
-const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum|sui|solana)(-|$)|^sodax-(asset-manager-settings|rate-limit)-|^sodax-hub-(manager(-settings)?|admin-key|signers-key)$|^sodax-vault-rate-limits$/u;
+const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum|sui|solana)(-|$)|^sodax-(asset-manager-settings|rate-limit)-|^sodax-hub-(manager(-settings)?|admin-key|signers-key)$|^sodax-vault-rate-limits$|^squads-v4-program$/u;
 const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => F1_NETWORKS.includes(e.network));
 
 const TEST_DATE = '2026-12-15';

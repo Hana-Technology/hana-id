@@ -879,7 +879,8 @@ const ownedBy = (partner: TrustedPartner, records: readonly ProgramRecord[]): Pr
 
 export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
   networks: NETWORKS,
-  // Every program in the list is Sodax's, all of them trusted; the Squads v4 program after it is not (Squads Protocol's).
+  // Every program in the two `ownedBy('sodax', …)` lists is Sodax's, all of them trusted; the Squads v4 program between
+  // them is not (Squads Protocol's).
   programs: [
     ...ownedBy('sodax', [
     proxy({
@@ -1854,13 +1855,16 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       vaults: [{ index: 0, address: SOLANA_VAULT }],
       transactionIndex: 42,
     },
+    ]),
+    // Here, between Sodax's own records, so that the record keeps the order core's Solana entries name them in.
+    SQUADS_V4_PROGRAM_RECORD,
+    ...ownedBy('sodax', [
     // The programs' published interfaces: nothing reads them (the record's layouts are held to the bytes, not to
     // these), and one plain key, not the multisig, can rewrite them. A change is a notice only.
     idl({ id: 'sodax-solana-asset-manager-interface', name: 'Sodax Solana asset manager published interface', address: '2bLSKgpPTS4r5YSzCYFUfdzDn7pG4nVxRiMKPWFJjpHC', owner: SOLANA_AM, size: 4004, length: 2139, sha256: '97e7381ae61a0471668185c0f5658eb5f5f3bf9518f8b529fa0f9a16b1463323' }),
     idl({ id: 'sodax-solana-connection-interface', name: 'Sodax Solana connection published interface', address: 'BY4FjDeH6F2D1JAGNiJpqmp1fgBiUyXrKnrrU7EkLEzB', owner: SOLANA_CONNECTION, size: 2206, length: 1081, sha256: 'fdb0514fb79c66325c8926c3f5693ec1f3b4e308200e1dc10551f1c5ee227ae3' }),
     idl({ id: 'sodax-solana-rate-limit-interface', name: 'Sodax Solana rate limit published interface', address: 'AzK8Wn9R1rQHsQZ4kX58hP8tVpGoqrrx3t5izPUhqq4D', owner: SOLANA_RATE_LIMIT, size: 4014, length: 1985, sha256: '709838295f76c2e2d9566f1c92861961d1a2b1544fde168fddfcf59fc219a756' }),
     ]),
-    SQUADS_V4_PROGRAM_RECORD,
   ],
   // First read 2026-12-15 (06:36Z: Sonic 84,106,936, Base 70,631,196, Stellar 66,005,064); read again 2026-12-16
   // (17:08Z: Sonic 84,195,621, Base 71,253,073, Stellar 66,029,937) after the hub wallet's code, the vault, the hub

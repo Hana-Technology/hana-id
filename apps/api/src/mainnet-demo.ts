@@ -9,7 +9,7 @@
 // SECURITY: nothing here reads or stores a key, a token, a path or a sub. A report is bound to a live session and to the
 // address's own key, but it is still the vault's word that the signature was made (the API never sees it); it is
 // single use, rate-limited per app and labelled "reported by the vault".
-import { MAINNET_DEMO_EVENTS_ENDPOINT, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS } from '@hana-id/core/demo-config';
+import { MAINNET_DEMO_EVENTS_ENDPOINT, MAINNET_DEMO_TX_CAP_USD_MICROS, mainnetDemoEvmChains } from '@hana-id/core/demo-config';
 import { directoryUser } from './directory/store.ts';
 import type { Env } from './env.ts';
 import { done, lap, limiter, newCtx, reject } from './handlers.ts';
@@ -62,13 +62,19 @@ export interface MainnetDemoReport {
 const bytesOf = (v: unknown, n: number): Uint8Array | null =>
   Array.isArray(v) && v.length === n && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255) ? Uint8Array.from(v as number[]) : null;
 
-/** The event fields, exactly: a demo network (one the vault signs on), its kind, a value within the cap. */
-export function toMainnetDemoEvent(b: Record<string, unknown>): MainnetDemoEvent | null {
+/** The API's Sonic switch: exactly `"on"` (gen-wrangler mainnetDemoSonicVars, only with the manifest's 146 preview block). */
+export const mainnetDemoSonicOn = (env: Pick<Env, 'MAINNET_DEMO_SONIC'>): boolean => env.MAINNET_DEMO_SONIC === 'on';
+
+/**
+ * The event fields, exactly: a demo network (one the vault signs on: Sonic only with `sonic`, the env's switch), its
+ * kind, a value within the cap.
+ */
+export function toMainnetDemoEvent(b: Record<string, unknown>, sonic = false): MainnetDemoEvent | null {
   const { chain, network, kind, usdMicros } = b;
   if (typeof usdMicros !== 'string' || !/^\d{1,9}$/u.test(usdMicros) || BigInt(usdMicros) > MAINNET_DEMO_TX_CAP_USD_MICROS) return null;
   if (chain === 'evm') {
     // The chain id in its one decimal form (no leading zero), so a stored row names the network one way.
-    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^[1-9]\d{0,9}$/u.test(network) || !MAINNET_DEMO_EVM_CHAINS.includes(Number(network))) return null;
+    if (kind !== 'evm_tx' || typeof network !== 'string' || !/^[1-9]\d{0,9}$/u.test(network) || !mainnetDemoEvmChains(sonic).includes(Number(network))) return null;
   } else if (chain === 'stellar') {
     if (kind !== 'stellar_tx' || network !== 'pubnet') return null;
   } else if (chain === 'solana') {
@@ -80,11 +86,11 @@ export function toMainnetDemoEvent(b: Record<string, unknown>): MainnetDemoEvent
 }
 
 /** The whole body, exactly its nine fields (D428 as reviewed). */
-export function toMainnetDemoReport(body: unknown): MainnetDemoReport | null {
+export function toMainnetDemoReport(body: unknown, sonic = false): MainnetDemoReport | null {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   if (Object.keys(b).sort().join(',') !== 'chain,issuedAtMs,kind,network,nonce,sessionPublicKey,signature,usdMicros,walletProof') return null;
-  const event = toMainnetDemoEvent(b);
+  const event = toMainnetDemoEvent(b, sonic);
   const sessionPk = bytesOf(b.sessionPublicKey, 32);
   const nonce = bytesOf(b.nonce, IDENTITY_NONCE_BYTES);
   const signature = bytesOf(b.signature, 64);
@@ -111,7 +117,7 @@ export async function handleMainnetDemoEvent(request: Request, env: Env, request
   if (limited) return limited;
   const parsed = await readJson(request, MAINNET_DEMO_EVENT_MAX_BODY);
   if (!parsed.ok) return reject(ctx, parsed.status, 'bad_request', parsed.error);
-  const r = toMainnetDemoReport(parsed.body);
+  const r = toMainnetDemoReport(parsed.body, mainnetDemoSonicOn(env));
   if (!r) return reject(ctx, 400, 'bad_request', 'Not a mainnet demo event');
   const now = Date.now();
   if (Math.abs(now - r.issuedAtMs) > IDENTITY_PROOF_WINDOW_MS) return done(ctx, 400, { error: 'The session proof is too old or too new', code: 'stale_proof', serverTimeMs: now });

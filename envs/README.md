@@ -465,8 +465,10 @@ in the staff mainnet demo's window").
 ```
 
 - Testnet only, and there a `local*` or `sandbox*` env only (the schema, the page build, `gen` and deploy:env refuse it
-  anywhere else). One chain today, Base mainnet (8453), the engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Sonic mainnet joins
-  it when the engine runs there); never a test network, and no other mainnet. The endpoint rules are `evm.preview`'s
+  anywhere else). Base mainnet (8453) and Sonic mainnet (146), the engine's `PREVIEW_MAINNET_DEMO_CHAINS`; never a test
+  network, and no other mainnet. A `"146"` entry is also Sonic's one switch in the staff mainnet demo (with the page's
+  SDK at 0.10.0 or later, D1213): the vault then signs on 146 and `gen api` writes `MAINNET_DEMO_SONIC=on`. Both chains'
+  Permit2 pins await the Tech Lead today, so either entry is refused until they're cleared. The endpoint rules are `evm.preview`'s
   (public, keyless, two companies), and outside `local*` envs neither endpoint may be an origin `evm.preview` uses.
 - Each chain needs its Permit2 pin in `PERMIT2_CODE_HASHES` and **not** on `PERMIT2_PINS_AWAITING_TECH_LEAD`: the page
   build, `gen` and deploy:env refuse the block otherwise, and the page build also refuses to run at all while any

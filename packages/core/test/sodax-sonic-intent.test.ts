@@ -226,12 +226,12 @@ describe('the input and the transaction’s value', () => {
   });
 
   it('refuses a token intent that also sends S, by one wei or more', () => {
-    for (const s of TOKEN_SWAPS) for (const value of [1n, BigInt(s.intent.inputAmount as string)]) expect(read({ ...txOf(s), value }), `${s.name} ${value}`).toEqual(unread('unknown_call', 'a token swap that also sends S'));
+    for (const s of TOKEN_SWAPS) for (const value of [1n, BigInt(s.intent.inputAmount as string)]) expect(read({ ...txOf(s), value }), `${s.name} ${value}`).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
   });
 
   it('refuses an S intent whose value is one wei over or under its amount, or 0', () => {
     const tx = txOf(S_TO_BASE);
-    for (const value of [tx.value + 1n, tx.value - 1n, 0n, tx.value * 2n]) expect(read({ ...tx, value }), String(value)).toEqual(unread('unknown_call', 'an S swap whose value differs from its amount'));
+    for (const value of [tx.value + 1n, tx.value - 1n, 0n, tx.value * 2n]) expect(read({ ...tx, value }), String(value)).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
   });
 
   it('refuses a swap of nothing, of S or of a token', () => {
@@ -318,7 +318,7 @@ describe('the terms (the shared check, with its own cases here)', () => {
         const tx = withIntent(s, (i) => ({ ...i, data: feeEntry(fee, FIXTURE_FEE_RECEIVER) }));
         expect(readSodaxSonicIntent(decodedOf(subject(tx)), EVM_USER, asked), `${s.name} fee ${fee}`).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
         // S with the value the contract would then need (input and fee): refused already for the value.
-        if (s === S_TO_BASE) expect(readSodaxSonicIntent(decodedOf(subject({ ...tx, value: amount + fee })), EVM_USER, asked), `fee ${fee}`).toEqual(unread('unknown_call', 'an S swap whose value differs from its amount'));
+        if (s === S_TO_BASE) expect(readSodaxSonicIntent(decodedOf(subject({ ...tx, value: amount + fee })), EVM_USER, asked), `fee ${fee}`).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
       }
     }
   });

@@ -285,6 +285,8 @@ export interface ApprovalDeps {
   testApp?: boolean;
   /** Whether that test app has the mainnet demo on, as last read: the popup's note then says what the demo allows. */
   mainnetDemo?: () => boolean;
+  /** Whether the vault's one Sonic switch is on too (only with `mainnetDemo`): the popup's lists then name Sonic. */
+  mainnetDemoSonic?: () => boolean;
   open(url: string, name: string, features: string): WindowRef | null;
   launcher: Launcher;
   timers: Timers;
@@ -831,7 +833,7 @@ export class Approvals {
       position,
       queued,
       ...(this.d.testApp ? { testApp: true } : {}),
-      ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true } : {}),
+      ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true, ...(this.d.mainnetDemoSonic?.() ? { mainnetDemoSonic: true } : {}) } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       // D912: the shared-wallet line's apps, only when there are some, so every other message is the older one.
       ...(others ? this.otherAppsField() : {}),

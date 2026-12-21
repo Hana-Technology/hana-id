@@ -67,7 +67,7 @@ import {
 import { withChainKey } from '@hana-id/core/derivation';
 import { type WalletProof, type WalletProofContext, signWalletProof, walletProofMessage } from '@hana-id/core/identity';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
-import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_SWAP_FLOOR_PERCENT, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, usdMicrosToString } from '@hana-id/core/mainnet-demo';
+import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_SWAP_FLOOR_PERCENT, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, mainnetDemoConfig, usdMicrosToString } from '@hana-id/core/mainnet-demo';
 import {
   parseStellarAuthPreimage,
   parseStellarEnvelope,
@@ -107,9 +107,10 @@ export interface SubjectRules {
    * The mainnet demo exception (D428): set only when this vault's build is a dev testnet build and the app's
    * `mainnetDemo` was confirmed on (vault.ts freshMainnetDemo); `nowMs` is the server-corrected time a fixed price's
    * validity is checked against, `prices` the book the request is valued with (D436). Null: every mainnet is refused
-   * for a test app, as D39 says.
+   * for a test app, by the test-app network rule. `sonic`: the vault's one Sonic switch (core mainnetDemoSonicOn); only exactly `true`
+   * reads the request with the Sonic config (146 and the listing's Sonic member); else 146 is any other mainnet.
    */
-  mainnetDemo?: { nowMs: number; prices: MainnetDemoPriceBook } | null;
+  mainnetDemo?: { nowMs: number; prices: MainnetDemoPriceBook; sonic?: boolean } | null;
   /**
    * EVM digests a raw request may never be (D179): the session's own identity wallet-proof digest, so an approved raw
    * signature can't stand in for a wallet proof.
@@ -528,13 +529,13 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
   if (rules.testApp) {
     const mainnet = mainnetOfRequest(request);
     if (mainnet) {
-      // The mainnet demo covers Base, Arbitrum, Stellar's public network and, with the build's rule (checked above),
+      // The mainnet demo covers Base, Arbitrum, Sonic under its switch, Stellar's public network and, with the build's rule (checked above),
       // Solana and Sui mainnet: NEAR mainnet is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet.chain), { reason: 'mainnet_not_allowed', ...mainnet });
       // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
       // M5g: a Sui deposit of whole coins is valued with the amount both providers gave for exactly its coins.
       // M6g: a Solana deposit is valued with the request's details (the same bytes the rule read above).
-      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request));
+      const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request), mainnetDemoConfig(rules.mainnetDemo.sonic));
       if (!assessed.ok) throw demoRefusal(assessed, mainnet);
     }
   }

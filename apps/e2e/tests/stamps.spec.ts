@@ -325,7 +325,20 @@ test.describe('never retried (D985)', () => {
       .toBe('continue');
     await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the stamps program.');
     hold = false;
-    const nextP = page.waitForEvent('popup', { timeout: 8_000 });
+    // Should no window open, the failure says how the slot and the windows stood: the timeout alone doesn't say whether
+    // the click reached the button, or the SDK opened nothing. Still a failure, never a second click.
+    const nextP = page.waitForEvent('popup', { timeout: 8_000 }).catch(async (e: unknown) => {
+      const slot = stampEl(page, 'signature');
+      const button = slot.locator('[data-action="collect"]');
+      const seen = {
+        status: await slot.getAttribute('data-status'),
+        slot: await slot.innerText(),
+        buttonDisabled: await button.isDisabled(),
+        windows: page.context().pages().map((p) => (p === page ? 'the page' : `${p.isClosed() ? 'closed' : 'open'} ${p.url()}`)),
+        activeInPage: await page.evaluate(() => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive ?? null),
+      };
+      throw new Error(`Continue opened no window: ${JSON.stringify(seen)}`, { cause: e });
+    });
     await stampEl(page, 'signature').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
     const next = await nextP;
     // The waiting request, the relayed collect (its args carry the signed proof): not the message to sign again.

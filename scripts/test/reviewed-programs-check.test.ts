@@ -46,6 +46,7 @@ import {
   safeCall,
   mappingSlot,
   readingsOn,
+  SONIC_ROUTER_HINT,
   SONIC_ROUTER_RECORDS,
   checksumAddress,
   safeTransactionList,
@@ -596,6 +597,36 @@ describe('a difference from the record fails, on every provider that shows it', 
     expect(named.affects).toEqual([`sodax-sonic-wallet-router-settings differs or wasn’t read: ${CARRIES}`]);
   });
 
+  it('the Sonic router itself: a new implementation, the same address with other code, a new owner: each fails and names the Sonic router wallet', async () => {
+    const CARRIES = 'sodax-sonic-wallet-router differs or wasn’t read: it carries the Sonic router wallet (SODAX_SONIC_ROUTER_READING)';
+    const NEW = '0x8888888888888888888888888888888888888888';
+    const OWNER = '0x9999999999999999999999999999999999999999';
+    const upgraded = await failsWith(
+      (h) => upgrade(h, SONIC, ROUTER.proxy, NEW),
+      new RegExp(`sodax-sonic-wallet-router: implementation is ${NEW} on ${SONIC_A}, the record says ${ROUTER.implementation}`, 'u'),
+      new RegExp(`sodax-sonic-wallet-router: implementation is ${NEW} on ${SONIC_B}`, 'u'),
+      /sodax-sonic-wallet-router: implementationCodeHash is 0x[0-9a-f]{64} on /u,
+    );
+    expect(upgraded.affects).toEqual([CARRIES]);
+    const recoded = await failsWith((h) => {
+      for (const x of SONIC) h[x]!.evm!.code.set(ROUTER.implementation, '0x6080600099');
+    }, new RegExp(`sodax-sonic-wallet-router: implementationCodeHash is 0x[0-9a-f]{64} on ${SONIC_A}, the record says ${ROUTER.implementationCodeHash}`, 'u'));
+    expect(recoded.affects).toEqual([CARRIES]);
+    const owned = await failsWith((h) => setWord(h, SONIC, ROUTER.proxy, OZ_OWNABLE_SLOT, word(OWNER)), new RegExp(`sodax-sonic-wallet-router: owner is ${OWNER} on ${SONIC_A}, the record says ${ROUTER.owner}`, 'u'));
+    expect(owned.affects).toEqual([CARRIES]);
+    // All three at once: one program, one line naming the reading.
+    const all = await failsWith(
+      (h) => {
+        upgrade(h, SONIC, ROUTER.proxy, NEW);
+        setWord(h, SONIC, ROUTER.proxy, OZ_OWNABLE_SLOT, word(OWNER));
+      },
+      new RegExp(`sodax-sonic-wallet-router: implementation is ${NEW} on ${SONIC_A}`, 'u'),
+      /sodax-sonic-wallet-router: implementationCodeHash is 0x[0-9a-f]{64} on /u,
+      new RegExp(`sodax-sonic-wallet-router: owner is ${OWNER} on ${SONIC_A}`, 'u'),
+    );
+    expect(all.affects).toEqual([CARRIES]);
+  });
+
   it('the Sonic router’s records equal the reading they were taken from (packages/core/test/fixtures/sodax-sonic-router-read.json)', () => {
     const read = JSON.parse(readFileSync(join(import.meta.dirname, '../../packages/core/test/fixtures/sodax-sonic-router-read.json'), 'utf8')) as {
       router: { proxy: string; proxyCodeHash: string; implementation: string; implementationCodeHash: string; owner: string; pendingOwnerSlot: string; pendingOwner: string; walletImplementationSlot: string };
@@ -614,7 +645,9 @@ describe('a difference from the record fails, on every provider that shows it', 
     const { nonce, ...safe } = read.ownerSafe;
     expect(R.find((p) => p.id === 'sodax-owner-safe-sonic')).toMatchObject(safe);
     expect(read.router.owner).toBe(read.ownerSafe.address);
-    expect(nonce).toBeGreaterThanOrEqual(0);
+    // The counter read with the router is the record's: the Safe had made no transaction between the two reads.
+    expect(nonce).toBe(449);
+    expect(nonce).toBe((R.find((p) => p.id === 'sodax-owner-safe-sonic') as SafeRecord).nonce);
   });
 
   it('the opcode reader: PUSH data is skipped, every instruction counted, each name once, an empty answer refused', () => {
@@ -1026,7 +1059,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(r.at.sonic).toBe(84_106_936);
     expect(r.notices).toEqual([
       `reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic has moved since the record: it was ${SONIC_SAFE.nonce}, it is ${SONIC_SAFE.nonce + 3} (both providers, block 84106936). It has executed 3 transactions since (nonce ${SONIC_SAFE.nonce} to ${SONIC_SAFE.nonce + 2}). ${PASSES}\n` +
-        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set).\n` +
+        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set${SONIC_ROUTER_HINT}).\n` +
         `Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change \`safe('sonic', { nonce: ${SONIC_SAFE.nonce} })\` to \`nonce: ${SONIC_SAFE.nonce + 3}\` (docs/operations.md "Sodax upgrade watch", "A notice").`,
     ]);
     // The CLI: exit 0, the notice printed for a person, the last line still OK and saying so.
@@ -1047,6 +1080,9 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(one.notices).toHaveLength(1);
     expect(one.notices[0]).toContain(`It has executed 1 transaction since (nonce ${BASE_SAFE.nonce}).`);
     expect(one.notices[0]).toContain(SAFE_LINK('base'));
+    // Only the Sonic Safe's notice names the router calls (a sweep or a block changes no recorded value: the counter is their only trace).
+    expect(SONIC_ROUTER_HINT).toBe(', a call to the Sonic router: `sweepTokens`, `repayAndWithdraw`, `setBlocked`, `updateWalletImplementation`');
+    expect(one.notices[0]).not.toContain('the Sonic router');
     // Ethereum's Safe runs another singleton, written after its nonce: the edit quotes the entry up to the comma, and
     // its link is the Safe app's Ethereum one.
     const ETH_SAFE = safes.find((f) => f.network === 'ethereum')!;
@@ -1149,7 +1185,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(r.failures).toEqual([]);
     expect(r.notices).toEqual([
       `reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic is lower than the record: the record says ${SONIC_SAFE.nonce}, both providers read ${SONIC_SAFE.nonce - 1} (block 84106936). A Safe's counter never goes down, so the record looks wrong, or both providers are. ${PASSES}\n` +
-        `Look at: the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set), and the value the record was taken from.\n` +
+        `Look at: the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set${SONIC_ROUTER_HINT}), and the value the record was taken from.\n` +
         `Don't accept it: find out which is right first; a wrong record is fixed in a reviewed PR of its own (docs/operations.md "Sodax upgrade watch", "A notice").`,
     ]);
     const xlm = await check(world((h) => lastOn(h, XLM, stellar.lastModified - 1)));
@@ -1167,7 +1203,7 @@ describe('the watched counters (D1140): the owner Safe’s nonce and the Stellar
     expect(r.failures).toEqual([]);
     expect(r.notices).toEqual([
       `reviewed-programs sodax-owner-safe-sonic: the two providers disagree on the transaction counter (nonce, slot 5) of the owner Safe ${SONIC_SAFE.address} on Sonic (${SONIC_SAFE.nonce} on ${SONIC_A}, ${SONIC_SAFE.nonce + 1} on ${SONIC_B}, block 84106936); the record says ${SONIC_SAFE.nonce}. Informational, so not a failure by itself.\n` +
-        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set), to see which provider is right.`,
+        `Look at: each transaction from nonce ${SONIC_SAFE.nonce} in the Safe's transaction list, ${SAFE_LINK('sonic')}, for any change to a Sodax program, even one changed back in the same or a later transaction (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set${SONIC_ROUTER_HINT}), to see which provider is right.`,
     ]);
     expect(code).toBe(0);
     // Stellar: the two answers name different last changes.

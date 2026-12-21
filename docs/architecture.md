@@ -4841,6 +4841,10 @@ signs on 146 because of it; later pieces (the `createIntent` reader, the Sonic p
   (`test/sodax-before-s6a1/`) and the new one over every recorded EVM, Stellar, Sui and Solana fixture, every listing
   with and without a `hub` member, every receivers mode, with and without fees, now and later, and over every pair of
   ten broken intent fields on Base and Stellar swaps (which refusal comes first).
+  After the PR's review it also runs fee-carrying swaps whose approval is one below the intent plus its fee (alone
+  and with each other broken field), and the clock an hour and a second before each deadline, an hour before, a
+  second before and at it. The chain-reads fixture records which tokens are upgradeable proxies: USDC by Circle's
+  older slots (its `implementation()` and admin), USDT's EIP-1967 admin; USDC's awaiting row says so.
 - **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
   implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
   Sonic router wallet" when it differs. A core test holds `SODAX_SONIC_ROUTER_READING` equal to it.

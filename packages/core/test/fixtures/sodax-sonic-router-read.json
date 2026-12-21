@@ -32,7 +32,7 @@
       "optimizerRuns": 200,
       "evmVersion": "prague",
       "from": "SonicScan (exact match), its compiler input compiled again",
-      "result": "7,595 bytes, equal to the deployed code but for the three copies of the implementation's own address (UUPS `__self`, immutable) and two 32-byte metadata hashes that are never run (the router's own and the one inside the wallet proxy's creation code)"
+      "result": "7,595 bytes, equal to the deployed code but for the three copies of the implementation's own address (UUPS `__self`, immutable) and two 32-byte metadata hashes that are never run (the router's own and the one inside the wallet proxy's creation code); so the executable code is the published source's, while the differing metadata hashes mean the published text and settings are not shown byte for byte the ones Sodax compiled"
     },
     "functions": [
       {
@@ -176,7 +176,15 @@
       "bytes": 379,
       "codeHash": "0x71e3535002b4f25a07ffbf3e51b200ffca9de8a104b6cfbf486913671f44584c",
       "beacon": "0xc67c3e55c665e78b25dc9829b3aa5af47d914733",
-      "does": "every call with data: asks the beacon's `implementation()` and delegates to the answer; a plain payment is accepted. The beacon is fixed in the code (immutable); the wallet has no storage of its own in use"
+      "does": "answers `beacon()` itself (a view: the router, fixed in its code); every other call with data: asks the beacon's `implementation()` and delegates to the answer; a plain payment is accepted. The wallet has no storage of its own in use",
+      "functions": [
+        {
+          "selector": "0x59659e90",
+          "signature": "beacon()",
+          "caller": "anyone",
+          "does": "view: the router, answered by the proxy itself and never delegated"
+        }
+      ]
     },
     "functions": [
       {

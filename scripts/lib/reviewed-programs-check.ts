@@ -667,6 +667,12 @@ function counterNotice(c: WatchedCounter, reads: readonly CounterRead[], status:
 const UNDONE_HINT = 'any change to a Sodax program, even one changed back in the same or a later transaction';
 const RECORD_FILE = 'scripts/lib/reviewed-programs-record.ts';
 
+/**
+ * What the Sonic Safe can do to a user's router wallet that changes no recorded value (a sweep, a block), or that every
+ * wallet follows at once: the counter is the only trace, so the notice names the calls to look for.
+ */
+export const SONIC_ROUTER_HINT = ', a call to the Sonic router: `sweepTokens`, `repayAndWithdraw`, `setBlocked`, `updateWalletImplementation`';
+
 /** How the record file writes a Safe's entry, up to its nonce: what a notice tells a person to edit. */
 export const safeCall = (p: SafeRecord): string => `safe('${p.network}', { nonce: ${p.nonce}${p.singleton === SAFE_L2_141 ? ' })' : ','}`;
 
@@ -679,7 +685,7 @@ const safeCounter = (net: EvmNetworkRecord, p: SafeRecord, block: number): Watch
   never: "A Safe's counter never goes down",
   at: `block ${block}`,
   moved: (from, to) => `It has executed ${to - from} transaction${to - from === 1 ? '' : 's'} since (nonce ${from}${to - from === 1 ? '' : ` to ${to - 1}`}).`,
-  look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set)`,
+  look: (to) => `${to > p.nonce ? `each transaction from nonce ${p.nonce} in ` : ''}the Safe's transaction list, ${safeTransactionList(net.chainId, p.address)}, for ${UNDONE_HINT} (an upgrade, an owner or threshold, a module or guard, a relay mode, a token map, a validator set${p.network === 'sonic' ? SONIC_ROUTER_HINT : ''})`,
   // The record file's own text: `safe('base', { nonce: 22 })`, or with another singleton after the nonce
   // `safe('ethereum', { nonce: 20, singleton: … })`, quoted up to the comma.
   accept: (to) => `in ${RECORD_FILE}, change \`${safeCall(p)}\` to \`nonce: ${to}\` (docs/operations.md "Sodax upgrade watch", "A notice")`,

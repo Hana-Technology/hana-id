@@ -10631,10 +10631,16 @@ whole-number `nonce` on each Safe, a ledger as `lastModified`, and the Stellar `
 fails (`the record's nonce is missing`) rather than print the same notice on every run. The Safe app link carries
 the Safe's EIP-55 (mixed-case) address; the record keeps addresses lowercase.
 
+**The Sonic Safe's notice also names four calls to the Sonic router** (`sodax-owner-safe-sonic` only): `sweepTokens`,
+`repayAndWithdraw`, `setBlocked` and `updateWalletImplementation`. The first three change no value the watch
+records (a sweep moves what a user's router wallet holds; a block bars a user from `route`), so the counter is their
+only trace: read each transaction for them. Anything the Safe does and undoes between two runs shows only as the
+counter too. A sweep is seen after the fact, never prevented.
+
 
 ```
 NOTICE reviewed-programs sodax-owner-safe-sonic: the transaction counter (nonce, slot 5) of the owner Safe 0x36bb…fd6f on Sonic has moved since the record: it was 449, it is 452 (both providers, block …). It has executed 3 transactions since (nonce 449 to 451). Not a failure: the check passes, every value it compares matches the record.
-  Look at: each transaction from nonce 449 in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:0x36BB43bE…4FdBfd6f, for any change to a Sodax program, even one changed back in the same or a later transaction (…).
+  Look at: each transaction from nonce 449 in the Safe's transaction list, https://app.safe.global/transactions/history?safe=sonic:0x36BB43bE…4FdBfd6f, for any change to a Sodax program, even one changed back in the same or a later transaction (…, a call to the Sonic router: `sweepTokens`, `repayAndWithdraw`, `setBlocked`, `updateWalletImplementation`).
   Accept, once a person has read that: in scripts/lib/reviewed-programs-record.ts, change `safe('sonic', { nonce: 449 })` to `nonce: 452` (…).
 ```
 

@@ -9213,8 +9213,12 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   `repayAndWithdraw` move what a wallet holds, and `updateWalletImplementation` changes the code of every wallet,
   those already made included (each asks the router on every call). The watch records that code
   (`sodax-sonic-router-wallet`) and the router's pending owner (`sodax-sonic-wallet-router-settings`); a sweep or a
-  block changes no recorded value and shows only as the Safe's counter notice. One function on a wallet is open to
-  anyone, `registerMe()`: a fixed call to Sonic's fee registry with no value, which moves nothing.
+  block changes no recorded value and shows only as the Safe's counter notice (which names those calls), as does
+  anything the Safe does and undoes between two runs; a sweep is seen after the fact, never prevented. "A failed
+  call undoes the route" means a call that reverts: a call to an address with no code succeeds, and a token
+  answering `false` is not caught, so a `route` reader must pin every target to a contract that reverts on failure.
+  One function on a wallet is open to anyone, `registerMe()`: a fixed call to Sonic's fee registry with no value,
+  which moves nothing (accepted as harmless by the Tech Lead, 2026-12-21).
 - What exists: `check-reviewed-programs <env>` (also `deploy-check <env> --only reviewed-programs`) compares the
   implementation, code hashes, owner and the Safe's signers, modules, guard and fallback handler, the hub wallet's code
   as the factory names it and its lack of upgrade opcodes, the Hub Asset Manager's relay modes, token map, spoke asset

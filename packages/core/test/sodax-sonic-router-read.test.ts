@@ -24,8 +24,16 @@ describe('the recorded reading', () => {
   it('was taken on Sonic mainnet at one block from two providers', () => {
     expect(READ.chainId).toBe(146);
     expect(READ.providers.map((p) => p.operator)).toEqual(['Sonic Labs', 'Allnodes (PublicNode)']);
-    expect(Number.isInteger(READ.block) && READ.block > 0).toBe(true);
-    expect(READ.blockHash).toMatch(HASH);
+    // The block every value was read at, and what was read there, as literals: an edit of the fixture shows here.
+    expect(READ.block).toBe(84_401_945);
+    expect(READ.blockHash).toBe('0x16225c0c6e0a9616460778bf5e359cfc7c680d50c83bcf3e9afdc0eb1da7dd97');
+    expect(READ.router.proxyBytes).toBe(163);
+    expect(READ.router.implementationBytes).toBe(7595);
+    expect(READ.wallet.implementationBytes).toBe(1304);
+    expect(READ.wallet.implementationCodeHash).toBe('0xadefa2f090b587abfc8d4454a2cb35eb2eef3249cf2bc5a943b29a96249e94b2');
+    expect(READ.wallet.proxy).toMatchObject({ bytes: 379, codeHash: '0x71e3535002b4f25a07ffbf3e51b200ffca9de8a104b6cfbf486913671f44584c' });
+    expect(READ.ownerSafe).toMatchObject({ threshold: 3, nonce: 449 });
+    expect(READ.ownerSafe.owners).toHaveLength(4);
   });
 
   it('is of the router the wallet derivation was read from', () => {
@@ -38,13 +46,15 @@ describe('the recorded reading', () => {
   });
 
   it('accounts for every function: each selector is its signature’s, none twice', () => {
-    for (const list of [READ.router.functions, READ.wallet.functions]) {
+    for (const list of [READ.router.functions, READ.wallet.functions, READ.wallet.proxy.functions]) {
       for (const f of list) expect(selector(f.signature), f.signature).toBe(f.selector);
       expect(new Set(list.map((f) => f.selector)).size).toBe(list.length);
     }
-    // The dispatch tables read from the deployed code: twenty selectors on the router, three on the wallet.
+    // The dispatch tables read from the deployed code: twenty selectors on the router, three in the wallet code, and
+    // the one the wallet's proxy answers itself before it delegates (`beacon()`, a view).
     expect(READ.router.functions).toHaveLength(20);
     expect(READ.wallet.functions).toHaveLength(3);
+    expect(READ.wallet.proxy.functions).toEqual([expect.objectContaining({ selector: '0x59659e90', signature: 'beacon()', caller: 'anyone' })]);
   });
 
   it('the wallet’s code has no way to be replaced from inside and keeps no storage', () => {

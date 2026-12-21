@@ -842,7 +842,7 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementationCodeHash: '0xadefa2f090b587abfc8d4454a2cb35eb2eef3249cf2bc5a943b29a96249e94b2',
       upgradeOpcodes: [],
       immutable:
-        'Read 2026-12-21 at Sonic block 84,401,945 from both providers: the 1,304-byte runtime code (`SonicWallet`, solc 0.8.28; the source SonicScan shows as an exact match compiles to these bytes, the `factory` immutable apart) has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2 and writes no storage. Its three functions: `executeCalls` (only the router may call it), `factory()` (the router) and `registerMe()` (anyone: one fixed call to Sonic’s fee registry, no value).',
+        'Read 2026-12-21 at Sonic block 84,401,945 from both providers: the 1,304-byte runtime code (`SonicWallet`, solc 0.8.28; the source SonicScan shows as an exact match compiles to these bytes, the `factory` immutable apart) has no DELEGATECALL, CALLCODE, SELFDESTRUCT, CREATE or CREATE2 and writes no storage. Its three functions: `executeCalls` (only the router may call it), `factory()` (the router) and `registerMe()` (anyone: one fixed call to Sonic’s fee registry, no value). The 379-byte proxy in front of it answers `beacon()` (the router) itself and delegates every other call with data.',
     },
     // Who is about to own the router (OpenZeppelin v5 Ownable2Step): the owner names a pending owner in one
     // transaction (`transferOwnership`) and that address takes over with a second (`acceptOwnership`). The proxy

@@ -22,11 +22,13 @@ import {
   usdOf,
 } from '../src/mainnet-demo.ts';
 import { MAINNET_DEMO_PRICE_BOUNDS } from '../src/mainnet-demo-prices.ts';
-import { SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
-import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
+import { SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
+import { SODAX_SONIC, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 import { asListed, withListed } from './reviewed-rows.ts';
+import { from0xHex } from '../src/bytes.ts';
+import { checksumAddress } from '../src/decode/hex.ts';
 import { type Captured, EVM_USER, NOW as SWAP_NOW, SDK_FIXTURES, WALLETS as SWAP_WALLETS, baseSwapWith, evmSubject } from './sodax-subjects.ts';
 
 const BASE_USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2';
@@ -579,10 +581,28 @@ describe('cleared means listed: off the awaiting list AND on KNOWN_TOKENS as USD
     expect(Object.hasOwn(mainnetDemoWithSonic(mainnetDemoSonicListing({}, {}), {}, withListed({}, state.original)).evm[8453]!.tokens, BASE_USDT)).toBe(true);
   });
 
+  it('every address the cleared check looks up is EIP-55, as KNOWN_TOKENS keys are: it matches a listed row exactly', () => {
+    const keys = [...Object.keys(SODAX_SONIC_TOKENS.tokens), ...Object.values(MAINNET_DEMO_SPOKE_USDT).flatMap((t) => Object.keys(t)), SODAX_USDT_VAULT_HUB_MEMBER.hubAsset];
+    expect(keys.length).toBe(7);
+    for (const a of keys) expect(checksumAddress(from0xHex(a)), a).toBe(a);
+  });
+
   it.each([146, 8453, 42161])('the row on %s deleted without being listed: refused, as while it awaited', (id) => {
     listUsdt(id, undefined);
     allRefused(`${id} deleted`);
     if (id === 146) expect(mainnetDemoSonicListing().tokens).toEqual({});
+  });
+
+  it.each([
+    [8453, 42161],
+    [42161, 8453],
+    [146, 8453],
+    [8453, 146],
+  ])('the row on %s listed under chain %s only (same address and row): refused, a listing counts on its own chain', (id, under) => {
+    const row = reviewedRow(id);
+    listUsdt(id, undefined);
+    state.listed.evm = { ...state.listed.evm, [under]: { ...(state.listed.evm[under] ?? {}), [USDT_ROWS[id]!]: row } };
+    allRefused(`${id} listed under ${under}`);
   });
 
   it.each([146, 8453, 42161])('the row on %s listed, but not as USDT with 6 decimals at the exact address: refused', (id) => {

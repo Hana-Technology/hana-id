@@ -294,7 +294,8 @@ const spokeUsdt = (network: 'base' | 'arbitrum'): DemoAsset =>
  * chain id and EIP-55 address. Bridge-only (`bridgeOnly`): no swap spends or pays out either. Priced by USDT's price
  * asset ($0.95 to $1.05), never by symbol; the hub assets are the USDT vault's spoke members (sodax-networks.ts). Arbitrum's
  * token calls itself "USD₮0"; the window says "USDT", as Sodax's SDK does. Listed only in the Sonic config
- * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are off the list awaiting the Tech Lead.
+ * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are cleared: off the list awaiting the Tech
+ * Lead and on KNOWN_TOKENS as USDT with 6 decimals at that exact address (allUsdtCleared).
  */
 export const MAINNET_DEMO_SPOKE_USDT: Readonly<Record<number, Readonly<Record<string, DemoAsset>>>> = Object.freeze({
   8453: Object.freeze({ '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt('base') }),
@@ -413,8 +414,8 @@ export const SODAX_SONIC_OWN_WALLET_NAME = 'your Sodax wallet on Sonic';
 
 /**
  * The tokens the demo lets the signer approve to their own router wallet on Sonic (the approval before a bridge from
- * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so off the list awaiting the Tech Lead): Sonic's USDC,
- * and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
+ * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so cleared: off the list awaiting the Tech Lead and on
+ * KNOWN_TOKENS, rowCleared): Sonic's USDC, and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
  */
 export function sonicRouterWalletTokens(demo: MainnetDemoConfig): readonly string[] {
   const chain = Object.hasOwn(demo.evm, MAINNET_DEMO_SONIC_CHAIN_ID) ? (demo.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as DemoEvmChain) : undefined;

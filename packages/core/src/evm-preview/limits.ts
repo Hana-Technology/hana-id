@@ -25,9 +25,10 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
   // candidate (probe only).
   421614: 32_000_000n,
   // Sonic testnet (a candidate): the chain has no 2^24 rule (its blocks' gas limit is 5,000,000,000, and a mainnet
-  // transaction with a 500,000,000 limit was seen), but Sonic Labs' own testnet endpoint gives a simulated call at most
-  // 31,000,000 without an error (measured 2026-12-21; per call, not per request): the engine's own limit, Sepolia's
-  // 2^24, keeps a whole round under that (PROVIDER_GAS_CAPS).
+  // transaction with a 500,000,000 limit was seen), but Sonic Labs' own testnet endpoint gives simulated calls a pool
+  // of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (measured
+  // 2026-12-21): the engine's own limit, Sepolia's 2^24, keeps a whole round's gas limits under that (PROVIDER_GAS_CAPS;
+  // no call is charged more than its limit).
   14601: 16_777_216n,
 });
 
@@ -46,9 +47,10 @@ export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
  *     SONIC_SIMULATED_BLOCK_SECONDS, so the engine sends no `time` and requires exactly that (a provider that honours
  *     the override, or any other time, fails closed); the gas a call is charged is its real use plus a tenth of the gas
  *     it left unused (`chargedGas`), the chain's own rule, so the fee from a run's gas used is what a real send pays;
- *     and the blocks' `miner` is the zero address. Real blocks come 0.3 to 6 s apart, so a contract in a run sees a
- *     clock up to about 12 s ahead: a deadline within those seconds shows "would fail" for a send that might succeed
- *     (never a false clean result).
+ *     and the blocks' `miner` is the zero address. Real blocks come 0 to 13 s apart (600 testnet blocks on
+ *     2026-12-21: 87% under 12 s), so the clock a contract sees in a run can differ from the real send's by seconds,
+ *     either way: a time-gated call can run clean in the run and revert in a sooner real block (or the reverse), and a
+ *     price that falls with time can read lower in the run than the one paid.
  */
 export type ChainFamily = 'ethereum' | 'arbitrum' | 'sonic';
 
@@ -117,7 +119,7 @@ export const PREVIEW_CANDIDATE_CHAINS: Readonly<Record<number, PreviewChain>> = 
   // Arbitrum Sepolia: about 0.33 s a block, timestamps in whole seconds (the next block's is the base block's or one
   // more), so 1 s; Nitro's family.
   421614: previewChain(1, 421614, 'arbitrum'),
-  // Sonic testnet: blocks come 0.3 to 6 s apart (when there are transactions), but a simulated block is always 12 s
+  // Sonic testnet: blocks come 0 to 13 s apart (87% under 12 s, 2026-12-21), but a simulated block is always 12 s
   // after its base block (SONIC_SIMULATED_BLOCK_SECONDS); Sonic's family. No Permit2 is deployed there (measured
   // 2026-12-21, three providers agreeing): the probe's Permit2 check fails on it, so it stays a candidate.
   14601: previewChain(12, 14601, 'sonic'),
@@ -197,7 +199,7 @@ export const LOWEST_PROVIDER_GAS_CAP = 50_000_000n;
 
 /**
  * Chains where a provider was measured to give a simulated call less than LOWEST_PROVIDER_GAS_CAP, with that cap.
- * Sonic testnet: Sonic Labs' own endpoint, 31,000,000 a call without an error (2026-12-21).
+ * Sonic testnet: Sonic Labs' own endpoint, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, without an error (2026-12-21).
  */
 export const PROVIDER_GAS_CAPS: Readonly<Record<number, bigint>> = Object.freeze({
   14601: 31_000_000n,

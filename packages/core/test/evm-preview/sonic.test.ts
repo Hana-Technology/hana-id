@@ -2,7 +2,8 @@
 // checks), with Sonic's own rules (limits.ts `ChainFamily` 'sonic'): a simulation ignores the `time` override and its
 // block is always the base block's time + 12, so no `time` is sent and exactly + 12 is required; a call is charged its
 // real use plus a tenth of the gas it left unused, so a run's fee is that charge at the price; the blocks' miner is
-// the zero address; one provider gives a simulated call at most 31,000,000. Each check fails closed: a scripted Sonic
+// the zero address; one provider gives simulated calls a pool of 31,000,000 a request (on the gas charged), at most
+// 31,000,000 a call. Each check fails closed: a scripted Sonic
 // node (fake-node.ts `sonicWorld`) lies about one thing at a time. What these can't show (Sonic's real semantics:
 // anvil honours `time` and has no unused-gas charge, so no local lane can act as Sonic) rests on the probe's recorded
 // real answers. Nothing here touches a network.
@@ -113,7 +114,7 @@ describe('the gas rule: a tenth of the unused gas is charged', () => {
   });
 });
 
-describe('the room for a round: Sonic Labs’ 31,000,000 a call', () => {
+describe('the room for a round: Sonic Labs’ 31,000,000 a request and a call', () => {
   it('the chain’s own provider cap is the lower one; a whole round at the chain’s limit fits under it', () => {
     expect(PROVIDER_GAS_CAPS).toEqual({ [SONIC_CHAIN]: 31_000_000n });
     expect(Object.isFrozen(PROVIDER_GAS_CAPS)).toBe(true);

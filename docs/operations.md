@@ -4560,8 +4560,11 @@ code placed by a state override (one that uses up the gas it is given, one that 
   `…: overhead 21002 (21000 intrinsic gas, 2 for GAS); charged <n>, its use plus a tenth of the gas left`, and a call
   charged otherwise fails (`… was charged <n>, not <m> (its use plus a tenth of the gas left, Sonic's rule) …`). The
   replay counts a transfer as a plain 21,000 one when its receipt shows 21,000 plus a tenth of the rest of its gas
-  limit, still requires each replay to charge its receipt's gas (so a provider without the charge fails), and its pass
-  ends `; <n> with gas left over (the unused-gas charge as on the chain)`.
+  limit, and still requires each replay to charge its receipt's gas. Only a transfer that left gas unused (its limit
+  above its receipt's gas) holds the charge, and most Sonic transfers use exactly 21,000 of 21,000, so the search
+  reads up to 1,200 blocks there (300 elsewhere) and stops once it has one; a pass needs one such replay to match its
+  receipt (a provider without the charge then fails) and ends `; <n> with gas left over (the unused-gas charge as on
+  the chain)`. Without one it fails `not proven: no transfer replayed left gas unused …: run the probe again later`.
 
 On 2026-12-16 every check passed on Base Sepolia (`sepolia.base.org`, PublicNode), Sepolia (PublicNode, dRPC) and OP
 Sepolia (`sepolia.optimism.io`, PublicNode). The same day (about 09:00 UTC; the tip, data, gap and L1 lines, D1107) on
@@ -4713,7 +4716,7 @@ but no `time` sent and the simulated block required at exactly the base block's 
 ignores the override and always uses that; measured 2026-12-21 on both providers, with and without an override), a
 tenth of the unused gas charged in a run as on the chain, the blocks' `miner` the zero address. `maxTxGas` is the
 engine's own 16,777,216 (Sonic has no such rule; a larger transaction gets the amber line), and the round's room is
-checked against Sonic Labs' endpoint's 31,000,000-a-call cap (`PROVIDER_GAS_CAPS`). **Permit2 is not deployed there**
+checked against Sonic Labs' endpoint's cap (`PROVIDER_GAS_CAPS`: a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call). **Permit2 is not deployed there**
 (no code at its address from three providers, 2026-12-21), so today the probe's Permit2 line reads `Permit2 missing: …`
 and the run fails: the chain stays out. There is no "without Permit2" mode: the Tech Lead deploys the standard Permit2
 (below), then the pin is read and re-derived as in "Permit2 code hash pins", then steps 2 to 6. The two keyless

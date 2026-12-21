@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, atPlainTransferGas, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
 
@@ -340,6 +340,28 @@ describe('evm-preview-probe: arguments', () => {
     // "Not proven" counts a Sonic plain transfer as plain, whatever its limit.
     expect(describeReplay([{ r, answer: used(21_900n) }, { r: exact, answer: used(21_000n) }], 15_002n, 'sonic').line).toContain('not proven');
     expect(describeReplay([{ r, answer: used(21_900n) }], 15_002n).ok).toBe(true);
+    // The charge must have been compared: replays that all used their whole limit (21,000 of 21,000) prove nothing
+    // about it on Sonic, a fail; elsewhere they pass as before.
+    const allExact = [{ r: exact, answer: used(21_000n) }, { r: exact, answer: used(21_000n) }, { r: exact, answer: used(21_000n) }];
+    expect(describeReplay(allExact, 21_002n, 'sonic')).toEqual({ ok: false, line: 'intrinsic gas: not proven: no transfer replayed left gas unused, so Sonic\'s unused-gas charge was not compared with the chain\'s: run the probe again later' });
+    expect(describeReplay(allExact, 21_002n).ok).toBe(true);
+    // A transfer with gas left over that was refused (not replayed) doesn't count.
+    const refusedOne = { error: { code: -32000, message: 'busy' } };
+    const notCompared = describeReplay([...allExact, { r, answer: refusedOne }], 21_002n, 'sonic');
+    expect(notCompared.ok).toBe(false);
+    expect(notCompared.line).toContain('not proven: no transfer replayed left gas unused');
+    expect(notCompared.line).toContain('1 not replayed');
+    expect(describeReplay([...allExact, { r, answer: used(21_900n) }], 21_002n, 'sonic')).toEqual({ ok: true, line: 'intrinsic gas: ok, 4 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000, 21000, 21900); 1 with gas left over (the unused-gas charge as on the chain)' });
+    // The search wants one with gas left over on Sonic (and reads further back for it); elsewhere one not at 21,000.
+    expect(wantedReplay(r, 'sonic')).toBe(true);
+    expect(wantedReplay(exact, 'sonic')).toBe(false);
+    expect(wantedReplay({ ...exact, gasUsed: 12_000n })).toBe(true);
+    expect(wantedReplay(exact)).toBe(false);
+    expect(SONIC_REPLAY_BLOCKS).toBe(1_200);
+    expect(replayBlocks('sonic')).toBe(1_200);
+    expect(replayBlocks('ethereum')).toBe(REPLAY_BLOCKS);
+    expect(replayBlocks('arbitrum')).toBe(REPLAY_BLOCKS);
+    expect(describeReplay([], 21_002n, 'sonic').line).toContain('in the latest 1200 blocks');
   });
 
   it('the information lines: the simulated block’s time against its base block’s, the largest gas limit read', () => {

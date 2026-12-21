@@ -23,7 +23,7 @@
 // zero means the fee runs could not exercise the L1 data fee, and the probe says so). On a Sonic chain (limits.ts
 // `ChainFamily` 'sonic') the gas checks send no `time` (Sonic ignores it, as the engine's rounds do) and expect each
 // call to be charged a tenth of the gas it left unused, the chain's rule (core's `chargedGas`); the replays then
-// compare that charge with real receipts. On every chain, for information: the simulated block's time against its
+// compare that charge with the receipt of a real transfer that left gas unused (searched further back; none: a fail). On every chain, for information: the simulated block's time against its
 // base block's, and the largest gas limit among the transactions of the blocks read. No key, no project data, no
 // user address, no app or session. `eth_simulateV1` sends nothing to the network: it runs on a copy. The answers are
 // public chain data.
@@ -226,6 +226,14 @@ export const GAS_CAP_STEP = 1_000_000n;
 /** The plain transfers the intrinsic-gas replay looks for: in this many latest blocks, at most REPLAY_MAX of them. */
 export const REPLAY_BLOCKS = 300;
 /**
+ * On a Sonic chain, the transfer search reads up to this many blocks: it needs a transfer that left gas unused, to
+ * compare Sonic's unused-gas charge with a real receipt, and few do (5 of 354 plain transfers in about 600 Sonic
+ * testnet blocks, 2026-12-21; most wallets give a plain transfer exactly 21,000).
+ */
+export const SONIC_REPLAY_BLOCKS = 1_200;
+/** The blocks the transfer search may read on a chain of `family`. */
+export const replayBlocks = (family: ChainFamily): number => (family === 'sonic' ? SONIC_REPLAY_BLOCKS : REPLAY_BLOCKS);
+/**
  * How far behind the head the search may fall before it starts again from the new head (every REPLAY_HEAD_EVERY blocks
  * read it asks): on a fast chain a search reading blocks one by one falls behind (on Arbitrum Sepolia, about 0.25 s a
  * block, it was some 150 blocks behind after reading 70 on 2026-12-16), past what a provider keeping only recent state
@@ -249,9 +257,14 @@ export const atPlainTransferGas = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: 
   const limit = BigInt(r.tx.gas);
   return limit >= PLAIN_TRANSFER_GAS && r.gasUsed === chargedGas(family, PLAIN_TRANSFER_GAS, limit);
 };
-const replaysEnough = (rs: readonly ReplayTx[], family: ChainFamily): boolean => rs.length >= REPLAY_MAX && rs.some((r) => !atPlainTransferGas(r, family));
-/** The most transfers collected: REPLAY_MAX at a plain transfer's gas and REPLAY_MAX at anything else. */
-const keepReplay = (rs: readonly ReplayTx[], next: ReplayTx, family: ChainFamily): boolean => rs.filter((r) => atPlainTransferGas(r, family) === atPlainTransferGas(next, family)).length < REPLAY_MAX;
+/**
+ * The kind of transfer the search wants at least one of: on a Sonic chain one that left gas unused (its receipt's gas
+ * below its limit: only then is the unused-gas charge in it), elsewhere one not at a plain transfer's gas.
+ */
+export const wantedReplay = (r: Pick<ReplayTx, 'gasUsed' | 'tx'>, family: ChainFamily = 'ethereum'): boolean => (family === 'sonic' ? BigInt(r.tx.gas) > r.gasUsed : !atPlainTransferGas(r, family));
+const replaysEnough = (rs: readonly ReplayTx[], family: ChainFamily): boolean => rs.length >= REPLAY_MAX && rs.some((r) => wantedReplay(r, family));
+/** The most transfers collected: REPLAY_MAX of the wanted kind and REPLAY_MAX of the other. */
+const keepReplay = (rs: readonly ReplayTx[], next: ReplayTx, family: ChainFamily): boolean => rs.filter((r) => wantedReplay(r, family) === wantedReplay(next, family)).length < REPLAY_MAX;
 
 const hexQ = (n: bigint | number): string => `0x${BigInt(n).toString(16)}`;
 
@@ -409,11 +422,12 @@ export function replayParams(r: ReplayTx): unknown[] {
  * `overhead` other than the old rules' 21,002, at least one replay must have cost something other than 21,000 (a
  * value transfer costs that under both), else "not proven", a fail. On a Sonic chain a receipt's gas holds a tenth of
  * the gas the transfer left unused, and so must the replay's; "a plain transfer's gas" is then 21,000 plus that
- * (atPlainTransferGas), and the line says how many replays had gas left over (the unused-gas charge compared with
- * the chain's).
+ * (atPlainTransferGas). A pass there also needs a replay that ran of a transfer that left gas unused (its limit above
+ * its receipt's gas), the only kind whose receipt holds the unused-gas charge: else "not proven", a fail, as the
+ * charge was never compared with the chain's.
  */
 export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }[], overhead?: bigint, family: ChainFamily = 'ethereum'): { ok: boolean; line: string } {
-  if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${REPLAY_BLOCKS} blocks to replay: run the probe again later` };
+  if (replays.length === 0) return { ok: false, line: `intrinsic gas: no plain transfer in the latest ${replayBlocks(family)} blocks to replay: run the probe again later` };
   const charged: bigint[] = [];
   const skipped: string[] = [];
   let plain = 0;
@@ -440,6 +454,10 @@ export function describeReplay(replays: readonly { r: ReplayTx; answer: Answer }
   // old rules and the new alike: only a transfer the new rules charge differently shows the provider runs them.
   if (overhead !== undefined && overhead !== CLASSIC_OVERHEAD && plain === charged.length) {
     return { ok: false, line: `intrinsic gas: not proven: every transfer replayed cost ${PLAIN_TRANSFER_GAS}, as under the old rules too, and this chain's overhead is ${overhead}: run the probe again later` };
+  }
+  // Sonic: only a transfer that left gas unused shows the unused-gas charge; with none replayed it wasn't compared.
+  if (family === 'sonic' && withLeftover === 0) {
+    return { ok: false, line: `intrinsic gas: not proven: no transfer replayed left gas unused, so Sonic's unused-gas charge was not compared with the chain's${also}: run the probe again later` };
   }
   const sonic = family === 'sonic' ? `; ${withLeftover} with gas left over (the unused-gas charge as on the chain)` : '';
   return { ok: true, line: `intrinsic gas: ok, ${charged.length} real transfer(s) replayed, each charged exactly as on the chain (${charged.join(', ')})${sonic}${also}` };
@@ -661,7 +679,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     let top = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
     let n = top;
     const read = new Set<bigint>();
-    for (let scanned = 0; scanned < REPLAY_BLOCKS && !replaysEnough(replays, family); scanned++) {
+    for (let scanned = 0; scanned < replayBlocks(family) && !replaysEnough(replays, family); scanned++) {
       if (scanned > 0 && scanned % REPLAY_HEAD_EVERY === 0) {
         const head = BigInt(await ask<string>(o.rpcs[0], 'eth_blockNumber', []));
         if (head > top && head - n > REPLAY_MAX_LAG) [top, n] = [head, head];

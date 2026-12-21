@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FROM_SONIC from '../../../core/test/fixtures/sodax-sonic-bridge-sdk-built.json' with { type: 'json' };
 import TO_SONIC from '../../../core/test/fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import { sodaxSonicRouterWallet } from '../../../core/src/sodax-sonic.ts';
-import { SONIC_ROUTER_WALLET_NAME, startApprovePage } from '../../src/auth/approve-page.ts';
+import { OWN_ROUTER_WALLET_NAME, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
@@ -147,8 +147,8 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
     start(WITH_SONIC, mainnet);
     const wallet = sodaxSonicRouterWallet(ME);
     send(request(146, SONIC_ON, approval(wallet)));
-    expect(SONIC_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
-    expect(named()).toContain(SONIC_ROUTER_WALLET_NAME);
+    expect(OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
+    expect(named()).toContain(OWN_ROUTER_WALLET_NAME);
     expect(named()).toContain(wallet);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
@@ -160,7 +160,7 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(146, SONIC_ON, approval(spender)));
       expect(named(), spender).toBeNull();
-      expect(pageText()).not.toContain(SONIC_ROUTER_WALLET_NAME);
+      expect(pageText()).not.toContain(OWN_ROUTER_WALLET_NAME);
       page.stop();
     }
   });

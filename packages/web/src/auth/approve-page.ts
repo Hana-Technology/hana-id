@@ -268,7 +268,7 @@ export const TEST_APP_DEMO_DETAILS = `Test app with ${BRAND.company}’s real-mo
  * Who may spend an approval to the user's own Sodax wallet on Sonic (the approval before a bridge from Sonic), in the
  * "What changes" card's "Who can spend it" row, under the vault's Sonic switch.
  */
-export const SONIC_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
+export const OWN_ROUTER_WALLET_NAME = 'your Sodax wallet on Sonic';
 /** TEST_APP_DEMO_DETAILS with Sonic in its list of networks, under the vault's Sonic switch. */
 export const TEST_APP_DEMO_DETAILS_WITH_SONIC = `Test app with ${BRAND.company}’s real-money demo on: real-money requests on Base, Arbitrum, Sonic and Stellar, up to ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} each, always ask you first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account.`;
 /**
@@ -846,7 +846,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const routerWalletOf = (msg: { mainnetDemo?: true; mainnetDemoSonic?: true; address: string }, decoded: DecodedApproval): { namedSpender: { id: string; name: string } } | null => {
     if (!demoSonicOn(msg) || decoded.kind !== 'evm_tx' || decoded.chainId !== MAINNET_DEMO_SONIC_CHAIN_ID) return null;
     try {
-      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: SONIC_ROUTER_WALLET_NAME } };
+      return { namedSpender: { id: sodaxSonicRouterWallet(msg.address), name: OWN_ROUTER_WALLET_NAME } };
     } catch {
       return null;
     }

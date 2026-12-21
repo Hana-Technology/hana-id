@@ -225,6 +225,18 @@ describe('the input and the transaction’s value', () => {
     expect(read(withIntent(USDC_TO_ARBITRUM, (i) => ({ ...i, inputToken: token as Hex })))).toEqual(unread('unlisted_asset', `the token ${token}`));
   });
 
+  it('reads a `hub` member whose `tokens` is inherited as listing no tokens: S still reads, every token input is refused', () => {
+    const hub = Object.assign(Object.create({ tokens: SODAX_SONIC_TOKENS.tokens }) as object, { native: SODAX_SONIC_TOKENS.native }) as typeof SODAX_SONIC_TOKENS;
+    expect(hub.tokens).toBe(SODAX_SONIC_TOKENS.tokens);
+    const listing = { ...MAINNET_DEMO, hub };
+    expect(read(txOf(S_TO_BASE), { listing })).toEqual(read(txOf(S_TO_BASE)));
+    expect(read(txOf(S_TO_BASE), { listing })).toMatchObject({ kind: 'swap' });
+    for (const s of TOKEN_SWAPS) {
+      expect(read(txOf(s)), s.name).toMatchObject({ kind: 'swap' });
+      expect(read(txOf(s), { listing }), s.name).toMatchObject({ kind: 'unread', reason: 'unlisted_asset', why: expect.stringMatching(/^the token 0x[0-9a-fA-F]{40}$/u) });
+    }
+  });
+
   it('refuses a token intent that also sends S, by one wei or more', () => {
     for (const s of TOKEN_SWAPS) for (const value of [1n, BigInt(s.intent.inputAmount as string)]) expect(read({ ...txOf(s), value }), `${s.name} ${value}`).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
   });

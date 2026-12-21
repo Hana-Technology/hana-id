@@ -318,6 +318,15 @@ describe('the demo’s swap floor on a Sonic output', () => {
     expect(sonicSwapFloor(terms(ZERO, 10n ** 18n), book, HUB)).toMatchObject({ below: false });
   });
 
+  it('values no token for a `hub` member whose `tokens` is inherited (S still has its floor)', () => {
+    const book = live();
+    const inherited = Object.assign(Object.create({ tokens: HUB.tokens }) as object, { native: HUB.native }) as SodaxHubListing<DemoAsset>;
+    expect(inherited.tokens).toBe(HUB.tokens);
+    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, HUB)).toMatchObject({ below: false });
+    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, inherited)).toBe('unlisted');
+    expect(sonicSwapFloor(terms(ZERO, 10n ** 18n), book, inherited)).toMatchObject({ below: false });
+  });
+
   it('values the output at the book’s price, never at the listing entry’s own', () => {
     const book = live();
     const usdc = BigInt(book.assets.USDC.usdMicros);

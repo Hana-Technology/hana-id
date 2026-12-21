@@ -4944,8 +4944,8 @@ the deposit readers' `unread` (reason and words) or a `swap`: the listing's entr
 `amount` (the intent's input amount: what leaves the user), `creator`, `maxFee`, and the same `SodaxSwap` the deposit
 readers give (its `approved` is the input amount: what the contract takes from the sender). Checks, in order (the first
 that fails gives the refusal): exactly `createIntent`, canonical, nothing trailing; the caller's listing has its own
-`hub` member (`SODAX_SONIC_TOKENS` is what a caller passes); the input S (`0x0`) or one of its tokens
-(`unlisted_asset` otherwise), above 0; the value exactly the input for S, exactly 0 for a token; the receivers; the
+`hub` member (`SODAX_SONIC_TOKENS` is what a caller passes); the input S (`0x0`) or one of its own `tokens`
+(an inherited `tokens` lists none; `unlisted_asset` otherwise), above 0; the value exactly the input for S, exactly 0 for a token; the receivers; the
 source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAddress` the signer's 20 bytes; then
 `sodax-deposit.ts` `checkSwapDestination` and `checkSwapTerms`, shared with the deposit readers (exported from that
 module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
@@ -5068,8 +5068,8 @@ chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET
   field what it was. The reviewed card (`reviewed-programs.ts` `swapCard`) makes no card of a Sonic payout (no
   network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
 - **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
-  `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (none listed
-  yet, so it is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
+  `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (by its own
+  `tokens` only; none listed yet, so it is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
   ETH's), as `liveSwapFloor` does, never at the entry's own price; a refusal while valuing it is the request's.
 - **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
   fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0

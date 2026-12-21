@@ -736,6 +736,11 @@ describe('the record’s own Solana rules (offline)', () => {
     // The length word at another slot: no hub validator counts, so Solana's real keys fail too.
     const noLength: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators length' ? { ...w, slot: at(0) } : w)) } : p)) };
     expect(recordNetworkProblems(noLength).filter((p) => p.startsWith(`reviewed-programs ${CONN_CONFIG.id}: the validator key `) && p.endsWith('recorded on Sonic (none)'))).toHaveLength(2);
+    // The stranger's address with a byte set above it, at index 2's real slot: not an address word, so it links nothing.
+    for (const high of [`0x${'00'.repeat(11)}01${strangerAddress.slice(2)}`, `0x01${'00'.repeat(11)}${strangerAddress.slice(2)}`]) {
+      const dirty: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[2]' ? { ...w, value: high } : w)) } : p)) };
+      expect(strangerFails(dirty), high).toBe(true);
+    }
     // And the one way in: the stranger at index 2's real slot (as a re-review would record it) links.
     const replaced: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[2]' ? { ...w, value } : w)) } : p)) };
     expect(strangerFails(replaced)).toBe(false);

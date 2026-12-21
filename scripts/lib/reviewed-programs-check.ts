@@ -1885,6 +1885,26 @@ export function recordNetworkProblems(
     }
   }
 
+  // A storage record's words: each slot in shape (hex, at most 32 bytes), one word per slot and one per label. A second
+  // word at a slot would hold a second value for one word. A second word under a label would hide the first: the read
+  // keeps one value per label (the last), while these rules see the first, so the first's slot could change unseen.
+  for (const r of stored) {
+    const slots = new Map<bigint, string>();
+    const labels = new Set<string>();
+    for (const w of r.words) {
+      if (labels.has(w.label)) problems.push(`${TAG} ${r.id}: the label ${w.label} is recorded twice`);
+      labels.add(w.label);
+      if (typeof w.slot !== 'string' || !/^0x[0-9a-f]{1,64}$/iu.test(w.slot)) {
+        problems.push(`${TAG} ${r.id}: ${w.label}'s slot ${JSON.stringify(w.slot)} is out of shape (0x and 1 to 64 hex digits)`);
+        continue;
+      }
+      const at = BigInt(w.slot);
+      const first = slots.get(at);
+      if (first === undefined) slots.set(at, w.label);
+      else problems.push(`${TAG} ${r.id}: slot ${w.slot} is recorded twice (${first} and ${w.label})`);
+    }
+  }
+
   // Ownership, on each record's own network.
   for (const p of record.programs) {
     if (p.kind === 'evm-storage' && !proxyOn(p.network, p.contract)) problems.push(`${TAG} ${p.id}: ${p.contract} is no recorded proxy on ${JSON.stringify(p.network)}`);

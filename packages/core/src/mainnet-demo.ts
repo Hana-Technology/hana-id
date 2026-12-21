@@ -622,7 +622,8 @@ export function usdOfDown(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'p
 /**
  * The least a swap's minimum output may be worth, as a percentage of what it takes: checked only when both
  * the deposited and the output asset have live prices. On the fixed table a price can be several times the market (S's
- * ceiling is about 6.1 times its 2026-12-21 market), so the ratio means nothing there and there is no floor.
+ * ceiling is about 6.1 times its 2026-12-21 market), so the ratio means nothing there and there is no floor. A swap with
+ * S's price on either side (S or wS in or out) is not signed at all while S is on the fixed table (refuseOnFixedS).
  */
 export const MAINNET_DEMO_SWAP_FLOOR_PERCENT = 80n;
 
@@ -1303,6 +1304,15 @@ export function assessMainnetDemoDecoded(
   return { ok: true, network, usdMicros, capUsdMicros: cap, movements, ...ctx.found };
 }
 
+/**
+ * A swap valued at S's price on either side (S or wS in or out, by price asset) while S's price is on the fixed table:
+ * refused in the demo's "can't value" words. With S fixed such a swap would have no floor, and S's ceiling is several
+ * times its market, so nothing would hold its minimum to a fair price. Other fixed prices keep the old rule (no floor).
+ */
+function refuseOnFixedS(input: MainnetDemoAsset, output: MainnetDemoAsset, prices: MainnetDemoPriceBook): void {
+  if ((input === 'S' || output === 'S') && prices.assets.S.source !== 'live') cantValue('a swap valued at S’s price while S is on the fixed price table');
+}
+
 /** Every asset the demo lists, deposited or paid out, with the hub asset that names it. */
 function listedDemoAssets(): DemoAsset[] {
   const evm = Object.values(MAINNET_DEMO.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]);
@@ -1312,13 +1322,14 @@ function listedDemoAssets(): DemoAsset[] {
 
 /**
  * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price asset on the
- * fixed table. The output asset is the one in `listed` (default: every asset the demo lists) the intent's hub asset
+ * fixed table (but S fixed on either side refuses the swap: refuseOnFixedS). The output asset is the one in `listed` (default: every asset the demo lists) the intent's hub asset
  * names; `unlisted` (unreachable from the demo: the reader returns only a listed output, from the same listing) is
  * refused, as nothing could value it. Both sides are priced by price asset, never by symbol.
  */
 export function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook, listed: readonly DemoAsset[] = listedDemoAssets()): DemoSwapFloor | null | 'unlisted' {
   const output = listed.find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
   if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
+  refuseOnFixedS(terms.input.priceAsset, output.priceAsset, prices);
   if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }
@@ -1339,7 +1350,8 @@ export interface SonicSwapTerms {
 const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_DEMO, 'hub') ? (MAINNET_DEMO as { readonly hub?: SodaxHubListing<DemoAsset> }).hub : undefined;
 
 /**
- * A Sonic payout's floor, as liveSwapFloor's (null when either side's price asset is on the fixed table): the output is
+ * A Sonic payout's floor, as liveSwapFloor's (null when either side's price asset is on the fixed table, a refusal when
+ * that is S's): the output is
  * the entry of `hub` (default: MAINNET_DEMO's, none) that the intent's token names on Sonic, by its address there
  * (S for the zero address), never by hub asset, and is valued at the book's price for its price asset (wS at S's, WETH
  * at ETH's), never at its own `priceUsdMicros` or by its symbol. `unlisted` (nothing to value it with) is refused.
@@ -1347,6 +1359,7 @@ const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_D
 export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
   const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}).find(([a]) => eq(a, terms.outputToken))?.[1];
   if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
+  refuseOnFixedS(terms.input.priceAsset, output.priceAsset, prices);
   if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
 }

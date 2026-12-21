@@ -15,7 +15,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem
 import { describe, expect, it } from 'vitest';
 import { base64Decode, from0xHex, toHex } from '../src/bytes.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, sonicSwapFloor } from '../src/mainnet-demo.ts';
+import { DEMO_CANT_VALUE_WORDS, type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, sonicSwapFloor } from '../src/mainnet-demo.ts';
 import type { MainnetDemoPriceBook } from '../src/mainnet-demo-prices.ts';
 import { SOLANA_MAINNET_GENESIS_HASH, decodeSolanaTransaction } from '../src/solana/codec.ts';
 import {
@@ -350,9 +350,9 @@ describe('the demo’s swap floor on a Sonic output', () => {
       expect(over, token).toMatchObject({ below: false, minimumUsdMicros: ((atFloor + 1n) * price) / 10n ** 18n });
       expect(sonicSwapFloor(terms(token, (atFloor * 9n) / 10n), book, hub), token).toMatchObject({ below: true });
     }
-    // Its price asset on the fixed table: no floor, though the symbol's own would be live.
+    // Its price asset (S) on the fixed table: refused, though the symbol's own would be live; WETH keeps its floor.
     const fixedS = { ...book, assets: { ...book.assets, S: { ...book.assets.S, source: 'fixed' } } } as MainnetDemoPriceBook;
-    expect(sonicSwapFloor(terms('0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', 1n), fixedS, hub)).toBeNull();
+    expect(() => sonicSwapFloor(terms('0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', 1n), fixedS, hub)).toThrow(DEMO_CANT_VALUE_WORDS);
     expect(sonicSwapFloor(terms('0x50c42dEAcD8Fc9773493ED674b675bE577f2634b', 1n), fixedS, hub)).not.toBeNull();
   });
 

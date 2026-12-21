@@ -11362,7 +11362,73 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   without a `pk_test_` key, or for a chain missing from `evm.preview.chains`. Start it with
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev`
   (`HANA_LIVE_SMOKE_ENV=<env>` for another env); the ids the runner reads are in `apps/live-smoke/README.md`.
-- **The test app** (setup by hand, below), **the runner, the sign-in helper**: not built yet.
+- **The runner** (`apps/live-smoke/runner/`, built; its own Playwright project, not `apps/e2e`):
+  `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev`
+  (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
+  not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
+  - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
+    serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
+  - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
+  - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
+    (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
+    symlink) of the current user; the runner makes them 0700 and sets an open one back to 0700. Most runs find the
+    test wallet signed in. `smoke:live <env> --reset-profiles` removes the env's profiles once you type `reset`
+    (exit 0; anything else removes nothing, exit 3); the next run signs in again. The page stays `loading` until the client is ready, and a
+    `signed-out` counts only once it has stayed so for 1.5 s; then the sign-in step runs (`runner/signin-seam.ts`;
+    without the sign-in helper every check is "owed by hand"). Sign-in is refused while `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or
+    `NODE_DEBUG` is set (a harness verdict). A sign-in that throws is reported with a fixed phrase, never its error;
+    a check that throws keeps its first line, with bearer tokens, JWTs and 6-digit numbers taken out. Every browser context has fixed options (`SMOKE_CONTEXT_OPTIONS`): never a video, HAR,
+    trace or screencast; the sign-in step gets those options, the vault and page origins and the run's budget.
+  - Request ledger: every request of the browser (page, vault frame, windows) by host, with counts, statuses, failures
+    and timings. Never a path, query string, header or body; a provider's JSON answer is read only to spot a limit
+    error, then dropped.
+  - Budget (`runner/budget.json`, provisional until the spike counts one window's calls): per run 12 calls per preview
+    provider host, 20 per NEAR RPC host and 32 reads of the test inbox (`api.agentmail.to`; the sign-in helper makes at
+    most 31 a sign-in). A check names the calls it plans; one that would pass a cap, or needs a
+    host that refused us this run, is "not run: budget". A 429, 403 or limit error stops that host for the rest of the
+    run, never retried. Caps act before a step starts, not on a request in flight: a check, or a sign-in (its NEAR
+    reads go through the vault and are counted like every request), doesn't start when its hosts are spent or
+    refused (for sign-in: every NEAR host); a cap reached during a step stops only the steps after it, and the
+    report lists any host over its cap. Cool-down: 20 minutes between starts per env, one stamp per machine
+    (`.secrets/<env>/live-smoke/last-run.json` of the main checkout); `--force` overrides and the report says so, and
+    the report also says when no stamp was found.
+  - Verdicts: passed; ours; provider (named host: quota, CORS, slow or down); harness; wallet low; not run: budget;
+    owed by hand. Order of the evidence: a CSP refusal is ours; CORS, 429/403/limit, 5xx or timeout from a provider
+    is the provider's; a 5xx from our Workers is ours; every provider answered and the page or window still disagrees
+    is ours.
+  - Report: `apps/live-smoke/reports/<env>-<time>.md` and `.json` (gitignored), and one summary line, e.g.
+    `live smoke sandbox-dev: 1 passed, exit 0`.
+  - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
+    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
+    didn't build or port 5176 is taken).
+  - Checks are registered in `runner/checks/index.ts`; today only the example `personal-sign` (approve
+    `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
+    (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
+    with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
+- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
+  (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
+  into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
+  `.secrets/<env>/live-smoke/mailbox.json` (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
+  you can write to; refused otherwise) and the sender from `envs/<env>.json` `emailIssuer.from`. Then:
+  - checks the test calls page is on its loopback origin and clicks Sign in;
+  - checks the sign-in window is on the manifest's `authOrigin`, then types the inbox address;
+  - reads the inbox's message list every 3 s for up to 90 s (no resend, at most 31 reads, cut short by the step's
+    time limit) for the new code mail;
+  - checks the window's origin again, types the code and waits for the page to say signed in.
+
+  It logs "sign-in: signed in in N s" or the failure line, and returns these verdicts:
+  - **provider** (`api.agentmail.to`): "provider: quota" (429), or "provider: mail" (no mail in time, or the service
+    down);
+  - **not run: budget**: the inbox host's cap is reached;
+  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file),
+    or a mail with no readable code;
+  - **ours**: a wrong origin, the window or the vault failing, or no address shown.
+
+  Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
+  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
+  first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
+  sign-in" has what it accepts and what it never says.
+- **The test app** (setup by hand, below): not built yet.
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 
@@ -15378,9 +15444,12 @@ What follows is the original checklist; where it disagrees with the state above,
     `apps/api` `test:sandbox` had no `packages/web/src/envs.generated.ts` (it now writes it first when missing, as
     `apps/smoke` does); two `packages/web` tests waited a fixed number of event-loop turns for a request, then
     released nothing and ran into 5 s on the slower runner (they now wait for the request itself, at most 3 s); one
-    vault check read a sign-out's mark a step before it was cleared (it now waits for it). And WebKit can serve the
+    vault check read a sign-out's mark a step before it was cleared (it now waits for it). WebKit could also serve the
     Safari hand check's Try again load the script failures it kept (`network-change.spec.ts`; seen on Linux CI and
-    now and then on macOS): the steps after it are skipped on Linux CI's WebKit only, until mainnet prep.
+    about 1 run in 11 on macOS under load); `fix/ci-round-3` skipped the steps after Try again on Linux CI's WebKit.
+    That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
+    more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
+    browsers on every runner.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

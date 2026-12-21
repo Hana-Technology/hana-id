@@ -6117,7 +6117,7 @@ its chunks. When a network change fails one of those files after the HTML arrive
 waited for a word that couldn't come (up to 15 s for `/login`, the login's 5 minutes for `/login/callback` and
 `/login/email`, the request's 5 minutes for `/approve`).
 
-**The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1 kB of plain ES5) is the pages' one
+**The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1.6 kB of plain ES5) is the pages' one
 inline script, written by `pageHtml` (`scripts/build-auth-pages.ts`) right after the `<meta>` policy, before the
 title, every link and the module, and allowed by its SHA-256 alone in both policies (`docs/security.md` "Auth
 pages"). Unless `window.__hanaLoad` already exists (then it does nothing), it sets `window.__hanaLoad = { failed,
@@ -6133,11 +6133,11 @@ such error before the page started:
 
 1. `failed` is set. If `sessionStorage['hana:load-retry']` is not this path, it is set to the path, and 1 s later
    (`LOAD_RETRY_WAIT_MS`: a reload at the instant of the change can fail as a navigation, onto the browser's own error
-   page) the window reloads itself (`location.reload()`); while `navigator.onLine` is `false` it waits for `online`
+   page) the window reloads itself (`location.reload()`, after fresh requests for its files: below); while `navigator.onLine` is `false` it waits for `online`
    first, at most 10 s (`LOAD_OFFLINE_WAIT_MS`), and shows the line instead if it doesn't come.
 2. If the mark is already this path (the reloaded page failed too), or storage refuses the read or the write, nothing
    reloads by itself: the watcher writes "Couldn’t load." and a "Try again" button that reloads the window on each
-   click into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
+   click (with the same fresh requests first) into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
    `role="alert"`; a healthy page's document has no extra text or button).
 
 **Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
@@ -6218,12 +6218,31 @@ or the sign request goes on to its own window).
   and sponsored-action files, `packages/core/test/protocol.test.ts`, and `apps/e2e/tests/reject-reason.spec.ts` (three
   browsers).
 
-**WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
-back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache
-while the page that preloaded it is alive, and the reloaded page takes the same failure without asking again. There
-the one reload ends on the line and nothing loops. Against real dropped sockets "Try again" (a third load) did recover
-in WebKit (PR 481's review), so it may recover; a hand check in Safari is pending. A page whose own module or
-stylesheet failed comes back in WebKit too. Chromium and Firefox recover in every case tested.
+**Fresh files on every retry (WebKit, so every iPhone browser; the Tech Lead's call of 2026-12-21: fixed now, not at
+mainnet prep).** WebKit keeps a failed script or `<link rel="modulepreload">` in its memory cache and can hand that
+failure, without asking the network, to the reloaded page's load of the same URL: the window said "Couldn’t load."
+again with the network back (in the e2e harness every time a preloaded chunk had failed; after a healthy first load,
+on Linux WebKit on GitHub CI and about 1 run in 11 on macOS WebKit under load). So before each of its reloads, the one
+reload and every Try again (never on a page's first load), the watcher asks once more for each of the page's own files:
+for each `data-hana` tag (stylesheet, modulepreload chunks, module) whose URL is on the page's own origin, an `Image`
+whose `src` is that URL. A request of another kind for the same URL makes WebKit drop what it kept, so the reloaded
+page's tags go to the network. It waits until every request has answered (a JavaScript file is no image: an `error` is
+the usual answer) or `LOAD_FRESH_WAIT_MS` (3 s), then reloads. Without `Image` or with no such tag it reloads at once.
+
+- **Why an image:** `img-src 'self'` is the one same-origin request every auth page's policy already allows, so
+  neither policy changes. A `fetch(…, { cache: 'reload' })` would need `connect-src` for the page's own origin, which
+  most of these pages don't list (`/login` has no `connect-src` at all). A cache-busting query on the URLs would not
+  reach the chunks: the module's static imports name the plain URLs.
+- **Integrity and the policy are unchanged:** nothing the requests get is used. The reload loads the same HTML, whose
+  tags name the same URLs with the same `integrity` values, under the same policies, so a changed copy of a file is
+  still refused after Try again (the e2e test below serves one and sees the line again, the request still pending).
+- **Tests:** `packages/web/test/auth/load-watch.test.ts` (no request on a first load or before the retry's wait; one
+  per own tag at its own URL, own origin only; the reload once all answered, or at the bound, once; each Try again its
+  own round; tags and URL left as built; no `Image` or no tags reloads at once). `apps/e2e/tests/network-change.spec.ts`
+  now expects WebKit to recover in every case Chromium and Firefox do (the WebKit-only branches and Linux CI's skip of
+  the Safari hand check are gone), plus "Try again asks for the page’s own files once more, and a changed copy of its
+  scripts is still refused". A new window's first load is unchanged, so in WebKit it may still take a closed window's
+  kept failures; its one reload then recovers (that test allows 3 or 4 loads in WebKit).
 
 The vault frame is not a page of this template and is unchanged. Not covered, on purpose: the page's HTML itself
 failing (the navigation lands on the browser's own error page, where no Hana code runs; Chromium reloads it by itself

@@ -1,20 +1,17 @@
 name: Publish SDK packages
 
-# Publishes @hana-id/core, web, react and sodax (docs/operations.md "Releasing the SDK packages"). Manual dispatch
-# only, from main. Inert until all of these hold:
-#   - the npm-publish environment exists, limited to the branch main, and holds the NPM_TOKEN secret (never a
-#     repository or organisation secret: the gate fails the run on one; security sweep OPER-4, D452);
-#   - the four packages no longer say `"private": true` (npm refuses to publish a private package);
-#   - the registry, access and licence decisions in docs/operations.md are made.
-# Dry run is the default. Provenance (npm --provenance, signed through this workflow's OIDC token) needs a public
-# source repository; see docs/operations.md.
+# Publishes @hana-id/core, web, react and sodax to public npm (docs/operations.md "Releasing the SDK packages").
+# Manual dispatch only, run against an SDK tag sdk-v<x.y.z> ("Use workflow from" → the tag): the version is the tag's,
+# and every package.json must be at it. Inert until all of these hold:
+#   - the npm-publish environment exists, limited to the tag rule sdk-v* and nothing else (the gate fails the run
+#     otherwise);
+#   - each package's trusted publisher on npmjs.com names this repository, this file and the npm-publish environment
+#     (npm trusted publishing: an OIDC identity, no token; an NPM_TOKEN repository or organisation secret fails the run).
+# Dry run is the default. Provenance (--provenance, signed through this job's OIDC token) needs a public source
+# repository; see docs/operations.md.
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: The version to publish; must equal the four package.json versions (e.g. 0.1.0)
-        required: true
-        type: string
       dist_tag:
         description: npm dist-tag (next until a release is meant as the default install)
         required: true
@@ -35,7 +32,8 @@ concurrency:
 
 # Actions are pinned to commit SHAs (supply-chain safety); the comment gives the tag.
 jobs:
-  # In no environment, so a secret it sees is a repository or organisation one. scripts/publish-gate.mjs.
+  # In no environment, so a secret it sees is a repository or organisation one. Refuses any ref but an sdk-v tag and
+  # gives the tag's version to the other jobs. scripts/publish-gate.mjs.
   gate:
     name: Check the publish setup
     runs-on: ubuntu-latest
@@ -45,6 +43,7 @@ jobs:
       actions: read
     outputs:
       ready: ${{ steps.gate.outputs.ready }}
+      version: ${{ steps.gate.outputs.version }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -70,11 +69,13 @@ jobs:
     permissions:
       contents: read
     env:
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.gate.outputs.version }}
       DIST_TAG: ${{ inputs.dist_tag }}
     steps:
       - name: Check the inputs
         run: |
+          case "$GITHUB_REF" in refs/tags/sdk-v*) ;; *) echo "::error::run this against an sdk-v<x.y.z> tag"; exit 1 ;; esac
+          [ "$GITHUB_REF" = "refs/tags/sdk-v$VERSION" ] || { echo "::error::the version $VERSION is not the tag's"; exit 1; }
           echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$' || { echo "::error::version must be x.y.z or x.y.z-pre"; exit 1; }
           echo "$DIST_TAG" | grep -Eq '^[a-z][a-z0-9-]{0,31}$' || { echo "::error::dist_tag must be a lower-case tag name"; exit 1; }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -88,11 +89,11 @@ jobs:
           node-version: 22
           cache: ''
       - run: pnpm install --frozen-lockfile
-      - name: The four packages are at the requested version
+      - name: The four packages are at the tag's version
         run: |
           for p in core web react sodax; do
             v=$(node -p "require('./packages/$p/package.json').version")
-            [ "$v" = "$VERSION" ] || { echo "::error::@hana-id/$p is at $v, not $VERSION (pnpm --filter @hana-id/scripts sdk-version $VERSION)"; exit 1; }
+            [ "$v" = "$VERSION" ] || { echo "::error::@hana-id/$p is at $v, but the tag is sdk-v$VERSION: tag the commit whose packages are at $VERSION"; exit 1; }
           done
       - run: pnpm -r typecheck
       - run: pnpm -r test
@@ -112,44 +113,41 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Only this job gets the token and the OIDC permission, and it runs none of the repo's code: it publishes the
-  # tarballs the build job made. GitHub hands the environment's secret only to a run on the environment's allowed
-  # branch (main), however this file was edited on another branch.
+  # Only this job gets the OIDC permission, and it runs none of the repo's code: it publishes the tarballs the build job
+  # made. GitHub starts a job in the npm-publish environment only on a ref its rule allows (tags sdk-v*), however this
+  # file was edited on a branch, and npm's trusted publisher accepts only this file in that environment.
   publish:
     name: Publish
     needs: [gate, build]
-    if: needs.gate.outputs.ready == 'true' && github.ref == 'refs/heads/main'
+    if: needs.gate.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/sdk-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm-publish
     permissions:
       contents: read
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing and provenance
     env:
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.gate.outputs.version }}
       DIST_TAG: ${{ inputs.dist_tag }}
       DRY_RUN: ${{ inputs.dry_run }}
-      # Decision pending (docs/operations.md): "public" for a public @hana-id npm org, "restricted" for a private one.
-      NPM_ACCESS: restricted
+      # Public npm under @hana-id; each package's publishConfig.access says the same.
+      NPM_ACCESS: public
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdk-tarballs
           path: packs
+      # Node 24 for its npm 11: trusted publishing needs npm 11.5.1 or later (checked below).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
-          # Decision pending: the registry. npmjs.org for a public or private @hana-id org.
+          node-version: 24
           registry-url: https://registry.npmjs.org
-      # In dependency order.
+      # In dependency order. No token: npm exchanges this job's OIDC token for a short-lived publish credential, which
+      # works only for a package whose trusted publisher names this repository, this file and npm-publish.
       - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN is not set on the npm-publish environment: nothing is published (docs/operations.md, Releasing the SDK packages)."
-            exit 0
-          fi
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) is too old for trusted publishing (11.5.1 or later)"; exit 1; }
           flags="--provenance --access $NPM_ACCESS --tag $DIST_TAG"
           [ "$DRY_RUN" = "true" ] && flags="$flags --dry-run"
           for p in core web react sodax; do

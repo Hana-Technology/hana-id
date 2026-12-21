@@ -132,6 +132,61 @@ export function localPathProblems(pkgName: string, file: string, text: string, l
   return localPaths.filter((lp) => lp.length > 1 && text.includes(lp)).map((lp) => `${pkgName}: ${file} contains the local path ${lp}`);
 }
 
+/**
+ * Secret-shaped text that must never be in a tarball: private keys (PEM, a NEAR ed25519 secret key, a Stellar secret
+ * seed), registry, GitHub, Google, Slack and AWS credentials, and a signed JWT (a Google ID token).
+ */
+const SECRET_PATTERNS: readonly [RegExp, string][] = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/u, 'a PEM private key'],
+  [/\bed25519:[1-9A-HJ-NP-Za-km-z]{80,}/u, 'a NEAR secret key'],
+  [/\bS[A-Z2-7]{55}\b/u, 'a Stellar secret seed'],
+  [/\bnpm_[A-Za-z0-9]{36}\b/u, 'an npm token'],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/u, 'a GitHub token'],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/u, 'a Google API key'],
+  [/\bxox[abprs]-[0-9A-Za-z-]{10,}/u, 'a Slack token'],
+  [/\bAKIA[0-9A-Z]{16}\b/u, 'an AWS access key'],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}/u, 'a signed JWT'],
+];
+
+/** Problems in a text file's contents: anything shaped like a secret (named by kind; the match itself is never shown). */
+export function secretProblems(pkgName: string, file: string, text: string): string[] {
+  return SECRET_PATTERNS.filter(([re]) => re.test(text)).map(([, what]) => `${pkgName}: ${file} contains what looks like ${what}`);
+}
+
+/** The repository every package names; npm provenance checks the package's `repository` against it. */
+export const REPOSITORY_URL = 'git+https://github.com/Hana-Technology/hana-id.git';
+
+/** Dependency protocols that only mean something inside this workspace; a published manifest must have none. */
+const LOCAL_PROTOCOL = /^(workspace|catalog|link|file|portal):/u;
+
+/**
+ * Problems that stop a package from being published to public npm as intended, in its source or packed package.json:
+ * `"private": true`, a `publishConfig.access` other than `public`, a `repository` other than this one at the package's
+ * directory (npm provenance refuses a mismatch), no licence, or (`packed`) a workspace-only dependency protocol left in.
+ */
+export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Json>, { packed = false } = {}): string[] {
+  const problems: string[] = [];
+  const p = (m: string) => problems.push(`${pkg.name}: ${m}`);
+  if (manifest.name !== pkg.name) p(`name is ${JSON.stringify(manifest.name)}`);
+  if (manifest.private !== undefined && manifest.private !== false) p('is private (npm refuses to publish it)');
+  const publishConfig = manifest.publishConfig;
+  if (!isRecord(publishConfig) || publishConfig.access !== 'public') p('publishConfig.access is not "public"');
+  const repo = manifest.repository;
+  if (!isRecord(repo) || repo.type !== 'git' || repo.url !== REPOSITORY_URL) p(`repository is not { type: "git", url: "${REPOSITORY_URL}" }`);
+  else if (repo.directory !== pkg.dir) p(`repository.directory is ${JSON.stringify(repo.directory)}, not ${pkg.dir}`);
+  if (typeof manifest.license !== 'string' || manifest.license === '' || manifest.license === 'UNLICENSED') p('has no licence');
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) p('has no files list');
+  if (packed) {
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'] as const) {
+      const deps = manifest[field];
+      for (const [dep, range] of isRecord(deps) ? Object.entries(deps) : []) {
+        if (typeof range === 'string' && LOCAL_PROTOCOL.test(range)) p(`${field}.${dep} is ${JSON.stringify(range)}, which only resolves inside this workspace`);
+      }
+    }
+  }
+  return problems;
+}
+
 // ---- the partner guide's code samples ----
 
 /** The `ts` code blocks of one part of a Markdown file: from the line `start` to the line `end` (exclusive). */

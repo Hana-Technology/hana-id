@@ -2,7 +2,6 @@
   "name": "@hana-id/react",
   "version": "0.10.0",
   "description": "React bindings for Journear Passport (formerly Hana ID) over @hana-id/web: HanaProvider, useHana, useWallet.",
-  "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,6 +21,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",

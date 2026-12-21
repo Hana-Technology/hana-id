@@ -2,7 +2,6 @@
   "name": "@hana-id/core",
   "version": "0.10.0",
   "description": "Pure TypeScript core of Journear Passport (formerly Hana ID; no DOM): byte layouts, CKD, derivation v1, signers, decoders, token checks and protocol message schemas.",
-  "private": true,
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",
@@ -46,6 +45,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",

@@ -9605,13 +9605,16 @@ Fixed:
   approval for "Require review from Code Owners", so with one owner that setting would block every merge: no ruleset
   or branch protection may require it (`mainnet-readiness.md` 6.7; the org ruleset settings page wasn't checked, the
   Tech Lead looks at it by hand). As read through GitHub's API on 2026-12-17, no rule requires a review.
-- **OPER-4 (Low; D452)**: the publish token and the OIDC permission are now only in a `publish` job on the
-  `npm-publish` environment, which runs none of the repo's code; install, tests and packing are a separate job with
-  neither. GitHub gives the job the environment's secret only on the environment's allowed branch, however a branch
-  edits the workflow. The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts`)
-  fails the run on a repository-wide `NPM_TOKEN` and on an environment not limited to `main`. **Still to do by a
-  person before publishing**: create the environment (`docs/operations.md` "Releasing the SDK packages"). Required
-  reviewers aren't available on a private repository on GitHub Team, so the branch rule is the control.
+- **OPER-4 (Low; D452, D1219)**: the OIDC permission is only in a `publish` job on the `npm-publish` environment,
+  which runs none of the repo's code; install, tests and packing are a separate job without it. Publishing uses npm
+  trusted publishing (OIDC, no token; D1195), and only from an SDK tag `sdk-v<x.y.z>` whose version every package
+  carries (D1219): GitHub starts the job in the environment only on a ref the environment's rule allows (the tag rule
+  `sdk-v*`), however a branch edits the workflow, and npm accepts the OIDC identity only for this workflow file in that
+  environment. The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
+  `scripts/test/npm-publish.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
+  and on an environment not limited to exactly the tag rule `sdk-v*`. **Still to do by a person before publishing**:
+  create the environment and link the trusted publishers (`docs/operations.md` "Releasing the SDK packages",
+  "Release day"). The tag rule is the control.
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy
   checks the code hash on chain against the wasm it sent (upgrades already did). Outside dev envs new code must be a

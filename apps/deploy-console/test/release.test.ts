@@ -4,12 +4,12 @@
 // SHA256SUMS from a fixture repository, the temporary worktree always removed, the slot, and the page.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { type GitRun, type GitWrite, gitWriteIn } from '@hana-id/scripts/lib/deploy-env.ts';
 import { SDK_PACKAGES } from '@hana-id/scripts/lib/pack-check.ts';
-import { readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
+import { HELD_SDK_VERSIONS, heldSdkVersionProblem, readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
 import { writeSecretJson } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 import { createRecorder } from '@hana-id/scripts/lib/run-record.ts';
@@ -700,6 +700,21 @@ describe('the SDK tag: every check before it', () => {
     expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toContain('`sdk-v0.9.0` exists already (on origin; git fetch origin --tags).');
   });
 
+  it('refuses a held version (HELD_SDK_VERSIONS: 0.10.0, held for Sonic), naming why', () => {
+    expect(HELD_SDK_VERSIONS).toEqual({ '0.10.0': 'it ships with Sonic swaps, which are not finished' });
+    const held = sdkFixture({ versions: { core: '0.10.0', web: '0.10.0', react: '0.10.0', sodax: '0.10.0' } });
+    expect(refusals(sdkTagPlan(ENV, planDeps(held)))).toEqual(['SDK 0.10.0 is held: it ships with Sonic swaps, which are not finished. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
+    // With the hold lifted the same commit passes; a hold on another version refuses that one only.
+    expect(refusals(sdkTagPlan(ENV, planDeps(held, { heldVersions: {} })))).toEqual([]);
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture(), { heldVersions: { '0.9.0': 'a test hold' } })))).toEqual(['SDK 0.9.0 is held: a test hold. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture())))).toEqual([]);
+  });
+
+  it('heldSdkVersionProblem: exact versions only, own keys only', () => {
+    expect(heldSdkVersionProblem('0.10.0')).toMatch(/^SDK 0\.10\.0 is held: /u);
+    for (const v of ['0.9.0', '0.10.1', '0.10.0-rc.1', '0.10', 'toString', '__proto__', 'constructor']) expect(heldSdkVersionProblem(v), v).toBeNull();
+  });
+
   it('refuses a checkout with changes', () => {
     const f = sdkFixture();
     writeFileSync(join(f.work, 'stray.txt'), 'x');
@@ -948,6 +963,17 @@ describe('the SDK tarballs', () => {
     return { f, h, folder: join(releases, 'sdk-0.9.0'), tmpRoot };
   };
   const names = tarballNames('0.9.0');
+
+  it('refuses a held version before anything is built, naming why', async () => {
+    const f = taggedFixture();
+    const releases = join(f.dir, 'releases');
+    const h = sdkHarness(f, { tarballs: { pnpm: [process.execPath, fakePnpm(f.dir)], releasesDir: releases, tmpRoot: f.dir, heldVersions: { '0.9.0': 'a test hold' } } });
+    expect(h.start('sdk-tarballs')).toMatchObject({ ok: true });
+    await h.c.idle();
+    expect(h.c.state(ENV).run).toMatchObject({ exit: 1, result: { outcome: 'refused', files: [], why: 'SDK 0.9.0 is held: a test hold. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).' } });
+    expect(existsSync(join(releases, 'sdk-0.9.0'))).toBe(false);
+    expect(worktrees(f)).toHaveLength(1);
+  });
 
   it('builds the four from the tag in a temporary worktree, writes SHA256SUMS that checks, and removes the worktree', async () => {
     const { f, h, folder, tmpRoot } = setup();

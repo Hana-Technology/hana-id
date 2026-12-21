@@ -8,11 +8,14 @@ import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_SD
 import {
   type DemoAsset,
   MAINNET_DEMO,
+  type SwapTerms,
   demoValuation,
+  liveSwapFloor,
   mainnetDemoEvmChainsForSdk,
   mainnetDemoPricesForSdk,
   mainnetDemoState,
   pricedDemoAsset,
+  sonicPriceAssetOf,
 } from '../src/mainnet-demo.ts';
 import {
   MAINNET_DEMO_ASSETS,
@@ -266,5 +269,74 @@ describe('the book each SDK version is sent', () => {
       expect(sdk090TakesMainnetDemoPrices(sent), String(sdk)).toBe(true);
       expect(parsePortEvent({ v: 1, event: 'mainnetDemoPrices', data: sent })).not.toBeNull();
     }
+  });
+});
+
+describe('sonicPriceAssetOf', () => {
+  it('maps each Sonic token by address, without letter case', () => {
+    expect(sonicPriceAssetOf(WS)).toBe('S');
+    expect(sonicPriceAssetOf(WS.toLowerCase())).toBe('S');
+    expect(sonicPriceAssetOf(`0x${WS.slice(2).toUpperCase()}`)).toBe('S');
+    expect(sonicPriceAssetOf(SONIC_WETH.toLowerCase())).toBe('ETH');
+    expect(sonicPriceAssetOf(SONIC_USDT)).toBe('USDT');
+    expect(sonicPriceAssetOf(SONIC_USDC)).toBe('USDC');
+  });
+
+  it.each<[string, unknown]>([
+    ['an unmapped token', '0x0000000000000000000000000000000000000001'],
+    ['the zero address (the coin is `native`, not a token)', '0x0000000000000000000000000000000000000000'],
+    ['an address one character off', `${WS.slice(0, -1)}9`],
+    ['constructor', 'constructor'],
+    ['__proto__', '__proto__'],
+    ['toString', 'toString'],
+    ['hasOwnProperty', 'hasOwnProperty'],
+    ['empty', ''],
+    ['not a string', 42],
+  ])('refuses %s as unpriced', (_name, address) => {
+    expect(() => sonicPriceAssetOf(address as string)).toThrow(/no price for the token/u);
+  });
+});
+
+describe('the swap floor prices both sides by price asset, never by symbol', () => {
+  const WS_HUB = '0x1111111111111111111111111111111111111111';
+  const HOSTILE_HUB = '0x2222222222222222222222222222222222222222';
+  /** wS as a listed output, and a hostile listing that names USDC as its symbol but S as its price asset. */
+  const OUT_WS: DemoAsset = { ...W_S, sodaxHubAsset: WS_HUB };
+  const OUT_HOSTILE: DemoAsset = { symbol: 'USDC', priceAsset: 'S', decimals: 18, priceUsdMicros: 150_000n, sodaxHubAsset: HOSTILE_HUB };
+  const LISTED = [OUT_WS, OUT_HOSTILE];
+  /** 1 USDC (live $1.00) in, for at least `min` wS-sized units out. */
+  const terms = (hub: string, min: bigint): SwapTerms => ({ input: USDC_146, amount: 1_000_000n, outputHubAsset: hub, minOutputAmount: min });
+
+  it('wS out: valued at S’s live price (80% of $1.00 is 32 wS at $0.025)', () => {
+    expect(liveSwapFloor(terms(WS_HUB, 32n * WEI), LIVE, LISTED)).toEqual({ inputUsdMicros: 1_000_000n, minimumUsdMicros: 800_000n, below: false });
+    expect(liveSwapFloor(terms(WS_HUB, 32n * WEI - 1n), LIVE, LISTED)).toMatchObject({ below: true });
+  });
+
+  it('wS out with S on the fixed table: no floor; with ETH or USDT fixed instead: the floor holds', () => {
+    expect(liveSwapFloor(terms(WS_HUB, 1n), book(['S']), LISTED)).toBeNull();
+    expect(liveSwapFloor(terms(WS_HUB, 1n), book(['ETH', 'USDT']), LISTED)).toMatchObject({ below: true });
+  });
+
+  it('a hostile listing named USDC but priced as S is valued as S, and follows S’s source, not USDC’s', () => {
+    expect(liveSwapFloor(terms(HOSTILE_HUB, 32n * WEI), LIVE, LISTED)).toEqual({ inputUsdMicros: 1_000_000n, minimumUsdMicros: 800_000n, below: false });
+    // At USDC's price 1 unit (10^-18) would be worth nothing either way; 1 whole unit at $1 would pass, at S's $0.025 it doesn't.
+    expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), LIVE, LISTED)).toMatchObject({ below: true, minimumUsdMicros: 25_000n });
+    expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), book(['S']), LISTED)).toBeNull();
+    expect(liveSwapFloor(terms(HOSTILE_HUB, WEI), book(['USDC']), LISTED)).toBeNull();
+    expect(liveSwapFloor(terms(HOSTILE_HUB, 32n * WEI), book(['USDT', 'ETH']), LISTED)).toMatchObject({ below: false });
+  });
+
+  it('an input whose price asset is S is valued as S, whatever its symbol', () => {
+    const t: SwapTerms = { input: { ...W_S, symbol: 'USDC' }, amount: 40n * WEI, outputHubAsset: WS_HUB, minOutputAmount: 32n * WEI };
+    expect(liveSwapFloor(t, LIVE, LISTED)).toEqual({ inputUsdMicros: 1_000_000n, minimumUsdMicros: 800_000n, below: false });
+  });
+
+  it('an output no listing names, or a listing with no price asset, is unlisted', () => {
+    expect(liveSwapFloor(terms('0x3333333333333333333333333333333333333333', 1n), LIVE, LISTED)).toBe('unlisted');
+    expect(liveSwapFloor(terms(WS_HUB, 1n), LIVE, [{ ...OUT_WS, priceAsset: 'wS' as never }])).toBe('unlisted');
+  });
+
+  it('defaults to the demo’s own listing, which has no Sonic token yet', () => {
+    expect(liveSwapFloor(terms(WS_HUB, 1n), LIVE)).toBe('unlisted');
   });
 });

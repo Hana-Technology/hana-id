@@ -14652,7 +14652,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
    lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
    `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202): no `sdk-v0.10.0` tag and no 0.10.0 tarball for any partner or
-   the sample app until the Tech Lead releases it with Sonic.** A tarball built from a commit before the Sonic price
+   the sample app until the Tech Lead releases it with Sonic.** The hold is enforced: `HELD_SDK_VERSIONS`
+   (`scripts/lib/sdk-version.ts`) lists 0.10.0, and the deploy console's SDK tag step and tarball step both refuse a
+   listed version, naming why ("SDK 0.10.0 is held: …"; tested in `apps/deploy-console/test/release.test.ts`). The PR
+   that finishes Sonic removes its line; a hand-made tag is still refused by the tarball step. A tarball built from a commit before the Sonic price
    and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
    naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the

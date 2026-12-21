@@ -23,6 +23,19 @@ export function checkVersion(version: string): void {
 export const UNRELEASED_SDK_MINIMUMS: Readonly<Record<string, string>> = Object.freeze({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN });
 
 /**
+ * SDK versions that must not be tagged or packed yet, each with why (shown as the refusal). The deploy console's tag
+ * and tarball steps refuse a version listed here (heldSdkVersionProblem); the PR that ends a hold removes its line.
+ * 0.10.0 ships with Sonic swaps: until then a 0.10.0 tag or tarball would reach partners without them.
+ */
+export const HELD_SDK_VERSIONS: Readonly<Record<string, string>> = Object.freeze({ '0.10.0': 'it ships with Sonic swaps, which are not finished' });
+
+/** Why `version` may not be tagged or packed (it is in `held`, exactly), or null. */
+export function heldSdkVersionProblem(version: string, held: Readonly<Record<string, string>> = HELD_SDK_VERSIONS): string | null {
+  if (!Object.hasOwn(held, version)) return null;
+  return `SDK ${version} is held: ${held[version]}. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts)`;
+}
+
+/**
  * Throws when `version` is below one of UNRELEASED_SDK_MINIMUMS, by the vault's own rule (`sdkAtLeast`): a pre-release
  * of the minimum (`0.10.0-rc.1`) is below it, as the vault sends it the older view.
  */

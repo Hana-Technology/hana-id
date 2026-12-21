@@ -71,7 +71,7 @@ import {
 import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN } from './demo-config.ts';
 import { sdkAtLeast } from './support-id.ts';
-import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
+import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, MAINNET_DEMO_SONIC_PRICE_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
 
 export {
   MAINNET_DEMO_ASSETS,
@@ -346,7 +346,7 @@ export type DemoAssessment =
  * show it and its EVM provider lets exactly these chains through its early check. The vault stays the authority.
  * `sdk` is the version the SDK's `hana:hello` named: Arbitrum is named only to an SDK at MAINNET_DEMO_ARBITRUM_SDK_MIN or
  * later, and Sonic only at MAINNET_DEMO_SONIC_SDK_MIN or later (an older one's check drops an event naming either);
- * anything else (none, malformed, a pre-release) gets Base alone (mainnetDemoEvmChainsForSdk).
+ * none or malformed gets Base alone, and a pre-release counts as below its own version (mainnetDemoEvmChainsForSdk).
  */
 export function mainnetDemoState(sdk: string | null | undefined): { evmChains: number[]; stellarNetworkPassphrase: string; txCapUsdMicros: string; pricesReviewedAt: string; pricesValidUntilMs: number } {
   return {
@@ -366,8 +366,8 @@ const EVM_CHAIN_SDK_MIN: Readonly<Record<number, string | null>> = Object.freeze
 
 /**
  * `chains` less each one the SDK's check would drop the whole event for (EVM_CHAIN_SDK_MIN), in the caller's order;
- * which chains may be listed at all is the caller's (MAINNET_DEMO.evm). None, malformed or a pre-release counts as
- * below every minimum.
+ * which chains may be listed at all is the caller's (MAINNET_DEMO.evm). None or malformed is below every minimum; a
+ * pre-release is below its own version's minimum and those above (`0.10.0-rc.1` is below 0.10.0, not 0.9.0).
  */
 export function mainnetDemoEvmChainsForSdk(chains: readonly number[], sdk: string | null | undefined): number[] {
   return chains.filter((c) => {
@@ -380,7 +380,8 @@ export function mainnetDemoEvmChainsForSdk(chains: readonly number[], sdk: strin
 /**
  * The prices the vault sends an SDK (the `mainnetDemoPrices` port event): the whole book (eight assets) to an SDK whose
  * `hana:hello` names both MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN or later, else the
- * four-asset view (an older SDK's check drops any other book; none, malformed or a pre-release gets the view too).
+ * four-asset view (an older SDK's check drops any other book; none, malformed or a pre-release of 0.10.0 or lower
+ * gets the view too).
  */
 export function mainnetDemoPricesForSdk(book: MainnetDemoPriceBook, sdk: string | null | undefined): MainnetDemoPricesEvent {
   return sdkAtLeast(sdk, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN) && sdkAtLeast(sdk, MAINNET_DEMO_SONIC_SDK_MIN) ? book : mainnetDemoPagePrices(book);
@@ -419,8 +420,8 @@ export function usdOfDown(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'p
 
 /**
  * The least a swap's minimum output may be worth, as a percentage of what it takes: checked only when both
- * the deposited and the output asset have live prices. On the fixed table a price is up to five times the market, so
- * the ratio means nothing there and there is no floor.
+ * the deposited and the output asset have live prices. On the fixed table a price can be several times the market (S's
+ * ceiling is about 6.1 times its 2026-12-21 market), so the ratio means nothing there and there is no floor.
  */
 export const MAINNET_DEMO_SWAP_FLOOR_PERCENT = 80n;
 
@@ -552,7 +553,8 @@ function demoRoute(route: SodaxRoute): DemoRoute {
 export type DemoSpokeDeposit = SodaxSpokeDeposit;
 
 /** A read swap's terms, for the minimum's floor: the deposit (its listed asset and amount) and the intent's output. */
-interface SwapTerms {
+/** A read swap's terms, as the floor needs them. */
+export interface SwapTerms {
   readonly input: DemoAsset;
   readonly amount: bigint;
   readonly outputHubAsset: string;
@@ -629,6 +631,16 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   out.push({ what: erc20 === ERC20_APPROVE ? 'approval' : 'token', symbol: asset.symbol, amount, usdMicros: value(amount, asset) });
   if (tx.value > 0n) out.push({ what: 'send', symbol: native.symbol, amount: tx.value, usdMicros: value(tx.value, native) });
   return out;
+}
+
+/**
+ * The price asset of a Sonic token by address (MAINNET_DEMO_SONIC_PRICE_ASSETS), compared without letter case, own
+ * keys only; an address it doesn't map is refused (`mainnet_demo_unpriced`), never given a price.
+ */
+export function sonicPriceAssetOf(address: string): MainnetDemoAsset {
+  const tokens = MAINNET_DEMO_SONIC_PRICE_ASSETS.tokens;
+  const hit = typeof address === 'string' ? Object.keys(tokens).find((a) => eq(a, address)) : undefined;
+  return hit === undefined ? unpriced(`the token ${String(address)}`) : (tokens[hit] as MainnetDemoAsset);
 }
 
 function tokenOf(chain: DemoEvmChain, address: string): DemoAsset {
@@ -938,12 +950,13 @@ function listedDemoAssets(): DemoAsset[] {
 }
 
 /**
- * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price on the fixed
- * table. The output asset is the listed one the intent's hub asset names; `unlisted` (unreachable: the reader returns
- * only a listed output, from the same listing) is refused, as nothing could value it.
+ * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price asset on the
+ * fixed table. The output asset is the one in `listed` (default: every asset the demo lists) the intent's hub asset
+ * names; `unlisted` (unreachable from the demo: the reader returns only a listed output, from the same listing) is
+ * refused, as nothing could value it. Both sides are priced by price asset, never by symbol.
  */
-function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook): DemoSwapFloor | null | 'unlisted' {
-  const output = listedDemoAssets().find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
+export function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook, listed: readonly DemoAsset[] = listedDemoAssets()): DemoSwapFloor | null | 'unlisted' {
+  const output = listed.find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
   if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
   if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
   return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });

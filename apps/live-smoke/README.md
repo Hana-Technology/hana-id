@@ -52,7 +52,8 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
 - Writes `reports/<env>-<time>.md` and `.json` (gitignored) and prints one summary line. Exit codes: 0 passed, 1 ours,
   2 provider, harness, wallet or budget trouble, 3 didn't start (`runner/verdicts.ts` `EXIT`).
 - A check: `{ id, title, engines?, uses?(origins), run(ctx) }` (`runner/checks.ts`), registered in
-  `runner/checks/index.ts`. The example is `runner/checks/personal-sign.ts`.
+  `runner/checks/index.ts`. The example is `runner/checks/personal-sign.ts`; the approval window checks (`window-reload`,
+  `window-close`, `window-try-again`) are in `runner/checks/window-checks.ts`.
 
 ```sh
 corepack pnpm --filter @hana-id/live-smoke test               # the page's and the runner's unit tests

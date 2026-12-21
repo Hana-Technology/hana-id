@@ -831,7 +831,10 @@ describe('D897 after review: fresh, quiet, true and focus', () => {
       return answer(u, c);
     };
     h.devices.openFront();
-    for (let i = 0; i < 200 && !sent; i++) await new Promise((r) => setImmediate(r));
+    // Until the read is really sent, not for a count of turns: the request is signed on WebCrypto's thread pool first,
+    // and on a busy machine a few hundred turns pass before that. Releasing earlier releases nothing, the read is
+    // then never answered, and the idle wait below runs into the test's own time limit.
+    await turnsUntil(() => sent, 'the read sent');
     const elsewhere = document.createElement('button');
     document.body.append(elsewhere);
     elsewhere.focus();
@@ -1077,7 +1080,7 @@ describe('D901: the email part of “What these apps get from you” on a wallet
     h2.click('home-stop-email-app-s1-app_sodax1');
     h2.answer = () => new Promise<Response>((r) => (release = r));
     h2.click('home-stop-email-app-s1-app_sodax1-confirm-go');
-    for (let i = 0; i < 100 && !h2.calls.some((c) => c.method === 'POST'); i++) await new Promise((r) => setImmediate(r));
+    await turnsUntil(() => h2.calls.some((c) => c.method === 'POST'), 'the stop sent');
     h2.devices.leaveApp();
     h2.mountApp('s1');
     release(json(200, { state: 'declined', revoked: 1 }));

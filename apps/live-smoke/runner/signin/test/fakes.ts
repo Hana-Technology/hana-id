@@ -4,7 +4,7 @@ import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxMessage } from '../agentmail.ts';
-import type { SignInContext, SignInPage } from '../types.ts';
+import type { CoreContext, SignInPage } from '../types.ts';
 
 export const SENDER = 'Journear Passport (testnet) <team@hanawallet.io>';
 export const T0 = Date.parse('2026-12-21T10:00:00.000Z');
@@ -55,7 +55,7 @@ export interface World {
   logs: string[];
   /** Called when the popup sends a code. */
   onSend: (w: World) => void;
-  ctx: SignInContext;
+  ctx: CoreContext;
 }
 
 export class FakePopup implements SignInPage {
@@ -104,6 +104,9 @@ export class FakePopup implements SignInPage {
   url(): string {
     return this.href;
   }
+  async textContent(): Promise<string | null> {
+    return null;
+  }
   async $(sel: string): Promise<unknown> {
     if (sel === '#email-address') return this.chooser ? null : {};
     return {};
@@ -148,6 +151,11 @@ export class FakePage implements SignInPage {
   }
   url(): string {
     return this.href;
+  }
+  /** What `[data-address]` shows once signed in. */
+  address = `0x${'ab'.repeat(20)}`;
+  async textContent(sel: string): Promise<string | null> {
+    return sel === '[data-address]' ? (this.state === 'signed-in' ? this.address : '') : null;
   }
   async $(): Promise<unknown> {
     return {};

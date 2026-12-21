@@ -11391,19 +11391,29 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     `personal_sign`, expect `signed`; no provider call). Tests: `corepack pnpm --filter @hana-id/live-smoke test`
     (unit) and `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e` (the runner against the local e2e stack,
     with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`).
-- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): signs in with the ordinary email
-  login into the env's test inbox. It reads `.secrets/<env>/live-smoke/mailbox.json` (0600, `{ "provider":
-  "agentmail", "inbox", "apiKey" }`, in a folder only you can write to; refused otherwise), checks the test calls page
-  is on its loopback origin, clicks Sign in, checks the sign-in window is on the manifest's `authOrigin`, types the inbox
-  address, reads the inbox's message list every 3 s for up to 90 s (no resend) for the new code mail from the
-  manifest's `emailIssuer.from`, checks the window's origin again, types the code and waits for the page to say signed
-  in. A kept session is reported "already signed in" with no mail. It reports "signed in in N s" or a reason: "the inbox
-  key was refused" (401/403: check the key in the file), "provider: quota" (429), "provider: mail" (no mail in time or
-  the service down), "not run: budget", a wrong origin, or a refused secret file or recorder. Each sign-in spends one
-  code of the mailbox's limits (5 per 15 min on sandbox-dev). Run it with no `DEBUG`, `PWDEBUG` or `DEBUG_FILE` set and
-  with tracing, video, HAR and screencast off until it returns; it refuses what it can see. The first live run
-  confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's sign-in" has what
-  it accepts and what it never says.
+- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
+  (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
+  into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
+  `.secrets/<env>/live-smoke/mailbox.json` (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
+  you can write to; refused otherwise) and the sender from `envs/<env>.json` `emailIssuer.from`. Then:
+  - checks the test calls page is on its loopback origin and clicks Sign in;
+  - checks the sign-in window is on the manifest's `authOrigin`, then types the inbox address;
+  - reads the inbox's message list every 3 s for up to 90 s (no resend, at most 31 reads, cut short by the step's
+    time limit) for the new code mail;
+  - checks the window's origin again, types the code and waits for the page to say signed in.
+
+  It logs "sign-in: signed in in N s" or the failure line, and returns these verdicts:
+  - **provider** (`api.agentmail.to`): "provider: quota" (429), or "provider: mail" (no mail in time, or the service
+    down);
+  - **not run: budget**: the inbox host's cap is reached;
+  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file),
+    or a mail with no readable code;
+  - **ours**: a wrong origin, the window or the vault failing, or no address shown.
+
+  Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
+  itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG` or `DEBUG_FILE`, as the runner does. The
+  first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
+  sign-in" has what it accepts and what it never says.
 - **The test app** (setup by hand, below): not built yet.
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)

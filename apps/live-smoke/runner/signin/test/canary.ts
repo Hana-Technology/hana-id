@@ -1,7 +1,7 @@
 // The canary runs for the no-leak tests: every channel the helper reads from is poisoned with the secrets (errors
 // from fetch and from the page that quote the URL, the key, the address or the code), and everything the helper says
 // (each log line and the whole result) is searched for any form of them.
-import { signIn } from '../signin.ts';
+import { signInCore } from '../signin.ts';
 import { type Secrets, type World, codeMail, secretFile, world } from './fakes.ts';
 
 export const CANARY: Secrets = { inbox: 'Canary.Inbox+lss@agentmail.to', apiKey: 'am_not-real_CANARY_c4n4ry_9f8e7d6c5b4a', code: '864209' };
@@ -64,7 +64,7 @@ export async function said(name: string): Promise<{ logs: string; result: string
   let threw = false;
   let out = '';
   try {
-    out = JSON.stringify(await signIn(w.page, w.ctx));
+    out = JSON.stringify(await signInCore(w.page, w.ctx));
   } catch (e) {
     threw = true;
     out = String(e instanceof Error ? `${e.message} ${e.stack}` : e);

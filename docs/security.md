@@ -1811,6 +1811,10 @@ provider's API and types the code, as a person would.
   or an escaped line break, plus any bearer token and any 6-digit run in an error. Tests run every failure with a
   canary key, address and code and search the logs and the result; a mutant with redaction off shows the search
   catches a leak on both (`runner/signin/test/canary*.test.ts`).
+- **The runner's seam** (`runner/signin/seam.ts`). The runner passes the env's name, its origins (the window is checked
+  against `origins.authOrigin`), the test page's origin, the context options it really used, the budget, the step's time
+  limit and its log. The helper finds the secret's path and the sender itself, puts its line into the run's log, and
+  returns only a verdict or the page's EVM address: never a code, a token, the inbox address or a key.
 - **No address changes.** It signs in as that one address on the env's test app; nothing here touches how a path or key
   is derived.
 

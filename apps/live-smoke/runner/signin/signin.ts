@@ -21,7 +21,7 @@
 import { AGENTMAIL_HOST, addressOf, codeIn, pickMail, readInbox, type InboxRead } from './agentmail.ts';
 import { MailboxFileError, readMailboxSecret, type MailboxSecret } from './mailbox.ts';
 import { describeError, redactor } from './redact.ts';
-import type { SignInContext, SignInFailure, SignInPage, SignInResult } from './types.ts';
+import type { CoreContext, SignInFailure, SignInPage, CoreResult } from './types.ts';
 
 export const SEL = {
   state: 'body[data-state]',
@@ -45,6 +45,8 @@ const MAX_DOWN_IN_A_ROW = 3;
 const STEP_MS = 20_000;
 /** From the code typed to the page signed in (the vault verifies, reads the chain and derives the key). */
 export const SIGNED_IN_MS = 90_000;
+/** Kept for the code and the vault when the runner's time limit cuts the mail wait short. */
+const SIGNED_IN_RESERVE_MS = 30_000;
 /** The longest failure line, cut after redaction. */
 const MAX_LINE = 300;
 
@@ -80,8 +82,8 @@ const originOf = (url: string): string | null => {
 const LOOPBACK = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/u;
 
 /** The recorders that can be seen: the context's options, the page's video and Playwright's debug logging. */
-function assertNoRecorder(page: SignInPage, ctx: SignInContext): void {
-  const o = ctx.contextOptions as SignInContext['contextOptions'] | undefined;
+function assertNoRecorder(page: SignInPage, ctx: CoreContext): void {
+  const o = ctx.contextOptions as CoreContext['contextOptions'] | undefined;
   if (!o || typeof o !== 'object') throw new Stop('ours', 'recording-on', 'refused: the runner gave no context options');
   if (o.recordVideo !== undefined) throw new Stop('ours', 'recording-on', 'refused: the browser context records video (recordVideo)');
   if (o.recordHar !== undefined) throw new Stop('ours', 'recording-on', 'refused: the browser context records a HAR file (recordHar)');
@@ -100,24 +102,25 @@ export const DEBUG_SWITCHES = ['DEBUG', 'PWDEBUG', 'DEBUG_FILE'] as const;
 /** The second guard: drops any trace in progress unsaved (Playwright's `stop()` with no path never throws). */
 const discardTrace = (page: SignInPage): Promise<void> => page.context().tracing.stop().catch(() => undefined);
 
-export async function signIn(page: SignInPage, ctx: SignInContext): Promise<SignInResult> {
+export async function signInCore(page: SignInPage, ctx: CoreContext): Promise<CoreResult> {
   const now = ctx.now ?? Date.now;
   const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const f = ctx.fetch ?? fetch;
   const t0 = now();
+  const deadline = t0 + (ctx.timeoutMs ?? Number.POSITIVE_INFINITY);
   let reads = 0;
   let secret: MailboxSecret | null = null;
   let code: string | null = null;
   // Built at each use: the secrets it knows grow as the sign-in goes on.
   const redact = (t: string) => redactor([secret?.apiKey, secret?.inbox, secret?.inbox.split('@')[0], code])(t);
   const log = (line: string) => ctx.log?.(redact(line));
-  const done = (alreadySignedIn: boolean): SignInResult => {
+  const done = (alreadySignedIn: boolean): CoreResult => {
     const seconds = Math.round((now() - t0) / 1000);
     return { ok: true, seconds, alreadySignedIn, inboxReads: reads, line: alreadySignedIn ? 'already signed in' : `signed in in ${seconds} s` };
   };
 
   try {
-    const budget = ctx.budget as SignInContext['budget'] | undefined;
+    const budget = ctx.budget as CoreContext['budget'] | undefined;
     if (!budget || typeof budget.take !== 'function') throw new Stop('ours', 'budget', 'not run: budget (the runner gave no provider budget)');
     if (!LOOPBACK.test(ctx.pageOrigin)) throw new Stop('ours', 'wrong-origin', 'refused: the test page’s origin must be a loopback http origin');
     const authOrigin = originOf(ctx.authOrigin);
@@ -183,7 +186,7 @@ export async function signIn(page: SignInPage, ctx: SignInContext): Promise<Sign
     await popup.waitForSelector(SEL.code, { state: 'visible', timeout: STEP_MS });
     log('sign-in: code asked for; waiting for the mail');
 
-    const until = askedAt + MAIL_WAIT_MS;
+    const until = Math.min(askedAt + MAIL_WAIT_MS, deadline - SIGNED_IN_RESERVE_MS);
     while (code === null && now() < until) {
       await sleep(POLL_MS);
       const r = await read(new Date(askedAt - 60_000));
@@ -209,7 +212,8 @@ export async function signIn(page: SignInPage, ctx: SignInContext): Promise<Sign
       // The window closes itself once the code is taken; a click that ends with it closed is fine.
       if (!popup.isClosed()) throw e;
     }
-    await page.waitForSelector(SEL.settled, { state: 'attached', timeout: SIGNED_IN_MS }).catch(() => undefined);
+    const settleMs = Math.max(1_000, Math.min(SIGNED_IN_MS, deadline - now()));
+    await page.waitForSelector(SEL.settled, { state: 'attached', timeout: settleMs }).catch(() => undefined);
     const after = await page.getAttribute('body', 'data-state', { timeout: STEP_MS });
     if (after !== 'signed-in') throw new Stop('ours', 'not-signed-in', REASONS['not-signed-in']);
     return done(false);

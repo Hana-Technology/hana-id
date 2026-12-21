@@ -27,7 +27,7 @@
   },
   "usdc.balanceOf(vault)": "37042629113",
   "rateLimits()": {
-    "_about": "The vault's `rateLimits()` (IRateLimits): an ERC-1967 proxy (the same 163-byte proxy build as the other Sodax proxies on Sonic), owned by Sodax's Safe on Sonic, read a few blocks later (84,405,053 and 84,405,056). From its verified source (the D5 reading, SonicScan): it limits a vault's share supply and a holder's share balance, nothing per token; any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults; the USDC vault has a supply floor of 100,000 sodaUSDC, which a bridge (minting then burning the same shares) can't trip. Not yet on the upgrade watch.",
+    "_about": "The vault's `rateLimits()` (IRateLimits): an ERC-1967 proxy (the same 163-byte proxy build as the other Sodax proxies on Sonic), owned by Sodax's Safe on Sonic, read a few blocks later (84,405,053 and 84,405,056). From its verified source (the D5 reading, SonicScan): it limits a vault's share supply and a holder's share balance, nothing per token; any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults; the USDC vault has a supply floor of 100,000 sodaUSDC, which a bridge (minting then burning the same shares) can't trip. On the upgrade watch: its code and owner as `sodax-vault-rate-limits`, the vault's `rateLimits()` word as `sodax-usdc-vault-settings`.",
     "proxy": "0xA1986e8B7FE5657822e593297cfA1A85354911CC",
     "proxyBytes": 163,
     "proxyCodeHash": "0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2",

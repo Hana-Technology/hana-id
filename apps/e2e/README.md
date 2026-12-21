@@ -177,7 +177,9 @@ storage; after the sign-in ends Back and Forward still move between what is on s
 signed-out page only. `tests/home-export.spec.ts` "D893: the browser’s Back out of an open wallet" shows a derived key,
 goes Back (the key is erased from the page), then Forward (the page with the move flow collapsed, no key, no new derive).
 `tests/home-devices.spec.ts` opens Devices from its row under "Your account" (one read) and at `/home?view=devices`
-(one read, then Back to the list and Forward without a read). The rows' locator is `homeRow(page, appName)`
+(one read, then Back to the list and Forward without a read). The front page is drawn whole again when the wallets
+arrive, so a test waits for the list (`#home-mine-list`'s rows) before it holds on to anything in the page: the
+"Your account" rows are there from the loading draw. The rows' locator is `homeRow(page, appName)`
 (`tests/home-steps.ts`) or `.home-row[data-scope="…"]`. With reduced motion (D905 as amended by D906) its rows test
 also checks the brand's own rule as Home ships it, in all three browsers: the loading spinners (`.jp-btn .spin`,
 `.jp-provider .spin`, `.jp-iconfield .spin`) run `jp-spin-pulse` for ever (2 s, ease-in-out, keyframes of opacity

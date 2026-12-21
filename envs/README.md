@@ -259,7 +259,10 @@ spare asked, alone, and so on. An answer ends the list whatever it says: a disag
 skipped past, and `rpc` is never replaced. The whole list shares that read's one limit (8 s), so a sign-in waits no
 longer than with `rpcFallback` alone. Each spare stands in for `rpcFallback`, so the schema holds it to the same
 rules: not `rpc`'s host and, outside `local*` envs, not `rpc`'s registrable domain; no host twice in the list
-(`rpcFallback` included); refused without `rpcFallback`. The plain fallback, the warm-up, the API's own list and the
+(`rpcFallback` included); refused without `rpcFallback`. Its host must be a plain DNS name under a registrable domain
+(or loopback): no wildcard (`*.zan.top`), no `;` or other punctuation that would widen or split the pages'
+`connect-src`, no IP, and no user name or password in the URL; `rpc` and `rpcFallback` get the same host rule
+(`nearHostProblem`). The plain fallback, the warm-up, the API's own list and the
 operators' scripts don't read it. It is built into the pages and their CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change
 needs a page build and a redeploy of the API and both page Workers (`pnpm deploy:env`). sandbox-dev:
 `https://api.zan.top/near-testnet` (ZAN, Ant Group's node service, another operator than FastNear), after dRPC.

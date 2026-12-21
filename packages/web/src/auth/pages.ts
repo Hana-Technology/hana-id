@@ -4,6 +4,7 @@
 // (frame-ancestors only works as a header).
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
+import { SAFE_NEAR_ORIGIN_RE } from '../near-origin.ts';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { GOOGLE_TOKENINFO_ORIGIN } from './google-origins.ts';
 import { LOAD_WATCH_HASH } from './load-watch.ts';
@@ -62,14 +63,23 @@ export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
-/** The `rpcFallbackSpares` origins not already `rpc`'s or `rpcFallback`'s, each once, in order (only with `rpcFallback`). */
+/**
+ * The `rpcFallbackSpares` origins not already `rpc`'s or `rpcFallback`'s, each once, in order (only with
+ * `rpcFallback`); one that isn't a plain origin (SAFE_NEAR_ORIGIN_RE: a `*` or `;` would widen or split the
+ * directive) is never listed, as the reader never asks it.
+ */
 const spareOrigins = (env: Pick<HanaEnv, 'rpc' | 'rpcFallback'> & Partial<Pick<HanaEnv, 'rpcFallbackSpares'>>): string[] => {
   if (!env.rpcFallback) return [];
   const out: string[] = [];
   const taken = new Set([originOf(env.rpc), originOf(env.rpcFallback)]);
   for (const url of env.rpcFallbackSpares ?? []) {
-    const o = originOf(url);
-    if (!taken.has(o)) {
+    let o: string;
+    try {
+      o = originOf(url);
+    } catch {
+      continue;
+    }
+    if (SAFE_NEAR_ORIGIN_RE.test(o) && !taken.has(o)) {
       taken.add(o);
       out.push(o);
     }

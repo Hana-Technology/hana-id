@@ -480,8 +480,10 @@ describe('auth origin Worker', () => {
     expect(csp(await call(authWorker, authEnv(both), `${AUTH}/login/callback`))).not.toContain('rpc.spare.test');
     expect(csp(await call(authWorker, authEnv({ NEAR_RPC_FALLBACK_SPARES: both.NEAR_RPC_FALLBACK_SPARES }), `${AUTH}/export`))).not.toContain('rpc.spare.test');
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect((await call(authWorker, authEnv({ ...both, NEAR_RPC_FALLBACK_SPARES: '["not a url"]' }), `${AUTH}/export`)).status).toBe(503);
-    expect(errors).toHaveBeenCalledTimes(1);
+    for (const bad of ['["not a url"]', '["https://*"]', '["https://a;b.zan.top"]']) {
+      expect((await call(authWorker, authEnv({ ...both, NEAR_RPC_FALLBACK_SPARES: bad }), `${AUTH}/export`)).status, bad).toBe(503);
+    }
+    expect(errors).toHaveBeenCalledTimes(3);
     errors.mockRestore();
   });
 

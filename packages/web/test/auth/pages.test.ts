@@ -111,6 +111,8 @@ describe('auth page policies', () => {
     }
     // An origin already listed is listed once; spares without rpcFallback are never asked, so never listed.
     expect(connectSources({ ...env, rpcFallbackSpares: ['https://rpc1.example/x', 'https://rpc2.example/y', 'https://rpc3.example'] }, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://rpc3.example', 'https://www.googleapis.com']);
+    // A wildcard or a `;` (which would widen or split connect-src) is never listed.
+    expect(connectSources({ ...env, rpcFallbackSpares: ['https://*', 'https://*.zan.top/x', 'https://a;b.zan.top', 'not a url'] }, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://www.googleapis.com']);
     const { rpcFallback: _f, ...noFallback } = env;
     expect(connectSources(noFallback, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://www.googleapis.com']);
     // No other page reads NEAR: none lists a spare.

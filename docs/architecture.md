@@ -592,7 +592,9 @@ message.
    `rpcFallbackSpares` (sandbox-dev: dRPC, then ZAN), each read alone, the next asked only when the one before FAILED
    (a network error, HTTP 429 or 5xx, an error answer, no answer in time; `firstAnswerInTurn`). An answer ends the
    list whatever it says, so a disagreeing answer is still `path_disputed` and a malformed one is refused as before,
-   never skipped past; `rpc` is never replaced. The list shares one read's limit (8 s): each later entry gets only
+   never skipped past (`"error": null` beside a result is an answer, `hasRpcError`; on the list's other reads a
+   no-error body out of shape is final, `usableOrMalformed`); `rpc` is never replaced. An attacker can cause an
+   earlier entry's failure, so the guarantee is `rpc` plus any one listed operator (`docs/security.md`). The list shares one read's limit (8 s): each later entry gets only
    what is left, none with less than 1 s, so the worst case is what it was with one second provider. The same list
    serves the passkey check, a partner's contract code (D900) and a test app's block and key reads; the plain
    fallback (`rpc`, then `rpcFallback`) and the warm-up (`rpcFallback` alone) are unchanged. The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
@@ -6164,7 +6166,8 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
   `local*`; the vault's and the export window's second NEAR RPC, in their CSP, and the Workers'
   `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `rpcFallbackSpares` (1–2 more second
   providers after `rpcFallback`, asked only when it fails a two-provider read; each not `rpc`'s host or, outside
-  `local*`, its registrable domain, no host twice, https; in the same CSPs and the Workers' `NEAR_RPC_FALLBACK_SPARES`;
+  `local*`, its registrable domain, no host twice, https, a plain DNS host with no wildcard or punctuation and no
+  user name or password, the host rule `rpc` and `rpcFallback` now share; in the same CSPs and the Workers' `NEAR_RPC_FALLBACK_SPARES`;
   `rpcFallbackSpareOperators` on a production network, none `rpcOperator`'s; D1209), optional `apiRpcFallbacks` (the API's own
   failover list after `rpc`, 1–3 https URLs, else `rpcFallback` alone; `NEAR_RPC_FALLBACKS`, D435), `apiUrl`,
   `vaultOrigin`/`authOrigin` (both or neither; bare origins; `https`; loopback only in `local*` envs; otherwise a real

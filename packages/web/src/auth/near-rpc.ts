@@ -3,7 +3,7 @@
 // API could not report. Both go to the manifest `rpc` (and `rpcFallback` when the primary fails), build constants; tx
 // polling uses the pinned RELAYER as `sender_account_id`.
 import { type CkdResult, type SessionView, base64Decode, base64Encode, fromUtf8, isCkdResult, isSessionView, utf8 } from '@hana-id/core';
-import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt, secondEndpoints } from '../near-call.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, hasRpcError, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt, secondEndpoints } from '../near-call.ts';
 import { type IndependentViews, type ViewReadOptions, firstAnswerInTurn } from '../path-check.ts';
 
 export type TxOutcome = { readonly status: 'success'; readonly result: CkdResult } | { readonly status: 'failed' } | { readonly status: 'pending' };
@@ -64,7 +64,7 @@ export function nearReader(endpoints: NearEndpoints | string, fetchFn: typeof fe
     method_name: method,
     args_base64: base64Encode(utf8(JSON.stringify(args))),
   });
-  const viewUsable = (b: Record<string, unknown>) => b.error === undefined && isObj(b.result) && Array.isArray(b.result.result);
+  const viewUsable = (b: Record<string, unknown>) => !hasRpcError(b) && isObj(b.result) && Array.isArray(b.result.result);
   const viewValue = (body: RpcBody, method: string): unknown => {
     const raw = isObj(body.result) ? body.result.result : undefined;
     if (!Array.isArray(raw)) throw new Error(`NEAR RPC: ${method} returned no result`);
@@ -95,8 +95,8 @@ export function nearReader(endpoints: NearEndpoints | string, fetchFn: typeof fe
         account_id: signer,
         method_name: 'get_session',
         args_base64: base64Encode(utf8(JSON.stringify({ session_public_key: Array.from(sessionPublicKey) }))),
-      }, (b) => b.error === undefined);
-      if (body.error) throw new Error('NEAR RPC: get_session failed');
+      }, (b) => !hasRpcError(b));
+      if (hasRpcError(body)) throw new Error('NEAR RPC: get_session failed');
       const raw = isObj(body.result) ? body.result.result : undefined;
       if (!Array.isArray(raw)) throw new Error('NEAR RPC: get_session returned no result');
       const v: unknown = JSON.parse(fromUtf8(Uint8Array.from(raw as number[])));
@@ -107,7 +107,7 @@ export function nearReader(endpoints: NearEndpoints | string, fetchFn: typeof fe
 
     async view(signer, method, args) {
       const body = await call('query', viewParams(signer, method, args), viewUsable);
-      if (body.error) throw new Error(`NEAR RPC: ${method} failed`);
+      if (hasRpcError(body)) throw new Error(`NEAR RPC: ${method} failed`);
       return viewValue(body, method);
     },
 
@@ -115,8 +115,8 @@ export function nearReader(endpoints: NearEndpoints | string, fetchFn: typeof fe
       if (!/^[1-9A-HJ-NP-Za-km-z]{32,64}$/u.test(txHash)) throw new Error('Malformed transaction hash');
       // UNKNOWN_TRANSACTION and TIMEOUT_ERROR: not (yet) known or not final, an answer. Any other error is the endpoint's
       // failure: the fallback is asked, and if every endpoint fails the read throws (the caller polls again).
-      const body = await call('EXPERIMENTAL_tx_status', { tx_hash: txHash, sender_account_id: sender, wait_until: 'EXECUTED_OPTIMISTIC' }, (b) => b.error === undefined || isPendingTxError(b.error));
-      if (body.error) return { status: 'pending' };
+      const body = await call('EXPERIMENTAL_tx_status', { tx_hash: txHash, sender_account_id: sender, wait_until: 'EXECUTED_OPTIMISTIC' }, (b) => !hasRpcError(b) || isPendingTxError(b.error));
+      if (hasRpcError(body)) return { status: 'pending' };
       return txOutcomeOf(body.result);
     },
   };

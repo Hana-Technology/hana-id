@@ -10,7 +10,7 @@ import { type App, PUBLISHABLE_KEY_RE, appRowByKey, appSuspended, appWithOrigins
 import { settle } from '../settle.ts';
 import type { Env } from '../env.ts';
 import { log } from '../log.ts';
-import { MAX_APP_ORIGINS, servedFrameOnly, servedOrigins } from './origins.ts';
+import { MAX_APP_ORIGINS, SAFE_ORIGIN_RE, servedFrameOnly, servedOrigins } from './origins.ts';
 import { mainnetDemoOn } from '../mainnet-demo-setting.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './settings.ts';
 
@@ -80,7 +80,8 @@ export const MAX_NEAR_SPARES = 2;
 /**
  * NEAR_RPC_FALLBACK_SPARES (manifest `rpcFallbackSpares`: a JSON array of URLs, the second NEAR providers the pages
  * ask after NEAR_RPC_FALLBACK when it fails a two-provider read): their origins, in order; empty when unset; null when
- * set but not 1..MAX_NEAR_SPARES URLs, a misconfiguration that refuses the page, as a bad NEAR_RPC_FALLBACK does.
+ * set but not 1..MAX_NEAR_SPARES URLs whose origins are plain (SAFE_ORIGIN_RE: no wildcard, `;` or space that would
+ * widen or split `connect-src`), a misconfiguration that refuses the page, as a bad NEAR_RPC_FALLBACK does.
  */
 export function nearSpareOrigins(raw: string | undefined): string[] | null {
   if (raw === undefined) return [];
@@ -94,7 +95,7 @@ export function nearSpareOrigins(raw: string | undefined): string[] | null {
   const out: string[] = [];
   for (const url of list) {
     const o = typeof url === 'string' ? originOf(url) : null;
-    if (o === null) return null;
+    if (o === null || !SAFE_ORIGIN_RE.test(o)) return null;
     out.push(o);
   }
   return out;

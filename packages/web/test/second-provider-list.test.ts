@@ -28,6 +28,8 @@ describe('secondEndpoints', () => {
 
   it('drops a spare on rpc’s or an earlier entry’s origin (never rpc twice, never one provider asked as two), and caps the list', () => {
     expect(secondEndpoints({ ...ENDS, rpcFallbackSpares: [`${RPC}/other`, `${DRPC}/again`, ZAN, `${ZAN}/x`, 'not a url'] })).toEqual([DRPC, ZAN]);
+    // A host a CSP source can't name plainly (a wildcard, a `;` that would split the directive) is never asked.
+    expect(secondEndpoints({ ...ENDS, rpcFallbackSpares: ['https://*', 'https://*.zan.test/x', 'https://a;b.zan.test', ZAN] })).toEqual([DRPC, ZAN]);
     const many = Array.from({ length: 5 }, (_, i) => `https://spare-${i}.test`);
     expect(MAX_SECOND_PROVIDERS).toBe(3);
     expect(secondEndpoints({ ...ENDS, rpcFallbackSpares: many })).toEqual([DRPC, many[0], many[1]]);
@@ -127,7 +129,7 @@ const memberView = { key: identityKeyHex(S, G.provider, G.sub), status: 'member'
 const ownView = (who: { provider: string; sub: string }) => ({ key: identityKeyHex(S, who.provider, who.sub), status: 'own', opened: true, account_epoch: 0 });
 const member: IdentityView = { key: identityKeyHex(S, G.provider, G.sub), status: 'member', opened: false, root: E, effectiveAtMs: 1, accountEpoch: 1 };
 
-type Behaviour = 'honest' | 'liar' | 'shape' | 429 | 503 | 'html' | 'error-answer' | 'hang';
+type Behaviour = 'honest' | 'liar' | 'shape' | 429 | 503 | 'html' | 'error-answer' | 'hang' | 'null-error' | 'null-error-liar' | { body: unknown };
 const bytes = (v: unknown) => Array.from(new TextEncoder().encode(JSON.stringify(v)));
 const PASSKEY_CONFIG = { origins: [['id.example', 'https://id.example']], pending_origins: [] };
 
@@ -137,7 +139,7 @@ function providers(by: Record<string, Behaviour>, onRequest?: (endpoint: string)
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const endpoint = Object.keys(by).find((e) => url === e || url.startsWith(`${e}/`)) ?? url;
-    const body = JSON.parse(String(init?.body)) as { method: string; params: { method_name?: string; args_base64?: string; request_type?: string } };
+    const body = JSON.parse(String(init?.body)) as { method: string; params: { method_name?: string; args_base64?: string; request_type?: string; block_id?: string } };
     const method = body.params.method_name ?? body.params.request_type ?? body.method;
     asked.push(`${endpoint} ${method}`);
     onRequest?.(endpoint);
@@ -148,19 +150,25 @@ function providers(by: Record<string, Behaviour>, onRequest?: (endpoint: string)
     if (typeof how === 'number') return new Response('{}', { status: how });
     if (how === 'html') return new Response('<html>rate limited</html>', { status: 200 });
     if (how === 'error-answer') return Response.json({ jsonrpc: '2.0', id: 'x', error: { name: 'HANDLER_ERROR' } });
+    if (typeof how === 'object') return Response.json({ jsonrpc: '2.0', id: 'x', ...(how.body as object) });
+    // `"error": null` beside the result: some nodes send it, and it is no error.
+    const extra = how === 'null-error' || how === 'null-error-liar' ? { error: null } : {};
+    const lying = how === 'liar' || how === 'null-error-liar';
+    if (method === 'block') return Response.json({ jsonrpc: '2.0', id: 'x', ...extra, result: { header: { hash: body.params.block_id } } });
+    if (method === 'view_access_key') return Response.json({ jsonrpc: '2.0', id: 'x', ...extra, result: { nonce: lying ? 9 : 5, block_height: 10 } });
     let value: unknown;
     if (body.params.request_type === 'view_account') value = null;
     if (method === 'get_identity') {
       const args = JSON.parse(atob(body.params.args_base64!)) as { sub: string };
-      const lie = how === 'liar';
+      const lie = lying;
       value = args.sub === G.sub ? (lie ? { ...memberView, root: A } : memberView) : ownView(args.sub === E.sub ? E : A);
       if (how === 'shape') value = { not: 'an identity view' };
-    } else if (method === 'get_passkey_config') value = how === 'liar' ? { origins: [['evil.example', 'https://evil.example']], pending_origins: [] } : PASSKEY_CONFIG;
+    } else if (method === 'get_passkey_config') value = lying ? { origins: [['evil.example', 'https://evil.example']], pending_origins: [] } : PASSKEY_CONFIG;
     else if (method === 'scope_for_client') value = S;
     if (body.params.request_type === 'view_account') {
-      return Response.json({ jsonrpc: '2.0', id: 'x', result: { code_hash: how === 'liar' ? 'LIE' : 'HASH', block_height: 1 } });
+      return Response.json({ jsonrpc: '2.0', id: 'x', ...extra, result: { code_hash: lying ? 'LIE' : 'HASH', block_height: 1 } });
     }
-    return Response.json({ jsonrpc: '2.0', id: 'x', result: { result: bytes(value), block_height: 1 } });
+    return Response.json({ jsonrpc: '2.0', id: 'x', ...extra, result: { result: bytes(value), block_height: 1 } });
   }) as typeof fetch;
   return { fetchFn, asked, to: (endpoint: string) => asked.filter((a) => a.startsWith(`${endpoint} `)) };
 }
@@ -208,6 +216,15 @@ describe('a linked identity’s path over the list (confirmPath)', () => {
         expect(await verdict(make(p.fetchFn)), how).toBe(reason);
         expect(p.to(ZAN), how).toEqual([]);
       }
+    });
+
+    it(`${name}: \`"error": null\` beside a result is an answer, not a failure: never a way past a disagreement`, async () => {
+      const lie = providers({ [RPC]: 'honest', [DRPC]: 'null-error-liar', [ZAN]: 'honest' });
+      expect(await verdict(make(lie.fetchFn))).toBe('path_disputed');
+      expect(lie.to(ZAN)).toEqual([]);
+      const ok = providers({ [RPC]: 'honest', [DRPC]: 'null-error', [ZAN]: 'honest' });
+      expect(await verdict(make(ok.fetchFn))).toBe('confirmed');
+      expect(ok.to(ZAN)).toEqual([]);
     });
 
     it(`${name}: every second provider failing: path_unconfirmed`, async () => {
@@ -301,6 +318,60 @@ describe('the other two-provider reads over the list', () => {
     const bad = providers({ [RPC]: 'honest', [DRPC]: 'html', [ZAN]: 'honest' });
     await expect(new NearView(ENDS, 's', 'r', bad.fetchFn).contractCode('app.test', 2_000)).rejects.toBeInstanceOf(NearMalformedAnswer);
     expect(bad.to(ZAN)).toEqual([]);
+  });
+
+  it('contract code: a no-error body out of shape, or a lie beside `"error": null`, is final; an error body moves on', async () => {
+    const near = (p: ReturnType<typeof providers>) => new NearView(ENDS, 's', 'r', p.fetchFn);
+    const odd = providers({ [RPC]: 'honest', [DRPC]: { body: { result: { amount: '1' } } }, [ZAN]: 'honest' });
+    await expect(near(odd).contractCode('app.test', 2_000)).rejects.toBeInstanceOf(NearMalformedAnswer);
+    expect(odd.to(ZAN)).toEqual([]);
+    const nullLie = providers({ [RPC]: 'honest', [DRPC]: 'null-error-liar', [ZAN]: 'honest' });
+    expect((await near(nullLie).contractCode('app.test', 2_000)).map((c) => c?.codeHash)).toEqual(['HASH', 'LIE']);
+    expect(nullLie.to(ZAN)).toEqual([]);
+    const errorBody = providers({ [RPC]: 'honest', [DRPC]: { body: { error: { name: 'HANDLER_ERROR', cause: { name: 'INTERNAL_ERROR' } } } }, [ZAN]: 'honest' });
+    expect((await near(errorBody).contractCode('app.test', 2_000)).map((c) => c?.codeHash)).toEqual(['HASH', 'HASH']);
+    expect(errorBody.to(ZAN).length).toBe(1);
+  });
+
+  it('a test app’s block check over the list: a failure moves on; UNKNOWN_BLOCK is an answer; a no-error body out of shape is final', async () => {
+    const near = (p: ReturnType<typeof providers>) => new NearView(ENDS, 's', 'r', p.fetchFn);
+    const H = 'BLOCKHASH1111111111111111111111111111111111';
+    const down = providers({ [RPC]: 'honest', [DRPC]: 429, [ZAN]: 'honest' });
+    expect(await near(down).blockExists(H, true)).toEqual([true, true]);
+    expect(down.to(ZAN)).toEqual([`${ZAN} block`]);
+    const unknown = providers({ [RPC]: 'honest', [DRPC]: { body: { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_BLOCK' } } } }, [ZAN]: 'honest' });
+    expect(await near(unknown).blockExists(H, true)).toEqual([true, false]);
+    expect(unknown.to(ZAN)).toEqual([]);
+    for (const odd of [{ result: 'not a block' }, {}]) {
+      const p = providers({ [RPC]: 'honest', [DRPC]: { body: odd }, [ZAN]: 'honest' });
+      await expect(near(p).blockExists(H, true), JSON.stringify(odd)).rejects.toBeInstanceOf(NearMalformedAnswer);
+      expect(p.to(ZAN)).toEqual([]);
+    }
+    const nullError = providers({ [RPC]: 'honest', [DRPC]: 'null-error', [ZAN]: 'honest' });
+    expect(await near(nullError).blockExists(H, true)).toEqual([true, true]);
+    expect(nullError.to(ZAN)).toEqual([]);
+  });
+
+  it('a test app’s key read over the list: a failure moves on; a string nonce or an unknown "missing" spelling is final', async () => {
+    const near = (p: ReturnType<typeof providers>) => new NearView(ENDS, 's', 'r', p.fetchFn);
+    const read = (p: ReturnType<typeof providers>) => near(p).accessKey('app.test', 'ed25519:KEY', true).then((r) => r.map((k) => (k === null ? null : Number(k.nonce))));
+    const down = providers({ [RPC]: 'honest', [DRPC]: 503, [ZAN]: 'honest' });
+    expect(await read(down)).toEqual([5, 5]);
+    expect(down.to(ZAN).length).toBe(1);
+    const errorAnswer = providers({ [RPC]: 'honest', [DRPC]: 'error-answer', [ZAN]: 'honest' });
+    expect(await read(errorAnswer)).toEqual([5, 5]);
+    expect(errorAnswer.to(ZAN).length).toBe(1);
+    const missing = providers({ [RPC]: 'honest', [DRPC]: { body: { error: { name: 'HANDLER_ERROR', cause: { name: 'UNKNOWN_ACCESS_KEY' } } } }, [ZAN]: 'honest' });
+    expect(await read(missing)).toEqual([5, null]);
+    expect(missing.to(ZAN)).toEqual([]);
+    for (const odd of [{ result: { nonce: '5', block_height: 10 } }, { result: { error: 'no such key here' } }, { result: { amount: '1' } }]) {
+      const p = providers({ [RPC]: 'honest', [DRPC]: { body: odd }, [ZAN]: 'honest' });
+      await expect(read(p), JSON.stringify(odd)).rejects.toBeInstanceOf(NearMalformedAnswer);
+      expect(p.to(ZAN), JSON.stringify(odd)).toEqual([]);
+    }
+    const nullLie = providers({ [RPC]: 'honest', [DRPC]: 'null-error-liar', [ZAN]: 'honest' });
+    expect(await read(nullLie)).toEqual([5, 9]);
+    expect(nullLie.to(ZAN)).toEqual([]);
   });
 
   it('the plain fallback is unchanged: rpc, then rpcFallback, never a spare', async () => {

@@ -8,7 +8,7 @@ import { evmPreviewRules, evmSchema } from './evm-preview.ts';
 import { solanaRules, solanaSchema } from './solana.ts';
 import { suiRules, suiSchema } from './sui.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
-import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
+import { dnsNameProblem, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 import { REMOVAL_ALARM_MAX_LEVEL, removalAlarmProblems } from './removal-alarm.ts';
 
 /** Independent RPC providers the pinned CKD network key must be read from, all agreeing (OPER-1, D100). */
@@ -970,7 +970,7 @@ export const manifestSchema = z
     suiRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
-      const problem = value === undefined ? null : endpointUrlProblem(value, m.name);
+      const problem = value === undefined ? null : endpointUrlProblem(value, m.name) ?? (field === 'apiUrl' ? null : nearHostProblem(value));
       if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} ${problem}` });
     }
     if (m.ckdNetworkKeySource) ckdSourceRules(m.ckdNetworkKeySource, ctx);
@@ -1070,9 +1070,33 @@ export function apiRpcFallbacksOf(m: Pick<Manifest, 'apiRpcFallbacks' | 'rpcFall
   return m.rpcFallback ? [m.rpcFallback] : [];
 }
 
+/** A host as a CSP source may name it: lowercase DNS labels (no `*`, `;`, spaces or other punctuation). */
+const NEAR_HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/u;
+
+/**
+ * Why a NEAR RPC URL's host can't be one (`rpc`, `rpcFallback`, `rpcFallbackSpares`), or null; after
+ * endpointUrlProblem, which has checked the scheme. Its origin goes into the pages' CSP `connect-src`, so the host
+ * must be a plain DNS name (a real one under a registrable domain: dnsNameProblem) or a loopback host: never a
+ * wildcard such as `*.zan.top`, a `;` that would end the directive, or an IP; and the URL carries no user name or
+ * password.
+ */
+export function nearHostProblem(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'is not a URL';
+  }
+  if (url.username !== '' || url.password !== '') return 'must not carry a user name or password';
+  if (isLoopbackHost(url.hostname)) return null;
+  if (!NEAR_HOST_RE.test(url.hostname)) return 'must name a plain DNS host (letters, digits, hyphens and dots; no wildcard or punctuation)';
+  const dns = dnsNameProblem(url.hostname);
+  return dns === null ? null : `host ${dns}`;
+}
+
 /**
  * `rpcFallbackSpares`' own rules, as a list (empty = fine): each is a second provider in `rpcFallback`'s place, so
- * each must be independent of `rpc` as `rpcFallback` must: a usable URL (endpointUrlProblem), not `rpc`'s host, and
+ * each must be independent of `rpc` as `rpcFallback` must: a usable URL (endpointUrlProblem, nearHostProblem), not `rpc`'s host, and
  * outside `local*` envs not `rpc`'s registrable domain; no host twice in the list (`rpcFallback`'s included: a repeat
  * is the same provider asked again, not another one); and only with `rpcFallback`, the list's first entry.
  */
@@ -1093,7 +1117,7 @@ export function rpcFallbackSpareProblems(m: { name: string; rpc: string; rpcFall
   if (firstHost !== null) seen.add(firstHost);
   for (const [i, url] of m.rpcFallbackSpares.entries()) {
     const at = (message: string) => out.push({ path: ['rpcFallbackSpares', i], message: `rpcFallbackSpares[${i}] ${message}` });
-    const problem = endpointUrlProblem(url, m.name);
+    const problem = endpointUrlProblem(url, m.name) ?? nearHostProblem(url);
     if (problem) {
       at(problem);
       continue;

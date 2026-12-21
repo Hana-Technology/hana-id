@@ -2,7 +2,7 @@
 // for `rpcFallback` when it fails a two-provider read, so each is held to `rpcFallback`'s independence rules.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MAX_RPC_FALLBACK_SPARES, loadEnv, manifestPath, manifestSchema, nearOperatorProblems, rpcFallbackSpareProblems } from './index.ts';
+import { MAX_RPC_FALLBACK_SPARES, loadEnv, manifestPath, manifestSchema, nearHostProblem, nearOperatorProblems, rpcFallbackSpareProblems } from './index.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const messages = (m: Record<string, unknown>): string[] => manifestSchema.safeParse(m).error?.issues.map((i) => i.message) ?? [];
@@ -33,6 +33,29 @@ describe('manifestSchema: rpcFallbackSpares', () => {
   it('refuses http outside a local* loopback, and a value that is not a URL', () => {
     expect(messages({ ...raw(), rpcFallbackSpares: ['http://api.zan.top/near-testnet'] })).toEqual(['rpcFallbackSpares[0] must be an https URL (http only for a loopback host in local* envs)']);
     expect(manifestSchema.safeParse({ ...raw(), rpcFallbackSpares: ['not a url'] }).success).toBe(false);
+  });
+
+  it('refuses a wildcard, punctuation that would split the CSP, an IP or a bare suffix, and a user name or password', () => {
+    const plain = 'rpcFallbackSpares[0] must name a plain DNS host (letters, digits, hyphens and dots; no wildcard or punctuation)';
+    for (const bad of ['https://*', 'https://*.zan.top/x', 'https://a;b.zan.top', 'https://a_b.zan.top', 'https://a!b.zan.top']) {
+      expect(messages({ ...raw(), rpcFallbackSpares: [bad] }), bad).toEqual([plain]);
+    }
+    expect(messages({ ...raw(), rpcFallbackSpares: ['https://203.0.113.7'] })).toEqual(['rpcFallbackSpares[0] host must be a DNS name, not an IP address']);
+    expect(messages({ ...raw(), rpcFallbackSpares: ['https://zan.top.'] })).toEqual([plain]);
+    expect(messages({ ...raw(), rpcFallbackSpares: ['https://co.uk'] })).toEqual(['rpcFallbackSpares[0] host must be a name under a registrable domain (not a public suffix or a single label)']);
+    for (const creds of ['https://u:p@api.zan.top/near-testnet', 'https://u@api.zan.top/near-testnet', 'https://:p@api.zan.top']) {
+      expect(messages({ ...raw(), rpcFallbackSpares: [creds] }), creds).toEqual(['rpcFallbackSpares[0] must not carry a user name or password']);
+    }
+  });
+
+  it('rpc and rpcFallback get the same host rules (their origins are in the same connect-src)', () => {
+    expect(messages({ ...raw(), rpc: 'https://*.fastnear.com' })).toContain('rpc must name a plain DNS host (letters, digits, hyphens and dots; no wildcard or punctuation)');
+    expect(messages({ ...raw(), rpcFallback: 'https://a;b.drpc.org' })).toContain('rpcFallback must name a plain DNS host (letters, digits, hyphens and dots; no wildcard or punctuation)');
+    expect(messages({ ...raw(), rpcFallback: 'https://u:p@near-testnet.drpc.org' })).toContain('rpcFallback must not carry a user name or password');
+    // Loopback stays allowed (local* envs, where endpointUrlProblem lets http through).
+    expect(nearHostProblem('http://127.0.0.1:3030')).toBeNull();
+    expect(nearHostProblem('http://localhost:3030')).toBeNull();
+    expect(nearHostProblem('https://api.zan.top/near-testnet')).toBeNull();
   });
 
   it('refuses rpc’s host, and rpc’s registrable domain outside local* envs: a spare must be another provider than rpc', () => {

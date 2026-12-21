@@ -94,7 +94,7 @@ describe('GET {vaultOrigin}/vault', () => {
       // An origin already listed is listed once.
       env.NEAR_RPC_FALLBACK_SPARES = JSON.stringify(['https://rpc.fallback.test/other', 'https://rpc.spare.test']);
       expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com`);
-      for (const bad of ['not json', '"https://rpc.spare.test"', '[]', '["not a url"]', '[7]', JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test'])]) {
+      for (const bad of ['not json', '"https://rpc.spare.test"', '[]', '["not a url"]', '[7]', '["https://*"]', '["https://*.zan.top/x"]', '["https://a;b.zan.top"]', JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test'])]) {
         env.NEAR_RPC_FALLBACK_SPARES = bad;
         expect((await vaultPage(app.key)).status, bad).toBe(503);
       }

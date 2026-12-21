@@ -16,10 +16,12 @@
   Needs a pages deploy (and the API's, which serves the vault page's CSP) after the release.
 - **Why.** On 2026-12-21 dRPC answered HTTP 429 to our home IP for several minutes, and every sign-in of a linked
   account failed with `path_unconfirmed`: the one retry on the same provider (0.3 to 1.5 s later) can't outlast a
-  limit window of minutes. A list keeps the guarantee (`rpc` and one independent provider, agreeing, or nothing),
-  because a second provider is only ever replaced after it failed, never because of what it said. The residual risk
-  is the one `rpcFallback` already carries: a list entry that lies and agrees with a lying `rpc`. Each entry is trusted
-  as `rpcFallback` is, which is why the list is short and every entry is held to `rpcFallback`'s independence rules.
+  limit window of minutes. With a list, a verdict still needs `rpc` and one independent provider agreeing, and a second
+  provider is only replaced after its read failed, never because of what it said. But an attacker can cause that
+  failure (block the path to it, use up the victim IP's rate limit, or have it give any error answer), so the working
+  guarantee is `rpc` plus **any one** listed operator, not `rpc` plus `rpcFallback`. The residual risk is a list entry
+  that lies and agrees with a lying `rpc`, as `rpcFallback` alone carried before, now for each of up to 3 operators:
+  which is why the list is short and every entry is held to `rpcFallback`'s independence rules.
 - **Rejected.** B, swapping `rpcFallback` to ZAN alone: it moves the risk to another single provider instead of
   removing it, and ZAN rate-limiting us would break linked sign-ins the same way. C, leaving it as it is: linked
   sign-ins stay down whenever the second provider limits our IP.

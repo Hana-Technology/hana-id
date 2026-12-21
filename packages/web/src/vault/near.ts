@@ -31,7 +31,7 @@ import {
   parseSelfIssuedView,
   utf8,
 } from '@hana-id/core';
-import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt, secondEndpoints } from '../near-call.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, hasRpcError, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt, secondEndpoints, usableOrMalformed } from '../near-call.ts';
 import { type IndependentViews, type ViewRead, firstAnswerInTurn } from '../path-check.ts';
 
 type Fetch = typeof fetch;
@@ -49,7 +49,7 @@ export interface ScopeView {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const viewAnswered = (body: Record<string, unknown>): boolean => body.error === undefined && isObj(body.result) && Array.isArray(body.result.result);
+const viewAnswered = (body: Record<string, unknown>): boolean => !hasRpcError(body) && isObj(body.result) && Array.isArray(body.result.result);
 
 /** D994 (cut 9): the view the warm-up names on the second NEAR provider: the contract's public config, no arguments. */
 export const WARM_VIEW = 'get_config';
@@ -226,7 +226,8 @@ export class NearView {
     if (!ends) return [await nearCall(this.endpoints, this.fetchFn, method, params, { id: 'hana-vault', usable, ...(timeoutMs ? { timeoutMs } : {}) })];
     const o = { id: 'hana-vault', usable, ...(timeoutMs ? { timeoutMs } : {}) };
     const bound = timeoutMs || NEAR_RPC_TIMEOUT_MS;
-    const seconds = secondEndpoints(this.endpoints).map((url) => (t: number) => nearCallAt(url, this.fetchFn, method, params, { ...o, timeoutMs: t }));
+    // Each second provider's body judged alone: an error body moves on, a no-error body out of shape is final.
+    const seconds = secondEndpoints(this.endpoints).map((url) => async (t: number) => usableOrMalformed(await nearCallAt(url, this.fetchFn, method, params, { id: 'hana-vault', timeoutMs: t }), usable, method));
     return Promise.all([nearCallAt(ends[0], this.fetchFn, method, params, o), firstAnswerInTurn(seconds, { boundMs: bound })]);
   }
 
@@ -238,7 +239,7 @@ export class NearView {
    */
   async contractCode(accountId: string, timeoutMs: number): Promise<({ codeHash: unknown; global: boolean } | null)[]> {
     const missing = (b: Record<string, unknown>) => isObj(b.error) && isObj(b.error.cause) && b.error.cause.name === 'UNKNOWN_ACCOUNT';
-    const answered = (b: Record<string, unknown>) => b.error === undefined && isObj(b.result) && 'code_hash' in b.result;
+    const answered = (b: Record<string, unknown>) => !hasRpcError(b) && isObj(b.result) && 'code_hash' in b.result;
     const bodies = await this.reads('query', { request_type: 'view_account', finality: 'final', account_id: accountId }, (b) => answered(b) || missing(b), true, timeoutMs);
     return bodies.map((body) => {
       if (missing(body)) return null;
@@ -261,7 +262,7 @@ export class NearView {
    */
   async blockExists(blockHash: string, independent = false): Promise<boolean[]> {
     const unknown = (b: Record<string, unknown>) => isObj(b.error) && isObj(b.error.cause) && b.error.cause.name === 'UNKNOWN_BLOCK';
-    const bodies = await this.reads('block', { block_id: blockHash }, (b) => (b.error === undefined && isObj(b.result)) || unknown(b), independent);
+    const bodies = await this.reads('block', { block_id: blockHash }, (b) => (!hasRpcError(b) && isObj(b.result)) || unknown(b), independent);
     return bodies.map((body) => {
       if (unknown(body)) return false;
       const header = isObj(body.result) ? body.result.header : undefined;
@@ -282,7 +283,7 @@ export class NearView {
       (isObj(b.error) && isObj(b.error.cause) && (b.error.cause.name === 'UNKNOWN_ACCESS_KEY' || b.error.cause.name === 'UNKNOWN_ACCOUNT')) ||
       // Older nodes answer a missing key inside `result`.
       (isObj(b.result) && typeof b.result.error === 'string' && /does not exist/u.test(b.result.error));
-    const answered = (b: Record<string, unknown>) => b.error === undefined && isObj(b.result) && Number.isSafeInteger(b.result.nonce) && Number.isSafeInteger(b.result.block_height);
+    const answered = (b: Record<string, unknown>) => !hasRpcError(b) && isObj(b.result) && Number.isSafeInteger(b.result.nonce) && Number.isSafeInteger(b.result.block_height);
     const bodies = await this.reads('query', { request_type: 'view_access_key', finality, account_id: accountId, public_key: publicKey }, (b) => answered(b) || missing(b), independent, timeoutMs ?? this.timeoutMs);
     return bodies.map((body) => {
       if (missing(body)) return null;
@@ -293,8 +294,8 @@ export class NearView {
 
   /** The outcome of a relayed transaction (sender: the pinned RELAYER). Network errors throw. */
   async txOutcome(txHash: string): Promise<TxOutcome> {
-    const body = await this.call('EXPERIMENTAL_tx_status', { tx_hash: txHash, sender_account_id: this.relayer, wait_until: 'EXECUTED_OPTIMISTIC' }, (b) => b.error === undefined || isPendingTxError(b.error));
-    if (body.error !== undefined) return { kind: 'pending' };
+    const body = await this.call('EXPERIMENTAL_tx_status', { tx_hash: txHash, sender_account_id: this.relayer, wait_until: 'EXECUTED_OPTIMISTIC' }, (b) => !hasRpcError(b) || isPendingTxError(b.error));
+    if (hasRpcError(body)) return { kind: 'pending' };
     const result = body.result;
     const status = isObj(result) ? result.status : undefined;
     if (!isObj(status)) return { kind: 'pending' };

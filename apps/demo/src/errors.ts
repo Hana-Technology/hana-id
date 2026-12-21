@@ -2,7 +2,7 @@
 // HanaError (a numeric or string code), the EIP-1193 provider with a ProviderRpcError whose numeric code hides the
 // Hana code in `data.code`; a network failure inside the SDK can surface as a TypeError. Either carries the Hana API
 // request it came from in `data.requestId` (D405), when it came from one.
-import { isApiRequestId } from '@hana-id/core';
+import { isApiRequestId, isUserRejectedReason } from '@hana-id/core';
 import { userMessageFor } from '@hana-id/web';
 import { displayText } from './near.ts';
 
@@ -304,8 +304,9 @@ export function plainMessage(e: unknown, action: DemoAction): string {
     case 4001:
       if (action === 'login') return 'Sign-in did not complete (the window was closed or timed out).';
       if (action === 'export') return 'Export cancelled.';
-      // D1156: the same words for every signing 4001, whatever its `data.reason` (Reject, a closed window, 5 min).
-      return 'Not signed: rejected or window closed.';
+      // A signing 4001 with one of the three known reasons (Reject, a closed window, 5 min) keeps these words; one
+      // with no reason, or one this page doesn't know, says only that nothing was signed, as the SDK's line does.
+      return isUserRejectedReason(reason) ? 'Not signed: rejected or window closed.' : 'Not signed. Try again.';
     case 4100:
       if (reason === 'share_not_fresh') return '“Sign out other devices” works only within 5 minutes of signing in. Sign out, sign in again, then try it.';
       if (reason === 'mainnet_not_allowed') return 'Refused: this demo app signs for test networks only.';

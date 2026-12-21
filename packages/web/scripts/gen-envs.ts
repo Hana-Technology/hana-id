@@ -16,8 +16,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, isEndpointUrl, isPreviewChain } from '@hana-id/core/evm-preview';
+import { type Manifest, type PinnedSponsorDelegates, emailIssuerUrl, evmMainnetPreviewPinProblems, evmPreviewDevEnvProblem, evmPreviewPageChains, evmPreviewPinProblems, evmSponsorDelegateProblems, evmSponsorPageChains, isDevEnv, isLocalEnv, loadEnv, repoRoot, solanaDevEnvProblem, suiDevEnvProblem } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isEndpointUrl, isPreviewChain, isPreviewMainnetDemoChain } from '@hana-id/core/evm-preview';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { grpcWebTransport } from '@hana-id/core/sui-preview';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
@@ -49,6 +49,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.evm?.sponsor ? { evmSponsor: evmSponsorPageChains(m.evm.sponsor) } : {}),
     // The EVM transaction preview (D976 phase 2): per chain, the two providers the approval window asks. Absent: off.
     ...(m.evm?.preview ? { evmPreview: evmPreviewPageChains(m.evm.preview) } : {}),
+    // The same preview on the staff mainnet demo's mainnets: per chain, the window's two providers. Absent: off.
+    ...(m.evm?.mainnet?.preview ? { evmMainnetPreview: evmPreviewPageChains(m.evm.mainnet.preview) } : {}),
     // Passkey sign-in (passkey-spec.md piece 6, P5-a): the passkey domain, only with the manifest's switch. Absent: off.
     ...(m.passkey ? { passkey: { rpId: m.passkey.rpId } } : {}),
     // D1049: "Reject" first on red approval windows, only with the manifest's switch on. Absent or false: off.
@@ -138,6 +140,26 @@ export function previewProblems(m: Manifest, permit2Pins: Readonly<Record<number
 }
 
 /**
+ * Why an env's `evm.mainnet.preview` (the staff mainnet demo's preview) can't go into the pages, one message each (empty
+ * = fine, or no block): the manifest's rules checked again against the engine's: every chain one of its mainnet-demo
+ * table (PREVIEW_MAINNET_DEMO_CHAINS) and never a test network, every endpoint a URL its transport accepts; and the
+ * block's Permit2 pins (evmMainnetPreviewPinProblems: a testnet dev env first, then each chain pinned in `permit2Pins`
+ * and not in `awaiting`; defaults core's PERMIT2_CODE_HASHES and PERMIT2_PINS_AWAITING_TECH_LEAD).
+ */
+export function mainnetPreviewProblems(m: Manifest, permit2Pins: Readonly<Record<number, string>> = PERMIT2_CODE_HASHES, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
+  const p = m.evm?.mainnet?.preview;
+  if (!p || hanaEnv(m) === null) return [];
+  const all = [
+    ...Object.entries(p.chains).flatMap(([id, c]) => [
+      ...(isPreviewMainnetDemoChain(Number(id)) && !isPreviewChain(Number(id)) ? [] : [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: chain ${id} is not in the preview's mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).`]),
+      ...(['rpc', 'rpcFallback'] as const).flatMap((f) => (isEndpointUrl(c[f]) ? [] : [`envs/${m.name}.json evm.mainnet.preview.chains.${id}.${f} is not an endpoint the preview's engine accepts.`])),
+    ]),
+    ...evmMainnetPreviewPinProblems(m, permit2Pins, awaiting).map((p) => `${p}.`),
+  ];
+  return [...new Set(all)];
+}
+
+/**
  * Why an env's `solana.preview` or `solana.mainnet.preview` can't go into the pages, one message each (empty = fine, or
  * no block): each endpoint must be a URL the test run's transport accepts (the same transport as the EVM preview's),
  * so a block the window couldn't use never builds. The dev-env rule is solanaDevEnvProblem's (the whole `solana` block).
@@ -199,10 +221,22 @@ export function mainnetCheckProblems(m: Manifest): string[] {
 /**
  * Why the pages can't be built at all for the Permit2 pins, one message each (empty = fine): a chain the engine covers
  * (`previewChains`, default core's PREVIEW_CHAINS) whose pin the Tech Lead hasn't re-derived (`awaiting`, default core's
- * PERMIT2_PINS_AWAITING_TECH_LEAD). Checked on every build, whatever the manifests say.
+ * PERMIT2_PINS_AWAITING_TECH_LEAD), checked on every build whatever the manifests say; and a chain of the staff mainnet
+ * demo's table (`mainnetDemoChains`, default core's PREVIEW_MAINNET_DEMO_CHAINS) still awaiting that any of `manifests`
+ * names in `evm.mainnet.preview` (any manifest, with pages or not). The demo's chains await by default, so that part is
+ * checked against what the manifests ask for.
  */
-export function awaitingPinProblems(previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number), awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
-  return previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`);
+export function awaitingPinProblems(
+  previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number),
+  awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD,
+  manifests: readonly Manifest[] = [],
+  mainnetDemoChains: readonly number[] = Object.keys(PREVIEW_MAINNET_DEMO_CHAINS).map(Number),
+): string[] {
+  const named = new Set(manifests.flatMap((m) => Object.keys(m.evm?.mainnet?.preview?.chains ?? {}).map(Number)));
+  return [
+    ...previewChains.filter((id) => awaiting.includes(id)).map((id) => `chain ${id} is in the preview's PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
+    ...mainnetDemoChains.filter((id) => awaiting.includes(id) && named.has(id)).map((id) => `chain ${id} is in the preview's PREVIEW_MAINNET_DEMO_CHAINS and a manifest's evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").`),
+  ];
 }
 
 /**
@@ -240,9 +274,9 @@ function includedEnvs(manifests: readonly Manifest[]): HanaEnv[] {
 export function envsModule(manifests: readonly Manifest[], opts: { forPackage?: boolean; sponsorDelegates?: PinnedSponsorDelegates; permit2Pins?: Readonly<Record<number, string>> } = {}): string {
   const envs = includedEnvs(manifests);
   const problems = [
-    ...awaitingPinProblems(),
+    ...awaitingPinProblems(undefined, undefined, manifests),
     ...envs.flatMap((e) => [ckdKeyProblem(e), ...placeholderProblems(e)]),
-    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
+    ...manifests.flatMap((m) => [...sponsorProblems(m, opts.sponsorDelegates), ...previewProblems(m, opts.permit2Pins), ...mainnetPreviewProblems(m, opts.permit2Pins), ...solanaPreviewProblems(m), ...suiPreviewProblems(m), ...mainnetCheckProblems(m), ...(hanaEnv(m) === null ? [] : [solanaDevEnvProblem(m), suiDevEnvProblem(m)])]),
   ].filter((p): p is string => p !== null);
   if (problems.length > 0) throw new Error(`Can't build the Hana pages:\n${problems.join('\n')}`);
   const packageProblem = opts.forPackage ? packageEnvsProblem(envs) : null;

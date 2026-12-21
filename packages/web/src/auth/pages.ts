@@ -62,20 +62,25 @@ export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
-type PreviewFields = 'evmPreview' | 'solanaPreview' | 'suiPreview' | 'solanaMainnetPreview' | 'suiMainnetPreview';
+type PreviewFields = 'evmPreview' | 'evmMainnetPreview' | 'solanaPreview' | 'suiPreview' | 'solanaMainnetPreview' | 'suiMainnetPreview';
 type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey'>>;
 
 /**
- * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2), of
+ * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2) and of
+ * `env.evmMainnetPreview` (the same on the staff mainnet demo's mainnets), of
  * `env.solanaPreview` (the Solana test run, Solana phase 2), of `env.suiPreview` (the Sui test run, Sui phase 2) and
  * of the mainnet test runs' `env.solanaMainnetPreview` and `env.suiMainnetPreview` (M2b, D1164), sorted, each once (the
  * same list as packages/env `evmPreviewOrigins`, `solanaPreviewOrigins` and `suiPreviewOrigins` together, which
  * apps/api's EVM_PREVIEW_ORIGINS carries). Empty with every switch off.
  */
-export function previewOrigins(env: Partial<Pick<HanaEnv, PreviewFields>>): string[] {
+export function previewOrigins(env: Partial<Pick<HanaEnv, PreviewFields | 'devEnv' | 'network'>>): string[] {
   const solana = [env.solanaPreview, env.solanaMainnetPreview].flatMap((p) => (p ? [p.rpc, ...(p.rpcFallback !== undefined ? [p.rpcFallback] : [])].map(originOf) : []));
   const sui = [env.suiPreview, env.suiMainnetPreview].flatMap((p) => (p ? [originOf(p.grpc), originOf(p.grpcFallback)] : []));
-  const all = [...Object.values(env.evmPreview ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]), ...solana, ...sui];
+  // The staff mainnet demo's EVM preview (`env.evmMainnetPreview`): its origins only in a build with the block, and only
+  // in a testnet dev build (the only one the window previews a mainnet request in; the build refuses the block anywhere else).
+  const demoBuild = env.devEnv === true && env.network === 'testnet';
+  const evm = [env.evmPreview, demoBuild ? env.evmMainnetPreview : undefined].flatMap((t) => Object.values(t ?? {}).flatMap((c) => [originOf(c.rpc), originOf(c.rpcFallback)]));
+  const all = [...evm, ...solana, ...sui];
   return [...new Set(all)].sort();
 }
 

@@ -45,7 +45,7 @@ import { parseEvmSponsorConfig } from '../../api/src/evm/sponsor-config.ts';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { PREVIEW_CHAINS, isEndpointUrl } from '@hana-id/core/evm-preview';
 // The manifest's own rules for the block (apps/e2e doesn't depend on @hana-id/env: read from its source).
-import { evmPreviewOrigins, evmPreviewProblems } from '../../../packages/env/src/evm-preview.ts';
+import { evmMainnetPreviewProblems, evmPreviewOrigins, evmPreviewProblems } from '../../../packages/env/src/evm-preview.ts';
 import { passkeyProblems } from '../../../packages/env/src/schema.ts';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import {
@@ -232,7 +232,7 @@ describe('the e2e env', () => {
     // E2E_ENV keeps the switch off, so every other spec sees today's approval window.
     expect(E2E_ENV).not.toHaveProperty('evmPreview');
     expect(LIVE_ENV).not.toHaveProperty('evmPreview');
-    const { name: _n, authOrigin: _a, evmPreview, ...rest } = PREVIEW_ENV;
+    const { name: _n, authOrigin: _a, evmPreview, evmMainnetPreview, ...rest } = PREVIEW_ENV;
     // …and no passkeys (passkey piece 6-3): the passkey domain is E2E_ENV's auth host alone.
     const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
@@ -245,8 +245,14 @@ describe('the e2e env', () => {
     for (const c of Object.values(evmPreview!)) for (const u of [c.rpc, c.rpcFallback]) expect(isEndpointUrl(u), u).toBe(true);
     const block = { chains: evmPreview! };
     expect(evmPreviewProblems({ name: 'sandbox-e2e', network: 'testnet', evm: { preview: block } })).toEqual([]);
+    // The staff mainnet demo's preview too: Base mainnet, with endpoints the engine and the manifest's rules accept.
+    expect(E2E_ENV).not.toHaveProperty('evmMainnetPreview');
+    expect(Object.keys(evmMainnetPreview!)).toEqual(['8453']);
+    const mainnetBlock = { chains: evmMainnetPreview! };
+    for (const c of Object.values(evmMainnetPreview!)) for (const u of [c.rpc, c.rpcFallback]) expect(isEndpointUrl(u), u).toBe(true);
+    expect(evmMainnetPreviewProblems({ name: 'sandbox-e2e', network: 'testnet', evm: { preview: block, mainnet: { preview: mainnetBlock } } })).toEqual([]);
     // EVM_PREVIEW_ORIGINS as a deploy writes it.
-    expect(PREVIEW_ORIGINS).toEqual(evmPreviewOrigins(block));
+    expect(PREVIEW_ORIGINS).toEqual([...new Set([...evmPreviewOrigins(block), ...evmPreviewOrigins(mainnetBlock)])].sort());
     // Nothing resolves them: reserved `.test` names, answered by the spec's routes.
     for (const o of PREVIEW_ORIGINS) expect(new URL(o).hostname.endsWith('.test')).toBe(true);
   });

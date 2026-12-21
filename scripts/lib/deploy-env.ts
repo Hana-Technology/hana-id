@@ -44,7 +44,7 @@ import { basename, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
-import { type Manifest, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
+import { type Manifest, evmMainnetPreviewPinProblems, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED, dotEnvAssigned } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
@@ -829,6 +829,9 @@ export function preflight(o: {
     // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
     const devEnv = evmPreviewDevEnvProblem(out.manifest);
     out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)]));
+    // The staff mainnet demo's preview (`evm.mainnet.preview`): the same refusals for its block (a testnet dev env,
+    // each chain pinned and not awaiting the Tech Lead's re-derive), as the pages' build and `gen api` refuse it.
+    out.refusals.push(...evmMainnetPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD));
   }
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);

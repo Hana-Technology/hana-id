@@ -31,7 +31,12 @@ export {
   type PinnedSponsorDelegates,
 } from './evm-sponsor.ts';
 export {
+  evmMainnetPreviewPinProblems,
+  evmMainnetPreviewProblems,
+  evmMainnetSchema,
   evmPreviewChainSchema,
+  PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS,
+  type EvmMainnet,
   evmPreviewDevEnvProblem,
   evmPreviewOrigins,
   evmPreviewPageChains,

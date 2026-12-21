@@ -1101,6 +1101,18 @@ describe('deploy:env: refusals before anything runs', () => {
     expect((await harness([ENV, '--yes'], { manifest: off, pins: {} })).code).toBe(0);
   });
 
+  it('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`): refused while Base mainnet’s Permit2 pin awaits the Tech Lead, or with no pin', async () => {
+    const parsed = JSON.parse(MANIFEST) as { evm?: Record<string, unknown> };
+    // Today: sandbox-dev's manifest has no such block.
+    expect(parsed.evm).not.toHaveProperty('mainnet');
+    const withBlock = JSON.stringify({ ...parsed, evm: { ...parsed.evm, mainnet: { preview: { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } } } } }, null, 2);
+    const awaiting = await harness([ENV, '--yes'], { manifest: withBlock });
+    await refused(Promise.resolve(awaiting), /evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive/u);
+    const unpinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock, pins: { 84532: `0x${'a'.repeat(64)}`, 11155111: `0x${'a'.repeat(64)}` } });
+    expect(unpinned.code).toBe(1);
+    expect(unpinned.out).toContain('REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453');
+  });
+
   it('a dirty tree', async () => {
     await refused(harness([ENV, '--yes'], { git: { status: () => '?? notes.txt\n' } }), /REFUSED: the tree has uncommitted or untracked changes/u);
   });

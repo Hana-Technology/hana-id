@@ -189,14 +189,23 @@ export const PREVIEW_RPCS = Object.freeze({
   84532: Object.freeze({ rpc: 'https://base.e2e-preview.test', rpcFallback: 'https://base.e2e-preview-two.test' }),
   11155111: Object.freeze({ rpc: 'https://sepolia.e2e-preview.test', rpcFallback: 'https://sepolia.e2e-preview-two.test' }),
 });
+/**
+ * The staff mainnet demo's preview in the same build (`evmMainnetPreview`, manifest `evm.mainnet.preview`, in no
+ * manifest today): Base mainnet's two providers, `.test` names answered by the spec's routes like the others
+ * (tests/approval-preview-mainnet-demo.spec.ts). The window asks them only for a demo request it accepts itself.
+ */
+export const MAINNET_PREVIEW_RPCS = Object.freeze({
+  8453: Object.freeze({ rpc: 'https://base-mainnet.e2e-preview.test', rpcFallback: 'https://base-mainnet.e2e-preview-two.test' }),
+});
 /** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_ENV, as scripts/pages-wrangler.ts writes it: sorted, each once. */
-export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>(Object.values(PREVIEW_RPCS).flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
+export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>([...Object.values(PREVIEW_RPCS), ...Object.values(MAINNET_PREVIEW_RPCS)].flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
 
 export const PREVIEW_ENV: HanaEnv = Object.freeze({
   ...withoutPasskey(E2E_ENV),
   name: PREVIEW_ENV_NAME,
   authOrigin: PREVIEW_AUTH_ORIGIN,
   evmPreview: Object.freeze({ '84532': PREVIEW_RPCS[84532], '11155111': PREVIEW_RPCS[11155111] }),
+  evmMainnetPreview: Object.freeze({ '8453': MAINNET_PREVIEW_RPCS[8453] }),
 });
 
 // ---- passkeys switched on (piece 6-2) ----

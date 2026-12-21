@@ -15,7 +15,7 @@
 // it holds the press with the amber "couldn't try" line (on every window: the security review of PR 455).
 import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
-import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
+import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, isPreviewChain, isPreviewMainnetDemoChain, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
@@ -54,6 +54,56 @@ export function windowPreviewSource(env: Pick<HanaEnv, 'evmPreview'>, chainId: n
 
 /** The chains the build's switch names. */
 export const previewChains = (env: Pick<HanaEnv, 'evmPreview'>): number[] => Object.keys(env.evmPreview ?? {}).map(Number);
+
+/**
+ * The staff mainnet demo's preview source for `chainId` from the build's `env.evmMainnetPreview`, over `fetchImpl`, as
+ * windowPreviewSource. Null unless the build is a testnet dev build (the only one the demo runs in), its block names the
+ * chain, and the chain is in the engine's mainnet-demo table and is no test network (a test network asked through the
+ * mainnet table gives nothing). The caller asks for it only for a request it has found to be the demo's
+ * (mainnetDemoPreviewWanted); nothing here is fetched until the source runs.
+ */
+export function windowMainnetPreviewSource(env: Pick<HanaEnv, 'evmMainnetPreview' | 'devEnv' | 'network'>, chainId: number, fetchImpl: PreviewFetch): PreviewSource | null {
+  if (env.devEnv !== true || env.network !== 'testnet') return null;
+  if (!isPreviewMainnetDemoChain(chainId) || isPreviewChain(chainId)) return null;
+  const c = env.evmMainnetPreview && Object.hasOwn(env.evmMainnetPreview, String(chainId)) ? env.evmMainnetPreview[String(chainId)] : undefined;
+  if (!c) return null;
+  try {
+    const f = ((input: RequestInfo | URL, init?: RequestInit) => fetchImpl(String(input), init ?? {})) as typeof fetch;
+    return previewSource({ chainId, endpoints: [fetchTransport(c.rpc, f), fetchTransport(c.rpcFallback, f)], mainnetDemo: true });
+  } catch {
+    return null;
+  }
+}
+
+/** The mainnet-demo chains the build's `evmMainnetPreview` names that the engine's mainnet-demo table has. */
+export const mainnetPreviewChains = (env: Pick<HanaEnv, 'evmMainnetPreview'>): number[] =>
+  Object.keys(env.evmMainnetPreview ?? {})
+    .map(Number)
+    .filter((id) => isPreviewMainnetDemoChain(id) && !isPreviewChain(id));
+
+/**
+ * Whether the window previews this request on a mainnet (the staff mainnet demo's preview): all of
+ *   (a) the build has `evmMainnetPreview` and is a testnet dev build;
+ *   (b) the request is an EVM transaction on a chain the block names and the engine's mainnet-demo table has;
+ *   (c) the request is the demo's: the vault opened it under the mainnet demo (`mainnetDemo` with `testApp`, the
+ *       message the red "Real money" banner is shown for), its chain is one of the demo's networks, and the window's own
+ *       assessment of the bytes (`assessMainnetDemo`) is ok.
+ * Otherwise nothing of the mainnet preview runs and nothing is fetched for it. It decides only whether the preview
+ * runs: never Approve, never the demo's decision.
+ */
+export function mainnetDemoPreviewWanted(
+  env: Pick<HanaEnv, 'evmMainnetPreview' | 'devEnv' | 'network'>,
+  req: { readonly chainId: number | null; readonly testApp: boolean; readonly mainnetDemo: boolean; readonly demoNetwork: boolean; readonly assessedOk: () => boolean },
+): boolean {
+  if (env.devEnv !== true || env.network !== 'testnet' || env.evmMainnetPreview === undefined) return false;
+  if (req.chainId === null || !mainnetPreviewChains(env).includes(req.chainId)) return false;
+  if (req.testApp !== true || req.mainnetDemo !== true || req.demoNetwork !== true) return false;
+  try {
+    return req.assessedOk() === true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * `source.run` within `ms`: the signal aborts at the limit, and a source that ignores it can't hold the answer. At the
@@ -149,8 +199,13 @@ export interface WindowPreviewDeps {
   readonly from: string;
   /** The app's name as the window shows it (`''`: not shown). */
   readonly appName: string;
-  /** The chains the build's switch names (`previewChains(env)`). */
+  /** The chains the build's switch names (`previewChains(env)`; with `mainnetDemo`, `mainnetPreviewChains(env)`). */
   readonly chains: readonly number[];
+  /**
+   * The staff mainnet demo's preview: `chains` are mainnet-demo chains, and the engine's view looks the request's chain
+   * up in that table only (never a test network). Only for a request mainnetDemoPreviewWanted accepted.
+   */
+  readonly mainnetDemo?: true;
   /** The source for the request's chain, or null (then the quiet line). */
   readonly source: (chainId: number) => PreviewSource | null;
   readonly now: () => number;
@@ -207,6 +262,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   let onShow: PreviewView | null = null;
   const decoded = deps.decoded;
   const evm = decoded.kind === 'evm_tx' ? decoded : null;
+  /** Which of the engine's tables the request's chain is looked up in (core view.ts PreviewViewOptions). */
+  const table = deps.mainnetDemo === true ? { mainnetDemo: true } : {};
 
   const showView = (s: PreviewSlot, view: PreviewView, changed = false) => {
     onShow = view;
@@ -214,7 +271,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     else s.show(view);
   };
   const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
-  const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run);
+  const viewOf = (run: PreviewRun): PreviewView => previewView(summary as ApprovalSummary, decoded, run, undefined, table);
 
   async function runOnce(ms: number): Promise<{ run: PreviewRun; view: PreviewView }> {
     const source = evm ? deps.source(evm.chainId) : null;
@@ -235,7 +292,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
     place(s) {
       if (slot || !evm) return null;
       try {
-        const kind = previewKind(s, decoded, deps.chains);
+        const kind = previewKind(s, decoded, deps.chains, table);
         if (kind === null) return null;
         summary = s;
         check = kind === 'check';
@@ -284,7 +341,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           if (stopped) return 'go';
           if (how === 'late') {
             // No result yet: the slot as it was (hidden), and the press goes through.
-            showView(s, previewView(summary as ApprovalSummary, decoded, 'loading'));
+            showView(s, previewView(summary as ApprovalSummary, decoded, 'loading', undefined, table));
             return 'go';
           }
           const v = onShow;

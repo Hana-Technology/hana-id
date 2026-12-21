@@ -347,6 +347,8 @@ describe('an idle tab reads every 5 minutes (D684, D694)', () => {
     expect(t.opened.filter((w) => w.url.endsWith('/approve'))).toHaveLength(0);
   });
 
+  // Its own limit: one scenario of many clock steps in a row, each settled with a short real wait (about 3 s in all on
+  // an idle machine), so it can’t be split and a slow machine has little of vitest’s default 5 s left.
   it('activity never extends a session: a page asking every minute still reaches the idle limit at 2 h', async () => {
     const t = await signedIn();
     const prk = internals(t).session!.prk;
@@ -356,7 +358,7 @@ describe('an idle tab reads every 5 minutes (D684, D694)', () => {
     await settle();
     expect(prk.every((b) => b === 0)).toBe(true);
     expect(internals(t).session).toBeNull();
-  });
+  }, 15_000);
 });
 
 describe('it only ever ends a session, never extends one', () => {
@@ -395,6 +397,8 @@ describe('it only ever ends a session, never extends one', () => {
     expect(internals(t).dormant).not.toBeNull();
   });
 
+  // Its own limit: one scenario of many clock steps in a row, each settled with a short real wait (about 2 s in all on
+  // an idle machine), so it can’t be split and a slow machine has little of vitest’s default 5 s left.
   it('D967, the default limits (23 h 50 min for both): the share is asked about while the key is in memory, and not once after the tab went dormant at 2 h, shown or hidden, until a signature wakes it', async () => {
     const DAY = 23 * HOUR + 50 * 60_000;
     const t = await signedIn({ settings: { sessionTtlMs: DAY, idleTtlMs: DAY } });
@@ -420,7 +424,7 @@ describe('it only ever ends a session, never extends one', () => {
     expect(t.browser.backend.count('/v1/vault/unlock')).toBe(1);
     await minutes(t, 5, { active: true });
     expect(checks(t).length).toBeGreaterThan(before);
-  });
+  }, 15_000);
 
   it('failed reads neither end nor extend the session, and back off: 1, 2, 4, 8, 8 minutes apart', async () => {
     const t = await signedIn();

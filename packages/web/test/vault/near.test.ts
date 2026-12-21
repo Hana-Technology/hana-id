@@ -369,6 +369,8 @@ describe('near_signDelegateAction', () => {
       expect(fallbackAskedAt - started).toBeLessThan(2_400);
     }, 15_000);
 
+    // Its own limit: it waits out the real time left for the read (2 s), so most of vitest’s default 5 s is gone before a slow
+    // machine has done any of the work around it. The wait is what is tested; there is nothing to split.
     it('a provider that stops answering when the deadline is near: that read gets only the time left (not the 8 s default), then near_key_unknown (not api_unavailable)', async () => {
       const s = await session({ fakePerf: true });
       withKey(s);
@@ -393,7 +395,7 @@ describe('near_signDelegateAction', () => {
       expect(waited).toBeGreaterThanOrEqual(1_500);
       expect(waited).toBeLessThan(2_900);
       expect(s.t.launcher.label).toBeNull();
-    });
+    }, 15_000);
 
     it('the session ending mid-wait stops it: no more reads, the request ends signed out, no popup', async () => {
       const s = await session();

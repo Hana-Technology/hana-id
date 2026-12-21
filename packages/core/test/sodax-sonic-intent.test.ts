@@ -377,41 +377,65 @@ function* flips(bytes: Uint8Array, masks: readonly number[]): Generator<[number,
 }
 
 describe('a one-byte change to a fixture', () => {
-  // The whole signed transaction, every byte, two masks. A change either isn't read (not Sodax's, unread, or no
-  // transaction at all), or reads the same swap: only what the reader reads without checking may differ (the intent
-  // id, the minimum output, the deadline within its hour, the network fee, and a token's input amount, which the
-  // caller values and the exact approval bounds), each exactly as the changed bytes say. S's amount is its value.
-  // With 'shown' (not a check: the vault has read the same bytes first) the recipient and the deadline are only read,
-  // so they may differ there too, as the bytes say.
-  it('is never a different accepted reading', { timeout: 300_000 }, () => {
+  // The whole signed transaction, every byte, two masks, from each fixture and from six seeds one rule away from it
+  // (another creator, source chain 147, another source address, a named solver, partial fills, one byte of data). A
+  // seed is never read, and a change either isn't read (not Sodax's, unread, or no transaction at all) or reads the
+  // fixture's own swap. Every field a rule checks is the fixture's: the call's target and chain, the intent's creator,
+  // tokens, chains, source address, solver, partial fill and data (and, in the vault's mode, its recipient). Only what
+  // the reader reads without checking may differ (the intent id, the minimum output, the deadline within its hour, the
+  // network fee, and a token's input amount, which the caller values and the exact approval bounds), each exactly as
+  // the changed bytes say. S's amount is its value. With 'shown' (not a check: the vault has read the same bytes
+  // first) the recipient and the deadline are only read, so they may differ there too, as the bytes say. So dropping
+  // any one rule fails this test on its own.
+  const SEEDS: readonly [string, (i: Intent) => Intent][] = [
+    ['the fixture', (i) => i],
+    ['another creator', (i) => ({ ...i, creator: sodaxSonicRouterWallet(OTHER_EVM) as Hex })],
+    ['source chain 147', (i) => ({ ...i, srcChain: 147n })],
+    ['another source address', (i) => ({ ...i, srcAddress: OTHER_EVM })],
+    ['a named solver', (i) => ({ ...i, solver: OTHER_EVM })],
+    ['partial fills', (i) => ({ ...i, allowPartialFill: true })],
+    ['one byte of data', (i) => ({ ...i, data: '0x00' })],
+  ];
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  it('is never a different accepted reading', { timeout: 600_000 }, () => {
     let read = 0;
     for (const s of BUILT.swaps) {
       const original = subject(txOf(s));
       const want = readSodaxSonicIntent(decodedOf(original), EVM_USER, OPTIONS);
       expect(want.kind, s.name).toBe('swap');
       if (want.kind !== 'swap') continue;
-      for (const [i, mask, bytes] of flips(original.bytes, [0xff, 0x01])) {
-        let tx: DecodedEvmTx;
-        try {
-          tx = decodedOf({ ...original, bytes });
-        } catch {
-          continue;
-        }
-        for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
-          const got = readSodaxSonicIntent(tx, EVM_USER, { ...OPTIONS, receivers });
-          if (got.kind !== 'swap') continue;
-          read++;
-          const intent = intentOf(tx.data as Hex);
-          if (receivers !== 'shown') expect(intent.deadline > NOW_SECONDS && intent.deadline <= NOW_SECONDS + 3_600n, `${s.name} byte ${i}`).toBe(true);
-          expect(tx.value, `${s.name} byte ${i}: the value`).toBe(want.native ? intent.inputAmount : 0n);
-          expect(got, `${s.name} byte ${i} mask ${mask}`).toEqual({
-            ...want,
-            amount: intent.inputAmount,
-            maxFee: tx.maxFeeWei,
-            swap: { ...want.swap, inputAmount: intent.inputAmount, approved: intent.inputAmount, intentId: intent.intentId, minOutputAmount: intent.minOutputAmount, minimumOutput: got.swap.minimumOutput, deadline: intent.deadline, ...(receivers === 'shown' ? { recipient: got.swap.recipient } : {}) },
-          });
-          // The minimum is the changed one, shown in the output's own decimals.
-          expect(got.swap.minimumOutput, `${s.name} byte ${i}`).toBe(formatUnits(intent.minOutputAmount, OUTPUT_DECIMALS[got.swap.outputSymbol]!));
+      const first = intentOf(txOf(s).data);
+      for (const [seedName, change] of SEEDS) {
+        const seed = subject(withIntent(s, change));
+        if (seedName !== 'the fixture') for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) expect(readSodaxSonicIntent(decodedOf(seed), EVM_USER, { ...OPTIONS, receivers }).kind, `${s.name}, ${seedName}`).toBe('unread');
+        for (const [i, mask, bytes] of flips(seed.bytes, [0xff, 0x01])) {
+          let tx: DecodedEvmTx;
+          try {
+            tx = decodedOf({ ...seed, bytes });
+          } catch {
+            continue;
+          }
+          for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) {
+            const got = readSodaxSonicIntent(tx, EVM_USER, { ...OPTIONS, receivers });
+            if (got.kind !== 'swap') continue;
+            read++;
+            const at = `${s.name}, ${seedName}, byte ${i} mask ${mask}, ${receivers === 'shown' ? 'shown' : 'wallets'}`;
+            const intent = intentOf(tx.data as Hex);
+            // What the rules check: the fixture's own, whatever the seed.
+            expect([tx.chainId, same(tx.to ?? '', SODAX_SONIC.intents)], at).toEqual([146n, true]);
+            for (const k of ['creator', 'inputToken', 'outputToken', 'srcAddress', 'solver', 'data', ...(receivers === 'shown' ? [] : ['dstAddress'])] as const) expect(same(intent[k], first[k]), `${at}: ${k}`).toBe(true);
+            expect([intent.srcChain, intent.dstChain, intent.allowPartialFill], at).toEqual([first.srcChain, first.dstChain, first.allowPartialFill]);
+            if (receivers !== 'shown') expect(intent.deadline > NOW_SECONDS && intent.deadline <= NOW_SECONDS + 3_600n, at).toBe(true);
+            expect(tx.value, `${at}: the value`).toBe(want.native ? intent.inputAmount : 0n);
+            expect(got, at).toEqual({
+              ...want,
+              amount: intent.inputAmount,
+              maxFee: tx.maxFeeWei,
+              swap: { ...want.swap, inputAmount: intent.inputAmount, approved: intent.inputAmount, intentId: intent.intentId, minOutputAmount: intent.minOutputAmount, minimumOutput: got.swap.minimumOutput, deadline: intent.deadline, ...(receivers === 'shown' ? { recipient: got.swap.recipient } : {}) },
+            });
+            // The minimum is the changed one, shown in the output's own decimals.
+            expect(got.swap.minimumOutput, at).toBe(formatUnits(intent.minOutputAmount, OUTPUT_DECIMALS[got.swap.outputSymbol]!));
+          }
         }
       }
     }
@@ -427,7 +451,9 @@ describe('what the reading rests on (SODAX_SONIC_INTENT_READING)', () => {
     expect(record).toMatchObject({ kind: 'evm-proxy', network: 'sonic', proxy: SODAX_SONIC_INTENT_READING.proxy, implementation: SODAX_SONIC_INTENT_READING.implementation, implementationCodeHash: SODAX_SONIC_INTENT_READING.implementationCodeHash });
     expect(SODAX_SONIC_INTENT_READING.proxy).toBe(SODAX_SONIC.intents.toLowerCase());
     const { code, proxy, implementation, implementationCodeHash, source, sourceSha256 } = SODAX_FEE_READING;
-    expect(SODAX_SONIC_INTENT_READING).toMatchObject({ code, proxy, implementation, implementationCodeHash, source, sourceSha256 });
+    expect(SODAX_SONIC_INTENT_READING).toMatchObject({ code, proxy, implementation, implementationCodeHash, source });
+    // The fee reading's two files, and AddressLib.sol (the refund's and a Sonic payout's address decoding) beside them.
+    expect(SODAX_SONIC_INTENT_READING.sourceSha256).toEqual({ ...sourceSha256, 'AddressLib.sol': '13a9064c046d3f3ada662a17cdae341b36078470e1af5190146b446815eddc7c' });
   });
 
   it('is frozen, with every line range in order', () => {
@@ -446,8 +472,13 @@ describe('what the reading rests on (SODAX_SONIC_INTENT_READING)', () => {
 
 describe('nothing switches on', () => {
   it('no package entry exports the reader or the shared checks', async () => {
-    const entries = [await import('../src/index.ts'), await import('../src/decode/index.ts'), await import('../src/mainnet-demo.ts')];
-    for (const e of entries) for (const name of ['readSodaxSonicIntent', 'SODAX_CREATE_INTENT', 'addressOf', 'bytesOf', 'checkSwapDestination', 'checkSwapTerms', 'decodeOr', 'reading', 'tokenOf', 'uintOf', 'unknownCall', 'wrongDestination']) expect(Object.hasOwn(e, name), name).toBe(false);
+    // Every entry the package's `exports` names, as a partner or another package imports it.
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { exports: Record<string, string> };
+    const paths = Object.values(pkg.exports).filter((p) => p.endsWith('.ts'));
+    expect(paths.length).toBe(Object.keys(pkg.exports).length);
+    expect(paths).toContain('./src/decode/index.ts');
+    const entries = await Promise.all(paths.map(async (p) => [p, (await import(new URL(`../${p.slice(2)}`, import.meta.url).href)) as object] as const));
+    for (const [p, e] of entries) for (const name of ['readSodaxSonicIntent', 'SODAX_CREATE_INTENT', 'addressOf', 'bytesOf', 'checkSwapDestination', 'checkSwapTerms', 'decodeOr', 'reading', 'tokenOf', 'uintOf', 'unknownCall', 'wrongDestination']) expect(Object.hasOwn(e, name), `${p} ${name}`).toBe(false);
   });
 
   it('the demo still refuses every one of these swaps on 146', () => {

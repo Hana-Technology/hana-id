@@ -4872,7 +4872,7 @@ source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAdd
 module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
 refused. A destination of Sonic itself is still "a swap to a chain the demo doesn't list" (the Sonic payout piece adds
 it). `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
-and the lines the reading rests on; a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
+and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose failure
 now also names "the Sonic-start swap reading". Nothing calls the reader: the demo's EVM path doesn't reach it, and
 the demo still refuses every Sonic request.
 

@@ -556,8 +556,10 @@ function outputAsset(listing: SodaxAssetListing, to: SodaxDestination, hubAsset:
  * own hub wallet, from the signing address on the deposit's chain, for a listed asset on a Sodax chain, delivered to the
  * user's own wallet there, with no named solver and no intent data (with `fees: 'read'`: none, or exactly one partner
  * fee entry, swapFeeEntry, whose fee and the input together are at most the approval), not partly fillable (so the
- * minimum is a total), and with a deadline that exists, is still ahead and is at most an hour away (an intent must expire: nothing here
- * reads a cancel). The intent's id, minimum output and fee aren't checked against a value; they are returned to be shown.
+ * minimum is a total), and with a deadline that exists, is still ahead and is at most an hour away (after it anyone may
+ * cancel, refunding the input; nothing here reads a cancel). The intents contract's fill never reads the deadline: a
+ * fill stays possible after it until someone cancels, so the intent's minimum output is the only price protection. The
+ * intent's id, minimum output and fee aren't checked against a value; they are returned to be shown.
  *
  * Three parts, in this order (the order decides which refusal a request gets): the source (checkDepositSwapSource,
  * the deposit's own), the destination (checkSwapDestination) and the intent's terms (checkSwapTerms). A reader for an
@@ -620,8 +622,9 @@ function checkSwapTerms(items: readonly AbiValue[], gross: bigint, nowMs: number
   const partial = items[7];
   if (!partial || partial.kind !== 'bool' || partial.value) unknownCall('a swap that can be partly filled');
   const deadline = uintOf(items[6]);
-  // The deadline must be after now (one that has come leaves no time to fill the intent, and the deposit would only sit
-  // in the user's hub wallet) and at most an hour away. No margin: Sodax's SDK sets a deadline 5 minutes after the hub's
+  // The deadline must be after now and at most an hour away. It doesn't end the intent: the contract's fill never reads
+  // it, so a fill stays possible after it until someone cancels (anyone may then), and the minimum output is the only
+  // price protection; what it bounds is how long only the creator can cancel. No margin: Sodax's SDK sets a deadline 5 minutes after the hub's
   // latest block and Hana's sample 10 minutes after the device's clock, far more than the server-corrected clock is
   // off from either. The popup's clock is the device's: it could disagree with the vault's and hide a swap's details,
   // so only the vault applies both limits (it has already done so by the time the popup shows the request). 'shown'

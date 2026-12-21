@@ -15,7 +15,9 @@
 // `transferFrom(msg.sender)`, S by requiring `msg.value` to equal it, while a token intent's `msg.value` is not
 // checked and would stay in the contract. `creator` is not compared with the sender; it may cancel at any time, and
 // anyone may after the deadline, with the refund sent to `srcAddress` on `srcChain` (straight to that address when
-// `srcChain` is the hub's own id, 146). `createIntent` checks no deadline, ratio or destination. So the reader holds:
+// `srcChain` is the hub's own id, 146). `createIntent` checks no deadline, ratio or destination, and `fillIntent`
+// never reads the deadline: a fill stays possible after it until someone cancels, so the minimum output is the only
+// price protection. So the reader holds:
 // - the creator is exactly the signing address's own Sodax wallet on Sonic (sodaxSonicRouterWallet), nothing else;
 // - the input is S (`0x0`) or a token the listing's `hub` member has, above 0; the transaction's value is exactly the
 //   input amount for S and exactly 0 for a token, so nothing is left behind in the contract;

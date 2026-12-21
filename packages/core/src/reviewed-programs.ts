@@ -108,8 +108,9 @@ export const SODAX_FEE_READING = Object.freeze({
 
 /**
  * The code a swap that starts on Sonic is read against (sodax-sonic-intent.ts readSodaxSonicIntent): the same intents
- * implementation and source as SODAX_FEE_READING (Intents.sol, IntentDataLib.sol; the sha256 of each as Sonicscan
- * served them), re-read on 2026-12-21 for a direct call from the user's own address. What the reader rests on, by line:
+ * implementation and source as SODAX_FEE_READING (Intents.sol, IntentDataLib.sol), with AddressLib.sol added (the
+ * sha256 of each as Sonicscan served them), re-read on 2026-12-21 for a direct call from the user's own address. What
+ * the reader rests on, by line:
  * - `getData` gives no fee, no hook and no delivery data for an empty `data` (IntentDataLib.sol 58 to 61), so with the
  *   reader's empty `data`, `createIntent` takes exactly `inputAmount` of the input token from the sender
  *   (Intents.sol 135 to 156, the pull at 145): `transferFrom` requires `msg.value` to equal it for S, and pulls a token
@@ -117,14 +118,20 @@ export const SODAX_FEE_READING = Object.freeze({
  * - `createIntent` compares `creator` with the sender only for a hook (141), and checks no deadline, ratio or
  *   destination;
  * - `cancelIntent`: the creator at any time, anyone after a deadline that isn't 0 (170 to 201, the rule at 177 to
- *   181); the refund goes to `srcAddress` on `srcChain` (196);
+ *   181); the refund goes to `srcAddress` on `srcChain` (196). The deadline does nothing else: `fillIntent` never
+ *   reads it (209 to 252), so a fill stays possible after it until someone cancels, and the intent's minimum output
+ *   is the only price protection;
  * - `sendToken`: to the hub's own id (HUB_CHAIN_ID, 146, set only when the contract was initialized, 103) it pays the
- *   address straight on Sonic; to any other id through the hub asset manager, which reverts for a token that isn't a
+ *   address straight on Sonic (297 to 298), the bytes read by `AddressLib.toAddress`, which requires exactly 20 bytes
+ *   and takes them as the address (AddressLib.sol 5 to 16, the length check at 6); to any other id through the hub asset manager, which reverts for a token that isn't a
  *   hub asset of that id (288 to 304). So a refund to source chain 146 comes straight back, and a Sonic payout (a
  *   destination of 146) is a plain transfer;
  * - `fillIntent`: all of the output to `dstAddress` on `dstChain` (229), no partial fill unless allowed (220), only a
- *   named solver if one is set (221), only allowlisted solvers while the allowlist is on (222);
- * - `ownerCancelIntent`: Sodax's owner can end an intent and send what is left of its input to any address (309 to
+ *   named solver if one is set (221), only allowlisted solvers while the allowlist is on (222). For an intent with a
+ *   hook it pulls the input from the hook's address (234), and anyone may create an intent naming any address as its
+ *   hook (140 to 143, the creator being the sender): a leftover allowance to the contract from an address whose code
+ *   accepts the hook calls is spendable by such an intent, filled by an honest solver;
+ * - `ownerCancelIntent`: Sodax's owner can end an intent and send what is left of its input to any address (310 to
  *   325), as for every Sodax swap.
  * Any change of the implementation or its code (the upgrade watch) means this no longer describes what runs: the
  * record and this pin must change together, after the new code has been read again.
@@ -137,29 +144,38 @@ export const SODAX_SONIC_INTENT_READING = Object.freeze({
   /** keccak256 of the implementation's runtime code (read 2026-12-16; unchanged on 2026-12-21). */
   implementationCodeHash: '0xf5b99b66c28ab974ffb041f3ae09cac9e3b422b04c78bbd7e36c14d60cdce4dd',
   source: 'https://sonicscan.org/address/0x6695855f185e917b593d29b49fffeca02df6b512#code',
-  /** sha256 of the two source files read (contracts/intents/), the copies saved on 2026-12-16. */
+  /**
+   * sha256 of the source files read: contracts/intents/ (the copies saved on 2026-12-16) and contracts/utils/
+   * AddressLib.sol (saved on 2026-12-21 from the same verified source, whose Intents.sol has the same hash).
+   */
   sourceSha256: Object.freeze({
     'Intents.sol': '438bed5e4060c5ccab6f10adf66e3181eed83de4e323474a4609254b26d21539',
     'IntentDataLib.sol': 'cb90a33a4a4c8ba67ca344a98f8a60678baeb3dfdb5d5013812635ee9dfc2fb3',
+    'AddressLib.sol': '13a9064c046d3f3ada662a17cdae341b36078470e1af5190146b446815eddc7c',
   }),
   /** The lines above, by file, as `first-last` (one line: `n-n`). */
   lines: Object.freeze({
+    'AddressLib.sol': Object.freeze({ toAddress: '5-16', exactlyTwentyBytes: '6-6' }),
     'IntentDataLib.sol': Object.freeze({ getDataOfEmptyData: '58-61' }),
     'Intents.sol': Object.freeze({
       hubChainIdSet: '103-103',
       createIntent: '135-156',
+      hookBranch: '140-143',
       creatorOnlyForHook: '141-141',
       pullFromSender: '145-145',
       cancelIntent: '170-201',
       whoMayCancel: '177-181',
       refundToSource: '196-196',
+      fillIntent: '209-252',
       partialFill: '220-220',
       namedSolver: '221-221',
       solverAllowlist: '222-222',
       outputToDestination: '229-229',
+      hookPullsFromHook: '234-234',
       transferFrom: '271-278',
       sendToken: '288-304',
-      ownerCancelIntent: '309-325',
+      payToAddressOnHub: '297-298',
+      ownerCancelIntent: '310-325',
     }),
   }),
   /** The day of the re-read. */

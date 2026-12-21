@@ -47,7 +47,7 @@ import { PINNED_UNLIMITED_WHOLE, PRACTICALLY_UNLIMITED, type ApprovalSummary } f
 import { KNOWN_TOKENS, type KnownTokenList, knownToken } from '../known-tokens.ts';
 import { evmChainInfo } from '../networks.ts';
 import { type CardPromise, cardMismatch, cardPromise } from './expect.ts';
-import { isPreviewChain } from './limits.ts';
+import { isPreviewChain, isPreviewMainnetDemoChain } from './limits.ts';
 import type { AssetDelta, ItemChange, PermissionChange, PreviewFailWhy, PreviewRun } from './types.ts';
 
 /** The coin's decimals on every EVM chain. */
@@ -225,27 +225,47 @@ function cardShape(summary: ApprovalSummary, decoded: DecodedApproval): CardShap
 }
 
 /**
+ * Which table a request's chain is looked up in. Absent or `mainnetDemo` not true: the test networks (PREVIEW_CHAINS)
+ * only, as every caller but one has it. `mainnetDemo: true`: the staff mainnet demo's mainnets
+ * (PREVIEW_MAINNET_DEMO_CHAINS) only, never a test network: the approval window asks for it only for a request it has
+ * itself found to be the demo's (packages/web window-preview.ts).
+ */
+export interface PreviewViewOptions {
+  readonly mainnetDemo?: boolean;
+}
+
+/**
  * How the window tries this request out, or null when it doesn't: an ordinary EVM transaction to an existing address,
- * on a chain the engine covers (test networks only) and `chains` (the switch's list) names. `'estimate'`: its exact
+ * on a chain the engine covers (test networks only; the mainnet demo's table only with `o.mainnetDemo`) and `chains`
+ * (the switch's list) names. `'estimate'`: its exact
  * card is absent or says "and maybe more" (the "Test run" card, its loading line first); `'check'` (phase 5): its card
  * already says exactly what moves, so the test run is a silent double-check (the slot starts empty and stays so unless
  * the run finds more, would fail, or couldn't be done because of the transaction itself).
  */
-export function previewKind(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[]): 'estimate' | 'check' | null {
-  if (!applies(decoded)) return null;
+export function previewKind(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[], o: PreviewViewOptions = {}): 'estimate' | 'check' | null {
+  if (!applies(decoded, o)) return null;
   if (!chains.includes(decoded.chainId)) return null;
   const card = cardShape(summary, decoded);
   return card === null ? null : card.kind === 'exact' ? 'check' : 'estimate';
 }
 
 /** Whether the window should try this request out (previewKind gives a kind). */
-export function previewWanted(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[]): boolean {
-  return previewKind(summary, decoded, chains) !== null;
+export function previewWanted(summary: ApprovalSummary, decoded: DecodedApproval, chains: readonly number[], o: PreviewViewOptions = {}): boolean {
+  return previewKind(summary, decoded, chains, o) !== null;
 }
 
-/** An ordinary EVM transaction to an existing address on a chain the engine covers. */
-function applies(decoded: DecodedApproval): decoded is Extract<DecodedApproval, { kind: 'evm_tx' }> {
-  return decoded.kind === 'evm_tx' && decoded.tx.to !== null && isPreviewChain(decoded.chainId);
+/**
+ * Whether the options ask for the mainnet demo's table: their own field only, so a polluted Object.prototype can't ask.
+ */
+const mainnetDemoAsked = (o: PreviewViewOptions): boolean => Object.hasOwn(o, 'mainnetDemo') && o.mainnetDemo === true;
+
+/**
+ * An ordinary EVM transaction to an existing address on a chain the engine covers: a test network, or with
+ * `o.mainnetDemo` one of the mainnet demo's chains and never a test network (one table or the other, never both).
+ */
+function applies(decoded: DecodedApproval, o: PreviewViewOptions): decoded is Extract<DecodedApproval, { kind: 'evm_tx' }> {
+  if (decoded.kind !== 'evm_tx' || decoded.tx.to === null) return false;
+  return mainnetDemoAsked(o) ? isPreviewMainnetDemoChain(decoded.chainId) && !isPreviewChain(decoded.chainId) : isPreviewChain(decoded.chainId);
 }
 
 /** Whether the call's selector is one whose effect may not be only a balance (NOT_ONLY_A_BALANCE). */
@@ -312,10 +332,10 @@ const byNumber = (a: string, b: string): number => {
 
 /**
  * The view of a run (or of the wait for one) for this request. Reads `summary` and `decoded` only. A request the
- * preview doesn't apply to (previewWanted's rule, chains aside) gives NO_PREVIEW.
+ * preview doesn't apply to (previewWanted's rule, chains aside; the table as `o` says) gives NO_PREVIEW.
  */
-export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, run: PreviewRun | 'loading', list: KnownTokenList = KNOWN_TOKENS): PreviewView {
-  if (!applies(decoded)) return NO_PREVIEW;
+export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, run: PreviewRun | 'loading', list: KnownTokenList = KNOWN_TOKENS, o: PreviewViewOptions = {}): PreviewView {
+  if (!applies(decoded, o)) return NO_PREVIEW;
   const card = cardShape(summary, decoded);
   if (card === null) return NO_PREVIEW;
   // Phase 5: the double-check says nothing while it runs, nor when it couldn't run for a reason of its own.

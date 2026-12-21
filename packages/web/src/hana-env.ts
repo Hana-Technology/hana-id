@@ -70,6 +70,16 @@ export interface HanaEnv {
    */
   readonly evmPreview?: Readonly<Record<string, { readonly rpc: string; readonly rpcFallback: string }>>;
   /**
+   * The same preview on the staff mainnet demo's mainnets (manifest `evm.mainnet.preview`), by decimal chain ID: two
+   * public mainnet providers, run by different companies. A build constant, only in a testnet dev build. The window
+   * asks them only for a request it has itself found to be the demo's: the vault opened it under the mainnet demo, and
+   * the window's own assessment of the bytes accepts it (approve-page.ts). It never blocks Approve: as on the test
+   * networks, a press may wait up to 2 to 3 s for a run and be asked once more when the result got worse, and it never
+   * changes the demo's decision. `/approve`'s CSP `connect-src` names their origins. Absent (every build today): no mainnet
+   * preview, no fetch for one, and the window's CSP is as without it.
+   */
+  readonly evmMainnetPreview?: Readonly<Record<string, { readonly rpc: string; readonly rpcFallback: string }>>;
+  /**
    * Passkey sign-in (the env manifest's `passkey` block): the passkey domain, always `authOrigin`'s exact host.
    * Absent: passkeys are off in this env, and no page reaches any passkey code. One of the window's two locks on its
    * passkey button (the other: the app's methods); nothing reads it yet.

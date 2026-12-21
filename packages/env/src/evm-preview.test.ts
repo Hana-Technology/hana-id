@@ -90,6 +90,21 @@ describe('evm.preview: the switch, off when absent (D976 phase 2)', () => {
     expect(problems({ chains: {} })).toEqual(['evm.preview.chains has 1 to 2 chains']);
   });
 
+  it('the staff mainnet demo’s Base (8453) and Sonic (146) mainnet, with their real providers: refused in every env, and refused at build and deploy whatever the pins say', () => {
+    const demo = { '8453': ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'], '146': ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] } as const;
+    const m = (preview: EvmPreview, network = 'testnet') => ({ name: 'sandbox-dev', network, evm: { preview } });
+    for (const [id, [rpc, fb]] of Object.entries(demo)) {
+      expect(PREVIEW_TEST_EVM_CHAIN_IDS).not.toContain(Number(id));
+      expect(problems(chain(rpc, fb, id))).toEqual([`evm.preview.chains: ${id} is not a chain the preview covers (11155111, 84532)`]);
+      expect(problems(chain(rpc, fb, id), 'local-dev')).toEqual([`evm.preview.chains: ${id} is not a chain the preview covers (11155111, 84532)`]);
+      // With its pin awaiting the Tech Lead (core's list): refused at build and deploy.
+      const pin = `0x${'ab'.repeat(32)}`;
+      expect(evmPreviewPinProblems(m(chain(rpc, fb, id)), { [id]: pin }, [Number(id)])).toEqual([`envs/sandbox-dev.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`]);
+      // On a mainnet env: refused before the pins are looked at.
+      expect(evmPreviewPinProblems(m(chain(rpc, fb, id), 'mainnet'), { [id]: pin }, [])).toEqual([`envs/sandbox-dev.json: evm.preview is testnet only (network mainnet): nothing is checked against the Permit2 pins until that is fixed`]);
+    }
+  });
+
   it('Sonic testnet (14601), a candidate the probe may try, is refused with its two keyless providers; no checked-in manifest names it', () => {
     expect(PREVIEW_TEST_EVM_CHAIN_IDS).not.toContain(14601);
     expect(problems(chain('https://rpc.testnet.soniclabs.com', 'https://sonic-testnet-v2.drpc.org', '14601'))).toEqual(['evm.preview.chains: 14601 is not a chain the preview covers (11155111, 84532)']);

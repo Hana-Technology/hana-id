@@ -507,12 +507,15 @@ describe('the scope page', () => {
 
   it('a waiting change: one re-read when it unlocks on the server’s clock (the reader’s 3 h slow), then Execute (D713)', async () => {
     const real = Date.now.bind(Date);
-    const unlockAt = real() + 300;
+    // The unlock is set when the page's read is answered (300 ms after it), not when the test starts: however long the
+    // page takes to get that far, its first answer is still "not yet".
+    let unlockAt = 0;
     let reads = 0;
     routes['/api/me'] = { body: ME };
     routes['/api/orgs/org_a'] = { body: org() };
     routes['/api/orgs/org_a/scopes/s1'] = () => {
       reads++;
+      if (reads === 1) unlockAt = real() + 300;
       return { body: { ...SCOPE, scope: { ...SCOPE.scope, pending: [{ id: 5, change: { kind: 'SetAllowShared', allow: true }, unlockAt, executable: real() >= unlockAt }] }, now: real() } };
     };
     vi.spyOn(Date, 'now').mockImplementation(() => real() - 3 * 3_600_000);

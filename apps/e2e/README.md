@@ -392,6 +392,13 @@ while Playwright still performs the click makes the click reject with "Target pa
 closed"; the helpers drop that error only when the window is in fact closed. `waitForEvent('close')` on a window that
 has already closed waits for its whole timeout.
 
+A window the test closes itself (`popup.close()`) is closed only once it shows the screen the test expects of it. After
+a sign-in that stops, the partner page has its error while the window is still moving from the callback to the page
+that shows "Sign-in stopped"; a close sent to Chromium in the instant the new page takes over is lost, `close()` never
+returns, and the test runs into its time limit at whatever it does next (CI run 50864059661,
+`signin-first.spec.ts`). So such a test first expects the window's last screen (`h1` "Sign-in stopped" and its code
+line), then closes it; never `if (!popup.isClosed()) await popup.close()` straight after the partner page's result.
+
 The machine's own network changing during a run (a Wi-Fi drop, a new DHCP address, a VPN) reaches the stack though it
 is all loopback: Chromium fails every request still waiting for a connection with `net::ERR_NETWORK_CHANGED`, the
 ones to `127.0.0.1` too. A page whose scripts fail that way never runs; on 2026-12-16 it left a sign-in callback

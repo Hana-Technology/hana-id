@@ -15516,6 +15516,12 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
   each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a
   test whose time is a real wait or one process start gets its own commented limit, and no package's global
   `testTimeout` is raised for it.
+- **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
+  that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
+  render already shows the change in force (the clock has passed it) one step before its effect sends the request, so
+  a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
+  first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
+  (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

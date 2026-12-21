@@ -144,5 +144,9 @@ test('a page on SDK 0.7.0: the same backup is refused as before, and nothing ope
   expect((await chainView(passkeySub)).sessions).toBe(0);
   expect((await chainView(sub)).sessions).toBe(0);
   expect((await chainView(sub)).relayed).toEqual([]);
-  if (!popup.isClosed()) await popup.close();
+  // Closed only once it shows its last screen: it is still moving there when the partner page has its error, and a
+  // close sent to Chromium in the instant that page takes over is lost (`close()` then never returns).
+  await expect(popup.locator('h1')).toHaveText('Sign-in stopped');
+  await expect(popup.locator('p.code')).toHaveText('Error code (for support): login_method_unavailable');
+  await popup.close();
 });

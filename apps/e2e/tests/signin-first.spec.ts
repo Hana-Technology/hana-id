@@ -214,7 +214,12 @@ test('a lasting Google error on the silent email request (server_error): an iden
   expect(m).toEqual({ v: 1, nb: expect.any(Number) });
   expect(m.nb - Date.now()).toBeGreaterThan(23 * 60 * 60_000);
   expect(m.nb - Date.now()).toBeLessThanOrEqual(24 * 60 * 60_000);
-  if (!popup.isClosed()) await popup.close();
+  // The window is closed only once it shows its last screen. It is still moving there (from the callback to the page
+  // that shows the stop) when the partner page already has its error: a close sent to Chromium in the instant that
+  // page takes over is lost, and `close()` then never returns.
+  await expect(popup.locator('h1')).toHaveText('Sign-in stopped');
+  await expect(popup.locator('p.code')).toHaveText('Error code (for support): api_unavailable');
+  await popup.close();
 
   // The next try: today's order (Google's one screen asks for the email), and a wallet opens.
   const again = google.requests.length;

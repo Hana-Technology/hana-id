@@ -9,7 +9,7 @@ import type { CheckContext, SmokeCheck } from '../checks.ts';
 import { hostOf } from '../ledger.ts';
 import type { Verdict } from '../verdicts.ts';
 import { approveWindow, callResult, openCallWindow } from './window.ts';
-import { expectPlainSend, expectUnknownCall, loginPolicyVerdict, previewVerdict, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
+import { expectPlainSend, expectUnknownCall, loginPolicyVerdict, previewVerdict, refuseOnCors, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
 
 export const PREVIEW_CHAINS = [84532, 11155111] as const;
 
@@ -201,7 +201,7 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
           const want = kind === 'unknown-call' ? 'signed' : 'rejected';
           if (expectation.met && result !== want) expectation = { met: false, expectation: `data-result "${want}", got "${result}"${code ? ` (code ${code})` : ''}` };
         }
-        return previewVerdict({
+        const verdict = previewVerdict({
           csp: popup ? w.csp() : undefined,
           providers,
           consoleLines: w.consoleLines(),
@@ -210,6 +210,8 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
           expectation,
           answers: await w.answers(),
         });
+        refuseOnCors(verdict, ctx.budget);
+        return verdict;
       } finally {
         w.stop();
       }

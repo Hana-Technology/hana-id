@@ -1,5 +1,6 @@
 // The preview checks' evidence, as plain data, and what it means (plan section 3, "Telling refusals apart"). No
 // Playwright here: the check (preview.ts) collects, these functions judge, so every verdict is unit-tested.
+import type { Budget } from '../budget.ts';
 import { classify, type Evidence, type Verdict } from '../verdicts.ts';
 
 /** What the approval window's preview slot did, as the probe (preview.ts) saw it. */
@@ -147,7 +148,6 @@ export interface PreviewEvidence {
   answers: readonly ProviderAnswers[];
 }
 
-/** The verdict: section 3's table in order (the runner's `classify`), with each provider's answers on an "ours". */
 /**
  * Providers a console line says CORS refused ("Access to fetch at 'https://host/' from origin … has been blocked by
  * CORS policy"): the failed request itself only says `net::ERR_FAILED`.
@@ -175,6 +175,7 @@ function withCors(failures: Evidence['failures'], cors: readonly string[]): NonN
   return marked;
 }
 
+/** The verdict: section 3's table in order (the runner's `classify`), with each provider's answers on an "ours". */
 export function previewVerdict(e: PreviewEvidence): Verdict {
   const v = classify({
     ...e.base,
@@ -188,4 +189,12 @@ export function previewVerdict(e: PreviewEvidence): Verdict {
   if (v.kind !== 'ours' || !v.reason.startsWith('expected ') || !e.answers.length) return v;
   const answers = e.answers.map((a) => `${a.host} ${a.answered}× [${[...new Set(a.statuses)].join(',') || 'none'}] ${a.bytes} B, max ${a.maxMs} ms`).join('; ');
   return { kind: 'ours', reason: `${v.reason}; providers: ${answers}` };
+}
+
+/**
+ * A provider CORS verdict stops that host for the rest of the run, as a 429 does: a refusal without
+ * `access-control-allow-origin` reaches the browser as `net::ERR_FAILED`, so the ledger never sees its 429 or 403.
+ */
+export function refuseOnCors(v: Verdict, budget: Pick<Budget, 'refuse'>): void {
+  if (v.kind === 'provider' && v.cause === 'cors') budget.refuse(v.host, 'CORS');
 }

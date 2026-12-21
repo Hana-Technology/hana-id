@@ -11447,7 +11447,8 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
         "ours" verdict naming the host.
       - CORS is the provider's ("provider: cors", host named): a console line saying CORS for that host, or an answer
         without `access-control-allow-origin` for the window's origin (the failed request itself only says
-        `net::ERR_FAILED`).
+        `net::ERR_FAILED`). It stops that host for the rest of the run, as a 429 does: a refusal without that header
+        hides its status.
       - Planned calls per provider: 6 for the unknown call (a block read, the `eth_simulateV1` rounds, Approve's
         re-check), 4 for the plain send. A chain's two windows fit the cap of 12. No retry. On the local stack one
         window made 3 and 2 POSTs per provider.

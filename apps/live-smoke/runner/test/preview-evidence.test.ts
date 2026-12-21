@@ -2,10 +2,10 @@
 // and what the window must and must not show for each call.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
 import { PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
-import { readBudgetFile } from '../budget.ts';
+import { Budget, readBudgetFile } from '../budget.ts';
 
 const A = 'rpc-a.example';
 const B = 'rpc-b.example';
@@ -76,6 +76,18 @@ describe('the verdict, row by row', () => {
     expect(previewVerdict(evidence({ answers, expectation: { met: false, expectation: 'the card' } }))).toMatchObject({ kind: 'provider', host: A, cause: 'cors' });
     // The console line alone (the failure not seen yet): still CORS.
     expect(previewVerdict(evidence({ consoleLines: [line] }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
+  });
+
+  it('a provider CORS verdict refuses that host for the rest of the run (its 429 may hide behind CORS); no other verdict does', () => {
+    const budget = new Budget(new Map([[A, 12], [B, 12]]));
+    refuseOnCors({ kind: 'provider', host: A, cause: 'slow-or-down', reason: 'x' }, budget);
+    refuseOnCors({ kind: 'ours', reason: 'x' }, budget);
+    expect(budget.refusedOf(A)).toBeNull();
+    const line = `Access to fetch at 'https://${B}/' from origin 'https://${OURS}' has been blocked by CORS policy`;
+    refuseOnCors(previewVerdict(evidence({ consoleLines: [line] })), budget);
+    expect(budget.refusedOf(B)).toBe('CORS');
+    expect(budget.deny({ [B]: 4 })).toMatchObject({ host: B, why: 'refused' });
+    expect(budget.refusedOf(A)).toBeNull();
   });
 
   it('CORS from a provider: provider, the host named', () => {

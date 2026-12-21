@@ -16,11 +16,28 @@ export const MAINNET_DEMO_EVM_CHAINS: readonly number[] = Object.freeze([8453, 4
 export const MAINNET_DEMO_ARBITRUM_SDK_MIN = '0.9.0';
 
 /**
- * The first SDK version whose `mainnetDemoPrices` event check takes the whole book, SOL and SUI included (six assets).
- * An older SDK's check takes exactly ETH, XLM, USDC and EURC and drops any other book, so the vault sends it the
- * four-asset view instead (mainnetDemoPricesForSdk).
+ * The first SDK version whose `mainnetDemoPrices` event check takes SOL and SUI in the book. An older SDK's check takes
+ * exactly ETH, XLM, USDC and EURC and drops any other book, so the vault sends it the four-asset view instead
+ * (mainnetDemoPricesForSdk). The whole book also needs MAINNET_DEMO_SONIC_SDK_MIN.
  */
 export const MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN = '0.10.0';
+
+// Sonic mainnet (146): the SDK's side only. The vault signs nothing on 146 until 146 joins MAINNET_DEMO_EVM_CHAINS.
+
+/**
+ * The first SDK version whose checks take Sonic: 146 in the `mainnetDemo` event's `evmChains`
+ * (MAINNET_DEMO_SDK_EVM_CHAINS), and S and USDT in the `mainnetDemoPrices` book (the whole book, eight assets). The
+ * vault names 146 and sends the whole book only to an SDK whose `hana:hello` names this version or later; an older
+ * one's check drops an event naming 146 and a book with assets it doesn't know.
+ */
+export const MAINNET_DEMO_SONIC_SDK_MIN = '0.10.0';
+
+/**
+ * The EVM mainnets this SDK's `mainnetDemo` event check takes: MAINNET_DEMO_EVM_CHAINS and Sonic (146). Wider than
+ * the vault's list on purpose, so an SDK released now keeps the event once the vault names 146; the vault still
+ * decides every request.
+ */
+export const MAINNET_DEMO_SDK_EVM_CHAINS: readonly number[] = Object.freeze([8453, 42161, 146]);
 
 /** The mainnet demo's per-transaction cap in USD micros, fee included: $9.99 (the user: "limit funds to <$10"). */
 export const MAINNET_DEMO_TX_CAP_USD_MICROS = 9_990_000n;

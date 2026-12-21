@@ -159,7 +159,8 @@ describe('the reviewed config', () => {
     const event = (data: unknown) => parsePortEvent({ v: 1, event: 'mainnetDemo', data });
     expect(event(state)).not.toBeNull();
     expect(event(null)).not.toBeNull();
-    for (const bad of [{ ...state, evmChains: [8453, 1] }, { ...state, evmChains: [146] }, { ...state, evmChains: [8453, 8453] }, { ...state, stellarNetworkPassphrase: 'Test SDF Network ; September 2015' }, { ...state, txCapUsdMicros: 9990000 }, { ...state, extra: 1 }]) {
+    // Sonic (146) is taken from SDK 0.10.0 on, though the vault names it to no SDK yet (mainnet-demo-sonic-prices.test.ts).
+    for (const bad of [{ ...state, evmChains: [8453, 1] }, { ...state, evmChains: [10] }, { ...state, evmChains: [8453, 8453] }, { ...state, stellarNetworkPassphrase: 'Test SDF Network ; September 2015' }, { ...state, txCapUsdMicros: 9990000 }, { ...state, extra: 1 }]) {
       expect(event(bad), JSON.stringify(bad)).toBeNull();
     }
   });

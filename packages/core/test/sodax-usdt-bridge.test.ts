@@ -270,6 +270,8 @@ describe('the vault’s recorded reads (sodax-usdt-vault-reads.json)', () => {
     }
     for (const id of SODAX_USDT_BRIDGE_READING.records) expect(REVIEWED_PROGRAM_RECORD.programs.some((p) => p.id === id), id).toBe(true);
     expect(new Set(SODAX_USDT_BRIDGE_READING.records).size).toBe(SODAX_USDT_BRIDGE_READING.records.length);
+    // The vault's word naming the rate-limit contract, beside the vault and that contract.
+    expect(SODAX_USDT_BRIDGE_READING.records).toEqual(expect.arrayContaining(['sodax-usdt-vault', 'sodax-usdt-vault-settings', 'sodax-vault-rate-limits']));
     for (const p of [SODAX_USDT_BRIDGE_READING.vault, SODAX_USDT_BRIDGE_READING.rateLimits]) expect(REVIEWED_PROGRAM_RECORD.programs.find((x) => x.id === p.code)).toMatchObject({ kind: 'evm-proxy', network: 'sonic', proxy: p.proxy, implementation: p.implementation, implementationCodeHash: p.implementationCodeHash, owner: SAFE });
     expect([SODAX_USDT_BRIDGE_READING, SODAX_USDT_BRIDGE_READING.vault, SODAX_USDT_BRIDGE_READING.rateLimits, SODAX_USDT_BRIDGE_READING.records].every((x) => Object.isFrozen(x))).toBe(true);
   });

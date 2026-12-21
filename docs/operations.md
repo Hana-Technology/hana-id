@@ -5051,6 +5051,16 @@ the simulated block's time against its base block's (+ 12 s), the block cadence 
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
 a run on the real providers counts.
 
+Before Sonic's switch-on, two readings settle the watch and the gap:
+- The probe's `block cadence` and `block gap, for information: at most <n> block(s) … in 5 reads (the engine allows
+  3)` lines on the real pair. Raise `MAX_BLOCK_GAPS[146]` (`packages/core/src/evm-preview/limits.ts`) to about 5 s of
+  blocks, in a reviewed change, when the cadence is under about 0.6 s a block **or** the gap line shows 2 or more in
+  its 5 reads: a mean cadence alone hides busy bursts, and a pair already 2 apart leaves 3 almost no room.
+- The first real `check-reviewed-programs` run ("Sodax upgrade watch"): `sodax-usdc-vault-settings` and
+  `sodax-usdt-vault-settings` must show no note. Their `rateLimits` word's slot (6) is from `VaultToken`'s source, not
+  yet read from the chain; no note confirms it there. A note naming `rateLimits` means the slot or the contract
+  differs: read the vault's `rateLimits()` again before switch-on.
+
 ### Harmless notes (D1101; the Tech Lead re-derives them)
 
 `HARMLESS_NOTES` (`packages/core/src/evm-preview/harmless-notes.ts`) pins the contracts whose exact note on an honest

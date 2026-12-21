@@ -902,6 +902,7 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
     // The USDT bridge piece: a route of Sonic's USDT runs through the sodaUSDT vault and its members (their networks are already
     // above), and both vaults through the one rate-limit contract (SODAX_USDT_BRIDGE_READING).
     'sodax-usdt-vault',
+    'sodax-usdt-vault-settings',
     ...USDT_MEMBER_RECORDS,
     'sodax-vault-rate-limits',
   ]) as readonly string[],
@@ -929,6 +930,7 @@ export const SODAX_USDT_BRIDGE_READING = Object.freeze({
   rateLimits: Object.freeze({ code: 'sodax-vault-rate-limits', proxy: '0xa1986e8b7fe5657822e593297cfa1a85354911cc', implementation: '0xda891dcefab4c8faa85be7e66d952e01d9d6e41a', implementationCodeHash: '0xd278361e9db9c7e29eff6bdc1c78a9286298cf4a0dce3d1cab265d1a995e9265' }),
   records: Object.freeze([
     'sodax-usdt-vault',
+    'sodax-usdt-vault-settings',
     ...USDT_MEMBER_RECORDS,
     'sodax-vault-rate-limits',
     // The hub's records but the hub manager's (its slot 0 and the two plain keys): it sets only the Solana and Sui

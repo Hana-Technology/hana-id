@@ -1150,6 +1150,18 @@ export const REVIEWED_PROGRAM_RECORD: ReviewedProgramRecord<typeof NETWORKS> = {
       implementation: '0xba5208c1ee558c8e150bf9a0cf6cc4b43cdbbee8',
       implementationCodeHash: '0xcffb91133a26bf7c50a64a0dd68838a864fa8d0417ca6e27e22a8bbf744b3d22',
     }),
+    // The sodaUSDT vault's own `rateLimits()` word, as the sodaUSDC vault's above (the same implementation, so the same
+    // slot 6): that it still names the rate-limit contract below. A note when it differs, as every Sodax record.
+    {
+      kind: 'evm-storage',
+      id: 'sodax-usdt-vault-settings',
+      name: 'Sodax sodaUSDT vault settings',
+      network: 'sonic',
+      contract: '0xbdf1f453fcb61424011bbddcb96cfdb30f3fe876',
+      layout:
+        'The sodaUSDC vault’s layout (`sodax-usdc-vault-settings`): the same VaultToken implementation, so `rateLimits` is slot 6. The value is `rateLimits()` as both Sonic providers answered it on 2026-12-21 at block 84,405,578 (packages/core/test/fixtures/sodax-usdt-vault-reads.json); the slot is from the source and is first read from the chain by the watch itself.',
+      words: [{ label: 'rateLimits', slot: '0x6', value: addressWord('0xa1986e8b7fe5657822e593297cfa1a85354911cc') }],
+    },
     proxy({
       id: 'sodax-vault-rate-limits',
       name: 'Sodax vault rate limits (both vaults)',

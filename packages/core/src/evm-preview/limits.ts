@@ -205,7 +205,8 @@ export const MAX_BLOCK_GAP = 8n;
  * Mainnets with their own gap (in blocks), each sized to about 5 s of the chain's real blocks: room for a provider a
  * few seconds behind while the state a run starts from stays at most about 5 s old. Over it, as everywhere, the run
  * is stale (no estimate).
- *   - Base mainnet: about 5 blocks a second, so 8 blocks would be 1.6 s; 25 is about 5 s (the two keyless providers'
+ *   - Base mainnet: about 0.2 s a block (4,000 blocks spanned 800 s on both providers on 2026-12-21), so 8 blocks
+ *     would be 1.6 s; 25 is about 5 s (the two keyless providers'
  *     latest blocks were 0 or 1 apart in 8 reads on 2026-12-21).
  *   - Sonic mainnet: its real blocks, not SONIC_SIMULATED_BLOCK_SECONDS (the simulation's fixed step). About 1.7 s a
  *     block on 2026-12-15 (the upgrade watch's note), and about 2 s from 2026-12-16 to 2026-12-21 (block 84,194,412 to

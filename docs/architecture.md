@@ -5141,7 +5141,7 @@ on the source network, and the user's hub wallet runs the hub calls.
   962,957 USDC of room. Once the vault is full, a deposit of Sonic's USDC (a bridge from Sonic) fails on the hub; a
   bridge to Sonic deposits the source's hub asset (under that member's own cap) and needs the vault to hold the USDC
   it withdraws. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation `0xda89…e41a`, 11,422 bytes)
-  owned by Sodax's Safe on Sonic, on the upgrade watch since the USDT bridge piece (`sodax-vault-rate-limits`); the vault's own `rateLimits()` word (slot 6 in `VaultToken`'s source; set by `initialize` only) is watched too, so the vault still naming that contract is checked (`sodax-usdc-vault-settings`, a note when it differs, in every USDC bridge reading). Its verified source (read for the USDT bridge
+  owned by Sodax's Safe on Sonic, on the upgrade watch since the USDT bridge piece (`sodax-vault-rate-limits`); the vault's own `rateLimits()` word (slot 6 in `VaultToken`'s source; set by `initialize` only) is watched too, so the vault still naming that contract is checked (`sodax-usdc-vault-settings`, a note when it differs, in every USDC bridge reading), and so is the sodaUSDT vault's, the same implementation and slot (`sodax-usdt-vault-settings`, in the Sonic-start and USDT bridge readings, as `sodax-usdt-vault`). Its verified source (read for the USDT bridge
   piece, `RateLimits` on SonicScan) limits a vault's share supply and a holder's share balance, nothing per token:
   the USDC vault has a floor of 100,000 sodaUSDC of supply, which a bridge can't trip (it mints and burns the same
   shares), and any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults. A bridge

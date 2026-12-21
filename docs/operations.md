@@ -6488,8 +6488,9 @@ the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers 
 Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and Stellar), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
-chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens off
-`KNOWN_TOKENS_AWAITING_TECH_LEAD` are listed (today none: S alone). The block is refused today by the page build,
+chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
+`KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
+keeps its token out (today none: S alone). The block is refused today by the page build,
 `gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
 comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
@@ -6504,8 +6505,8 @@ the fee at its most, under the same $9.99 cap. Before it, the user approves the 
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
 Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
 or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
-refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC off
-`KNOWN_TOKENS_AWAITING_TECH_LEAD` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC moved
+from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
 refused, even with the switch.
 
 **The USDT bridge: built, behind the same switch, waiting for three issuer pages.** USDT moves the same way through
@@ -6513,8 +6514,9 @@ Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and di
 the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
 a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
 says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
-Base's, Arbitrum's) to be off `KNOWN_TOKENS_AWAITING_TECH_LEAD`: with any one still there, every USDT request is
-refused, Sonic's USDT swaps included. To switch USDT on, for each row: the Tech Lead names the issuer and records its
+Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (as USDT, 6 decimals, at
+the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
+swaps included. To switch USDT on, for each row: the Tech Lead names the issuer and records its
 own page for that address, then the row moves to `KNOWN_TOKENS` in a reviewed change (or is deleted, and USDT stays
 out). Today all three await, so every USDT request is refused.
 

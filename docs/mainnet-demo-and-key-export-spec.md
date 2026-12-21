@@ -50,7 +50,14 @@ contract call or the CKD payload; the API strips it before the relay.
 | Receiving (either side) | nothing (a solver delivers); a USDC receive on Stellar needs a `changeTrust` first | — |
 
 The hub (Sonic) is never signed for by the user: `needsRelay` is true whenever the source chain isn't the hub, and the
-relayer submits the hub transaction. So Sonic 146 is not in the demo.
+relayer submits the hub transaction. So a swap from another network never asks the user to sign on Sonic.
+
+**Current state (Sonic swaps piece C1, built and off):** the demo can also sign on Sonic mainnet (146) itself, behind
+one switch: the build's `evm.mainnet.preview.chains."146"` block and SDK 0.10.0 or later (`docs/operations.md`,
+"Sonic mainnet (146)"). It is off in every env, and the block is refused while 146's Permit2 pin awaits the Tech
+Lead. With it: a plain S send, `approve(Intents, exact)` on a listed Sonic token, a token transfer, a swap from Sonic
+(`createIntent`) to Base, Arbitrum or Stellar, and payouts on Sonic from Base, Arbitrum and Stellar, all under the
+$9.99 cap. Every Solana and Sui leg on Sonic (either way) stays refused.
 
 ### The rule, end to end
 

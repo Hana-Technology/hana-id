@@ -102,7 +102,7 @@ export function readSodaxSonicIntent<H extends SodaxListedAsset>(tx: DecodedEvmT
     const asset = native ? hub.native : tokenOf(hub.tokens, inputToken);
     const inputAmount = uintOf(items[4]);
     if (inputAmount === 0n) unknownCall('a swap of nothing');
-    if (native ? tx.value !== inputAmount : tx.value !== 0n) unknownCall(native ? 'an S swap whose value differs from its amount' : 'a token swap that also sends S');
+    if (native ? tx.value !== inputAmount : tx.value !== 0n) unknownCall('a swap sent with the wrong amount of S');
 
     if (!options.receivers) return unknownCall('a swap whose recipient can’t be checked');
     const receivers = options.receivers;

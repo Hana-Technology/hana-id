@@ -480,3 +480,18 @@ describe('evmSponsorPageChains: what the vault build gets', () => {
     expect(evmSponsorPageChains({ ...s, chains: { '84532': c } })).toEqual({ '84532': { delegate: FIXTURE_DELEGATE, relayer: FIXTURE_RELAYER, rpc: 'https://sepolia.base.org' } });
   });
 });
+
+// The staff mainnet demo's Sonic (146): no delegate code (EIP-7702) may reach the user's address there while an
+// allowance to Sodax's intents contract can exist. Sponsorship is the only way Journear sets delegate code, and it can
+// never name a mainnet: Sonic mainnet (146) is refused like Base and Arbitrum mainnet, while Sonic testnet (14601) stays.
+describe('evm.sponsor never names the mainnet demo’s chains (146 included)', () => {
+  it('the schema refuses a block for 146, 8453 or 42161, built from the Sonic testnet fixture', () => {
+    for (const id of [146, 8453, 42161]) expect(SPONSOR_TEST_EVM_CHAIN_IDS, String(id)).not.toContain(id);
+    const s = sonicSponsorFixture();
+    for (const id of ['146', '8453', '42161']) {
+      const moved = { ...s, chains: { [id]: s.chains['14601']! }, apps: { [FIXTURE_APP]: { [id]: s.apps[FIXTURE_APP]!['14601']! } } };
+      expect(refused(moved), id).toBe(true);
+    }
+    expect(refused(s)).toBe(false);
+  });
+});

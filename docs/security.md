@@ -6252,6 +6252,20 @@ call, so it rests on gates that all fail closed:
   `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
+- **The hub manager's plain-key owner (a known risk, accepted by the Tech Lead on 2026-12-21).** The Solana and Sui
+  rate limits take their admin messages from one contract on Sonic, the hub manager (`0x8417…cb77`, a UUPS proxy with
+  `sendMessage`, `encodePause`, `upgradeToAndCall` and `transferOwnership`), owned by one plain key, `hubAdmin`
+  `0x6be3…e2e2`, not Sodax's Safe. That key can change or pause payouts on Solana and Sui, or upgrade the hub manager;
+  it can't move what the vaults hold. Accepted like the Solana rate-limit key: the upgrade watch records the hub
+  manager (`sodax-hub-manager`; every entry names it) and fails on any change to its implementation, its code, its
+  proxy code, its owner or its pending owner (Ownable2Step's slot, recorded as none: a hand-over fails before it is
+  accepted). The rule that a proxy's owner is a recorded Safe or proxy has one exception for it (`PLAIN_KEY_OWNER` in
+  `reviewed-programs-check.ts`): that record's id, network and proxy, that owner, and a pending owner of none; any other
+  record owned by a key fails the record check. The Solana and Sui rate limits' `hubManager` and `hubAdmin` are tied to
+  that record offline. What the watch can't see is a use of the key that changes a limit and changes it back between
+  two runs (the rate-limit state would differ only in between). Tests: `scripts/test/reviewed-programs-check.test.ts`
+  ("the hub manager on Sonic"): each change, a provider disagreeing, a provider down (exit 2, or 1 with a change), the
+  exception's reach and the tie; and 13 mutations of the new rules, each caught.
 - **A Sodax deposit signed on Solana (pieces M6f to M6h; every entry unsigned, so nothing is signed).** The transaction rule, the request
   decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
   no option every Solana request reads exactly as before (a test compares every plain send and every built and real
@@ -9199,9 +9213,10 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   each provider on Solana mainnet's genesis hash and fresh, every
   answer at a slot no older than its head. Not watched on Solana: what the rate-limit state's `authority`, an ordinary
   account rather than the multisig, can change (to be read with the review; a change to the state fails the check),
-  and what the state's hub addresses can do on Sonic: they are compared, but no Sonic record holds them (`hubManager`
-  `0x8417…cb77` is an upgradeable contract owned by `hubAdmin` `0x6be3…e2e2`, an ordinary account rather than the Safe;
-  `hubSigners` `0x8fef…ea89` is an ordinary account; Sui's rate limits name the same three). All of this is compared with the record, read-only, after checking that both providers are fresh and
+  and the state's `hubSigners` `0x8fef…ea89` (Sui's the same), compared but an ordinary account on Sonic that no Sonic
+  record holds. Its `hubManager` and `hubAdmin` (Sui's `hub_manager` and `hub_admin`) are tied offline to the hub
+  manager's record on Sonic (since 2026-12-21: `sodax-hub-manager`, proxy `0x8417…cb77`, its implementation and both
+  code hashes, its owner `hubAdmin` `0x6be3…e2e2` and its pending owner, none; any change fails). All of this is compared with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the

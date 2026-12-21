@@ -1,0 +1,5 @@
+# Verified on 2026-12-21: `feat/watch-sonic-hub-manager`
+
+- `docs/operations.md`: "Sodax upgrade watch" Sonic row, the ownership rule's one exception and the rate limits' tie, "When the hub manager fails", "When a rate limit's hub field isn't the hub manager's" and "Not watched on Solana yet" (the hub manager gap removed) checked against `sodax-hub-manager` in `scripts/lib/reviewed-programs-record.ts`, `PLAIN_KEY_OWNER`, `hubManagerTieProblems` and `readEvmProxy` in `scripts/lib/reviewed-programs-check.ts`, and read-only reads of Sonic (Sonic Labs, PublicNode, dRPC, agreeing at block 84,398,367) on 2026-12-21 (not merged, not deployed)
+- `docs/security.md`: the known-risk line for the hub manager's plain-key owner and the Solana watch paragraph's hub fields checked against the same code and reads (not merged, not deployed)
+- `docs/program-review.md`: the proxy line (the hub manager's plain-key owner and its pending owner) checked against the record and `recordNetworkProblems` (not merged, not deployed)

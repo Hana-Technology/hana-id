@@ -212,8 +212,9 @@ const SOLANA_SOURCES = [
 // names the entry as affected: the asset manager the user's transaction goes to, the hub programs and the hub wallet's
 // own code (which the factory names; added 2026-12-16 after a draft review), the hub asset tokens it may
 // spend or pay out, the vault a bridge runs on, the asset manager that delivers on each other network, the message
-// layer and its validators on each EVM network, the hub asset manager's settings (relay modes, token map), and who can
-// change each (the owner Safe on each EVM network; the Stellar asset manager's record holds its own admin). The lists
+// layer and its validators on each EVM network, the hub asset manager's settings (relay modes, token map), the hub
+// manager (where the Solana and Sui rate limits take their admin messages from; every entry delivers on Sui), and who
+// can change each (the owner Safe on each EVM network; the Stellar asset manager's record holds its own admin). The lists
 // are built per destination from the network table, the hub-asset table and the vault's members, never by hand: a
 // network added to them is in every entry that can deliver to it.
 const HUB = [
@@ -224,6 +225,7 @@ const HUB = [
   'sodax-message-layer-sonic',
   'sodax-message-validators-sonic',
   'sodax-owner-safe-sonic',
+  'sodax-hub-manager',
 ] as const;
 const EVM_DEPOSIT = 'transfer(address,bytes,uint256,bytes)';
 const STELLAR_DEPOSIT = 'transfer(from: address, token: address, amount: u128, to: bytes, data: bytes)';

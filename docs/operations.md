@@ -10345,7 +10345,7 @@ a third: then at least two must answer and all that answer agree, "Three provide
 
 | Network | Providers | What |
 |---|---|---|
-| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com`, and `sonic.drpc.org` (dRPC, the spare: at least two of the three answering and all agreeing, D1188; read 2026-12-18 at block 84,274,160: chain 146, the same block hash and the same intents implementation and code hash as PublicNode) | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler |
+| Sonic (Sodax's hub) | `rpc.soniclabs.com`, `sonic-rpc.publicnode.com`, and `sonic.drpc.org` (dRPC, the spare: at least two of the three answering and all agreeing, D1188; read 2026-12-18 at block 84,274,160: chain 146, the same block hash and the same intents implementation and code hash as PublicNode) | Intents `0x6382…96ef`, Hub Asset Manager `0x60c5…37C0`, Hub Wallet Factory `0xA0ed…B544`, the sodaUSDC vault `0xAbbb…A833` and the seventeen hub asset tokens (`sodax-hub-assets.ts`): the EIP-1967 implementation slot, the code hash of the proxy and of the implementation, the EIP-1967 admin and beacon slots (empty for these UUPS proxies), the owner (OpenZeppelin v5 Ownable slot); the message layer `0x4555…88eD` (ConnectionV3), the same reads; the hub wallet's code: the address in the wallet factory's slot 0 (`implementation()`, which every user's hub wallet delegates to), its code hash, and that the code has no DELEGATECALL, CALLCODE or SELFDESTRUCT; recorded storage words: the Hub Asset Manager's `connection`, `walletFactory`, `relayMode` for Base (30), Stellar (27), Arbitrum (23), Optimism (24), Polygon (5), BNB Chain (4), Avalanche (6) and Ethereum (2), `spokeAssetManager` for each, and the seventeen `assets` entries (what each token's deposit mints); the message layer's `chainId`, global validators and threshold, and the per-chain validators and threshold for each of those relay ids; the owning Safe's code, singleton, threshold, owners, modules, guard and fallback handler; the hub manager `0x8417…cb77` (`sodax-hub-manager`, since 2026-12-21: where the Solana and Sui rate limits take their admin messages from), the same proxy reads plus its pending owner (OpenZeppelin v5 Ownable2Step slot, recorded as none); its owner is one plain key, `hubAdmin` `0x6be3…e2e2`, a known risk (`security.md`) |
 | Base | `mainnet.base.org`, `base-rpc.publicnode.com` | Asset Manager `0x348B…7Bc3` and the message layer `0x4555…88eD`, the same reads; the message layer's `chainId`, validators and threshold (Base checks every delivery from the hub against them); the same Safe on Base; the Asset Manager's own settings (slots 0 to 3: `connection`, which must be the network's message layer, `rateLimit`, `hubAssetManager`, `hubChainId`; the Safe changes the first two with `setConnection` and `setRateLimit`, no upgrade) and the rate-limit contract `rateLimit` names (`0x674A…FFaB`, a UUPS proxy owned by the Safe: the same proxy reads) |
 | Arbitrum | `arb1.arbitrum.io/rpc` (Offchain Labs; the root path redirects), `arbitrum-one-rpc.publicnode.com` | the same reads as on Base, at the same addresses (Asset Manager `0x348B…7Bc3`, message layer `0x4555…88eD`, the Safe) |
 | Optimism | `mainnet.optimism.io` (OP Labs), `optimism-rpc.publicnode.com` | the same reads as on Base, at the same addresses |
@@ -10406,7 +10406,12 @@ it has one: BNB Chain's), and Sonic's set has one per Sodax network
 and no label is recorded twice (the read keeps one value per label, so a second word under a label would hide the
 first's slot);
 a storage record or pointed code sits on a recorded proxy of its own network; each proxy's
-owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. A
+owner is a Safe or proxy recorded on its network, and each Safe record owns a recorded proxy on its network. One
+exception, a known risk: the hub manager (`sodax-hub-manager` on Sonic, proxy `0x8417…cb77`) may be owned by the plain
+key `hubAdmin` `0x6be3…e2e2`, and only while its pending owner is recorded as none; any other record owned by a key,
+or the hub manager owned by another, fails (`its owner … is no Safe or proxy recorded on "sonic"`). The Solana and Sui
+rate limits' hub fields are tied to it: Solana's `hubManager` and `hubAdmin`, and Sui's `hub_manager` and `hub_admin`
+(the 20 bytes in base64), must be the hub manager's proxy and its recorded owner. A
 failure names the record, which is then affected. Each network's owner Safe is
 its own record (`safe(network, { nonce, singleton })`: its transaction counter as last accepted, and a network whose
 Safe runs another singleton records that one), and each proxy its own proxy code hash. A failure on one network names that network and its programs; the others are still
@@ -10681,12 +10686,27 @@ wasn't checked: run the check again later, as for every record.
 is asked. The record was edited on one side only: Solana's connection config and the hub's `perChain[1]` set move
 together in one reviewed PR.
 
+**When the hub manager fails** (`FAIL reviewed-programs sodax-hub-manager: implementation is …`,
+`implementationCodeHash`, `proxyCodeHash`, `owner is …` or `pendingOwner is …`): the contract on Sonic that sends the
+hub's admin messages to the Solana and Sui rate limits changed. Its owner is one plain key, so any of these can change
+or pause Solana's and Sui's payout limits (it can't move what the vaults hold). Exit 1, as for any change: tell the
+Tech Lead and keep the reviewed calls off (every entry names it: each delivers on Sui). A pending owner set means
+someone has been offered the contract and can take it with one `acceptOwnership`: treat it as an owner change. Read
+what changed with the Tech Lead (the implementation isn't on Sourcify: compare its code with the recorded hash's), and
+only then change the record in a reviewed PR. Exit 2 (a provider didn't answer) means it wasn't checked: run the
+check again later.
+
+**When a rate limit's hub field isn't the hub manager's** (`reviewed-programs sodax-solana-rate-limit-state: hubManager
+is …, not the hub manager … the record watches on Sonic`, or Sui's `hub_manager`/`hub_admin`, or `it names the hub
+manager …, but the record watches no hub manager on Sonic`): a record problem, exit 1, before any provider is asked.
+The record was edited on one side only: the hub manager's record on Sonic and the Solana and Sui rate limits' hub
+fields move together in one reviewed PR.
+
 **Not watched on Solana yet:** who holds the rate-limit state's `authority` (`4u62…GpU`, an ordinary account, not
 the multisig: what it can change is to be read with the review; any change to the state itself fails the check). The
-state's hub addresses (`hubAdmin` `0x6be3…e2e2`, `hubManager` `0x8417…cb77`, `hubSigners` `0x8fef…ea89`; Sui's rate
-limits name the same three) are compared, so a change fails, but no Sonic record holds them: on Sonic `0x8417…cb77` is
-an upgradeable contract (`sendMessage`, `encodePause`) owned by `0x6be3…e2e2`, an ordinary account, not the Safe, and
-`0x8fef…ea89` is an ordinary account (read 2026-12-21, two providers). Waiting on the Tech Lead. Since Sodax's Solana entries (piece M6d) every Solana record
+state's `hubSigners` `0x8fef…ea89` (Sui's `hub_signers` the same) is compared, so a change fails, but it is an
+ordinary account on Sonic (no code, read 2026-12-21) that no Sonic record holds. Its `hubManager` and `hubAdmin` are
+the hub manager's record and owner (above). Since Sodax's Solana entries (piece M6d) every Solana record
 is in Solana's two entries and in every entry that delivers on Solana, so a Solana failure names them all (while
 `REVIEWED_SODAX_SOLANA_PAYOUTS` is on; off, only Solana's own two).
 

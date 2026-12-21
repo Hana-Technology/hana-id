@@ -274,8 +274,9 @@ The record watches each of them:
   (`solana-squads`): threshold, members and permissions, time lock, config authority, rent collector; its vault 0, every
   program's upgrade authority, is derived again offline from the multisig, and every recorded authority of Sodax's
   programs must be a recorded vault. The Squads v4 program the multisig runs on is a `solana-program` of the record
-  too (frozen, no authority: its slot, size and code hash compared), and the connection's validator keys must each be
-  a hub validator recorded for relay id 1. Its transaction index is a notice, never a failure, as are the published interfaces (Anchor IDL
+  too (it must be recorded frozen, with no authority: its slot, size and code hash compared), and the connection's
+  validator keys must each be a hub validator for relay id 1 in the message layer's own record (below its recorded
+  length, at its real slot). Its transaction index is a notice, never a failure, as are the published interfaces (Anchor IDL
   accounts), the only accounts the record check lets be notice-only. After an upgrade the old code is gone from the chain, so keep the reviewed code at each review:
   `scripts/solana-program-keep.ts <program> --out <file>` writes it and prints its sha256; docs/operations.md "When
   Sodax upgrades a Solana program".

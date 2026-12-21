@@ -9192,7 +9192,9 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   (2 of 3, no time lock: its members, permissions and config authority; its vault, every program's upgrade authority,
   derived again offline; its transaction index a notice), the Squads v4 program the multisig runs on (its program
   data: frozen, no upgrade authority, its last-deploy slot, size and code sha256; any change fails), the connection's
-  validator keys each held, as an EVM address, to a hub validator recorded for relay id 1 (a record problem otherwise),
+  validator keys each held, as an EVM address, to a hub validator for relay id 1 in the message layer's own record
+  (only words below its recorded length, at their real slots; a record problem otherwise), the Squads program
+  recorded frozen,
   each provider on Solana mainnet's genesis hash and fresh, every
   answer at a slot no older than its head. Not watched on Solana: what the rate-limit state's `authority`, an ordinary
   account rather than the multisig, can change (to be read with the review; a change to the state fails the check),

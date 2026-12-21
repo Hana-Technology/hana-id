@@ -673,8 +673,13 @@ describe('the record’s own Solana rules (offline)', () => {
     const elsewhere = withProgram(SQUADS.id, { program: OTHER_KEY });
     expect(solanaRecordProblems(elsewhere).some((p) => p.startsWith(`reviewed-programs ${MS.id}: the Squads v4 program `))).toBe(true);
     expect(recordNetworkProblems(withProgram(SQUADS.id, { programData: OTHER_KEY }))).toContain(`reviewed-programs ${SQUADS.id}: ${SQUADS_V4_PROGRAM}'s program data derives to ${SQUADS.programData}, not ${OTHER_KEY}`);
-    // Squads' own authority is compared as recorded, not held to Sodax's vault; Sodax's programs still are.
-    expect(recordNetworkProblems(withProgram(SQUADS.id, { upgradeAuthority: OTHER_KEY }))).toEqual([]);
+    // On another network key it isn't beside the multisig.
+    expect(solanaRecordProblems(withProgram(SQUADS.id, { network: 'sui' }))).toContain(`reviewed-programs ${MS.id}: the Squads v4 program ${SQUADS_V4_PROGRAM} it runs on isn't recorded on "solana" (a compared solana-program: its code and upgrade authority)`);
+    // Squads' program must be recorded frozen, never with an authority (Sodax's vault included); Sodax's programs
+    // must answer to the vault.
+    for (const authority of [OTHER_KEY, MS.vaults[0]!.address]) {
+      expect(recordNetworkProblems(withProgram(SQUADS.id, { upgradeAuthority: authority }))).toContain(`reviewed-programs ${SQUADS.id}: the Squads v4 program is recorded with the upgrade authority ${authority}: it must be recorded frozen (none), as read`);
+    }
     expect(recordNetworkProblems(withProgram(LIMIT.id, { upgradeAuthority: null }))).toContain(`reviewed-programs ${LIMIT.id}: its upgrade authority none is no recorded multisig vault on "solana"`);
   });
 
@@ -692,6 +697,7 @@ describe('the record’s own Solana rules (offline)', () => {
     expect(recordNetworkProblems(withKeys(`${keys[0]} 0x02${'ab'.repeat(32)}`))).toContain(`reviewed-programs ${CONN_CONFIG.id}: the validator key 0x02${'ab'.repeat(32)} isn't an uncompressed secp256k1 key (65 bytes, 0x04 first)`);
     expect(recordNetworkProblems(withKeys(`${keys[0]} ${keys[0]}`))).toContain(`reviewed-programs ${CONN_CONFIG.id}: the validator ${addressOf(keys[0]!)} is recorded twice`);
     expect(recordNetworkProblems(withKeys(keys.join(' '), '3'))).toContain(`reviewed-programs ${CONN_CONFIG.id}: threshold 3 isn't between 1 and its 2 validators`);
+    expect(recordNetworkProblems(withKeys(keys.join(' '), '0'))).toContain(`reviewed-programs ${CONN_CONFIG.id}: threshold 0 isn't between 1 and its 2 validators`);
     expect(recordNetworkProblems(withKeys('none'))).toContain(`reviewed-programs ${CONN_CONFIG.id}: no validator is recorded`);
     // The hub side changed alone: Solana's second key no longer names a hub validator for relay id 1.
     const hubMoved: ReviewedProgramRecord = {
@@ -699,6 +705,40 @@ describe('the record’s own Solana rules (offline)', () => {
       programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[1]' ? { ...w, value: `0x${'00'.repeat(12)}${'44'.repeat(20)}` } : w)) } : p)),
     };
     expect(recordNetworkProblems(hubMoved).some((p) => p.startsWith(`reviewed-programs ${CONN_CONFIG.id}: the validator key ${keys[1]!.slice(0, 12)}… is the address ${addressOf(keys[1]!)}, which isn't one of the hub's validators`))).toBe(true);
+  });
+
+  it('only the message layer’s own perChain[1] words below its recorded length, each at its real slot, count as hub validators', () => {
+    const stranger = `0x04${'ab'.repeat(64)}`;
+    const strangerAddress = `0x${bytesToHex(keccak_256(Buffer.from(stranger.slice(4), 'hex')).subarray(12))}`;
+    const keys = CONN_CONFIG.fields.validators!.split(' ');
+    const withStranger = (r: ReviewedProgramRecord) => ({ ...r, programs: r.programs.map((p) => (p.id === CONN_CONFIG.id ? { ...CONN_CONFIG, fields: { ...CONN_CONFIG.fields, validators: `${keys[0]} ${stranger}` } } : p)) });
+    const strangerFails = (r: ReviewedProgramRecord) => recordNetworkProblems(withStranger(r)).some((p) => p.startsWith(`reviewed-programs ${CONN_CONFIG.id}: the validator key ${stranger.slice(0, 12)}… is the address ${strangerAddress}, which isn't one of the hub's validators`));
+    const addWord = (id: string, word: { label: string; slot: string; value: string }): ReviewedProgramRecord => ({
+      ...REVIEWED_PROGRAM_RECORD,
+      programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === id ? { ...(p as EvmStorageRecord), words: [...(p as EvmStorageRecord).words, word] } : p)),
+    });
+    const entry = BigInt(`0x${bytesToHex(keccak_256(Buffer.from('00'.repeat(31) + '01' + '00'.repeat(31) + '05', 'hex')))}`);
+    const data = BigInt(`0x${bytesToHex(keccak_256(Buffer.from(entry.toString(16).padStart(64, '0'), 'hex')))}`);
+    const at = (i: number) => `0x${(data + BigInt(i)).toString(16).padStart(64, '0')}`;
+    const value = `0x${'00'.repeat(12)}${strangerAddress.slice(2)}`;
+    const validators = REVIEWED_PROGRAM_RECORD.programs.find((p): p is EvmStorageRecord => p.id === 'sodax-message-validators-sonic')!;
+    // The real layout: the recorded words sit where the mapping puts them.
+    expect(BigInt(validators.words.find((w) => w.label === 'perChain[1] validators length')!.slot)).toBe(entry);
+    for (const i of [0, 1, 2]) expect(BigInt(validators.words.find((w) => w.label === `perChain[1] validators[${i}]`)!.slot)).toBe(data + BigInt(i));
+    expect(strangerFails(REVIEWED_PROGRAM_RECORD)).toBe(true);
+    // Index 9, past the recorded length of 3, at its own slot: not a hub validator.
+    expect(strangerFails(addWord(validators.id, { label: 'perChain[1] validators[9]', slot: at(9), value }))).toBe(true);
+    // The same label on the hub asset manager's settings: not the message layer's.
+    expect(strangerFails(addWord('sodax-hub-asset-manager-settings', { label: 'perChain[1] validators[2]', slot: at(2), value }))).toBe(true);
+    // A word inside the length but at another slot: not a hub validator either.
+    const moved: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[2]' ? { ...w, slot: at(7), value } : w)) } : p)) };
+    expect(strangerFails(moved)).toBe(true);
+    // The length word at another slot: no hub validator counts, so Solana's real keys fail too.
+    const noLength: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators length' ? { ...w, slot: at(0) } : w)) } : p)) };
+    expect(recordNetworkProblems(noLength).filter((p) => p.startsWith(`reviewed-programs ${CONN_CONFIG.id}: the validator key `) && p.endsWith('recorded on Sonic (none)'))).toHaveLength(2);
+    // And the one way in: the stranger at index 2's real slot (as a re-review would record it) links.
+    const replaced: ReviewedProgramRecord = { ...REVIEWED_PROGRAM_RECORD, programs: REVIEWED_PROGRAM_RECORD.programs.map((p) => (p.id === validators.id ? { ...validators, words: validators.words.map((w) => (w.label === 'perChain[1] validators[2]' ? { ...w, value } : w)) } : p)) };
+    expect(strangerFails(replaced)).toBe(false);
   });
 });
 

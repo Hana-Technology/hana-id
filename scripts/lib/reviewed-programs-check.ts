@@ -1488,9 +1488,11 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
       derived = `(${(e as Error).message})`;
     }
     if (derived !== p.programData) problems.push(`${TAG} ${p.id}: ${p.program}'s program data derives to ${derived}, not ${p.programData}`);
-    // Sodax's own programs answer to the multisig's vault; the Squads program the multisig runs on is Squads', its
-    // authority (none: frozen) compared as recorded.
-    if (p.program !== SQUADS_V4_PROGRAM && (p.upgradeAuthority === null || !vaults.has(p.upgradeAuthority))) problems.push(`${TAG} ${p.id}: its upgrade authority ${p.upgradeAuthority ?? 'none'} is no recorded multisig vault on ${JSON.stringify(key)}`);
+    // Sodax's own programs answer to the multisig's vault; the Squads program the multisig runs on is Squads', and
+    // must be recorded frozen (no authority): an authority there could change what the multisig lets its members do.
+    if (p.program === SQUADS_V4_PROGRAM) {
+      if (p.upgradeAuthority !== null) problems.push(`${TAG} ${p.id}: the Squads v4 program is recorded with the upgrade authority ${p.upgradeAuthority}: it must be recorded frozen (none), as read`);
+    } else if (p.upgradeAuthority === null || !vaults.has(p.upgradeAuthority)) problems.push(`${TAG} ${p.id}: its upgrade authority ${p.upgradeAuthority ?? 'none'} is no recorded multisig vault on ${JSON.stringify(key)}`);
     if (!countOk(p.lastDeploySlot, 1) || !countOk(p.size, 46) || !/^[0-9a-f]{64}$/u.test(p.codeSha256)) problems.push(`${TAG} ${p.id}: its slot, size or code hash is out of shape`);
   }
   const config = account(row.config, 'sodax-asset-manager-config', "asset manager's config");
@@ -1550,16 +1552,43 @@ export function solanaRowProblems(record: ReviewedProgramRecord, key: ProgramNet
 }
 
 /**
+ * The hub's validators for `relay` as the record holds them, and only there: the storage record of the message layer
+ * the hub asset manager's `connection` names, its `perChain[relay] validators length` word at the mapping entry's slot
+ * (keccak256(pad(relay) ‖ pad(5))), and each `perChain[relay] validators[i]` word below that length at its array slot
+ * (keccak256(entry) + i), holding an address. A word on another contract, past the length or at another slot counts
+ * for nothing. Null when the hub settings or the message layer's record is missing: recordNetworkProblems says so.
+ */
+function hubValidatorsFor(record: ReviewedProgramRecord, relay: number): string[] | null {
+  const hubStored = record.programs.filter((p): p is EvmStorageRecord => p.kind === 'evm-storage' && p.network === HUB.key);
+  const connection = hubStored.find((p) => p.words.some((w) => w.label === 'connection'))?.words.find((w) => w.label === 'connection');
+  if (!connection) return null;
+  const layer = hubStored.find((p) => p.contract.toLowerCase() === wordAddress(connection.value));
+  if (!layer) return null;
+  const entry = mappingSlot(`0x${relay.toString(16)}`, 5);
+  const length = layer.words.find((w) => w.label === `perChain[${relay}] validators length`);
+  if (!length || BigInt(length.slot) !== BigInt(entry)) return [];
+  const n = BigInt(length.value);
+  const data = BigInt(`0x${bytesToHex(keccak_256(hexToBytes(entry.slice(2))))}`);
+  const out: string[] = [];
+  for (const w of layer.words) {
+    const m = /^perChain\[(\d+)\] validators\[(\d+)\]$/u.exec(w.label);
+    if (!m || Number(m[1]) !== relay) continue;
+    const i = BigInt(m[2]!);
+    if (i < n && BigInt(w.slot) === data + i && /^0x0{24}[0-9a-f]{40}$/iu.test(w.value)) out.push(wordAddress(w.value));
+  }
+  return out;
+}
+
+/**
  * The Solana connection's validators held to the hub's: each recorded key (65 bytes, uncompressed secp256k1) is, as an
  * EVM address (the last 20 bytes of keccak256 of its 64 bytes after the 0x04), one of the validators the record holds
- * on Sonic for Solana's relay id (`perChain[relay] validators[i]`); none twice, and the threshold between 1 and their
- * number. A key no hub validator holds would sign deliveries to Solana that no check links to Sodax's validators.
+ * on Sonic for Solana's relay id; none twice, and the threshold between 1 and their number. A key no hub validator
+ * holds would sign deliveries to Solana that no check links to Sodax's validators.
  */
 function solanaValidatorProblems(record: ReviewedProgramRecord, conn: SolanaAccountRecord, relay: number): string[] {
-  const prefix = `perChain[${relay}] validators[`;
-  const hub = new Set(
-    record.programs.flatMap((p) => (p.kind === 'evm-storage' && p.network === HUB.key ? p.words.filter((w) => w.label.startsWith(prefix)).map((w) => wordAddress(w.value)) : [])),
-  );
+  const listed = hubValidatorsFor(record, relay);
+  if (listed === null) return [];
+  const hub = new Set(listed);
   const keys = (conn.fields.validators ?? '').split(' ').filter((k) => k !== '' && k !== 'none');
   if (keys.length === 0) return [`${TAG} ${conn.id}: no validator is recorded`];
   const problems: string[] = [];

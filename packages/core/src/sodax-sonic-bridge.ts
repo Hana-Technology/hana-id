@@ -47,17 +47,19 @@ import {
   bridgeWrongDestination as wrongDestination,
   checkBridgeVaultCalls,
 } from './sodax-deposit.ts';
+import { SODAX_USDC_VAULT_HUB_MEMBER } from './sodax-networks.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from './sodax-sonic.ts';
 
 /**
- * Sonic's USDC (Circle's, sodax-sonic.ts SODAX_SONIC_TOKENS), as the sodaUSDC vault takes it: a member of the vault
- * itself (no hub asset in front of it), 6 decimals. The vault's `tokenInfo` for it (supported, no deposit or
- * withdrawal fee, 6 decimals) was read on 2026-12-21 for the plan but is not recorded in the repository; recording the
- * vault's facts is the bridge-to-Sonic piece's. A fee the vault later charged would fail closed: the withdrawal would no
- * longer cover the exact delivery, so the route reverts whole. Pinned by address only: Circle's upgradeable proxy,
- * whose code is Circle's and unwatched. The one Sonic token a bridge from Sonic moves.
+ * Sonic's USDC (Circle's, sodax-sonic.ts SODAX_SONIC_TOKENS), as the sodaUSDC vault takes it: the vault's own member on
+ * Sonic (sodax-networks.ts SODAX_USDC_VAULT_HUB_MEMBER, which this is derived from: one pin for both directions of the
+ * bridge), no hub asset in front of it, 6 decimals. The vault's `tokenInfo` for it (supported, no deposit or
+ * withdrawal fee, 6 decimals) is recorded in test/fixtures/sodax-sonic-vault-reads.json. A fee the vault later charged
+ * would fail closed: the withdrawal would no longer cover the exact delivery, so the route reverts whole. Pinned by
+ * address only: Circle's upgradeable proxy, whose code is Circle's and unwatched. The one Sonic token a bridge from
+ * Sonic moves.
  */
-export const SODAX_SONIC_USDC = Object.freeze({ address: '0x29219dd400f2Bf60E5a23d13Be72B486D4038894', decimals: 6 });
+export const SODAX_SONIC_USDC = Object.freeze({ address: SODAX_USDC_VAULT_HUB_MEMBER.hubAsset, decimals: SODAX_USDC_VAULT_HUB_MEMBER.decimals });
 
 /** `route((address,uint256,bytes)[])` on the wallet router: the calls its sender's own router wallet runs. */
 const ROUTE = parseFunctionSignature('route((address,uint256,bytes)[])');

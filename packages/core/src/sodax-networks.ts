@@ -235,3 +235,20 @@ export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.
   // checked by the Tech Lead on 2026-12-18). From @sodax/types 2.4.0's packaged config.
   Object.freeze({ network: 'solana', hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6 }),
 ] as const);
+
+/** The sodaUSDC vault's member on the hub itself: a token on Sonic that the vault takes as it is, and its decimals. */
+export interface SodaxUsdcVaultHubMember {
+  /** The token's own address on Sonic, EIP-55: what the vault's `withdraw` names and what pays out. */
+  readonly hubAsset: string;
+  readonly decimals: number;
+}
+
+/**
+ * The sodaUSDC vault's member on Sonic itself: Sonic's own USDC (Circle's; sodax-sonic.ts SODAX_SONIC_TOKENS lists it),
+ * which the vault holds directly, with no hub asset in front of it. Kept apart from the spoke members: it is on no
+ * spoke network, nothing deposits it on a spoke, and a bridge delivers it only for a caller whose listing's `hub`
+ * member lists it (sodax-deposit.ts). The vault's `tokenInfo` for it, read 2026-12-21 from both Sonic providers
+ * (test/fixtures/sodax-sonic-vault-reads.json): 6 decimals, supported, no deposit or withdrawal fee, and a cap of
+ * 1,000,000 USDC on what the vault holds of it in total (not on one deposit; about 962,957 USDC of room then).
+ */
+export const SODAX_USDC_VAULT_HUB_MEMBER: SodaxUsdcVaultHubMember = Object.freeze({ hubAsset: '0x29219dd400f2Bf60E5a23d13Be72B486D4038894', decimals: 6 });

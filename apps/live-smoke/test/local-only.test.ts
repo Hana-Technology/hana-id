@@ -16,9 +16,9 @@ function files(dir: string): string[] {
 }
 
 describe("can't be deployed", () => {
-  it('has no wrangler config, Worker or Pages output anywhere in the package', () => {
+  it('has no wrangler config, Worker (a worker/ folder or a worker.ts/js entry anywhere) or Pages output anywhere in the package', () => {
     const names = files(PKG).map((p) => relative(PKG, p));
-    expect(names.filter((n) => /(^|\/)wrangler[^/]*$|(^|\/)worker(\/|$)|(^|\/)_headers$|(^|\/)_routes\.json$/u.test(n))).toEqual([]);
+    expect(names.filter((n) => /(^|\/)wrangler[^/]*$|(^|\/)worker(\/|$)|(^|\/)worker\.[cm]?[jt]sx?$|(^|\/)_headers$|(^|\/)_routes\.json$/u.test(n))).toEqual([]);
   });
 
   it('package.json has no deploy, build or preview script, nothing that runs wrangler, and no wrangler dependency', () => {
@@ -29,8 +29,14 @@ describe("can't be deployed", () => {
     expect(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((d) => /wrangler|cloudflare/u.test(d))).toEqual([]);
   });
 
-  it('no deploy script or workflow of the repo names the package', () => {
-    const deploy = readdirSync(join(ROOT, 'scripts')).filter((f) => /^deploy/u.test(f)).map((f) => join(ROOT, 'scripts', f));
+  it('no deploy script, script library file or workflow of the repo names the package', () => {
+    // Every file of scripts/lib/ (deploy-env.ts's Worker list, deploy-plan.ts, deploy-run.ts, deploy-all.ts,
+    // demo-deploy.ts, the *-deploy.ts helpers), and every file of scripts/ whose name contains "deploy".
+    const lib = files(join(ROOT, 'scripts', 'lib'));
+    const top = readdirSync(join(ROOT, 'scripts'), { withFileTypes: true }).filter((e) => e.isFile() && /deploy/iu.test(e.name)).map((e) => join(ROOT, 'scripts', e.name));
+    expect(lib.map((f) => relative(ROOT, f))).toContain('scripts/lib/deploy-env.ts');
+    expect(top.map((f) => relative(ROOT, f))).toContain('scripts/deploy-env.ts');
+    const deploy = [...lib, ...top];
     const workflows = (() => {
       try {
         return readdirSync(join(ROOT, '.github', 'workflows')).map((f) => join(ROOT, '.github', 'workflows', f));

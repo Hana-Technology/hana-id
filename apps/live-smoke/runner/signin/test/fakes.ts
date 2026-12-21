@@ -8,6 +8,8 @@ import type { SignInContext, SignInPage } from '../types.ts';
 
 export const SENDER = 'Journear Passport (testnet) <team@hanawallet.io>';
 export const T0 = Date.parse('2026-12-21T10:00:00.000Z');
+export const AUTH = 'https://auth.test.example';
+export const PAGE = 'http://localhost:5176';
 
 export interface Secrets {
   inbox: string;
@@ -45,14 +47,14 @@ export interface World {
   page: FakePage;
   popup: FakePopup;
   inbox: (InboxMessage & { visibleAt: number })[];
-  calls: { url: string; auth: string | null }[];
+  calls: { url: string; auth: string | null; redirect: RequestRedirect | undefined }[];
   /** Status per read (index = read number); default 200. */
   statuses: Map<number, number>;
   /** Throw on a read: the error the fetch throws. */
   fetchThrows: Map<number, Error>;
   logs: string[];
-  /** Called when the popup sends (or resends) a code. */
-  onSend: (w: World, resend: boolean) => void;
+  /** Called when the popup sends a code. */
+  onSend: (w: World) => void;
   ctx: SignInContext;
 }
 
@@ -62,8 +64,8 @@ export class FakePopup implements SignInPage {
   fills: Record<string, string> = {};
   clicks: string[] = [];
   codeShown = false;
-  resendEnabled = true;
   videoOn = false;
+  href = `${AUTH}/login/email#relay`;
   throwOn: Map<string, Error> = new Map();
   constructor(private readonly w: () => World) {}
   private guard(sel: string) {
@@ -77,9 +79,8 @@ export class FakePopup implements SignInPage {
     if (sel === '#continue-email') this.chooser = false;
     if (sel === '#email-send') {
       this.codeShown = true;
-      w.onSend(w, false);
+      w.onSend(w);
     }
-    if (sel === '#email-resend') w.onSend(w, true);
     if (sel === '#email-verify') {
       if (this.expected !== null && this.fills['#email-code'] === this.expected) {
         this.closed = true;
@@ -100,8 +101,8 @@ export class FakePopup implements SignInPage {
   async getAttribute(): Promise<string | null> {
     return null;
   }
-  async isEnabled(sel: string): Promise<boolean> {
-    return sel === '#email-resend' ? this.resendEnabled : true;
+  url(): string {
+    return this.href;
   }
   async $(sel: string): Promise<unknown> {
     if (sel === '#email-address') return this.chooser ? null : {};
@@ -117,7 +118,7 @@ export class FakePopup implements SignInPage {
     return this.videoOn ? {} : null;
   }
   context() {
-    return { tracing: { stop: async () => Promise.reject(new Error('Must start tracing before stopping')) } };
+    return this.w().page.context();
   }
 }
 
@@ -125,8 +126,10 @@ export class FakePage implements SignInPage {
   state = 'signed-out';
   clicks: string[] = [];
   videoOn = false;
+  /** As Playwright: `stop()` with no path discards a trace in progress and never throws, on or off. */
   tracing = false;
   traceStops = 0;
+  href = `${PAGE}/`;
   throwOn: Map<string, Error> = new Map();
   constructor(private readonly popup: () => FakePopup) {}
   async click(sel: string): Promise<void> {
@@ -143,13 +146,16 @@ export class FakePage implements SignInPage {
   async getAttribute(_sel: string, name: string): Promise<string | null> {
     return name === 'data-state' ? this.state : null;
   }
-  async isEnabled(): Promise<boolean> {
-    return true;
+  url(): string {
+    return this.href;
   }
   async $(): Promise<unknown> {
     return {};
   }
+  /** The popup wait rejects (as Playwright's does when no popup opens in time). */
+  popupFails = false;
   async waitForEvent(): Promise<SignInPage> {
+    if (this.popupFails) throw new Error('waiting for event "popup": timeout');
     return this.popup();
   }
   isClosed(): boolean {
@@ -163,7 +169,6 @@ export class FakePage implements SignInPage {
       tracing: {
         stop: async () => {
           this.traceStops += 1;
-          if (!this.tracing) throw new Error('Must start tracing before stopping');
           this.tracing = false;
         },
       },
@@ -194,6 +199,11 @@ export async function world(s: Secrets = DEFAULT_SECRETS, opts: { delayMs?: numb
     ctx: {
       mailboxPath: path,
       expectedFrom: SENDER,
+      authOrigin: AUTH,
+      pageOrigin: PAGE,
+      contextOptions: {},
+      budget: { take: () => true },
+      env: {},
       now: () => w.t,
       sleep: async (ms) => {
         w.t += ms;
@@ -202,7 +212,7 @@ export async function world(s: Secrets = DEFAULT_SECRETS, opts: { delayMs?: numb
       fetch: (async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         const headers = new Headers(init?.headers);
-        w.calls.push({ url, auth: headers.get('authorization') });
+        w.calls.push({ url, auth: headers.get('authorization'), redirect: init?.redirect });
         const n = w.calls.length - 1;
         const thrown = w.fetchThrows.get(n);
         if (thrown) throw thrown;

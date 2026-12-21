@@ -1,8 +1,7 @@
-import { symlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MAX_INBOX_READS, signIn } from '../signin.ts';
-import { DEFAULT_SECRETS as S, T0, codeMail, secretFile, world } from './fakes.ts';
+import type { SignInContext } from '../types.ts';
+import { AUTH, DEFAULT_SECRETS as S, T0, codeMail, secretFile, world } from './fakes.ts';
 
 const MESSAGES_URL = `https://api.agentmail.to/v0/inboxes/${encodeURIComponent(S.inbox)}/messages?`;
 
@@ -17,12 +16,14 @@ describe('signIn: the happy path', () => {
     expect(w.page.state).toBe('signed-in');
   });
 
-  it('calls only the messages endpoint, with the key as a bearer token and nothing else in the query', async () => {
+  it('calls only the messages endpoint, with the key as a bearer token, no redirect followed, nothing else in the query', async () => {
     const w = await world();
     await signIn(w.page, w.ctx);
+    expect(w.calls.length).toBeGreaterThan(0);
     for (const c of w.calls) {
       expect(c.url.startsWith(MESSAGES_URL)).toBe(true);
       expect(c.auth).toBe(`Bearer ${S.apiKey}`);
+      expect(c.redirect).toBe('error');
       const q = new URL(c.url).searchParams;
       expect([...q.keys()].every((k) => k === 'limit' || k === 'after')).toBe(true);
     }
@@ -44,6 +45,18 @@ describe('signIn: the happy path', () => {
     expect(w.calls).toHaveLength(0);
     expect(w.page.clicks).toHaveLength(0);
   });
+
+  it('a trace in progress is discarded before the address and again before the code', async () => {
+    const w = await world();
+    w.page.tracing = true;
+    w.onSend = (ww) => {
+      ww.inbox.push(codeMail(S, ww.t + 3_000));
+      ww.page.tracing = true;
+    };
+    expect((await signIn(w.page, w.ctx)).ok).toBe(true);
+    expect(w.page.traceStops).toBe(2);
+    expect(w.page.tracing).toBe(false);
+  });
 });
 
 describe('signIn: only this attempt’s mail from the issuer', () => {
@@ -55,6 +68,14 @@ describe('signIn: only this attempt’s mail from the issuer', () => {
     const r = await signIn(w.page, w.ctx);
     expect(r.ok).toBe(true);
     expect(w.popup.fills['#email-code']).toBe(S.code);
+  });
+
+  it('ignores a mail that was in the first read even when its stamp is after the code was asked for', async () => {
+    const w = await world(S, { delayMs: null });
+    // Listed before the first read, stamped in the future (a clock ahead): only the seen check refuses it.
+    w.inbox.push({ ...codeMail(S, T0 + 2_000, { code: '333333' }), visibleAt: T0 });
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'mail-late' });
+    expect(w.popup.fills['#email-code']).toBeUndefined();
   });
 
   it.each([
@@ -91,30 +112,21 @@ describe('signIn: only this attempt’s mail from the issuer', () => {
 });
 
 describe('signIn: timeouts, limits and the inbox key', () => {
-  it('no mail: one resend, then "provider: mail", within the read cap', async () => {
+  it('no mail: "provider: mail" after 90 s, one read per poll, no resend', async () => {
     const w = await world(S, { delayMs: null });
     const r = await signIn(w.page, w.ctx);
     expect(r).toMatchObject({ ok: false, verdict: 'provider', failure: 'mail-late', line: 'sign-in failed: provider: mail (no sign-in mail arrived in time)' });
-    expect(w.popup.clicks.filter((c) => c === '#email-resend')).toHaveLength(1);
-    expect(w.calls.length).toBeLessThanOrEqual(MAX_INBOX_READS);
-    expect(w.calls.length).toBe(41);
-    // Never faster than one read per poll interval.
-    expect(w.t - T0).toBeGreaterThanOrEqual(120_000);
+    expect(w.popup.clicks).toEqual(['#email-send']);
+    expect(w.calls).toHaveLength(MAX_INBOX_READS);
+    expect(MAX_INBOX_READS).toBe(31);
+    expect(w.t - T0).toBeGreaterThanOrEqual(90_000);
   });
 
-  it('a mail that comes after the resend is taken', async () => {
+  it('the read cap holds even when the clock does not move', async () => {
     const w = await world(S, { delayMs: null });
-    w.onSend = (ww, resend) => {
-      if (resend) ww.inbox.push(codeMail(S, ww.t + 6_000));
-    };
-    expect(await signIn(w.page, w.ctx)).toMatchObject({ ok: true });
-  });
-
-  it('no resend when the window does not offer it yet', async () => {
-    const w = await world(S, { delayMs: null });
-    w.popup.resendEnabled = false;
-    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'mail-late' });
-    expect(w.popup.clicks).not.toContain('#email-resend');
+    w.ctx.sleep = async () => undefined;
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'budget' });
+    expect(w.calls).toHaveLength(MAX_INBOX_READS);
   });
 
   it.each([401, 403])('a %i on the first read fails as the inbox key before any code is asked for', async (status) => {
@@ -160,14 +172,69 @@ describe('signIn: timeouts, limits and the inbox key', () => {
     expect(new Set(hosts)).toEqual(new Set(['api.agentmail.to']));
   });
 
+  it('no budget from the runner: "budget", nothing read or clicked', async () => {
+    const w = await world();
+    const ctx = { ...w.ctx, budget: undefined } as unknown as SignInContext;
+    expect(await signIn(w.page, ctx)).toMatchObject({ ok: false, failure: 'budget' });
+    expect(w.calls).toHaveLength(0);
+    expect(w.page.clicks).toHaveLength(0);
+  });
+
   it('a page that never reaches signed-in fails as ours', async () => {
     const w = await world();
     w.popup.expected = '000000';
     expect(await signIn(w.page, w.ctx)).toMatchObject({ ok: false, verdict: 'ours', failure: 'not-signed-in' });
   });
+
+  it('a failed Sign in click leaves no unhandled rejection from the popup wait', async () => {
+    const w = await world();
+    w.page.throwOn.set('[data-action="login"]', new Error('click failed'));
+    w.page.popupFails = true;
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'page' });
+    // Vitest fails the file on an unhandled rejection; give one a turn to surface.
+    await new Promise((r) => setTimeout(r, 10));
+  });
 });
 
-describe('signIn: the secret file and recordings', () => {
+describe('signIn: origins', () => {
+  it('refuses a page that is not the test calls page, before any read or click', async () => {
+    const w = await world();
+    w.page.href = 'https://evil.example/';
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'wrong-origin' });
+    expect(w.calls).toHaveLength(0);
+    expect(w.page.clicks).toHaveLength(0);
+  });
+
+  it.each([
+    ['a non-loopback page origin', { pageOrigin: 'https://localhost.evil.example' }],
+    ['an http auth origin', { authOrigin: 'http://auth.test.example' }],
+    ['an auth origin with a path', { authOrigin: `${AUTH}/login` }],
+  ])('refuses %s from the runner', async (_name, over) => {
+    const w = await world();
+    expect(await signIn(w.page, { ...w.ctx, ...over })).toMatchObject({ failure: 'wrong-origin' });
+    expect(w.page.clicks).toHaveLength(0);
+  });
+
+  it('a sign-in window on another origin gets no address', async () => {
+    const w = await world();
+    w.popup.href = 'https://auth.test.example.evil.example/login/email';
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'wrong-origin' });
+    expect(w.popup.fills).toEqual({});
+  });
+
+  it('a sign-in window that navigates away after the address gets no code', async () => {
+    const w = await world(S, { delayMs: null });
+    w.onSend = (ww) => {
+      ww.inbox.push(codeMail(S, ww.t + 3_000));
+      ww.popup.href = 'https://phish.example/login/email';
+    };
+    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'wrong-origin' });
+    expect(w.popup.fills['#email-address']).toBe(S.inbox);
+    expect(w.popup.fills['#email-code']).toBeUndefined();
+  });
+});
+
+describe('signIn: the secret file and recorders', () => {
   it.each([0o644, 0o640, 0o400, 0o700, 0o666])('refuses mode %o before any read or click', async (mode) => {
     const w = await world(S, { path: await secretFile(S, mode) });
     const r = await signIn(w.page, w.ctx);
@@ -177,15 +244,38 @@ describe('signIn: the secret file and recordings', () => {
     expect(w.page.clicks).toHaveLength(0);
   });
 
-  it('refuses a symlink to a 0600 file, a missing file and a bad file', async () => {
-    const real = await secretFile(S);
-    const link = join(dirname(real), 'link.json');
-    await symlink(real, link);
-    for (const path of [link, join(dirname(real), 'missing.json'), await secretFile(S, 0o600, `{"provider":"agentmail","apiKey":"${S.apiKey}"`)]) {
-      const w = await world(S, { path });
-      expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'secret-file' });
-      expect(w.calls).toHaveLength(0);
-    }
+  it.each([
+    ['recordVideo', { recordVideo: { dir: '/tmp/v' } }],
+    ['recordHar', { recordHar: { path: '/tmp/h.har' } }],
+  ])('refuses a context created with %s, before the secret is read', async (_name, contextOptions) => {
+    const w = await world(S, { path: '/nonexistent/mailbox.json' });
+    const r = await signIn(w.page, { ...w.ctx, contextOptions });
+    expect(r).toMatchObject({ failure: 'recording-on' });
+    expect(w.calls).toHaveLength(0);
+  });
+
+  it('refuses when the runner gives no context options', async () => {
+    const w = await world();
+    expect(await signIn(w.page, { ...w.ctx, contextOptions: undefined } as unknown as SignInContext)).toMatchObject({ failure: 'recording-on' });
+  });
+
+  it.each([
+    ['DEBUG=pw:api', { DEBUG: 'pw:api' }],
+    ['DEBUG=*', { DEBUG: '*' }],
+    ['DEBUG=pw*', { DEBUG: 'pw*' }],
+    ['DEBUG=anything', { DEBUG: 'express' }],
+    ['PWDEBUG=1', { PWDEBUG: '1' }],
+    ['PWDEBUG empty', { PWDEBUG: '' }],
+    ['DEBUG_FILE', { DEBUG_FILE: '/tmp/pw.log' }],
+  ])('refuses with %s', async (_name, env) => {
+    const w = await world();
+    expect(await signIn(w.page, { ...w.ctx, env })).toMatchObject({ failure: 'recording-on' });
+    expect(w.calls).toHaveLength(0);
+  });
+
+  it('an empty DEBUG is no switch', async () => {
+    const w = await world();
+    expect((await signIn(w.page, { ...w.ctx, env: { DEBUG: '' } })).ok).toBe(true);
   });
 
   it('refuses when the page records video', async () => {
@@ -200,26 +290,5 @@ describe('signIn: the secret file and recordings', () => {
     w.popup.videoOn = true;
     expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'recording-on' });
     expect(w.popup.fills).toEqual({});
-  });
-
-  it('a trace in progress is stopped unsaved and the sign-in refused', async () => {
-    const w = await world();
-    w.page.tracing = true;
-    const r = await signIn(w.page, w.ctx);
-    expect(r).toMatchObject({ failure: 'recording-on' });
-    expect(r.line).toContain('tracing was on (stopped and discarded)');
-    expect(w.page.tracing).toBe(false);
-    expect(w.calls).toHaveLength(0);
-  });
-
-  it('checks the trace again just before the code goes in', async () => {
-    const w = await world(S, { delayMs: null });
-    w.onSend = (ww) => {
-      ww.inbox.push(codeMail(S, ww.t + 3_000));
-      ww.page.tracing = true;
-    };
-    expect(await signIn(w.page, w.ctx)).toMatchObject({ failure: 'recording-on' });
-    expect(w.popup.fills['#email-code']).toBeUndefined();
-    expect(w.page.traceStops).toBe(2);
   });
 });

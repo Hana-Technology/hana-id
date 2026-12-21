@@ -66,26 +66,48 @@ describe('readInbox', () => {
     expect(await readInbox(answer(status, {}), 'x@y.z', 'key', { limit: 1 })).toMatchObject({ ok: false, kind, status });
   });
 
+  it('follows no redirect: it asks fetch to refuse one, and a 3xx is "down"', async () => {
+    let seen: RequestInit | undefined;
+    const f = (async (_u: string, init?: RequestInit) => ((seen = init), new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } }))) as unknown as typeof fetch;
+    expect(await readInbox(f, 'x@y.z', 'key', { limit: 1 })).toMatchObject({ ok: false, kind: 'down', status: 302 });
+    expect(seen?.redirect).toBe('error');
+  });
+
   it('a body that is not the list is "down"', async () => {
     expect(await readInbox(answer(200, { nope: 1 }), 'x@y.z', 'key', { limit: 1 })).toMatchObject({ ok: false, kind: 'down' });
   });
 });
 
 describe('redaction', () => {
-  const r = redactor(['am_not-real_key_123', 'Box+tag@agentmail.to', '482913', 'ab', null, undefined]);
+  const key = 'am_not-real_key_123';
+  const r = redactor([key, 'Box+tag@agentmail.to', 'Box+tag', '482913', 'ab', null, undefined]);
 
   it('replaces each secret in its plain, encoded, escaped and other-case forms, and any bearer token', () => {
-    expect(r('key am_not-real_key_123 and AM_NOT-REAL_KEY_123')).toBe('key [redacted] and [redacted]');
+    expect(r(`key ${key} and AM_NOT-REAL_KEY_123`)).toBe('key [redacted] and [redacted]');
     expect(r('to box+TAG@agentmail.to, Box%2Btag%40agentmail.to')).toBe('to [redacted], [redacted]');
     expect(r('code 482913!')).toBe('code [redacted]!');
     expect(r('Authorization: Bearer whatever-it-is')).toBe('Authorization: Bearer [redacted]');
     expect(r('ab stays: too short to mean anything')).toBe('ab stays: too short to mean anything');
   });
 
-  it('describeError redacts, keeps one line and cuts long text', () => {
-    const d = describeError(new Error(`bad\n am_not-real_key_123 ${'x'.repeat(500)}`), r);
-    expect(d.startsWith('Error: bad [redacted] ')).toBe(true);
-    expect(d.length).toBe(200);
-    expect(describeError(new Error('timeout 30000ms; code 123456 typed'), r)).toBe('Error: timeout 30000ms; code [redacted] typed');
+  it('a key split across a line break, or an escaped one', () => {
+    expect(r(`k=${key.slice(0, 7)}\n${key.slice(7)};`)).toBe('k=[redacted];');
+    expect(r(`k=${key.slice(0, 7)}\\n  ${key.slice(7)};`)).toBe('k=[redacted];');
+  });
+
+  it('the address’s local part alone', () => {
+    expect(r('user box+tag typed')).toBe('user [redacted] typed');
+  });
+
+  it('every character percent-encoded, and HTML character references', () => {
+    const pct = [...key].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join('');
+    expect(r(`?k=${pct}`)).toBe('?k=[redacted]');
+    expect(r('value="Box&#43;tag&#x40;agentmail.to"')).toBe('value="[redacted]"');
+  });
+
+  it('describeError keeps one line and cuts any 6-digit run, and leaves the rest to the caller', () => {
+    expect(describeError(new Error('bad\n token'))).toBe('Error: bad token');
+    expect(describeError(new Error('timeout 30000ms; code 123456 typed'))).toBe('Error: timeout 30000ms; code [redacted] typed');
+    expect(describeError('plain')).toBe('plain');
   });
 });

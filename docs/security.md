@@ -1774,28 +1774,43 @@ provider's API and types the code, as a person would.
 
 - **The inbox.** One AgentMail address used for nothing else: not a staff address, not in `admin.staffEmails`, not a
   council, owner or console contact, never used for a mainnet or production login. Its key is read-only and limited to
-  that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows) and sends nothing
-  but the key and the query (`limit`, `after`).
+  that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows), follows no
+  redirect, and sends nothing but the key and the query (`limit`, `after`).
 - **The secret file**, `.secrets/<env>/live-smoke/mailbox.json`, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
-  read at run time through one file handle (a symlink is refused) and refused unless it is a regular file of this user
-  at mode 0600. No error quotes its contents. `.secrets/` is gitignored and gitleaks scans every commit.
+  read at run time through one file handle, opened without following a symlink and non-blocking (a FIFO is refused, not
+  waited on). It is refused unless it is a regular file of this user at mode 0600, at most 4 KiB, in a folder of this
+  user that neither group nor others can write to. No error quotes its contents. `.secrets/` is gitignored and gitleaks
+  scans every commit.
+- **Origins before typing.** The test calls page must be on the runner's loopback origin before Sign in is clicked, and
+  the sign-in window on the manifest's `authOrigin` (https) before the address is typed and again before the code is
+  typed, so a window that navigated elsewhere gets neither.
 - **Which mail is taken.** Only a mail not in the inbox when the attempt began, stamped after the code was asked for
   (5 s allowed for clock difference), from the manifest's `emailIssuer.from` address exactly, addressed to the inbox, with
   the sign-in subject ("Your sign-in code for …" or "Your sign-in code"; every other purpose has its own subject and is
-  never taken), not spam. The code is the one 6-digit run in the mail's preview; none or two is a failure.
+  never taken), not spam. The code is the one 6-digit run in the mail's `preview` (the list's items carry no body);
+  none or two is a failure. **To confirm on the first live run:** that AgentMail's `preview` holds the code (the
+  issuer's text part has it on its third line); if not, the run fails as "no code" and nothing is typed.
+- **The sender check is not authentication.** The `from` field is whatever the mail says, and anyone can make the issuer
+  send a genuine code to this public inbox address by starting a sign-in with it. A forged or foreign mail can at worst
+  make the helper type a wrong code into the real sign-in window on `authOrigin` (the origin checks above): a failed run
+  or used-up attempts and mailbox limits, never a sign-in elsewhere and never the code typed into another site.
 - **Bounded reads.** One read before the code is asked for (a refused key fails there, before a code is spent), then
-  one every 3 s for up to 60 s, one "Resend code" at most, at most 41 reads a sign-in, and the runner's budget is asked
-  before each. A 401 or 403 is "the inbox key was refused"; a 429 is "provider: quota": either stops at once, never
-  retried.
-- **Nothing records the code or the address.** The helper refuses a page or sign-in window that records video, and a
-  Playwright trace in progress is stopped without a path (discarded, never written) and the sign-in refused; both are
-  checked again just before the code is typed. It takes no screenshot. The runner must start tracing, video or HAR
-  only after sign-in returns.
+  one every 3 s for up to 90 s, at most 31 reads a sign-in, and the runner's budget (required) is asked before each.
+  No "Resend code": a resend's mail could race the first one's, so a lost mail fails the run as "provider: mail". A
+  401 or 403 is "the inbox key was refused"; a 429 is "provider: quota": either stops at once, never retried.
+- **Nothing records the code or the address.** The runner passes the options it created the browser context with, and
+  the helper refuses if `recordVideo` or `recordHar` is set, if a page or the sign-in window has a video, if `DEBUG` is
+  non-empty, or if `PWDEBUG` or `DEBUG_FILE` is set (debug logging can print what `fill` types). Playwright can't tell
+  whether a trace or a screencast is running, so the runner never starts either before sign-in returns, and the helper
+  calls `tracing.stop()` with no path (which discards a trace unsaved) before typing the address and again before the
+  code. It takes no screenshot. A test against real headless Chromium (`runner/signin/test/playwright.test.ts`) checks
+  these against Playwright itself.
 - **What it says.** Progress lines in fixed words, and a result whose only text is "signed in in N s", "already signed
-  in" or a failure reason. The key, the address and the code are redacted from every line and error (plain, URL-encoded
-  and escaped forms, any case, any bearer token, and any 6-digit run in an error). Tests run every failure with a canary
-  key, address and code and search everything said; a mutant with redaction off shows the search catches a leak
-  (`runner/signin/test/canary*.test.ts`).
+  in" or a failure reason. The key, the address, its local part and the code are redacted from every log line and from
+  the result's line, each on its own: in any case, percent-encoded, as HTML character references, split by whitespace
+  or an escaped line break, plus any bearer token and any 6-digit run in an error. Tests run every failure with a
+  canary key, address and code and search the logs and the result; a mutant with redaction off shows the search
+  catches a leak on both (`runner/signin/test/canary*.test.ts`).
 - **No address changes.** It signs in as that one address on the env's test app; nothing here touches how a path or key
   is derived.
 

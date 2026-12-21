@@ -3948,7 +3948,9 @@ shown.
    ```
    Without it a non-local env stays off: every sponsorship route answers `503 sponsorship_unconfigured`, the API
    logs `evm_sponsor_config` `evm_sponsor_rpc_missing` with the chain IDs, and step 11's `deploy-check` fails naming
-   the secret; it never falls back to the public `rpc`. Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
+   the secret; the API's routes never fall back to the public `rpc`. (The relayer object does: without the secret it
+   reads the manifest's `rpc` for the transactions it already holds, so deleting it is no off switch; the off switch
+   is `EVM_RELAY_KEYS`, below.) Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
    never read: it only gets copies of the same signed transactions. To change provider later, run the same command
    with the new URL; to go back to `rpc`, `wrangler secret delete EVM_SPONSOR_RPC_84532`.
 10. **Deploy** every piece in the full-deploy order (files, the API, `run deploy:pages`, the email issuer, console,
@@ -4055,12 +4057,20 @@ Lead's own step.
 11. **TL. Check:** `corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only evm` (the relayer's
     balance in S; its floor is one transaction's worst cost, with no L1 margin), then the admin portal's tile **Gas
     sponsorship (Sonic testnet)**, then one sponsored check-in from the demo.
-12. **To switch it off again:** while the env sponsors another chain too, remove `chains."14601"` and the apps'
-    `"14601"` entries from the manifest, `gen` and deploy. The `evm.sponsor` block itself must stay once a deploy has
-    created the relayer (the off switch above), and it needs at least one chain, so when 14601 is its only chain use
-    the secret below. Faster, without a build: **TL** `corepack pnpm --dir apps/api exec wrangler secret delete EVM_SPONSOR_RPC_14601`; a
-    deployed env without that secret answers `503 sponsorship_unconfigured` on every sponsorship route (it turns the
-    env's other sponsored chains off too).
+12. **To switch it off again.** Two secrets are involved, and only one of them is an off switch:
+    - **At once, every chain of the env:** **TL** the off switch above,
+      `corepack pnpm --dir apps/api exec wrangler secret delete EVM_RELAY_KEYS` (the relayer's key). The API answers
+      unconfigured and the relayer signs nothing new; what it already sent is still checked on the chain and settled.
+      This is the way when 14601 is the env's only sponsored chain (the `evm.sponsor` block must stay once a deploy has
+      created the relayer, and it needs at least one chain).
+    - **14601 alone, while the env sponsors another chain too:** first wait until the tile **Gas sponsorship (Sonic
+      testnet)** shows nothing waiting and nothing being confirmed (removing the chain while the relayer still holds
+      transactions there leaves them, and their reservations, with no relayer to finish them). Then remove
+      `chains."14601"` and the apps' `"14601"` entries from the manifest, `gen` and deploy.
+    - **Not an off switch:** deleting `EVM_SPONSOR_RPC_14601` (the keyed read endpoint) makes the API's routes answer
+      `503 sponsorship_unconfigured` for the whole env, but the relayer object then reads the manifest's public `rpc`
+      and goes on bumping fees and cancelling what it holds there, and the open reservations stay held. Use it only to
+      change provider (step 9).
 
 ### What each failure means
 

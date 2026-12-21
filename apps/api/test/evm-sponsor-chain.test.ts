@@ -87,7 +87,9 @@ describe('reads: the trusted endpoint only', () => {
     chain.receiptExtras = { l1Fee: '0x64', operatorFeeScalar: '0xf4240', operatorFeeConstant: '0x5' };
     const r = (await client().receipt(tx!.hash))!;
     expect(r).toMatchObject({ status: 1, gasUsed: 21_000n, effectiveGasPrice: 1_000_000_000n, l1Fee: 100n, operatorFee: 21_005n });
-    expect(receiptCostWei(r)).toBe(21_000n * 1_000_000_000n + 100n + 21_005n);
+    expect(receiptCostWei(r, true)).toBe(21_000n * 1_000_000_000n + 100n + 21_005n);
+    // Off the OP Stack the same fields are no charge: the relayer's own count stays gasUsed × price.
+    expect(receiptCostWei(r, false)).toBe(21_000n * 1_000_000_000n);
     chain.receiptExtras = { transactionHash: `0x${'ab'.repeat(32)}` };
     await expect(client().receipt(tx!.hash)).rejects.toMatchObject({ kind: 'bad_response' });
     chain.receiptExtras = {};
@@ -105,7 +107,9 @@ describe('reads: the trusted endpoint only', () => {
     chain.receiptExtras = { gasUsed: '0x70e4', effectiveGasPrice: '0x3b9aca0a' };
     const r = (await sonic.receipt(tx!.hash))!;
     expect(r).toMatchObject({ status: 1, gasUsed: 28_900n, effectiveGasPrice: 1_000_000_010n, l1Fee: null, operatorFee: null });
-    expect(receiptCostWei(r)).toBe(28_900n * 1_000_000_010n);
+    expect(receiptCostWei(r, false)).toBe(28_900n * 1_000_000_010n);
+    // A Sonic receipt that also claimed an L1 or operator fee (a broken or lying RPC) still costs gasUsed × price.
+    expect(receiptCostWei({ ...r, l1Fee: 10n ** 15n, operatorFee: 7n }, false)).toBe(28_900n * 1_000_000_010n);
   });
 
   it('makes at most maxRequests fetches, then fails as unavailable (and a broadcast is unsent); a body past 2 MiB is abandoned', async () => {

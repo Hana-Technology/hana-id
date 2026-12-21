@@ -174,7 +174,7 @@ describe('Sonic testnet (14601): the 10% unused-gas charge in the accounting (no
       const r = { gasUsed, effectiveGasPrice: price, l1Fee: null, operatorFee: null };
       // The settlement's figure and the relayer's own: the same, the charge included, nothing else on top.
       expect(receiptCost(r, false, f)).toEqual({ cost: gasUsed * price, odd: false });
-      expect(receiptCostWei({ ...r, transactionHash: `0x${'00'.repeat(32)}`, status: 1, blockNumber: 1n, logs: [] })).toBe(gasUsed * price);
+      expect(receiptCostWei({ ...r, transactionHash: `0x${'00'.repeat(32)}`, status: 1, blockNumber: 1n, logs: [] }, false)).toBe(gasUsed * price);
       expect(gasUsed * price).toBeLessThanOrEqual(reservedWei);
       // More than the real use alone: the charge is billed, not estimated away.
       if (real < gasLimit - 9n) expect(gasUsed * price).toBeGreaterThan(real * price);

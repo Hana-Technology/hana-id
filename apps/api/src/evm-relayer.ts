@@ -1016,7 +1016,7 @@ export class EvmRelayer extends DurableObject<Env> {
       if (found.found) {
         const { version: v, receipt } = found.found;
         // Never above what this version could have been charged: its own max fee per gas (a receipt can misreport).
-        const cost = receiptCostWei({ ...receipt, effectiveGasPrice: receipt.effectiveGasPrice > BigInt(v.maxFeePerGas) ? BigInt(v.maxFeePerGas) : receipt.effectiveGasPrice });
+        const cost = receiptCostWei({ ...receipt, effectiveGasPrice: receipt.effectiveGasPrice > BigInt(v.maxFeePerGas) ? BigInt(v.maxFeePerGas) : receipt.effectiveGasPrice }, c.chain.opStack);
         // Final only with both: the receipt at confirmed depth AND the confirmed count past the nonce.
         if (receipt.blockNumber <= BigInt(n.confirmedBlock) && r.nonce < n.confirmed) {
           this.#resolve(r, { state: 'mined', hash: v.hash, minedHash: v.hash, outcome: v.kind, costWei: cost.toString() }, BigInt(r.worstWei) - cost);

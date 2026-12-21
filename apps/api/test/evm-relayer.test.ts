@@ -520,7 +520,7 @@ describe('crashes at each step never reuse a nonce or lose a transaction', () =>
 });
 
 describe('record transitions', () => {
-  it('unmined → seen (receipt above confirmed depth) → mined at `safe`; cost includes the OP Stack fees; lookup and status follow', async () => {
+  it('unmined → seen (receipt above confirmed depth) → mined at `safe`; off the OP Stack a receipt’s L1 and operator fees are no cost; lookup and status follow', async () => {
     const stub = await fresh();
     const req = request();
     const sent = await stub.send(req);
@@ -536,8 +536,9 @@ describe('record transitions', () => {
     expect(chain.calls.filter((c) => c.method === 'eth_getTransactionReceipt').length).toBe(reads);
     chain.addBlocks(chain.safeDepth);
     await runDurableObjectAlarm(stub);
-    // The receipt's 1 gwei a gas is above the version's max fee (0.1 gwei): the cost uses the max fee (D868).
-    expect(await stub.lookup(digestOf(req))).toEqual({ digest: digestOf(req), relayerNonce: 0, transactionHash: sent.transactionHash, hashes: [sent.transactionHash], state: 'mined', minedHash: sent.transactionHash, outcome: 'execute', costWei: 21_000n * req.maxFeePerGas + 1000n + 7n, reservedWei: req.reservedWei, versionFees: [{ hash: sent.transactionHash, maxFeePerGas: req.maxFeePerGas }] });
+    // The receipt's 1 gwei a gas is above the version's max fee (0.1 gwei): the cost uses the max fee. Chain 31337
+    // is not OP Stack, so the receipt's l1Fee and operator fee fields add nothing (receiptCostWei).
+    expect(await stub.lookup(digestOf(req))).toEqual({ digest: digestOf(req), relayerNonce: 0, transactionHash: sent.transactionHash, hashes: [sent.transactionHash], state: 'mined', minedHash: sent.transactionHash, outcome: 'execute', costWei: 21_000n * req.maxFeePerGas, reservedWei: req.reservedWei, versionFees: [{ hash: sent.transactionHash, maxFeePerGas: req.maxFeePerGas }] });
     expect(await stub.status()).toMatchObject({ unmined: 0, awaitingConfirmation: 0, oldestUnminedMs: null, nextNonce: 1, halted: null });
   });
 

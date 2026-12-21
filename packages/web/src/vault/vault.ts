@@ -1291,7 +1291,7 @@ export class Vault {
       ...(fetchFn ? { fetch: fetchFn } : {}),
       onServerTime: (t) => this.clock.refresh(t),
     });
-    this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback }, this.env.signer, this.env.relayer, fetchFn);
+    this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback, rpcFallbackSpares: this.env.rpcFallbackSpares }, this.env.signer, this.env.relayer, fetchFn);
     const sol = this.env.solana;
     this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
     const solMainnet = this.env.solanaMainnet;

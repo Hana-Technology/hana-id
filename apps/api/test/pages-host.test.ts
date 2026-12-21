@@ -486,6 +486,21 @@ describe('auth origin Worker', () => {
     }
   });
 
+  it('adds the spares after rpcFallback to the export and home pages’ connect-src; an unusable value is a 503', async () => {
+    const both = { NEAR_RPC_FALLBACK: 'https://rpc.fallback.test/v1', NEAR_RPC_FALLBACK_SPARES: JSON.stringify(['https://rpc.spare.test/near-testnet']) };
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/export`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com`);
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/home`))).toContain('connect-src https://api.test https://rpc.test https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com');
+    // Pages that read no NEAR never list one.
+    expect(csp(await call(authWorker, authEnv(both), `${AUTH}/login/callback`))).not.toContain('rpc.spare.test');
+    expect(csp(await call(authWorker, authEnv({ NEAR_RPC_FALLBACK_SPARES: both.NEAR_RPC_FALLBACK_SPARES }), `${AUTH}/export`))).not.toContain('rpc.spare.test');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const bad of ['["not a url"]', '["https://*"]', '["https://a;b.zan.top"]']) {
+      expect((await call(authWorker, authEnv({ ...both, NEAR_RPC_FALLBACK_SPARES: bad }), `${AUTH}/export`)).status, bad).toBe(503);
+    }
+    expect(errors).toHaveBeenCalledTimes(3);
+    errors.mockRestore();
+  });
+
   it('adds rpcFallback to the export page’s connect-src when set; an unusable value is a 503', async () => {
     const res = await call(authWorker, authEnv({ NEAR_RPC_FALLBACK: 'https://rpc.fallback.test/v1' }), `${AUTH}/export`);
     expect(csp(res)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://rpc.test https://rpc.fallback.test https://www.googleapis.com`);

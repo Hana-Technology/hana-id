@@ -10,10 +10,17 @@
 // (../path-check.ts, D263). Every CKD result still passes the pairing check against the pinned network key, and a
 // re-synced session must carry the vault's own scope and path.
 //
+// The second provider of those reads is a short pinned list (`secondEndpoints`: `rpcFallback`, then the manifest's
+// `rpcFallbackSpares`): the next one is asked only when the one before FAILED, never for an answer (../path-check.ts
+// `firstAnswerInTurn`). The plain calls above keep `rpc` then `rpcFallback` alone.
+//
 // One request goes to `rpcFallback` while the primary works, and is not a read: the vault's warm-up (D994,
 // vault/near.ts `warmSecond`), once per Google sign-in, to open the connection; its answer is never read.
 
 import { fromUtf8 } from '@hana-id/core';
+import { SAFE_NEAR_ORIGIN_RE } from './near-origin.ts';
+
+export { SAFE_NEAR_ORIGIN_RE };
 
 type Fetch = typeof fetch;
 
@@ -25,7 +32,13 @@ export interface NearEndpoints {
   readonly rpc: string;
   /** Manifest `rpcFallback` (https), when the env sets one. */
   readonly rpcFallback?: string | undefined;
+  /** Manifest `rpcFallbackSpares`: the second providers after `rpcFallback`, for the reads made on two providers only. */
+  readonly rpcFallbackSpares?: readonly string[] | undefined;
 }
+
+
+/** The longest list of second providers a two-provider read tries (`rpcFallback` and its spares together). */
+export const MAX_SECOND_PROVIDERS = 3;
 
 export interface NearCallOptions {
   /** JSON-RPC `id`. */
@@ -38,6 +51,13 @@ export interface NearCallOptions {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Whether a JSON-RPC body carries an error: an `error` member that is neither absent nor `null`. `"error": null`
+ * beside a result is no error (some nodes send it), so it can't turn an answer into a failure that the second
+ * providers' list would skip past.
+ */
+export const hasRpcError = (body: { readonly error?: unknown }): boolean => body.error !== undefined && body.error !== null;
 
 /**
  * An endpoint answered, but not in shape: a body that isn't JSON or isn't an object, or (for a view read alone) a
@@ -88,6 +108,33 @@ export function independentEndpoints(e: NearEndpoints): readonly [string, string
 }
 
 /**
+ * The second providers of a read made on two providers, in the order they are tried: `rpcFallback`, then each
+ * `rpcFallbackSpares` entry whose origin is plain (SAFE_NEAR_ORIGIN_RE) and neither `rpc`'s nor an earlier entry's
+ * (the manifest refuses the others; this drops them again), at most MAX_SECOND_PROVIDERS. Empty when the env has no independent second provider.
+ */
+export function secondEndpoints(e: NearEndpoints): readonly string[] {
+  const pair = independentEndpoints(e);
+  if (!pair) return [];
+  const originOf = (u: string): string | null => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  };
+  const taken = new Set([originOf(pair[0]), originOf(pair[1])]);
+  const out = [pair[1]];
+  for (const url of e.rpcFallbackSpares ?? []) {
+    const o = originOf(url);
+    if (out.length >= MAX_SECOND_PROVIDERS) break;
+    if (o === null || !SAFE_NEAR_ORIGIN_RE.test(o) || taken.has(o)) continue;
+    taken.add(o);
+    out.push(url);
+  }
+  return out;
+}
+
+/**
  * Whether two endpoint URLs name the same endpoint once normalised (`https://x` and `https://X/` are one), or null
  * when either isn't a URL (then they are treated as not independent).
  */
@@ -97,6 +144,18 @@ function sameEndpoint(a: string, b: string): boolean | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * One endpoint's body judged for a read of the second providers' list (../path-check.ts `firstAnswerInTurn`): the
+ * body when `usable`; an error body the caller can't use is a FAILED read (plain Error: the next entry may be asked);
+ * a body with no error that the caller can't use is an answer out of shape (NearMalformedAnswer: final, never
+ * skipped past).
+ */
+export function usableOrMalformed(body: Record<string, unknown>, usable: (body: Record<string, unknown>) => boolean, method: string): Record<string, unknown> {
+  if (usable(body)) return body;
+  if (hasRpcError(body)) throw new Error(`NEAR RPC: ${method} failed`);
+  throw new NearMalformedAnswer(`NEAR RPC: ${method} answered out of shape`);
 }
 
 /** One endpoint's usable body, with no fallback; throws when it fails or the body isn't usable. */
@@ -112,7 +171,7 @@ export async function nearCallAt(url: string, fetchFn: Fetch, method: string, pa
  * out of shape (throws NearMalformedAnswer).
  */
 export function independentViewValue(body: Record<string, unknown>, method: string): unknown {
-  if (body.error !== undefined) throw new Error(`NEAR RPC: ${method} failed`);
+  if (hasRpcError(body)) throw new Error(`NEAR RPC: ${method} failed`);
   const raw = isObj(body.result) ? body.result.result : undefined;
   if (!Array.isArray(raw) || !raw.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) throw new NearMalformedAnswer(`NEAR RPC: ${method} returned no result`);
   try {

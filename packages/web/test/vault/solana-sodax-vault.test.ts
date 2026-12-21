@@ -62,13 +62,15 @@ interface S {
   solana: string;
   evm: string;
 }
-async function session(o: { env?: HanaEnv; demo?: boolean; key?: string } = {}): Promise<S> {
+/** `nowMs`: the API's (fixed) time the session runs at; the fixtures' own by default. */
+async function session(o: { env?: HanaEnv; demo?: boolean; key?: string; nowMs?: number } = {}): Promise<S> {
+  const now = o.nowMs ?? NOW_MS;
   const browser = new Browser();
-  browser.backend.serverNow = () => NOW_MS;
+  browser.backend.serverNow = () => now;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW_MS, ...(o.key ? { publishableKey: o.key } : {}) }) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SOLANA_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: now, ...(o.key ? { publishableKey: o.key } : {}) }) });
   tabs.push(t);
-  const { reply } = await login(t, g, { iat: Math.floor(NOW_MS / 1000), exp: Math.floor(NOW_MS / 1000) + 3600 });
+  const { reply } = await login(t, g, { iat: Math.floor(now / 1000), exp: Math.floor(now / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
   const a = (reply.result as { addresses: { solana: string; evm: string } }).addresses;
   for (const p of PROVIDERS) browser.backend.solanaBlockhashes.set(p, new Set([base58.encode(MAINNET_HASH)]));
@@ -161,6 +163,23 @@ describe('both ends forced live, and a window that takes the details (own: 3)', 
     const r = (await reply).result as { signature: string; signedTransaction: string };
     expect(ed25519.verify(base58.decode(r.signature), d.bytes, parseSolanaAddress(s.solana))).toBe(true);
     for (const p of PROVIDERS) expect(gateAsked(s.t, p)).toBe(2);
+  });
+
+  it('H the swap’s deadline comes while the popup is up: refused after Approve, nothing signed', async () => {
+    live();
+    // 5 seconds before the fixture's deadline (10 minutes after NOW_MS).
+    const s = await session({ nowMs: NOW_MS + 595_000 });
+    const d = deposit(s);
+    const reply = s.t.request('solana_signTransaction', params(d, hex(d.data)));
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t, { takes: 3 });
+    const m = await popup.next('hana:approve-request');
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    const r = await reply;
+    expect(r.result).toBeUndefined();
+    expect(r.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', chain: 'solana' } });
+    expect((r.error as { message: string }).message).toContain('a swap with no deadline, or one more than an hour away');
   });
 
   it('the window’s hello as M6h sends it ({own: 2}, then {own: 3}): the last one counts, so the details go to it and it is signed', async () => {

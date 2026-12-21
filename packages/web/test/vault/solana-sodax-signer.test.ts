@@ -12,7 +12,7 @@ import { MAINNET_DEMO, fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo
 import { ed25519 } from '@noble/curves/ed25519';
 import { base58 } from '@scure/base';
 import * as reviews from '../../../core/src/reviewed-programs.ts';
-import { NOW_MS, changed, encodeMessage, solSwapFor, withPrice } from '../../../core/test/solana-sodax-fixtures.ts';
+import { NOW_MS, changed, encodeMessage, solSwapFor, usdcBridgeFor, withPrice } from '../../../core/test/solana-sodax-fixtures.ts';
 import { VaultError } from '../../src/vault/errors.ts';
 import { type SignRequest, type SolanaSodaxBuild, type SubjectRules, approvalSubject, requestSodaxData, signRequest, solanaSodaxDeposit, solanaSodaxOptions, solanaSodaxRules } from '../../src/vault/signing.ts';
 
@@ -127,6 +127,16 @@ describe('signRequest (the guard replaced, not removed)', () => {
     const subject = approvalSubject(request, ADDRESSES, RULES);
     const r = signRequest(prk(), request, subject, undefined, null, SIGNING) as { signature: string };
     expect(ed25519.verify(base58.decode(r.signature), d.bytes, parseSolanaAddress(SOLANA))).toBe(true);
+  });
+
+  it('C1: a bridge (it has no deadline) whose prices expired by the time of signing: refused as stale, nothing derived', () => {
+    live(['sodax-solana-bridge', 'sodax-base-bridge']);
+    const b = usdcBridgeFor(SOLANA, EVM);
+    const request = req(encodeMessage(changed(b.message, (t) => (t.recentBlockhash = MAINNET_HASH))), hex(b.data));
+    const subject = approvalSubject(request, ADDRESSES, RULES);
+    derived().mockClear();
+    expect(refusal(() => signRequest(prk(), request, subject, undefined, null, { ...SIGNING, nowMs: Date.UTC(2027, 1, 1) }))).toMatchObject({ code: 4100, reason: 'mainnet_demo_prices_stale' });
+    expect(derived()).not.toHaveBeenCalled();
   });
 
   it('C1: the demo’s assessment runs before the key on the same bytes and details; any refusal derives nothing', () => {

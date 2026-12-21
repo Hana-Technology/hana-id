@@ -409,6 +409,14 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
       else expect(read(s, { listing: MAINNET_DEMO })).toEqual(refused);
       expect(read(s, { listing: MAINNET_DEMO, receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline } });
     });
+
+    it('within a second, the clock counts in whole seconds (rounded down): 999 ms past a second is still that second', () => {
+      const late = NOW + 999;
+      expect(read(at(nowS), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+      expect(read(at(nowS + 1n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 1n } });
+      expect(read(at(nowS + 3_600n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 3_600n } });
+      expect(read(at(nowS + 3_601n), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+    });
   });
 
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {

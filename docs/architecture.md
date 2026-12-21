@@ -4779,7 +4779,9 @@ read the field, with their switch on ("Reviewed program calls").
 - A swap's deadline, in the shared hub-call reading (so on every source network: EVM, Stellar, Sui and Solana), must be
   after the caller's `nowMs` and at most an hour after it, else `unknown_call` ("a swap with no deadline, or one more
   than an hour away"); with the receivers only shown (`'shown'`) neither limit applies. The vault passes its
-  server-corrected clock; the window passes the device's, and only for the card. No margin: Sodax's SDK sets a deadline
+  server-corrected clock, before the popup and again after Approve (the demo's whole assessment runs again with the
+  fresh time and prices, on every chain; a Sui deposit's signer gets the same time); the window passes the device's,
+  read once per render for both the card check and the view, and only for the card. No margin: Sodax's SDK sets a deadline
   5 minutes after the hub's latest block, the sample 10 minutes after the device's clock.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vault/sodax-own-addresses.test.ts`,

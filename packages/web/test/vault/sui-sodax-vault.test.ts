@@ -52,13 +52,15 @@ interface S {
   sui: string;
   evm: string;
 }
-async function session(o: { env?: HanaEnv; demo?: boolean; key?: string } = {}): Promise<S> {
+/** `nowMs`: the API's (fixed) time the session runs at; the fixtures' own by default. */
+async function session(o: { env?: HanaEnv; demo?: boolean; key?: string; nowMs?: number } = {}): Promise<S> {
+  const now = o.nowMs ?? NOW;
   const browser = new Browser();
-  browser.backend.serverNow = () => NOW;
+  browser.backend.serverNow = () => now;
   if (o.demo !== false) browser.backend.app = { ...browser.backend.app, mainnetDemo: true };
-  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SUI_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: NOW, ...(o.key ? { publishableKey: o.key } : {}) }) });
+  const t = await readyTab(browser, { googleJwk: g.jwk, sdk: SUI_SDK_MIN, env: o.env ?? ON, config: makeConfig({ serverTimeMs: now, ...(o.key ? { publishableKey: o.key } : {}) }) });
   tabs.push(t);
-  const { reply } = await login(t, g, { iat: Math.floor(NOW / 1000), exp: Math.floor(NOW / 1000) + 3600 });
+  const { reply } = await login(t, g, { iat: Math.floor(now / 1000), exp: Math.floor(now / 1000) + 3600 });
   if (!reply.result) throw new Error(`login failed: ${JSON.stringify(reply.error)}`);
   const a = (reply.result as { addresses: { sui: string; evm: string } }).addresses;
   return { t, sui: a.sui, evm: a.evm };
@@ -120,6 +122,24 @@ describe('a Sodax deposit from Sui in the staff demo, with the entries live (a t
     expect(verifies(r.signature, bytes, s.sui)).toBe(true);
     for (const p of PROVIDERS) expect(s.t.browser.backend.suiMainnetCalls.some((c) => new URL(c.url).origin === p && c.url.endsWith('BatchGetObjects'))).toBe(true);
     expect(s.t.browser.backend.suiCalls).toEqual([]);
+  });
+
+  it('H the swap’s deadline comes while the popup is up: refused after Approve, nothing signed', async () => {
+    live('sodax-sui-swap', 'sodax-sui-bridge');
+    // 5 seconds before the fixture's deadline.
+    const s = await session({ nowMs: (Number(BUILT.deadline) - 5) * 1000 });
+    const bytes = depositFor(s, SWAP);
+    holds(s, bytes);
+    const reply = s.t.request('sui_signTransaction', params(bytes));
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t, { takes: true });
+    const m = await popup.next('hana:approve-request');
+    s.t.browser.timers.advance(11_000);
+    answer(s.t, popup, m, true);
+    const r = await reply;
+    expect(r.result).toBeUndefined();
+    expect(r.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', chain: 'sui' } });
+    expect((r.error as { message: string }).message).toContain('a swap with no deadline, or one more than an hour away');
   });
 
   it('H an older window (no hana:approve-takes): refused in the Tech Lead’s words, never shown, nothing signed', async () => {

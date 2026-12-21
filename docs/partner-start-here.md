@@ -70,8 +70,11 @@ Your own Google client is an option for later (guide section 6).
   line must end in `OK`), and compare the sums with the copy Journear sends you by email or chat. The release page
   alone is not enough: the second copy is what catches a swapped file.
 - **The sample app** (Vite, React, TypeScript), on `http://localhost:5173`: ask for that origin. Its Connect, Wallet,
-  Sign and Identity token pages work with your test key. Its mainnet steps (the USDC trustline, the Sodax swap) use a
-  demo exception only Journear's own app has, so with your key they stop at "Mainnet signing is off for this app".
+  Sign and Identity token pages work with your test key. Its mainnet steps (the USDC trustline, the Sodax swap) need
+  the **mainnet demo**: real funds on test keys, at most $9.99 per transaction, on Base, Arbitrum and Stellar's public
+  network, each request through Journear Passport's window. It is off for every app unless Journear switches it on for
+  that test app (you can't set it in the console): ask Journear. Journear switches it on for the Sodax pilot's app. While it
+  is off, those steps stop at "Mainnet signing is off for this app". Keep less than $10 in a demo wallet.
   With SDK 0.5.0 its Sign page also has "Check in with no network fee", shown only once Journear turns gas
   sponsorship on for your app.
 
@@ -99,8 +102,10 @@ origin isn't exactly one of the app's active origins: compare `error.data.origin
 
 ## SDK 0.5.0: what changes for you
 
-0.5.0 isn't sent to partners yet: stay on 0.4.1 until Journear sends its files. Your 0.4.x code builds with it as it
-is. The guide's section 2 ("Upgrading from 0.4.x to 0.5.0") has the steps.
+**Start on SDK 0.10.0.** It isn't published on npm yet: until it is, use the release files Journear sends you
+(above), and install from npm by name only once Journear tells you it is published. If you are still on 0.4.x, your
+code builds with 0.5.0 as it is, and the guide's section 2 has the steps for each release after it ("Upgrading from
+0.4.x to 0.5.0" up to "Upgrading from 0.9.0 to 0.10.0"). What changed for you at 0.5.0:
 
 - **Show `error.userMessage`** to your users, never `error.message`. It is one or two plain sentences: what happened,
   whether anything was done, and what to do. Keep matching on `code` and `data.reason` (guide section 13).

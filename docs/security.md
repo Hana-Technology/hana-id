@@ -6282,6 +6282,34 @@ call, so it rests on gates that all fail closed:
   `destinationsOf` or in the reading's option, either default hard-coded on, the switch flipped, the genesis hash or program
   compared loosely, a record dropped, the bridge without Solana's vault member, a devnet chain, the verified list's key
   and explorer, the sources), each caught.
+- **The hub manager's plain-key owner (a known risk, accepted by the Tech Lead on 2026-12-21).** The Solana and Sui
+  rate limits take their admin messages from one contract on Sonic, the hub manager (`0x8417…cb77`, a UUPS proxy with
+  `sendMessage`, `encodePause`, `upgradeToAndCall` and `transferOwnership`), owned by one plain key, `hubAdmin`
+  `0x6be3…e2e2`, not Sodax's Safe. That key can change or pause payouts on Solana and Sui, or upgrade the hub manager;
+  it can't move what the vaults hold. Accepted like the Solana rate-limit key: the upgrade watch records the hub
+  manager (`sodax-hub-manager` and its slot 0, `sodax-hub-manager-settings`; every entry names both) and fails on any
+  change to its implementation, its code, its proxy code, its owner, its pending owner (Ownable2Step's slot, recorded
+  as none: a hand-over fails before it is accepted) or its slot 0 (the message layer it sends through, pinned as a raw
+  word because its code isn't verified; held offline to the hub's message layer). The rule that a proxy's owner is a recorded Safe or proxy has one exception for it (`PLAIN_KEY_OWNER` in
+  `reviewed-programs-check.ts`): that record's id, network and proxy, that owner, and a pending owner of none; any other
+  record owned by a key fails the record check (tested for every other proxy in the record), and a proxy may be owned
+  by a recorded proxy only when that proxy is a Safe's, so nothing can be recorded as owned by the hub manager. The
+  Solana and Sui rate limits' `hubManager` and `hubAdmin` are tied offline to that record, found by its id (on the
+  state each network's asset manager config names: Solana's `rateLimitConfig`, Sui's `rate_limit_state_id`). What the watch can't see is a use of the key that changes a limit and changes it back between
+  two runs (the rate-limit state would differ only in between). Tests: `scripts/test/reviewed-programs-check.test.ts`
+  ("the hub manager on Sonic"): each change (slot 0's re-point included), a provider disagreeing, a provider down
+  (exit 2, or 1 with a change), the exception's reach, the owning-proxy rule, slot 0's record rules and the tie by id;
+  and 26 mutations of the new rules (13 at first, 13 in the review's fix round), each caught. The record check also
+  finds the hub asset manager's settings by id everywhere it uses them, fails on a repeated id or a second record of a
+  kind at one address, and fails on a rate-limit state or Sui `rate_limits::Config` that no config names (17 more
+  mutations, each caught).
+- **`hubSigners`, the rate limits' signer key on Sonic (a known risk, next to `hubAdmin`).** The Solana and Sui rate-limit
+  states name `hubSigners` `0x8fef…ea89`, an ordinary account on Sonic. What it may sign there isn't read; the worst case
+  assumed is that it can loosen or pause Solana's and Sui's payout limits (not move what the vaults hold). The watch holds
+  it in both states and, since 2026-12-21, reads its address live (`sodax-hub-signers-key`, and `sodax-hub-admin-key` for
+  `hubAdmin`, kind `evm-key`): no code at either, so a contract or an EIP-7702 delegation appearing there fails (exit 1).
+  Every plain key the hub names must have such a record. Its nonce isn't watched: a busy key's counter moves all the time,
+  and a moved counter says nothing about what was signed.
 - **A Sodax deposit signed on Solana (pieces M6f to M6h; every entry unsigned, so nothing is signed).** The transaction rule, the request
   decoder and the signer read one only with an explicit `sodax` option on mainnet (`solana/sodax-transaction.ts`); with
   no option every Solana request reads exactly as before (a test compares every plain send and every built and real
@@ -9359,7 +9387,7 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   router wallet. USDC only: S, wS, USDT and WETH are not bridged (USDT's bridge needs its own vault reading first).
   `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins the router, the wallet code, the vault and the hub asset
   manager equal to the watch's records, and lists every record the reading rests on (the router's three, the hub's,
-  the vault and every member's USDC hub asset, every member network's own); `check-reviewed-programs` names "the
+  the hub manager's with its slot 0 and the two plain keys, the vault and every member's USDC hub asset, every member network's own); `check-reviewed-programs` names "the
   Sonic-start bridge reading" when any of them differs. What it does not cover: the separate approval to the router
   wallet (the demo's approval rule, piece D4) and the Safe's powers over a router wallet (above), which bound what
   the Safe could take to the approved amount between the approval and the `route`.
@@ -9399,9 +9427,11 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   each provider on Solana mainnet's genesis hash and fresh, every
   answer at a slot no older than its head. Not watched on Solana: what the rate-limit state's `authority`, an ordinary
   account rather than the multisig, can change (to be read with the review; a change to the state fails the check),
-  and what the state's hub addresses can do on Sonic: they are compared, but no Sonic record holds them (`hubManager`
-  `0x8417…cb77` is an upgradeable contract owned by `hubAdmin` `0x6be3…e2e2`, an ordinary account rather than the Safe;
-  `hubSigners` `0x8fef…ea89` is an ordinary account; Sui's rate limits name the same three). All of this is compared with the record, read-only, after checking that both providers are fresh and
+  and the state's `hubSigners` `0x8fef…ea89` (Sui's the same), compared but an ordinary account on Sonic that no Sonic
+  record holds. Its `hubManager` and `hubAdmin` (Sui's `hub_manager` and `hub_admin`) are tied offline to the hub
+  manager's record on Sonic (since 2026-12-21: `sodax-hub-manager`, proxy `0x8417…cb77`, its implementation and both
+  code hashes, its owner `hubAdmin` `0x6be3…e2e2` and its pending owner, none, and its slot 0, the message layer it
+  sends through; any change fails). All of this is compared with the record, read-only, after checking that both providers are fresh and
   close to each other; any difference, a disagreement, a stale or lagging provider or an empty answer fails, names the
   reviewed readings the program carries (every entry's `code` names all it relies on, the delivering asset manager on
   the other chain included; the partner fee row for the intents contract), and the runbook says to switch the

@@ -62,8 +62,8 @@ const PROBE_CHAINS = `${Object.keys(PREVIEW_CHAINS).join(', ')}; candidates ${Ob
 export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id> --rpc <url> --rpc <url> --origin <authOrigin> [--record <dir>] [--timeout-ms <n>]
   Tries the EVM preview's simulation on two endpoints of a test network (11155111 Sepolia, 84532 Base Sepolia;
   candidates not switched on yet: 11155420 OP Sepolia, 421614 Arbitrum Sepolia, 14601 Sonic testnet), or of a staff
-  mainnet demo chain (8453 Base mainnet; read-only, as everywhere): each alone, then both together. Any other mainnet
-  is refused.
+  mainnet demo chain (8453 Base mainnet, 146 Sonic mainnet; read-only, as everywhere): each alone, then both
+  together. Any other mainnet is refused.
   Sends only zero-value calls from the burn address 0x…dEaD to itself (no fee, the base fee, a tip, some data).
   Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;

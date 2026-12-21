@@ -19,6 +19,7 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
+import { chargedGas } from './limits.ts';
 import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -194,6 +195,10 @@ export function readRound(
     const reason = outOfGas ? undefined : revertReason(user.returnData);
     return { kind: 'failed', why: outOfGas ? 'out_of_gas' : 'revert', ...(reason === undefined ? {} : { reason }) };
   }
+  // On Sonic a call that ran is charged at least the intrinsic 21,000 plus a tenth of the rest of its limit. Less: the
+  // provider didn't apply the chain's unused-gas charge, and the fee would be too low; if both providers dropped it they
+  // would agree on that low fee, so one answer alone is malformed.
+  if (plan.family === 'sonic' && (plan.tx.gasLimit < 21_000n || user.gasUsed < chargedGas('sonic', 21_000n, plan.tx.gasLimit))) malformed('gas used under the unused-gas charge');
   // An ERC-1155 log moving the user's items that can't be read item by item: nothing is shown beside it (the security
   // review of PR 419). Malformed: unavailable; more ids than the cap: too many (source.ts, each provider's own).
   const blocked = unreadableItems(user.logs, plan.user);

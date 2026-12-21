@@ -242,8 +242,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   const maxRead = maxReaderGas(family);
   // No call of a round asks for more than the chain's limit, and a whole round (the user's call at that limit, both
   // reads at their largest) fits in the lowest provider gas cap seen on the chain (limits.ts providerGasCap: on Sonic
-  // testnet a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, else 50,000,000): a capping provider and a non-capping one then give every
-  // call the same gas.
+  // testnet a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call; on Sonic mainnet
+  // 40,000,000 a call; else 50,000,000): a capping provider and a non-capping one then give every call the same gas.
   // Holds for every chain listed; checked here so a new chain can't break it.
   if (!roundFitsProviders(opts.chainId, profile)) throw new TypeError('evm-preview: the chain\'s gas limit leaves no room for the reads');
 

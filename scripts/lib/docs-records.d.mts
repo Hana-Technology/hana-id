@@ -5,6 +5,7 @@ export const DECISIONS_DIR: string;
 export const DECISIONS_POINTER_DOC: string;
 export const POINTER: string;
 export const PARTNER_POINTER: string;
+export const RELEASED_SDK_VERSION: string;
 export function integrationPointer(sdkVersion: string): string;
 export const POINTER_DOCS: readonly string[];
 export const PARTNER_DOCS: readonly string[];

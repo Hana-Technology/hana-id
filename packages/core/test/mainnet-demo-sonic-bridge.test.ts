@@ -6,6 +6,8 @@
 //   micro; the approval rule's second spender (the signer's own router wallet, Sonic's USDC only, exact amounts counted
 //   in full); one move per request; the Solana and Sui legs held back; USDT never bridged;
 // - the readers bind the recipient only with `{ wallets }` (the vault's); 'shown' (the window's) only reads it.
+// - Stellar's bridge to Sonic: passes with the Sonic config and Sonic's USDC cleared; refused with today's config, without
+//   the switch (off, or an SDK below 0.10.0), with dust beyond Stellar's 7 decimals, or to another user's EVM wallet.
 import { type Hex, decodeFunctionData, encodeFunctionData, maxUint256, parseAbi, serializeTransaction } from 'viem';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -19,7 +21,9 @@ import {
   type MainnetDemoConfig,
   assessMainnetDemo,
   fixedMainnetDemoPrices,
+  mainnetDemoConfig,
   mainnetDemoSonicListing,
+  mainnetDemoSonicOn,
   mainnetDemoWithSonic,
   sonicPreviewTarget,
   usdOf,
@@ -31,6 +35,7 @@ import { type DecodedApproval, decodeApprovalRequest } from '../src/decode/reque
 import type { DecodedEvmTx } from '../src/decode/evm.ts';
 import { SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { readSodaxSonicBridge } from '../src/sodax-sonic-bridge.ts';
+import { type Captured, NOW as STELLAR_NOW, subjectOf } from './sodax-subjects.ts';
 
 interface BuiltBridge {
   name: string;
@@ -238,6 +243,14 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(refusal(onSonic({ to: ROUTER, value: 0n, data: '0xdeadbeef' }))).toEqual(NOT_A_BRIDGE);
   });
 
+  it('to Stellar: refused with today’s Sonic config, without the switch, and to another user’s Stellar wallet', () => {
+    const tx = txOf(fromSonic('Stellar'));
+    expect(refusal(onSonic(tx, { demo: MAINNET_DEMO_WITH_SONIC }))).toEqual(unpriced(`the token ${USDC}`));
+    expect(refusal(onSonic(tx, { demo: mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.9.0')) }))).toEqual(['mainnet_not_allowed', MAINNET_DEMO_RULE]);
+    expect(refusal(onSonic(tx, { recipients: { wallets: { ...WALLETS, stellar: 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7' } } }))[0]).toBe('mainnet_demo_wrong_destination');
+    expect(onSonic(tx, { recipients: 'shown' })).toMatchObject({ ok: true, bridge: { toChain: 'Stellar', recipient: WALLETS.stellar } });
+  });
+
   it('held back with the switch on: Sonic → Solana and Sonic → Sui, whatever the receivers', () => {
     for (const to of ['Solana', 'Sui']) {
       expect(refusal(onSonic(txOf(fromSonic(to)))), to).toEqual(HELD_BACK);
@@ -360,5 +373,53 @@ describe('a bridge to Sonic from Base and Arbitrum, with the Sonic config', () =
   it('the recipient is bound with the vault’s receivers: another user’s wallets refuse it; ’shown’ reads it', () => {
     expect(onBase(depositTx(BASE_TO_SONIC), { recipients: { wallets: { ...WALLETS, evm: OTHER } } }).ok).toBe(false);
     expect(onBase(depositTx(BASE_TO_SONIC), { recipients: 'shown' })).toMatchObject({ ok: true, bridge: { toChain: 'Sonic', recipient: USER } });
+  });
+});
+
+describe('a bridge to Sonic from Stellar', () => {
+  const STELLAR = BRIDGES.stellar as unknown as readonly Captured[];
+  const DUST = STELLAR.find((c) => c.amount === '10000001')!;
+  const EXACT = STELLAR.filter((c) => c !== DUST);
+  const onStellar = (c: Captured, o: Options = {}) => assess(subjectOf(c), { now: STELLAR_NOW, ...o });
+  /** Stellar is a demo network either way: without Sonic's USDC listed on the hub, the withdrawal there matches no member. */
+  const NO_MEMBER = unknownCall('a bridge withdrawal that differs from the deposit');
+  /** The switch off: no `evm.mainnet.preview` block for 146, or an SDK below 0.10.0. */
+  const OFF = [
+    ['no Sonic switch', mainnetDemoConfig(false)],
+    ['an SDK below 0.10.0', mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.9.0'))],
+  ] as const;
+
+  it('the fixtures: two exact amounts and one with dust beyond Stellar’s 7 decimals', () => {
+    expect(BRIDGES.stellarUser).toBe(WALLETS.stellar);
+    expect(EXACT.map((c) => c.amount)).toEqual(['10000000', '2500000']);
+    expect(mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.10.0'))).toBe(MAINNET_DEMO_WITH_SONIC);
+  });
+
+  it.each(EXACT.map((c) => [c.name, c] as const))('%s: passes with the Sonic config and Sonic’s USDC cleared, to the user’s EVM address', (_n, c) => {
+    const r = onStellar(c);
+    expect(r).toMatchObject({ ok: true, network: { chain: 'stellar' }, bridge: { symbol: 'USDC', fromChain: 'Stellar', toChain: 'Sonic', recipient: USER, amount: (Number(c.amount) / 1e7).toString() } });
+    if (r.ok) expect(r.movements.find((m) => m.what === 'deposit')).toMatchObject({ symbol: 'USDC', amount: BigInt(c.amount) });
+  });
+
+  it.each(EXACT.map((c) => [c.name, c] as const))('%s: refused with today’s Sonic config (Sonic’s USDC awaiting the Tech Lead)', (_n, c) => {
+    expect(Object.hasOwn(MAINNET_DEMO_WITH_SONIC.hub!.tokens, USDC)).toBe(false);
+    expect(refusal(onStellar(c, { demo: MAINNET_DEMO_WITH_SONIC }))).toEqual(NO_MEMBER);
+  });
+
+  it.each(EXACT.map((c) => [c.name, c] as const))('%s: refused without the Sonic switch (off, or an SDK below 0.10.0)', (_n, c) => {
+    for (const [why, demo] of OFF) {
+      expect(demo, why).toBe(MAINNET_DEMO);
+      expect(refusal(onStellar(c, { demo })), why).toEqual(NO_MEMBER);
+    }
+  });
+
+  it('a USDC amount with dust beyond Stellar’s 7 decimals is refused, in every config', () => {
+    expect(refusal(onStellar(DUST))).toEqual(unknownCall('a bridge delivering a different amount'));
+    for (const demo of [MAINNET_DEMO_WITH_SONIC, MAINNET_DEMO]) expect(refusal(onStellar(DUST, { demo }))).toEqual(NO_MEMBER);
+  });
+
+  it('the recipient is bound with the vault’s receivers: another user’s EVM wallet refuses it', () => {
+    const c = EXACT[0]!;
+    expect(refusal(onStellar(c, { recipients: { wallets: { ...WALLETS, evm: OTHER } } }))).toEqual(wrongDestination('a recipient that isn’t yours'));
   });
 });

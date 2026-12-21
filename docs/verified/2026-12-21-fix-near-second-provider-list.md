@@ -1,0 +1,8 @@
+# Verified on 2026-12-21: `fix/near-second-provider-list`
+
+- `docs/architecture.md`: the path check's second provider as a pinned list (`rpcFallback`, then `rpcFallbackSpares`), tried in turn only on a failed read, one 8 s bound, `rpc` never replaced; the manifest field and the export/home CSP, against `packages/web/src/path-check.ts`, `near-call.ts`, `vault/near.ts`, `auth/near-rpc.ts`, `auth/pages.ts` and `packages/env/src/schema.ts` (not merged, not deployed)
+- `docs/security.md`: D263's section and the passkey table: why the list keeps the two-provider guarantee, the residual (an entry lying with a lying `rpc`), against `firstAnswerInTurn` and `packages/web/test/second-provider-list.test.ts` (not merged, not deployed)
+- `docs/operations.md`: the `rpcFallbackSpares` manifest row and how to add, remove or swap a second NEAR provider, with the pages and API deploy it needs, against `apps/api/scripts/gen-wrangler.ts`, `pages-wrangler.ts` and `packages/web/scripts/gen-envs.ts` (not merged, not deployed)
+- `docs/api.md`: `NEAR_RPC_FALLBACK_SPARES`, the vault page's and the export and home pages' `connect-src`, and the 503 for a bad value, against `apps/api/src/vault/page.ts` and `src/pages/host.ts` (not merged, not deployed)
+- `apps/api/README.md`: the new var, the vault page's CSP and its refusal, against `apps/api/src/vault/page.ts` and `src/env.ts` (not merged, not deployed)
+- `envs/README.md`: `rpcFallbackSpares` and `rpcFallbackSpareOperators`, their rules and sandbox-dev's ZAN entry, against `packages/env/src/schema.ts` and `envs/sandbox-dev.json` (not merged, not deployed)

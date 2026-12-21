@@ -62,8 +62,23 @@ export const AUTH_SCRIPT_SRC = `script-src 'self' ${LOAD_WATCH_HASH}`;
 
 const originOf = (url: string): string => new URL(url).origin;
 
+/** The `rpcFallbackSpares` origins not already `rpc`'s or `rpcFallback`'s, each once, in order (only with `rpcFallback`). */
+const spareOrigins = (env: Pick<HanaEnv, 'rpc' | 'rpcFallback'> & Partial<Pick<HanaEnv, 'rpcFallbackSpares'>>): string[] => {
+  if (!env.rpcFallback) return [];
+  const out: string[] = [];
+  const taken = new Set([originOf(env.rpc), originOf(env.rpcFallback)]);
+  for (const url of env.rpcFallbackSpares ?? []) {
+    const o = originOf(url);
+    if (!taken.has(o)) {
+      taken.add(o);
+      out.push(o);
+    }
+  }
+  return out;
+};
+
 type PreviewFields = 'evmPreview' | 'solanaPreview' | 'suiPreview' | 'solanaMainnetPreview' | 'suiMainnetPreview';
-type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey'>>;
+type CspEnv = Pick<HanaEnv, 'apiUrl' | 'rpc' | 'rpcFallback' | 'emailIssuerUrl' | 'filesOrigin'> & Partial<Pick<HanaEnv, 'devEnv' | 'network' | PreviewFields | 'passkey' | 'rpcFallbackSpares'>>;
 
 /**
  * The test runs' providers: every origin of `env.evmPreview` (the EVM transaction preview, D976 phase 2), of
@@ -122,7 +137,8 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
     case 'export':
     case 'home':
       // Both NEAR providers: the page falls back to rpcFallback, and a linked identity's path is read on both
-      // (D263). The Worker's header policy lists the same; a browser enforces both policies, so the meta one must too.
+      // (D263), the second of them from rpcFallback or, when it fails, a spare (rpcFallbackSpares): every one listed.
+      // The Worker's header policy lists the same; a browser enforces both policies, so the meta one must too.
       // Hana Home reads them only once the user opens a wallet (home-export.ts); listing and viewing read no chain.
       // Hana Home also calls the email issuer for its email sign-in (H10), in an env that has one: the export window's
       // list plus that origin.
@@ -130,6 +146,7 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
         originOf(env.apiUrl),
         originOf(env.rpc),
         ...(env.rpcFallback && originOf(env.rpcFallback) !== originOf(env.rpc) ? [originOf(env.rpcFallback)] : []),
+        ...spareOrigins(env),
         GOOGLE_CERTS_ORIGIN,
         ...(page === 'home' && env.emailIssuerUrl ? [originOf(env.emailIssuerUrl)] : []),
       ];

@@ -10,6 +10,10 @@
 // (../path-check.ts, D263). Every CKD result still passes the pairing check against the pinned network key, and a
 // re-synced session must carry the vault's own scope and path.
 //
+// The second provider of those reads is a short pinned list (`secondEndpoints`: `rpcFallback`, then the manifest's
+// `rpcFallbackSpares`): the next one is asked only when the one before FAILED, never for an answer (../path-check.ts
+// `firstAnswerInTurn`). The plain calls above keep `rpc` then `rpcFallback` alone.
+//
 // One request goes to `rpcFallback` while the primary works, and is not a read: the vault's warm-up (D994,
 // vault/near.ts `warmSecond`), once per Google sign-in, to open the connection; its answer is never read.
 
@@ -25,7 +29,12 @@ export interface NearEndpoints {
   readonly rpc: string;
   /** Manifest `rpcFallback` (https), when the env sets one. */
   readonly rpcFallback?: string | undefined;
+  /** Manifest `rpcFallbackSpares`: the second providers after `rpcFallback`, for the reads made on two providers only. */
+  readonly rpcFallbackSpares?: readonly string[] | undefined;
 }
+
+/** The longest list of second providers a two-provider read tries (`rpcFallback` and its spares together). */
+export const MAX_SECOND_PROVIDERS = 3;
 
 export interface NearCallOptions {
   /** JSON-RPC `id`. */
@@ -85,6 +94,33 @@ async function callOne(fetchFn: Fetch, url: string, body: string, timeoutMs: num
  */
 export function independentEndpoints(e: NearEndpoints): readonly [string, string] | null {
   return e.rpcFallback && sameEndpoint(e.rpcFallback, e.rpc) === false ? [e.rpc, e.rpcFallback] : null;
+}
+
+/**
+ * The second providers of a read made on two providers, in the order they are tried: `rpcFallback`, then each
+ * `rpcFallbackSpares` entry whose origin is neither `rpc`'s nor an earlier entry's (the manifest refuses those; this
+ * drops them again), at most MAX_SECOND_PROVIDERS. Empty when the env has no independent second provider.
+ */
+export function secondEndpoints(e: NearEndpoints): readonly string[] {
+  const pair = independentEndpoints(e);
+  if (!pair) return [];
+  const originOf = (u: string): string | null => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  };
+  const taken = new Set([originOf(pair[0]), originOf(pair[1])]);
+  const out = [pair[1]];
+  for (const url of e.rpcFallbackSpares ?? []) {
+    const o = originOf(url);
+    if (out.length >= MAX_SECOND_PROVIDERS) break;
+    if (o === null || taken.has(o)) continue;
+    taken.add(o);
+    out.push(url);
+  }
+  return out;
 }
 
 /**

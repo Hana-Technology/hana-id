@@ -173,7 +173,7 @@ Who talks to whom:
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
-| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
+| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263, the second of them `rpcFallback` or, only when its read fails, the next `rpcFallbackSpares` entry, D1209; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
 | Vault, export window → Google | `https://www.googleapis.com/oauth2/v3/certs` | JWKS for the defence-in-depth RS256 check |
 | Partner page → API | `fetch` from the partner origin | `GET /v1/app` (any key); `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke` only for test-scope apps in dev envs (`apps/smoke`) |
 | API → NEAR | NEAR RPC: `rpc`, then `apiRpcFallbacks` in order (else `rpcFallback`), moving on only when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer; one request's calls stay on the endpoint that answered last; a failed-over `send_tx` resends the same signed bytes and is then polled by hash, never re-signed (`apps/api/src/near/rpc.ts`, D435); a cron run's shared budget (`CronBudget`, 40 a run: each job's share, the safety checks' reserved first, D1141 phase 2), taken in `callOne` before each fetch (requests pass none), or the platform's subrequest limit (only `fetch()`'s own throw: a provider's answer with the same words is an ordinary failure) stops a call where it is, never a failover and never an endpoint marked down, the limit logged as `subrequest_limit` (`apps/api/src/call-limit.ts`, D1141) | Views (`get_config`, `get_scope`, `scope_for_client`, `get_session`, `session_key_in_use`, `get_issuer`; for the cron and `GET /v1/governance` also `get_key_changes`, `get_governance`, `view_access_key_list`), `send_tx`, `tx` |
@@ -586,13 +586,21 @@ message.
 5. **The path** (batch 7): without a link, `get_identity` of the signed-in identity (the view's key checked against
    the computed one): own → its own path, active member → its account root's, pending → `link_pending` (with
    `effectiveAtMs`, also told to the popup; for an email sign-in the popup gets `link_waiting` instead, step 7). Any path that isn't the identity's own (a member's root, a link's target
-   root, a path a pairing failure moved to) is confirmed on `rpc` and `rpcFallback`, each read alone: the same view
+   root, a path a pairing failure moved to) is confirmed on `rpc` and a second provider, each read alone: the same view
    on both, and the root `own` on both; else `api_unavailable` with `path_unconfirmed` or `path_disputed`, never the
-   own path instead (D263). The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
+   own path instead (D263). The second provider is a short pinned list (D1209): `rpcFallback`, then the manifest's
+   `rpcFallbackSpares` (sandbox-dev: dRPC, then ZAN), each read alone, the next asked only when the one before FAILED
+   (a network error, HTTP 429 or 5xx, an error answer, no answer in time; `firstAnswerInTurn`). An answer ends the
+   list whatever it says, so a disagreeing answer is still `path_disputed` and a malformed one is refused as before,
+   never skipped past; `rpc` is never replaced. The list shares one read's limit (8 s): each later entry gets only
+   what is left, none with less than 1 s, so the worst case is what it was with one second provider. The same list
+   serves the passkey check, a partner's contract code (D900) and a test app's block and key reads; the plain
+   fallback (`rpc`, then `rpcFallback`) and the warm-up (`rpcFallback` alone) are unchanged. The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
    the view and the root on both at once, the verdict after every answer), in the vault and in the export window, so a
    slow second provider costs one round, not one per read; a read of that round that fails (a 429, a 5xx, a network
    error; never an answer) is asked once more on the same provider after a pause, within its 8 s (`retryAfterPause`,
-   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"); still, that round is as slow as the slower provider
+   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"; with a list, the list once
+   more from its first entry, in what is left of the same 8 s); still, that round is as slow as the slower provider
    (`rpc.testnet.near.org`, sandbox-dev's until D977: about 3.3 s on every member's sign-in; dRPC since, about
    0.25 s). These reads are inside the vault's `chain` timing stage, before `POST /v1/login`. D980: for a Google
    sign-in where google-match runs, they start beside it, right after the ID token's check, in one round:
@@ -3052,7 +3060,7 @@ changes, and, as a catch-all, on any pointer or key input after a guarded button
 (sections 40 px apart, no dividers, their parts 12 px apart; devices, ways to sign in, the name and the move in a card
 each); on an app's page the addresses as one card of rows beside the Support ID from 900 px; and the line a failed copy
 leaves keeps the space of its longest sentence at the foot of the addresses' card. Served like the other auth pages (`home.html`,
-`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} https://www.googleapis.com`
+`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} {rpcFallbackSpares} https://www.googleapis.com`
 (the export window's list, D583) and the files origin in `img-src`. It drops its opener at load, refuses to run framed and acts only on real clicks. Sign-in: a click opens the
 child `/login?mode=home`, which takes `hana:home-params` only from its same-origin opener at `/home` (D552), recomputes
 `homeNonce`, and goes to Google with the shared client (`scope=openid`, the account chooser); `/login/callback` relays
@@ -6154,7 +6162,10 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
   production network, D904), `rpc`, optional
   `rpcFallback` (https, not `rpc`, another registrable domain outside `local*`, required with `emailIssuer` outside
   `local*`; the vault's and the export window's second NEAR RPC, in their CSP, and the Workers'
-  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `apiRpcFallbacks` (the API's own
+  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `rpcFallbackSpares` (1–2 more second
+  providers after `rpcFallback`, asked only when it fails a two-provider read; each not `rpc`'s host or, outside
+  `local*`, its registrable domain, no host twice, https; in the same CSPs and the Workers' `NEAR_RPC_FALLBACK_SPARES`;
+  `rpcFallbackSpareOperators` on a production network, none `rpcOperator`'s; D1209), optional `apiRpcFallbacks` (the API's own
   failover list after `rpc`, 1–3 https URLs, else `rpcFallback` alone; `NEAR_RPC_FALLBACKS`, D435), `apiUrl`,
   `vaultOrigin`/`authOrigin` (both or neither; bare origins; `https`; loopback only in `local*` envs; otherwise a real
   DNS name, never an IP, a bare public suffix, a single label or a trailing dot; different origins, neither

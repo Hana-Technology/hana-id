@@ -84,6 +84,30 @@ describe('GET {vaultOrigin}/vault', () => {
     expect(JSON.parse(/<script type="application\/json" id="hana-config">(.*)<\/script>/u.exec(html)![1]!).appName).toBe(hostile);
   });
 
+  it('adds the spares after rpcFallback to connect-src (the vault asks them when rpcFallback fails a two-provider read); a bad value is a 503', async () => {
+    const app = await seedApp();
+    const saved = [env.NEAR_RPC_FALLBACK, env.NEAR_RPC_FALLBACK_SPARES] as const;
+    try {
+      env.NEAR_RPC_FALLBACK = 'https://rpc.fallback.test/v1';
+      env.NEAR_RPC_FALLBACK_SPARES = JSON.stringify(['https://rpc.spare.test/near-testnet', 'https://rpc.spare2.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://rpc.fallback.test https://rpc.spare.test https://rpc.spare2.test https://www.googleapis.com`);
+      // An origin already listed is listed once.
+      env.NEAR_RPC_FALLBACK_SPARES = JSON.stringify(['https://rpc.fallback.test/other', 'https://rpc.spare.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://rpc.fallback.test https://rpc.spare.test https://www.googleapis.com`);
+      for (const bad of ['not json', '"https://rpc.spare.test"', '[]', '["not a url"]', '[7]', JSON.stringify(['https://a.test', 'https://b.test', 'https://c.test'])]) {
+        env.NEAR_RPC_FALLBACK_SPARES = bad;
+        expect((await vaultPage(app.key)).status, bad).toBe(503);
+      }
+      // Without rpcFallback the spares are never asked, so never listed.
+      env.NEAR_RPC_FALLBACK = undefined;
+      env.NEAR_RPC_FALLBACK_SPARES = JSON.stringify(['https://rpc.spare.test']);
+      expect(csp(await vaultPage(app.key))).toBe(`${BASE}; frame-ancestors ${ORIGIN}; connect-src https://api.test https://rpc.test.invalid https://www.googleapis.com`);
+    } finally {
+      env.NEAR_RPC_FALLBACK = saved[0];
+      env.NEAR_RPC_FALLBACK_SPARES = saved[1];
+    }
+  });
+
   it('adds rpcFallback to connect-src when the env sets it (the vault reads from it when rpc fails)', async () => {
     const app = await seedApp();
     const saved = env.NEAR_RPC_FALLBACK;

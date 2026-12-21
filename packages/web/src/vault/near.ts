@@ -10,7 +10,9 @@
 // path whose secret S the liar knows. The pairing check against the pinned key catches a forgery for the identity's
 // own path (only the MPC can answer that one), but not for a path a `get_identity` view of the liar's chose (a
 // "member" of the liar's own account): so a path that is not the signed-in identity's own is confirmed on both
-// providers separately (`independent()`, ../path-check.ts, D263) before the vault derives it.
+// providers separately (`independent()`, ../path-check.ts, D263) before the vault derives it. The second provider
+// there is the first of the env's pinned list (`rpcFallback`, then `rpcFallbackSpares`) to answer, each asked only
+// after the one before failed (../path-check.ts `firstAnswerInTurn`); the warm-up opens the list's first alone.
 import {
   type AccountView,
   type CkdResult,
@@ -29,8 +31,8 @@ import {
   parseSelfIssuedView,
   utf8,
 } from '@hana-id/core';
-import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt } from '../near-call.ts';
-import type { IndependentViews, ViewRead } from '../path-check.ts';
+import { NEAR_RPC_TIMEOUT_MS, type NearEndpoints, independentEndpoints, independentViewValue, isPendingTxError, nearCall, nearCallAt, secondEndpoints } from '../near-call.ts';
+import { type IndependentViews, type ViewRead, firstAnswerInTurn } from '../path-check.ts';
 
 type Fetch = typeof fetch;
 
@@ -89,7 +91,10 @@ export class NearView {
 
   /**
    * The env's two providers, each read alone (no fallback from one to the other), for confirming a path that isn't
-   * the signed-in identity's own (D263); null without a second provider. `signal` (the login's) ends the reads early.
+   * the signed-in identity's own (D263); null without a second provider. `primary` is `rpc` alone; `second` is the
+   * env's second providers in turn, the next asked only after the one before failed, all within one view's time
+   * limit (../path-check.ts `firstAnswerInTurn`). `signal` (the login's) ends the reads early, and asks no further
+   * provider.
    */
   independent(signal?: AbortSignal): IndependentViews | null {
     const ends = independentEndpoints(this.endpoints);
@@ -101,11 +106,18 @@ export class NearView {
         const body = await nearCallAt(url, this.fetchFn, 'query', this.viewParams(method, args), { id: 'hana-vault', timeoutMs: limit, ...(signal ? { signal } : {}) });
         return independentViewValue(body, method);
       };
-    return { primary: at(ends[0]), second: at(ends[1]) };
+    const seconds = secondEndpoints(this.endpoints).map(at);
+    const second: ViewRead = (method, args, o) =>
+      firstAnswerInTurn(
+        seconds.map((read) => (timeoutMs: number) => read(method, args, { timeoutMs })),
+        { boundMs: Math.min(this.viewTimeoutMs, o?.timeoutMs ?? Number.POSITIVE_INFINITY), ...(signal ? { signal } : {}) },
+      );
+    return { primary: at(ends[0]), second };
   }
 
   /**
-   * D994 (cut 9): one request to the env's second provider alone, sent while the user is at Google so that its
+   * D994 (cut 9): one request to the env's second provider alone (`rpcFallback`, the first of the list: the spares are
+   * asked only when it fails, so they are not warmed, and no third operator hears of every sign-in), sent while the user is at Google so that its
    * connection (DNS, TLS) and the browser's preflight answer for it are ready when the sign-in reads it. It is shaped
    * as the reads are (the same POST, content type and options, so the browser keeps the same connection and the same
    * preflight answer), with a `get_config` view of the pinned contract and no arguments as its body: no input of the
@@ -205,13 +217,17 @@ export class NearView {
   /**
    * One read, from the primary with the fallback (`independent` false), or from each of the env's two providers
    * separately (`independent` true, when the env has two; D263's rule for answers a lying provider could forge): every
-   * provider must answer, and the caller gets each answer to check them all.
+   * provider must answer, and the caller gets each answer to check them all. The second provider there is the env's
+   * list in turn, as in `independent()`: the next asked only after the one before failed (a body the caller can't use
+   * is a failure, as in the plain fallback), within the one request's time limit.
    */
   private async reads(method: string, params: unknown, usable: (b: Record<string, unknown>) => boolean, independent: boolean, timeoutMs = this.timeoutMs): Promise<Record<string, unknown>[]> {
     const ends = independent ? independentEndpoints(this.endpoints) : null;
     if (!ends) return [await nearCall(this.endpoints, this.fetchFn, method, params, { id: 'hana-vault', usable, ...(timeoutMs ? { timeoutMs } : {}) })];
     const o = { id: 'hana-vault', usable, ...(timeoutMs ? { timeoutMs } : {}) };
-    return Promise.all(ends.map((url) => nearCallAt(url, this.fetchFn, method, params, o)));
+    const bound = timeoutMs || NEAR_RPC_TIMEOUT_MS;
+    const seconds = secondEndpoints(this.endpoints).map((url) => (t: number) => nearCallAt(url, this.fetchFn, method, params, { ...o, timeoutMs: t }));
+    return Promise.all([nearCallAt(ends[0], this.fetchFn, method, params, o), firstAnswerInTurn(seconds, { boundMs: bound })]);
   }
 
   /**

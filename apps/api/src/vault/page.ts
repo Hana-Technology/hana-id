@@ -74,6 +74,32 @@ export function originOf(url: string | undefined): string | null {
   }
 }
 
+/** The most NEAR_RPC_FALLBACK_SPARES entries a page lists (the manifest's MAX_RPC_FALLBACK_SPARES). */
+export const MAX_NEAR_SPARES = 2;
+
+/**
+ * NEAR_RPC_FALLBACK_SPARES (manifest `rpcFallbackSpares`: a JSON array of URLs, the second NEAR providers the pages
+ * ask after NEAR_RPC_FALLBACK when it fails a two-provider read): their origins, in order; empty when unset; null when
+ * set but not 1..MAX_NEAR_SPARES URLs, a misconfiguration that refuses the page, as a bad NEAR_RPC_FALLBACK does.
+ */
+export function nearSpareOrigins(raw: string | undefined): string[] | null {
+  if (raw === undefined) return [];
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAX_NEAR_SPARES) return null;
+  const out: string[] = [];
+  for (const url of list) {
+    const o = typeof url === 'string' ? originOf(url) : null;
+    if (o === null) return null;
+    out.push(o);
+  }
+  return out;
+}
+
 /**
  * Passkey piece 6-1: no page may ask the browser for a passkey (WebAuthn `get` or `create`), itself or in a frame,
  * unless its own route lifts it (PASSKEY_PAGE_POLICY): the vault's frame never does. A browser that doesn't know
@@ -203,13 +229,16 @@ export async function handleVaultPage(request: Request, env: Env, requestId: str
   const rpcOrigin = originOf(env.NEAR_RPC);
   // The vault falls back to rpcFallback when the primary fails (Q9): a set but unusable value is a misconfiguration.
   const fallbackOrigin = env.NEAR_RPC_FALLBACK ? originOf(env.NEAR_RPC_FALLBACK) : null;
+  // The second providers after rpcFallback, asked when it fails a two-provider read: listed only beside it.
+  const spareOrigins = nearSpareOrigins(env.NEAR_RPC_FALLBACK_SPARES);
   // Email login (build plan batch 8b): the vault calls the issuer's google-match (D199: CORS for vaultOrigin only).
   const issuerOrigin = env.EMAIL_ISSUER_URL ? originOf(env.EMAIL_ISSUER_URL) : null;
-  if (!apiOrigin || !rpcOrigin || (env.NEAR_RPC_FALLBACK && !fallbackOrigin) || (env.EMAIL_ISSUER_URL && !issuerOrigin)) return errorPage(503, requestId, undefined, 'misconfigured', head);
-  const rpcOrigins = fallbackOrigin && fallbackOrigin !== rpcOrigin ? `${rpcOrigin} ${fallbackOrigin}` : rpcOrigin;
-  const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin);
-  const solanaOrigins = solanaRpcOrigins(env.SOLANA_RPC_ORIGINS).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin && !sponsorOrigins.includes(o));
-  const suiOrigins = suiGraphqlOrigins(env.SUI_GRAPHQL_ORIGINS).filter((o) => o !== apiOrigin && o !== rpcOrigin && o !== fallbackOrigin && o !== issuerOrigin && !sponsorOrigins.includes(o) && !solanaOrigins.includes(o));
+  if (!apiOrigin || !rpcOrigin || (env.NEAR_RPC_FALLBACK && !fallbackOrigin) || spareOrigins === null || (env.EMAIL_ISSUER_URL && !issuerOrigin)) return errorPage(503, requestId, undefined, 'misconfigured', head);
+  const nearOrigins = [...new Set([rpcOrigin, ...(fallbackOrigin ? [fallbackOrigin, ...spareOrigins] : [])])];
+  const rpcOrigins = nearOrigins.join(' ');
+  const sponsorOrigins = sponsorRpcOrigins(env.EVM_SPONSOR).filter((o) => o !== apiOrigin && !nearOrigins.includes(o) && o !== issuerOrigin);
+  const solanaOrigins = solanaRpcOrigins(env.SOLANA_RPC_ORIGINS).filter((o) => o !== apiOrigin && !nearOrigins.includes(o) && o !== issuerOrigin && !sponsorOrigins.includes(o));
+  const suiOrigins = suiGraphqlOrigins(env.SUI_GRAPHQL_ORIGINS).filter((o) => o !== apiOrigin && !nearOrigins.includes(o) && o !== issuerOrigin && !sponsorOrigins.includes(o) && !solanaOrigins.includes(o));
   const extraOrigins = `${issuerOrigin && issuerOrigin !== apiOrigin ? ` ${issuerOrigin}` : ''}${sponsorOrigins.map((o) => ` ${o}`).join('')}${solanaOrigins.map((o) => ` ${o}`).join('')}${suiOrigins.map((o) => ` ${o}`).join('')}`;
 
   // The app is read from D1 on every page load, never from the vault endpoints' cache (a suspended app gets no page).

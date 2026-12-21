@@ -16,6 +16,7 @@ import { clearViewCaches } from '../src/views.ts';
 import { GOOGLE_ISS, ORIGIN, appHeaders, call, google, newSessionKey, seedApp, sessionBody, staleMarkers, startOfMinuteClock, uid, minuteHeadroom } from './helpers.ts';
 import { limiterKeys, mint, mintBody, publishedKids, randomPrk, setSlidingBucket, verifyToken } from './identity-helpers.ts';
 import { hanaHeaders, loginBody } from './login-helpers.ts';
+import { GOOGLE_JWKS_URL } from '../src/issuer-keys.ts';
 import { HOUR, VAULT, act, createShare, setSettings, setShare, spentSession, storedShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
 
 afterEach(() => {
@@ -580,16 +581,22 @@ describe('no Hana API accepts an identity token (400 bad_token)', () => {
   it('a token claiming the identity issuer is refused even without the identity typ', async () => {
     // An RS256 token from the test Google key, but with iss = the identity issuer.
     const forged = await google.sign({ iss: env.IDENTITY_ISS, aud: 'x', sub: '1', exp: Math.floor(Date.now() / 1000) + 60 });
-    const { verifyIdToken, JwksUnavailableError } = await import('@hana-id/oidc');
+    const { verifyIdToken } = await import('@hana-id/oidc');
     expect(await verifyIdToken(forged, Date.now(), { identityIssuer: env.IDENTITY_ISS })).toMatchObject({ ok: false, code: 'bad_token' });
     expect(await verifyIdToken(forged, Date.now())).toMatchObject({ ok: false, code: 'unsupported_issuer' });
     const real = await google.sign({ iss: GOOGLE_ISS, aud: 'x', sub: '1', exp: Math.floor(Date.now() / 1000) + 60 });
-    // Past the identity-issuer refusal it goes on to the key lookup; whether that lookup can reach the JWKS isn't this test's concern.
-    const outcome = await verifyIdToken(real, Date.now(), { identityIssuer: env.IDENTITY_ISS }).catch((err: unknown) => {
-      expect(err).toBeInstanceOf(JwksUnavailableError);
-      return null;
-    });
-    expect(outcome === null || outcome.ok || outcome.code !== 'bad_token').toBe(true);
+    // Past the identity-issuer refusal it goes on to the key lookup: Google's JWKS is answered here with the test key
+    // (no live call: scripts/vitest-network.mjs), so the token verifies.
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
+      String(input instanceof Request ? input.url : input) === GOOGLE_JWKS_URL ? Promise.resolve(Response.json({ keys: [google.jwk] })) : realFetch(input, init),
+    );
+    try {
+      expect(await verifyIdToken(real, Date.now(), { identityIssuer: env.IDENTITY_ISS })).toMatchObject({ ok: true, token: { provider: 'google', iss: GOOGLE_ISS, aud: 'x', sub: '1' } });
+      expect(fetchSpy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input) === GOOGLE_JWKS_URL).length).toBeLessThanOrEqual(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 

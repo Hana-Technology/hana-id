@@ -3,7 +3,7 @@ import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
-import { refuseOutbound } from '../../scripts/vitest-network.mjs';
+import { NETWORK_TEARDOWN, refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // The files Worker under test runs from its generated config (the LOGOS bucket, FILES_ORIGIN), with Miniflare's local
 // R2. The tests seed objects through the same binding; the Worker's source never writes it (scripts/test).
@@ -15,6 +15,8 @@ export default defineConfig({
   test: {
     // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
     ...verifyRetry(),
+    // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+    globalSetup: [NETWORK_TEARDOWN],
     include: ['test/**/*.test.ts'],
     onConsoleLog: (log: string) => (process.env.LOG || !log.startsWith('{"level"') ? undefined : false),
   },

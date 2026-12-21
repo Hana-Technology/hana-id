@@ -5,7 +5,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
-import { refuseOutbound } from '../../scripts/vitest-network.mjs';
+import { NETWORK_TEARDOWN, refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // Throwaway keys per run: the signing key (primary) and a standby that stays off the Worker, the three HMAC keys and the
 // seal key.
@@ -54,7 +54,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: refuseOutbound,
           bindings: {
             TEST_MIGRATIONS: migrations,
@@ -98,6 +98,8 @@ export default defineConfig(async () => {
     test: {
       // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
       ...verifyRetry(),
+      // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN],
       include: ['test/**/*.test.ts'],
       // Some tests make 100+ requests (domain caps, drains): 5 s isn't enough under a loaded `pnpm -r test`.
       testTimeout: 30_000,

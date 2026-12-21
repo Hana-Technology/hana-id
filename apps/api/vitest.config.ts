@@ -5,7 +5,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
-import { refuseOutbound } from '../../scripts/vitest-network.mjs';
+import { NETWORK_TEARDOWN, refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // Fresh throwaway keys per run: tests never touch a real account (all RPC is mocked).
 const relayerKeys = [KeyPair.fromRandom('ed25519').toString(), KeyPair.fromRandom('ed25519').toString()];
@@ -38,7 +38,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: refuseOutbound,
           bindings: {
             NEAR_RPC: 'https://rpc.test.invalid',
@@ -100,6 +100,8 @@ export default defineConfig(async () => {
     test: {
       // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
       ...verifyRetry(),
+      // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN],
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       // `pnpm -r test` runs this suite beside every other package's: under that CPU load the heavier tests (RSA and BLS

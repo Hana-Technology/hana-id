@@ -3,7 +3,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
-import { refuseOutbound } from '../../scripts/vitest-network.mjs';
+import { NETWORK_TEARDOWN, refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // The per-env wrangler.jsonc is generated and gitignored, so the tests use their own, generated from a fixed test
 // manifest by the same generator. Tests never reach a real RPC, Google, Slack, SendGrid, a paging app or a heartbeat
@@ -19,7 +19,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
-          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs, docs/testing.md).
+          // No live network: every fetch that leaves the Worker is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
           outboundService: refuseOutbound,
           bindings: { TEST_MIGRATIONS: migrations },
           d1Databases: { DB: 'hana-id-watchdog-test' },
@@ -32,6 +32,8 @@ export default defineConfig(async () => {
     test: {
       // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
       ...verifyRetry(),
+      // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN],
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       // Each run test takes about 10 ms and waits on nothing real (its sleeps, chain and mail are doubles), but a

@@ -8,7 +8,7 @@ export default defineConfig({
   test: {
     // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
     ...verifyRetry(),
-    // No live network: every host but the loopback is refused (scripts/vitest-network.mjs, docs/testing.md).
+    // No live network: every host but the loopback is refused (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
     setupFiles: [NETWORK_GUARD],
     include: ['web/test/**/*.test.tsx'],
     environment: 'happy-dom',

@@ -4923,6 +4923,26 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   builds (`fixtures/sodax-sonic-bridge-sdk-built.json`, rebuilt byte for byte by
   `packages/sodax/test/sonic-sodax-bridge.test.ts`), refuses each field one at a time, flips every byte, and holds
   that only the staff mainnet demo calls it (`mainnet-demo.ts`; its cases in `mainnet-demo-sonic-bridge.test.ts`).
+- **The router wallet as a checked spender in the window (behind the Sonic switch).** On 146 the window names the
+  user's own router wallet "your Sodax wallet on Sonic" in the "Who gets the permission" row (`namedSpender`). An
+  `approve` or `increaseAllowance` to it of a token the demo lets the signer approve there (`sonicRouterWalletTokens`:
+  Sonic's USDC while the Sonic config lists it, and its USDT once cleared, exactly the demo's approval rule) also reads it as a checked spender: "Your Sodax wallet on Sonic
+  ({address}, checked by Journear) can take …", the wording a verified contract gets, with no "(not checked by
+  Journear)". The window builds it with `sonicOwnRouterWalletSpender(address, demo)` (`mainnet-demo.ts`): the address is
+  `sodaxSonicRouterWallet` of the vault's address for the request (the user's own), never a field of the request, and
+  there is none unless `SODAX_SONIC_BRIDGE_READING.routerWallet` pins the `sodax-sonic-router-wallet` record (held to
+  the watch's record by test; a static pin, no chain read: upgrades are caught by the upgrade watch before each Sonic
+  session). The window passes it only when its own `assessMainnetDemo` of the request is ok (the preview's gate), so a
+  refused approval (unlimited, over the cap, `increaseAllowance`, S beside it) keeps the tag. It reaches the summary as
+  `SummaryContext.ownSpender`, passed down as an argument to `summary.ts` `spenderOf` (no module state), read only for
+  a single EVM transaction and named only on its own chain. With a Sonic token listed, the "What changes" card shows
+  "You allow" and the address whole in "Who can spend it", as for a verified contract. Another address (a stranger's router wallet, the router, the intents
+  contract, the user's hub wallet, a lookalike), another call, another token or the same address on Base reads as
+  before. The red box on today's Sonic approvals is the token's: Sonic's USDC still awaits the Tech Lead, so its code is
+  unknown and every spender gets it; with today's list the demo allows no token to the router wallet, so nothing
+  changes until that row is checked. Tests: `packages/core/test/sonic-own-router-wallet.test.ts`,
+  `packages/web/test/auth/mainnet-demo-sonic-own-router-wallet-window.test.ts` (the token listed) and
+  `…-today.test.ts` (today's list).
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,

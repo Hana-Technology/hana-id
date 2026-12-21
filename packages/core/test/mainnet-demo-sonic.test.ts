@@ -14,6 +14,7 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_EVM_CHAINS_WITH_SONIC, MAINNET_DEMO_SONIC_CHAIN_ID, mainnetDemoEvmChains } from '../src/demo-config.ts';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
 import {
+  DEMO_CANT_VALUE_WORDS,
   type DemoAssessment,
   MAINNET_DEMO,
   MAINNET_DEMO_RULE,
@@ -187,18 +188,36 @@ describe('the one Sonic switch', () => {
 });
 
 describe('a swap from Sonic, with the Sonic config', () => {
+  /** The S → Base USDC swap's payout (Base, its USDC, the user's address there), put on another fixture's input. */
+  const toBase = (i: Intent): Intent => {
+    const b = intentOf(built('Sonic S → Base USDC').tx.data);
+    return { ...i, dstChain: b.dstChain, outputToken: b.outputToken, dstAddress: b.dstAddress };
+  };
+  // The five tokens, each paying out on a network the first switch-on keeps (USDT and WETH moved to Base).
   const FIVE = [
-    ['Sonic S → Base USDC', 'S', 18, S_PRICE],
-    ['Sonic wS → Stellar XLM', 'wS', 18, S_PRICE],
-    ['Sonic USDC → Arbitrum ETH', 'USDC', 6, MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros],
-    ['Sonic USDT → Solana SOL', 'USDT', 6, MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros],
-    ['Sonic WETH → Sui SUI', 'WETH', 18, MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros],
+    ['Sonic S → Base USDC', 'S', 18, S_PRICE, (i: Intent) => i],
+    ['Sonic wS → Stellar XLM', 'wS', 18, S_PRICE, (i: Intent) => i],
+    ['Sonic USDC → Arbitrum ETH', 'USDC', 6, MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, (i: Intent) => i],
+    ['Sonic USDT → Solana SOL', 'USDT', 6, MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros, toBase],
+    ['Sonic WETH → Sui SUI', 'WETH', 18, MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros, toBase],
   ] as const;
 
-  it.each(FIVE)('%s: valued on its own (what it spends and its fee at its most), at the cap to the cent', (name, symbol, decimals, price) => {
+  it('the Tech Lead’s answer to the review’s L1: a swap from Sonic paying out on Solana or Sui is held back, with the switch on', () => {
+    const held = ['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS];
+    for (const name of ['Sonic USDT → Solana SOL', 'Sonic WETH → Sui SUI']) {
+      const r = assess(swapTx(name, (i) => ({ ...i, minOutputAmount: 1n })));
+      expect(refusal(r), name).toEqual(held);
+      expect(r, name).toMatchObject({ detail: 'no live review for a swap from Sonic to Solana or Sui' });
+      // The same token paying out on Base is read (an amount well under the cap).
+      expect(assess(swapTx(name, (i) => toBase({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n }))).ok, name).toBe(true);
+    }
+    for (const name of ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM', 'Sonic USDC → Arbitrum ETH']) expect(assess(swapTx(name, (i) => ({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n }))).ok, name).toBe(true);
+  });
+
+  it.each(FIVE)('%s: valued on its own (what it spends and its fee at its most), at the cap to the cent', (name, symbol, decimals, price, route) => {
     const room = MAINNET_DEMO.txCapUsdMicros - usdOfFee;
     const most = (room * 10n ** BigInt(decimals)) / price;
-    const at = assess(swapTx(name, (i) => ({ ...i, inputAmount: most, minOutputAmount: 1n })));
+    const at = assess(swapTx(name, (i) => route({ ...i, inputAmount: most, minOutputAmount: 1n })));
     expect(at.ok, name).toBe(true);
     if (at.ok) {
       expect(at.movements).toEqual([
@@ -208,7 +227,7 @@ describe('a swap from Sonic, with the Sonic config', () => {
       expect(at.usdMicros).toBeLessThanOrEqual(MAINNET_DEMO.txCapUsdMicros);
       expect(at.swap).toMatchObject({ recipient: expect.any(String) });
     }
-    const over = assess(swapTx(name, (i) => ({ ...i, inputAmount: most + 1n, minOutputAmount: 1n })));
+    const over = assess(swapTx(name, (i) => route({ ...i, inputAmount: most + 1n, minOutputAmount: 1n })));
     expect(over.ok ? 'ok' : over.reason, name).toBe('mainnet_demo_over_cap');
   });
 

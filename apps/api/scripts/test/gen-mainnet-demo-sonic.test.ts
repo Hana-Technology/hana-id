@@ -1,9 +1,13 @@
 // gen-wrangler for Sonic in the staff mainnet demo (piece C1): MAINNET_DEMO_SONIC "on" (the API's half of the one Sonic
 // switch: it then takes a demo event for 146) only when the manifest's evm.mainnet.preview block names 146; absent
 // without it (every checked-in manifest), refused outside a testnet local*/sandbox* env.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { loadEnv, type Manifest, manifestSchema } from '@hana-id/env';
-import { describe, expect, it } from 'vitest';
-import { LOCAL_D1_ID, mainnetDemoSonicVars, wranglerConfig } from '../gen-wrangler.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LOCAL_D1_ID, main, mainnetDemoSonicVars, wranglerConfig } from '../gen-wrangler.ts';
 
 const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, passkey: _p, evm: _v, ...base } = loadEnv('sandbox-dev');
 const SONIC = { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' };
@@ -31,4 +35,24 @@ describe('MAINNET_DEMO_SONIC', () => {
     const inherited = { ...m, evm: { mainnet: { preview: { chains: Object.create({ '146': SONIC }) as Record<string, never> } } } } as unknown as Manifest;
     expect(mainnetDemoSonicVars(inherited)).toEqual({});
   });
+
+  it('`gen api` (main) refuses a 146 block while its Permit2 pin awaits the Tech Lead, and writes nothing; cleared, it writes "on"', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const dir = mkdtempSync(join(tmpdir(), 'gen-sonic-'));
+    dirs.push(dir);
+    const m = withBlock({ '146': SONIC });
+    const run = (awaiting: readonly number[]) => main([m.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => m, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: awaiting });
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(146);
+    expect(() => run(PERMIT2_PINS_AWAITING_TECH_LEAD)).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive/u);
+    expect(() => readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toThrow();
+    run(PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => id !== 146));
+    const written = JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { vars: Record<string, string> };
+    expect(written.vars.MAINNET_DEMO_SONIC).toBe('on');
+  });
+});
+
+const dirs: string[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });

@@ -151,3 +151,19 @@ test('key export: plain warnings, a fresh sign-in, a guarded reveal that hides a
   await expect(exportWindow.getByRole('button', { name: 'Show key' })).toBeVisible();
   await shot(exportWindow, 'export-5-auto-hidden', browserName);
 });
+
+// Sonic (146) is built but off: the e2e build has no `evm.mainnet.preview` block naming it, so a demo app's 146
+// request is any other mainnet's, refused before any popup, and the page is told Base and Arbitrum only.
+test('Sonic mainnet (146) without the build’s Sonic block: refused before any popup, as any other mainnet', async ({ page }) => {
+  const app = await newApp({ mainnetDemo: true });
+  await openPartner(page, app, { rawPort: true });
+  await login(page);
+  const demo = await page.evaluate(() => (window as unknown as { e2e: { hana: { mainnetDemo: { evmChains: number[] } | null } } }).e2e.hana.mainnetDemo);
+  expect(demo?.evmChains).toEqual([8453, 42161]);
+  const popups: string[] = [];
+  page.context().on('page', (p) => popups.push(p.url()));
+  const tx = { chainId: '0x92', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: '0x4444444444444444444444444444444444444444', value: '0x38d7ea4c68000', data: '0x' };
+  await runAction(page, 'sonic', 'portRequest', 'eth_signTransaction', { tx });
+  expect(await errorOf(page, 'sonic')).toMatchObject({ code: 4100, reason: 'mainnet_not_allowed' });
+  expect(popups.filter((u) => u.endsWith('/approve'))).toEqual([]);
+});

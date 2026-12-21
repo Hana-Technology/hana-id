@@ -10,7 +10,9 @@ import { decodeSolanaTransaction } from '../src/solana/codec.ts';
 import * as solanaEntry from '../src/solana/sodax-entry.ts';
 import * as suiSodax from '../src/sui/sodax.ts';
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
-import { encodeMessage } from './solana-sodax-fixtures.ts';
+import SUI_BUILT from './fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
+import { BUILT_DEPOSITS, NOW_MS as SOLANA_NOW, SOLANA_WALLETS, encodeMessage } from './solana-sodax-fixtures.ts';
+import { USER_ADDRESS as SOLANA_USER } from './solana-fixtures.ts';
 import { type Captured, subjectOf } from './sodax-subjects.ts';
 
 vi.mock('@noble/curves/ed25519', async (importOriginal) => {
@@ -76,6 +78,29 @@ describe('Sui → Sonic and Solana → Sonic: refused by the demo, with the Soni
   it('without the Sonic config the same Sui and Solana payouts are refused as before', () => {
     for (const t of SUI.slice(0, 3)) expect(assessSui(t, MAINNET_DEMO).ok, t.name).toBe(false);
     for (const t of SOLANA.slice(0, 3)) expect(assessSolana(t, MAINNET_DEMO).ok, t.name).toBe(false);
+  });
+
+  it('every Solana and Sui demo fixture (not paying out on Sonic) reads the same with or without the Sonic config, routes live or not', () => {
+    const suiNow = (Number(SUI_BUILT.deadline) - 600) * 1000;
+    const suiWallets = { sui: SUI_BUILT.user, evm: SUI_BUILT.evmUser, stellar: SUI_BUILT.stellarUser };
+    const sui = (SUI_BUILT.transactions as { name: string; transactionData: string }[]).map((t) => [t.name, (demo: typeof FULL) => assessMainnetDemo({ kind: 'sui_tx', chain: 'sui', address: SUI_BUILT.user, context: { suiNetwork: 'mainnet' }, bytes: base64Decode(t.transactionData) }, suiNow, fixed, { wallets: suiWallets }, undefined, undefined, demo)] as const);
+    const solana = BUILT_DEPOSITS.map((d) => [d.name, (demo: typeof FULL) => assessMainnetDemo({ kind: 'solana_tx', chain: 'solana', address: SOLANA_USER, context: { solanaNetwork: 'mainnet' }, bytes: d.bytes }, SOLANA_NOW, fixed, { wallets: SOLANA_WALLETS }, undefined, d.data, demo)] as const);
+    const all = [...sui, ...solana];
+    expect(all.length).toBe(SUI_BUILT.transactions.length + BUILT_DEPOSITS.length);
+    for (const live of [false, true]) {
+      if (live) {
+        vi.spyOn(suiSodax, 'liveSuiRoute').mockReturnValue(true);
+        vi.spyOn(solanaEntry, 'liveSolanaRoute').mockReturnValue(true);
+      }
+      let read = 0;
+      for (const [name, run] of all) {
+        const off = run(MAINNET_DEMO);
+        expect(run(FULL), `${name} (routes live: ${live})`).toEqual(off);
+        if (off.ok) read++;
+      }
+      // With the routes live some are read, so the comparison covers signed ones too.
+      if (live) expect(read).toBeGreaterThan(0);
+    }
   });
 
   // Piece D4: once D1 is in, its Sui → Sonic and Solana → Sonic bridges (USDC paid out on Sonic) go through this gate too.

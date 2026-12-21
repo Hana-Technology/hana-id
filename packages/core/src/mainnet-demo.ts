@@ -725,6 +725,8 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
     const r = readSodaxSonicIntent(tx, ctx.signer, { listing: ctx.demo, receivers: ctx.recipients, nowMs: ctx.nowMs });
     if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a swap');
     if (r.kind === 'unread') return refuse(r);
+    // The first Sonic switch-on holds back every Solana and Sui leg on Sonic, both ways (paysOnSonic for the other).
+    if (SONIC_SWAPS_HELD_BACK_TO.includes(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
     foundSwap(ctx, r.asset, r.amount, r.swap);
     out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
     return out;
@@ -837,6 +839,12 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
  * with the Sonic switch on and whatever the reviewed entries say: Solana and Sui stay out of Sonic's first switch-on.
  * Base, Arbitrum and Stellar deposits to Sonic are not affected.
  */
+/**
+ * The networks a swap from Sonic may not pay out on in the demo: the first Sonic switch-on keeps every Solana and Sui
+ * leg on Sonic out (from Sonic here, to Sonic by paysOnSonic), so they come later together. Base, Arbitrum and Stellar
+ * stay.
+ */
+const SONIC_SWAPS_HELD_BACK_TO: readonly string[] = Object.freeze(['Solana', 'Sui']);
 const paysOnSonic = (r: { readonly kind: 'swap'; readonly swap: { readonly toChain: string } } | { readonly kind: 'bridge'; readonly bridge: { readonly toChain: string } }): boolean => sodaxRouteTo(r) === SODAX_HUB_DESTINATION.name;
 
 /** Ignore the cached deposit. Read the transaction again with the demo's own listing, clock and receivers. */

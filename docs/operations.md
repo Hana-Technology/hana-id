@@ -6477,9 +6477,17 @@ Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and 
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
 chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens off
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` are listed (today none: S alone). The block is refused today by the page build,
-`gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Before each demo session on Sonic,
-run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
-the contracts a Sonic swap signs against. In the window, a preview check that can't run shows the amber "Journear
+`gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
+Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
+comes later together.
+
+Before each demo session on Sonic:
+1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
+   the contracts a Sonic swap signs against.
+2. Check that the demo account has no code on 146: `eth_getCode` for its EVM address at `latest`, from both pinned
+   providers (`rpc.soniclabs.com`, `sonic-rpc.publicnode.com`), must answer `0x`. Delegate code (EIP-7702) there would
+   let anyone spend a leftover approval to Intents; anything but `0x` from either: stop, and don't sign on Sonic.
+3. Never import the demo account's key into another wallet: another wallet could put delegate code on it. In the window, a preview check that can't run shows the amber "Journear
 couldn’t try this out first." line in the demo (Base and Sonic), never holding Approve; a send with no data on 146 gets
 no preview.
 

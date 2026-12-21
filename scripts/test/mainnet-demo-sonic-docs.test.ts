@@ -17,4 +17,14 @@ describe('the mainnet demo runbook names Sonic’s watched contracts', () => {
       expect(ids.has(record), record).toBe(true);
     }
   });
+
+  it('its steps before each Sonic session check the demo account has no code on 146 and forbid importing its key elsewhere', () => {
+    const ops = readFileSync(new URL('../../docs/operations.md', import.meta.url), 'utf8');
+    const start = ops.indexOf('Before each demo session on Sonic:');
+    expect(start).toBeGreaterThan(-1);
+    const steps = ops.slice(start, ops.indexOf('\n\n', start));
+    expect(steps).toContain('`eth_getCode`');
+    expect(steps).toContain('must answer `0x`');
+    expect(steps).toContain('Never import the demo account’s key into another wallet'.replace('’', "'"));
+  });
 });

@@ -282,14 +282,14 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   };
   const request = () => ({ chainId: (evm as NonNullable<typeof evm>).chainId, from: deps.from, tx: (evm as NonNullable<typeof evm>).tx });
   /**
-   * The staff mainnet demo (the Tech Lead's answer to PR 651's review, M1): a run that couldn't be done (a provider down,
+   * The staff mainnet demo (the Tech Lead's answer: amber, never held): a run that couldn't be done (a provider down,
    * refusing or late, one provider only) shows the amber "couldn't try this out first" line rather than the quiet one or
    * nothing, on an estimate and a double-check alike; it never holds Approve (demoNeverHolds). The test networks keep
    * the quiet line.
    */
   const demo = deps.mainnetDemo === true;
   const viewOf = (run: PreviewRun): PreviewView => (demo && run.kind === 'unavailable' ? notTriedView() : previewView(summary as ApprovalSummary, decoded, run, undefined, table));
-  /** In the demo, a press is never held because a run couldn't be done (M1): only a run that found something holds it. */
+  /** In the demo, a press is never held because a run couldn't be done: only a run that found something holds it. */
   const demoNeverHolds = (run: PreviewRun | null): boolean => demo && (run === null || run.kind === 'unavailable');
   /** The landed first run, for the press that waited on it (demoNeverHolds). */
   let firstRun: PreviewRun | null = null;
@@ -301,7 +301,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   }
   /**
    * runOnce, null when it threw (a fault of ours: a source or a view that throws). Every caller fails closed on null:
-   * the amber "couldn't try" line, the press held once, and `busy` cleared, so a rejected run can never leave a
+   * the amber "couldn't try" line, the press held once (never in the staff mainnet demo), and `busy` cleared, so a rejected run can never leave a
    * press waiting for ever nor let one through silently.
    */
   const runSafely = (ms: number): Promise<{ run: PreviewRun; view: PreviewView } | null> => runOnce(ms).catch(() => null);
@@ -370,10 +370,19 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
           // The first run failed closed (null) or couldn't be done: in the demo the amber line is on show, the press goes.
           if (demo && (firstRun === null || demoNeverHolds(firstRun))) return 'go';
           return v !== null && v.lines.length + v.rows.length + v.permissions.length > 0 ? 'ask' : 'go';
-        }).catch((): 'ask' => {
-          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours.
+        }).catch((): 'go' | 'ask' => {
+          // Fails closed: never a press stuck behind `busy`, never one let through by a fault of ours; in the demo a
+          // fault of ours is a check that couldn't be done: the amber line, and the press goes (demoNeverHolds).
           clearTimeout(timer);
           busy = false;
+          if (demo && !stopped) {
+            try {
+              showView(s, notTriedView());
+            } catch {
+              // The slot is the page's; the press still goes.
+            }
+            return 'go';
+          }
           return 'ask';
         });
       }
@@ -413,7 +422,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         // D1100 point 3: blocked only by slowness (both providers still out at the re-check's limit) holds the press
         // with the amber line but without "This changed since you opened it": nothing is known to have changed.
         const slowOnly = run.kind === 'unavailable' && run.why === 'timeout';
-        // The demo (M1): a re-check that couldn't be done shows the amber line and lets the press through.
+        // The demo: a re-check that couldn't be done shows the amber line and lets the press through.
         if (demoNeverHolds(run)) {
           showView(s, fresh);
           deps.onAdded();
@@ -422,8 +431,17 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         showView(s, fresh, !slowOnly);
         deps.onAdded();
         return 'ask';
-      }).catch((): 'ask' => {
+      }).catch((): 'go' | 'ask' => {
         busy = false;
+        // In the demo, as above: a fault of ours never holds the press.
+        if (demo && !stopped) {
+          try {
+            showView(s, notTriedView());
+          } catch {
+            // The slot is the page's; the press still goes.
+          }
+          return 'go';
+        }
         return 'ask';
       });
     },

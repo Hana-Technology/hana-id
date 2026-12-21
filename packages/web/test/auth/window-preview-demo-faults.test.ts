@@ -1,0 +1,120 @@
+// @vitest-environment happy-dom
+// The staff mainnet demo's window preview, the Tech Lead's answer "amber, never held": a fault of ours after a run (here
+// the page's hook throwing) never holds Approve in the demo, on a press waiting for the first run and on a re-check
+// alike; the test networks still fail closed and hold it once. Driven on the controller itself.
+import { evmTxSigningPayload, parseEvmTxRequest } from '@hana-id/core';
+import { type ApprovalSummary, decodeApprovalRequest } from '@hana-id/core/decode';
+import type { PreviewRun, PreviewSource } from '@hana-id/core/evm-preview';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dom } from '../../src/auth/dom.ts';
+import { renderApproval } from '../../src/auth/render-approval.ts';
+import { RECHECK_AFTER_MS, windowPreview } from '../../src/auth/preview/window-preview.ts';
+import { PARTNER, resetDom } from './helpers.ts';
+
+const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
+const OTHER = '0x4444444444444444444444444444444444444444';
+const FEE = 42_000_000_000_000n;
+const COIN = 10n ** 15n;
+const T0 = 1_800_000_000_000;
+const HONEST: PreviewRun = {
+  kind: 'ok',
+  permissions: [],
+  items: [],
+  counts: [],
+  baseBlock: 1000n,
+  gasUsed: 21_000n,
+  feePaidWei: FEE,
+  deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - COIN }],
+};
+const DOWN: PreviewRun = { kind: 'unavailable', why: 'network' };
+/** Ten times the card's amount leaving: a result with something to read (a re-check finding it worse). */
+const MORE: PreviewRun = { ...HONEST, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - FEE - 10n * COIN }] };
+
+function setup(o: { demo: boolean; runs: (PreviewRun | Promise<PreviewRun>)[] }) {
+  const chainId = o.demo ? 8453 : 84532;
+  const tx = { chainId: `0x${chainId.toString(16)}`, nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: OTHER, value: `0x${COIN.toString(16)}`, data: '0x' };
+  const decoded = decodeApprovalRequest({ kind: 'evm_tx', chain: 'evm', address: ME, context: { chainId }, bytes: evmTxSigningPayload(parseEvmTxRequest(tx)) });
+  let calls = 0;
+  const source = { name: 'scripted', run: () => Promise.resolve(o.runs[Math.min(calls++, o.runs.length - 1)]!) } as unknown as PreviewSource;
+  let now = T0;
+  const fault = { on: false };
+  const d = dom(document);
+  const wp = windowPreview({
+    d,
+    decoded,
+    from: ME,
+    appName: 'SwapDemo',
+    chains: [chainId],
+    ...(o.demo ? { mainnetDemo: true as const } : {}),
+    source: () => source,
+    now: () => now,
+    onAdded: () => {
+      if (fault.on) throw new Error('a fault of ours');
+    },
+  });
+  let placed = false;
+  const root = renderApproval(d, decoded, 'SwapDemo', {
+    envNetwork: 'testnet',
+    testApp: o.demo,
+    address: ME,
+    parentOrigin: PARTNER,
+    preview: (s: ApprovalSummary) => {
+      const p = wp.place(s);
+      placed = p !== null;
+      return p;
+    },
+  });
+  document.body.append(root);
+  return { wp, fault, placed: () => placed, later: (ms: number) => (now += ms), slotState: () => document.querySelector<HTMLElement>('.preview-slot')?.dataset.state };
+}
+
+const settle = () => new Promise<void>((r) => setTimeout(r, 20));
+beforeEach(() => resetDom());
+afterEach(() => vi.useRealTimers());
+
+describe('a fault of ours after the run, in the demo: Approve never held', () => {
+  it('a press waiting for the first run, whose landing throws: the press goes, with the amber line', async () => {
+    let land: (r: PreviewRun) => void = () => undefined;
+    const s = setup({ demo: true, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+    expect(s.placed()).toBe(true);
+    s.wp.start();
+    const press = s.wp.beforeApprove();
+    expect(press).not.toBeNull();
+    s.fault.on = true;
+    land(DOWN);
+    expect(await press).toBe('go');
+    expect(s.wp.busy).toBe(false);
+    expect(s.slotState()).toBe('not-tried');
+  });
+
+  it('a re-check whose landing throws: the press goes, with the amber line', async () => {
+    const s = setup({ demo: true, runs: [HONEST, MORE] });
+    s.wp.start();
+    await settle();
+    s.later(RECHECK_AFTER_MS + 1);
+    s.fault.on = true;
+    const press = s.wp.beforeApprove();
+    expect(press).not.toBeNull();
+    expect(await press).toBe('go');
+    expect(s.wp.busy).toBe(false);
+    expect(s.slotState()).toBe('not-tried');
+  });
+
+  it('the test networks keep failing closed: the same faults hold the press once', async () => {
+    let land: (r: PreviewRun) => void = () => undefined;
+    const a = setup({ demo: false, runs: [new Promise<PreviewRun>((r) => (land = r))] });
+    expect(a.placed()).toBe(true);
+    a.wp.start();
+    const first = a.wp.beforeApprove();
+    a.fault.on = true;
+    land(MORE);
+    expect(await first).toBe('ask');
+    resetDom();
+    const b = setup({ demo: false, runs: [HONEST, MORE] });
+    b.wp.start();
+    await settle();
+    b.later(RECHECK_AFTER_MS + 1);
+    b.fault.on = true;
+    expect(await b.wp.beforeApprove()).toBe('ask');
+  });
+});

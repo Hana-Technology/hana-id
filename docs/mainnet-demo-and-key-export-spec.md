@@ -62,8 +62,15 @@ $9.99 cap. Every Solana and Sui leg on Sonic (either way) stays refused.
 **Current state (piece D4, the USDC bridge, built and off behind the same switch):** a USDC bridge from Base or
 Arbitrum to Sonic, and from Sonic to Base, Arbitrum or Stellar (a `route` on Sodax's wallet router, signed on Sonic,
 valued as the USDC amount plus its fee), with the exact approval before it to the user's own Sodax wallet on Sonic
-(Sonic's USDC only, counted in full). One bridge or swap per request; no USDT. Both directions need Sonic's USDC off the
+(Sonic's USDC only, counted in full). One bridge or swap per request. Both directions need Sonic's USDC off the
 list awaiting the Tech Lead, so today none is signed.
+
+**Current state (piece D5b, the USDT bridge, built and off behind the same switch):** USDT moves the same way, to and
+from Sonic and directly between Base and Arbitrum, through Sodax's USDT vault, valued at USDT's price ($0.95 to $1.05)
+plus its fee under the same cap. Base's and Arbitrum's USDT join the demo for the bridge only (no swap, no plain
+deposit); the approval before a bridge from Sonic may be Sonic's USDT, counted in full. All of it, Sonic's USDT swaps
+included, waits for all three USDT rows (Sonic's, Base's, Arbitrum's) to be off the list awaiting the Tech Lead; today
+all three await, so none is signed.
 
 ### The rule, end to end
 

@@ -209,10 +209,18 @@ const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/co
 /** Sodax's packaged Sonic tokens (`SONIC_MAINNET`: wS, WETH, USDC, USDT with these addresses and decimals). */
 const SODAX_TYPES_SONIC = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Sonic mainnet tokens)';
 const awaiting = (e: Omit<KnownTokenAwaiting, 'kind' | 'read'>): KnownTokenAwaiting => Object.freeze({ ...e, kind: 'token', read: READ_SONIC });
+/**
+ * Sodax's packaged Base and Arbitrum USDT (`BASE_MAINNET`, `ARBITRUM_MAINNET`: USDT with these addresses and 6 decimals),
+ * which the Sodax hub names back for its USDT vault's two spoke members (test/fixtures/sodax-usdt-vault-reads.json).
+ */
+const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
+/** What the Tech Lead still owes for a USDT row with no issuer's page recorded: the same words for each. */
+const USDT_OWED = 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted';
 
 /**
  * The rows awaiting the Tech Lead, by network as KNOWN_TOKENS is. Sonic mainnet (146): its four tokens, each also read
- * from the chain by two providers (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals).
+ * from the chain by two providers (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals). Base (8453)
+ * and Arbitrum (42161): their USDT, the two other ends of the USDT bridge.
  */
 export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenAwaiting>>>> } = Object.freeze({
   evm: Object.freeze({
@@ -239,7 +247,7 @@ export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<nu
         name: 'Tether USD',
         decimals: 6,
         sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
-        owed: 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted',
+        owed: USDT_OWED,
       }),
       // WETH (bridged, "Wrapped Ether on Sonic"): no issuer's page found. Dropped if none is found, as USDT.
       '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': awaiting({
@@ -249,6 +257,15 @@ export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<nu
         sources: [SONIC_LABS_CONTRACTS, SODAX_TYPES_SONIC],
         owed: 'the Tech Lead names the issuer and records its own page for this address; without one, this row is deleted',
       }),
+    }),
+    // Base's USDT: the Base end of the USDT bridge. No issuer's page recorded yet; dropped if none is found, as Sonic's.
+    8453: Object.freeze({
+      '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': awaiting({ symbol: 'USDT', name: 'Tether USD', decimals: 6, sources: [SODAX_TYPES_SPOKE_USDT], owed: USDT_OWED }),
+    }),
+    // Arbitrum's USDT: the Arbitrum end of the USDT bridge. Its contract calls itself "USD₮0"; the window says "USDT",
+    // as Sodax's SDK shows it (the Tech Lead's answer, 2026-12-21). No issuer's page recorded yet; dropped if none is found.
+    42161: Object.freeze({
+      '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9': awaiting({ symbol: 'USDT', name: 'Tether USD', decimals: 6, sources: [SODAX_TYPES_SPOKE_USDT], owed: USDT_OWED }),
     }),
   }),
 });

@@ -45,7 +45,7 @@ test('the example and window checks pass, every request is in the ledger, and th
   };
 
   const first = await run();
-  expect(first.results.map((r) => [r.check, r.engine, r.verdict])).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again'].map((id) => [id, 'chromium', { kind: 'passed' }]));
+  expect(first.results.map((r) => [r.check, r.engine, r.verdict])).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again', 'login-policy'].map((id) => [id, 'chromium', { kind: 'passed' }]));
   expect(exitCodeFor(first.results.map((r) => r.verdict))).toBe(EXIT.passed);
   expect(calls.n).toBe(1);
   const hosts = first.ledger.hosts().map((h) => h.host);

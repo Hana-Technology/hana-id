@@ -9,12 +9,12 @@ import type { CheckContext, SmokeCheck } from '../checks.ts';
 import { hostOf } from '../ledger.ts';
 import type { Verdict } from '../verdicts.ts';
 import { approveWindow, callResult, openCallWindow } from './window.ts';
-import { expectPlainSend, expectUnknownCall, previewVerdict, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
+import { expectPlainSend, expectUnknownCall, loginPolicyVerdict, previewVerdict, type Expectation, type ProviderAnswers, type WindowSnapshot } from './preview-evidence.ts';
 
 export const PREVIEW_CHAINS = [84532, 11155111] as const;
 
 /**
- * Calls one window plans per provider: a block read and the eth_simulateV1 rounds (at most 8 per endpoint, core's
+ * Calls one window plans per provider: a block read and the eth_simulateV1 rounds (at most 4 per endpoint, core's
  * MAX_CALLS_PER_ENDPOINT), plus, for the approved one, Approve's re-check. The budget's cap per provider covers both
  * windows of its chain.
  */
@@ -112,7 +112,8 @@ function watch(context: BrowserContext, authOrigin: string, providers: readonly 
   };
   const onConsole = (m: ConsoleMessage) => {
     const url = m.page()?.url() ?? '';
-    if (url.startsWith(authOrigin) && /Content Security Policy/iu.test(m.text())) lines.push(m.text().slice(0, 400));
+    // The window's CSP and CORS refusals: Chromium names the blocked URL in both.
+    if (url.startsWith(authOrigin) && /Content Security Policy|CORS policy|Access-Control-Allow-Origin/iu.test(m.text())) lines.push(m.text().slice(0, 400));
   };
   context.on('request', onRequest);
   context.on('response', onResponse);
@@ -206,3 +207,19 @@ function previewCheck(kind: Kind, chainId: number): SmokeCheck {
 
 /** The four preview checks, in the order they run: per chain the unknown call, then the plain send. */
 export const previewChecks: readonly SmokeCheck[] = Object.freeze(PREVIEW_CHAINS.flatMap((c) => [previewCheck('unknown-call', c), previewCheck('plain-send', c)]));
+
+/**
+ * Once per run (one engine), no window: `GET {authOrigin}/login`, whose policy must name none of the preview's
+ * providers. A request of the browser context to our own auth origin; no provider is called.
+ */
+export const loginPolicyCheck: SmokeCheck = {
+  id: 'login-policy',
+  title: "/login's Content Security Policy names no preview provider",
+  engines: ['chromium'],
+  async run({ page, origins }) {
+    const res = await page.context().request.get(`${origins.authOrigin}/login`, { maxRedirects: 0 });
+    const csp = res.headers()['content-security-policy'] ?? null;
+    await res.dispose();
+    return loginPolicyVerdict(csp, res.status(), Object.values(origins.previewHosts).flat());
+  },
+};

@@ -77,6 +77,17 @@ export function cspBlockedHosts(consoleLines: readonly string[], blockedUris: re
   return [...hosts].sort();
 }
 
+/**
+ * The sign-in page's policy (`GET {authOrigin}/login`, once per run): it must name none of the preview's providers,
+ * which only the approval window may reach.
+ */
+export function loginPolicyVerdict(csp: string | null, status: number, previewProviders: readonly string[]): Verdict {
+  if (status !== 200) return { kind: 'ours', reason: `/login answered HTTP ${status}` };
+  if (csp === null) return { kind: 'ours', reason: '/login has no Content Security Policy' };
+  const named = connectSrcHosts(csp).filter((h) => previewProviders.includes(h));
+  return named.length ? { kind: 'ours', reason: `/login's Content Security Policy names ${named.join(', ')}` } : { kind: 'passed' };
+}
+
 const shown = (s: WindowSnapshot) => `slot ${s.states.length ? s.states.join(' → ') : 'never shown'}${s.alerts.length ? `, lines ${s.alerts.map((a) => `${a.level} ${a.code}`).join(', ')}` : ''}`;
 
 /**
@@ -138,9 +149,37 @@ export interface PreviewEvidence {
 }
 
 /** The verdict: section 3's table in order (the runner's `classify`), with each provider's answers on an "ours". */
+/**
+ * Providers a console line says CORS refused ("Access to fetch at 'https://host/' from origin … has been blocked by
+ * CORS policy"): the failed request itself only says `net::ERR_FAILED`.
+ */
+export function corsBlockedHosts(consoleLines: readonly string[], providers: readonly string[]): string[] {
+  const hosts = new Set<string>();
+  for (const line of consoleLines) {
+    if (!/CORS policy|Access-Control-Allow-Origin/iu.test(line)) continue;
+    const url = /https?:\/\/[^\s'"]+/u.exec(line)?.[0];
+    if (!url) continue;
+    try {
+      const host = new URL(url).host;
+      if (providers.includes(host)) hosts.add(host);
+    } catch {
+      // Not a URL: not a provider.
+    }
+  }
+  return [...hosts].sort();
+}
+
+/** The failures, each marked CORS when the console said so for its host; a CORS line with no failure seen adds one. */
+function withCors(failures: Evidence['failures'], cors: readonly string[]): NonNullable<Evidence['failures']> {
+  const marked = (failures ?? []).map((f) => (cors.includes(f.host) ? { ...f, cors: true } : f));
+  for (const host of cors) if (!marked.some((f) => f.host === host)) marked.push({ host, timedOut: false, cors: true });
+  return marked;
+}
+
 export function previewVerdict(e: PreviewEvidence): Verdict {
   const v = classify({
     ...e.base,
+    failures: withCors(e.base.failures, corsBlockedHosts(e.consoleLines, e.providers)),
     cspBlocked: cspBlockedHosts(e.consoleLines, e.blockedUris),
     connectSrcMissing: e.csp === undefined ? [] : connectSrcMissing(e.csp, e.providers),
     expectationMet: e.expectation.met,

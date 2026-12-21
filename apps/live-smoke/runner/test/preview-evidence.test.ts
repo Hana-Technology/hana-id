@@ -2,8 +2,8 @@
 // and what the window must and must not show for each call.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
-import { PLANNED_CALLS, previewChecks } from '../checks/preview.ts';
+import { COULDNT_TRY_TEXT, LOADING_TEXT, corsBlockedHosts, loginPolicyVerdict, NOTHING_FOUND_TEXT, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
 import { readBudgetFile } from '../budget.ts';
 
@@ -65,6 +65,16 @@ describe('the verdict, row by row', () => {
     expect(previewVerdict(evidence({ csp: undefined, expectation: { met: false, expectation: 'an approval window' } }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining('an approval window') });
   });
 
+  it('a console CORS line and a bare net::ERR_FAILED: provider cors, not slow or down', () => {
+    const line = `Access to fetch at 'https://${B}/' from origin 'https://${OURS}' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.`;
+    expect(corsBlockedHosts([line, `Access to fetch at 'https://elsewhere.example/' has been blocked by CORS policy`], [A, B])).toEqual([B]);
+    const failed = { ...evidence().base, failures: [{ host: B, timedOut: false, cors: false }] };
+    expect(previewVerdict(evidence({ base: failed }))).toMatchObject({ kind: 'provider', host: B, cause: 'slow-or-down' });
+    expect(previewVerdict(evidence({ base: failed, consoleLines: [line] }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
+    // The console line alone (the failure not seen yet): still CORS.
+    expect(previewVerdict(evidence({ consoleLines: [line] }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
+  });
+
   it('CORS from a provider: provider, the host named', () => {
     expect(previewVerdict(evidence({ base: { ...evidence().base, failures: [{ host: B, timedOut: false, cors: true }] } }))).toMatchObject({ kind: 'provider', host: B, cause: 'cors' });
   });
@@ -108,6 +118,11 @@ describe('the unknown call’s window', () => {
     ['nothing arriving', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }] }, /rows: out native \(/u],
     ['a listed token arriving instead', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }, { dir: 'in', kind: 'listed', label: 'USDC' }] }, /rows: out native, in listed/u],
     ['not complete', { complete: false }, /not complete/u],
+    ['"couldn’t try this out first" in the text alone', { text: `Test run ${COULDNT_TRY_TEXT}` }, /couldn’t try/u],
+    ['an extra row', { rows: [{ dir: 'out', kind: 'native', label: 'ETH' }, { dir: 'in', kind: 'unlisted', label: 'Unlisted token' }, { dir: 'in', kind: 'unlisted', label: 'Unlisted token' }] }, /rows: out native, in unlisted, in unlisted/u],
+    ['a not-tried state with no line', { states: ['loading', 'not-tried', 'result'] }, /couldn’t try/u],
+    ['a changed state with no line', { states: ['loading', 'changed'] }, /no "Test run" card/u],
+    ['a card while the last state isn’t result', { states: ['loading', 'result', 'rechecking'] }, /no "Test run" card/u],
   ])('%s: not met', (_name, over, why) => {
     const e = expectUnknownCall({ ...card, ...over });
     expect(e.met).toBe(false);
@@ -136,10 +151,25 @@ describe('the plain send’s window', () => {
   });
 });
 
+describe('/login’s policy, once per run', () => {
+  it('names no preview provider: passed; one named, none at all, or not a 200: ours', () => {
+    expect(loginPolicyVerdict("frame-ancestors 'none'", 200, [A, B])).toEqual({ kind: 'passed' });
+    expect(loginPolicyVerdict(`default-src 'self'; connect-src 'self' https://${OURS}`, 200, [A, B])).toEqual({ kind: 'passed' });
+    expect(loginPolicyVerdict(`connect-src https://${OURS} https://${B}`, 200, [A, B])).toEqual({ kind: 'ours', reason: `/login's Content Security Policy names ${B}` });
+    expect(loginPolicyVerdict(null, 200, [A, B])).toEqual({ kind: 'ours', reason: '/login has no Content Security Policy' });
+    expect(loginPolicyVerdict(POLICY, 302, [A, B])).toEqual({ kind: 'ours', reason: '/login answered HTTP 302' });
+  });
+
+  it('runs in one engine only and plans no provider call', () => {
+    expect(loginPolicyCheck.engines).toEqual(['chromium']);
+    expect(loginPolicyCheck.uses).toBeUndefined();
+  });
+});
+
 describe('the checks', () => {
   it('four, per chain the unknown call then the plain send, registered last, after the checks that call no provider', () => {
     expect(previewChecks.map((c) => c.id)).toEqual(['unknown-call-84532', 'plain-send-84532', 'unknown-call-11155111', 'plain-send-11155111']);
-    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again', ...previewChecks.map((c) => c.id)]);
+    expect(defaultChecks().select().map((c) => c.id)).toEqual(['personal-sign', 'window-reload', 'window-close', 'window-try-again', 'login-policy', ...previewChecks.map((c) => c.id)]);
   });
 
   it('each plans its calls on its own chain’s two providers only, and a chain’s two windows fit the cap per provider', () => {

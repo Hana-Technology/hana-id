@@ -54,6 +54,27 @@ describe('the request ledger', () => {
     expect(budget.refusedOf('sep-one.test')).toBe('HTTP 429');
   });
 
+  it('a 200 that then failed (reset mid-body, or the page’s own time limit after the headers) stays a failure, not an answer', async () => {
+    const budget = new Budget(new Map([['sep-one.test', 10]]));
+    const ledger = new RequestLedger({ sink: budget, inspectHosts: new Set(['sep-one.test']) });
+    const ctx = new EventEmitter();
+    ledger.attach(ctx as unknown as LedgerContext);
+    const reset = fakeRequest('https://sep-one.test/', { status: 200 }, 'net::ERR_INCOMPLETE_CHUNKED_ENCODING');
+    const aborted = fakeRequest('https://sep-one.test/', { status: 200 }, 'net::ERR_ABORTED');
+    const m = ledger.mark();
+    for (const r of [reset, aborted]) {
+      ctx.emit('request', r);
+      ctx.emit('requestfailed', r);
+    }
+    await flush();
+    expect(m.responses()).toEqual([]);
+    expect(m.failures()).toEqual([
+      { host: 'sep-one.test', timedOut: false, cors: false },
+      { host: 'sep-one.test', timedOut: false, cors: false },
+    ]);
+    expect(budget.refusedOf('sep-one.test')).toBeNull();
+  });
+
   it('skips what is not an http(s) request', () => {
     const ledger = new RequestLedger();
     expect(ledger.started({}, 'data:text/plain,hi')).toBe(false);

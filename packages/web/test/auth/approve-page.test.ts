@@ -36,7 +36,6 @@ import {
   AUTO_APPROVE_REASON_TEXT,
   KEEP_OPEN_MS,
   LOADING_DELAY_MS,
-  MAINNET_DEMO_BANNER,
   MAINNET_DEMO_WHY,
   COPIED_MS,
   COPY_ACCOUNT_TEXT,
@@ -57,7 +56,6 @@ import {
 import {
   MESSAGE_LABEL,
   NEAR_DELEGATE_NOTES,
-  MESSAGE_AGREE_DEMO_NOTE,
   MESSAGE_AGREE_NOTE,
   MESSAGE_AGREE_TEST_APP_NOTE,
   RAW_NO_NETWORK_NOTE,
@@ -72,6 +70,7 @@ import { PASSPHRASE, POOL, USER, authPreimageBytes, invocation, paymentOp, sorob
 import { Address, Operation, xdr } from '@stellar/stellar-base';
 import { decodeApprovalRequest, shortId, summaryString } from '@hana-id/core/decode';
 import { sodaxHubWalletOf } from '@hana-id/core/mainnet-demo';
+import SDK_SWAPS from '../../../core/test/fixtures/sodax-sdk-requests.json' with { type: 'json' };
 import { ENV, EVIL, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 import { plainAboveFold } from './plain-words.ts';
 
@@ -1145,7 +1144,6 @@ describe('/approve', () => {
       }
       // The Tech Lead's words (PR 300, 2026-12-10): the caution in view, in the same box.
       expect(MESSAGE_AGREE_TEST_APP_NOTE).toBe('Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.');
-      expect(MESSAGE_AGREE_DEMO_NOTE).toBe('Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Keep only small amounts here.');
     });
 
     it('raw signing: the red line first (D809), then the note; a test app’s in one note', () => {
@@ -1222,7 +1220,7 @@ describe('/approve', () => {
 
     it('the real-money demo on: the live app’s note about networks, unchanged; the demo’s note in the fold (test-app badge, 2026-12-08)', () => {
       send(message({ testApp: true, mainnetDemo: true }));
-      expect(blue()).toEqual([MESSAGE_AGREE_DEMO_NOTE]);
+      expect(blue()).toEqual([summaryString(MESSAGE_AGREE_NOTE, 'Partner App')]);
       expect(document.querySelector('details.request-details p.no-network-detail')?.textContent).toBe(RAW_NO_NETWORK_NOTE);
       expect(document.querySelector('details p.test-app-details')?.textContent).toBe(TEST_APP_DEMO_DETAILS);
     });
@@ -1425,11 +1423,6 @@ describe('/approve', () => {
       return `${b.slice(0, at)}: ${TEST_WORDS.get(text) ?? text}`;
     };
     /**
-     * With the demo on a test app's window has the live app's notes, but a message's (D1007 piece 1): the live note no
-     * longer says "real-money ones included" in view, so the demo's says the signature isn't limited to test money.
-     */
-    const asDemoApp = (b: string) => (b === `blue: ${AGREE_LIVE}` ? `blue: ${MESSAGE_AGREE_DEMO_NOTE}` : b);
-    /**
      * A live app's relayed NEAR call has an amber line that it names no network; a test app's never had it (D726,
      * D729: the vault checks its key, nonce and expiry on the test network), the old note was its caution in view.
      */
@@ -1453,10 +1446,10 @@ describe('/approve', () => {
       for (const kind of ['plain', 'here', 'unreadable'] as const) expect(on(kind), kind).toEqual({ badge: N.demo, inView: null, inDetails: TEST_APP_DEMO_DETAILS });
       expect(on('not_only_test')).toEqual({ badge: N.demo, inView: TEST_APP_DEMO_NOT_ONLY_TEST_NOTE, inDetails: TEST_APP_DEMO_DETAILS });
       expect(on('near_delegate')).toEqual({ badge: N.demo, inView: TEST_APP_DEMO_NOTE, inDetails: null });
-      // A request for a demo mainnet: the red banner says it; the badge names the demo only when it is on.
+      // A request on a mainnet: nothing in view, the test-key note in the fold; the badge names the demo only when it is on.
       for (const kind of ['plain', 'not_only_test', 'here', 'near_delegate', 'unreadable'] as const) {
-        expect(testAppMarks({ testApp: true, demoOn: true, demoRequest: true, kind }), kind).toEqual({ badge: N.demo, inView: null, inDetails: null });
-        expect(testAppMarks({ testApp: true, demoOn: false, demoRequest: true, kind }), kind).toEqual({ badge: N.notOnlyTest, inView: null, inDetails: null });
+        expect(testAppMarks({ testApp: true, demoOn: true, demoRequest: true, kind }), kind).toEqual({ badge: N.demo, inView: null, inDetails: MAINNET_DEMO_WHY });
+        expect(testAppMarks({ testApp: true, demoOn: false, demoRequest: true, kind }), kind).toEqual({ badge: N.notOnlyTest, inView: null, inDetails: MAINNET_DEMO_WHY });
       }
       // "Test money only" is claimed only on a request limited to test money.
       expect(Object.values(N).filter((n) => n.includes('test money only'))).toEqual([N.testMoney]);
@@ -1623,7 +1616,7 @@ describe('/approve', () => {
           expect(redAmber(), at).toEqual(renderer);
           // The old window's blue boxes: the renderer's, and the old test-app note.
           const old = oldNoteInView(demo, oldKind);
-          const oldBlue = [...(demo ? live.blue.map(asDemoApp) : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
+          const oldBlue = [...(demo ? live.blue : live.blue.map(asTestApp)), ...(old === null ? [] : [`blue: ${old}`])];
           const now = blueBoxes();
           for (const b of oldBlue) {
             const text = b.slice('blue: '.length);
@@ -1638,7 +1631,7 @@ describe('/approve', () => {
           const added = now.filter((b) => !oldBlue.includes(b));
           expect(added, at).toEqual(demo && kind === 'not_only_test' ? [`blue: ${TEST_APP_DEMO_NOT_ONLY_TEST_NOTE}`] : []);
           // A request not limited to test money says so in view.
-          if (kind !== 'plain' && kind !== 'unreadable') expect(viewText(), at).toMatch(/real-money ones included|isn’t limited to test money|Don’t keep real money|keep only small amounts|counts with real money too/u);
+          if (kind !== 'plain' && kind !== 'unreadable') expect([viewText(), ...now].join(' '), at).toMatch(/real-money ones included|isn’t limited to test money|Don’t keep real money|keep only small amounts|counts with real money too|It counts everywhere, not only in/u);
           // "Test money only" only in a note about a relayed NEAR call that was in view before (D729's advice with it).
           if (kind !== 'near_delegate') expect(viewText(), at).not.toContain('test money only');
           // The badge and the fold line, as the rule says.
@@ -3281,7 +3274,7 @@ describe('/approve: "Approved" only on the vault’s word; "Not approved" only o
   }
 });
 
-describe('/approve: the mainnet demo banner (D428, D429)', () => {
+describe('/approve: a request under the mainnet demo', () => {
   const DEMO_NOW = Date.UTC(2026, 10, 10);
   const BASE_TX = { ...TX, chainId: '0x2105', value: '0x38d7ea4c68000' }; // 0.001 ETH: $8 at the table's $8,000
   const baseRequest = (over: Record<string, unknown> = {}) => evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest(BASE_TX)), context: { chainId: 8453 }, testApp: true, ...over });
@@ -3313,51 +3306,135 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     await vi.advanceTimersByTimeAsync(0);
   };
 
-  it('says what a Sodax bridge does: the amount, 1:1, the destination and the recipient the bytes name (D476)', async () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxBridgeDeposit(OTHER, EVM) })) }));
-    expect(document.querySelector('.demo-bridge')?.textContent).toBe(`Moves 1 USDC from Base to Stellar. The same amount arrives. Receiver on Stellar: ${OTHER}`);
-    expect(pageText()).toContain('This can move about');
-    expect(pageText()).not.toContain('Journear can’t read this request');
-  });
+  /** The "What changes" card's rows as text, each `direction symbol amount`, and the warnings in view. */
+  const card = () => document.querySelector('.moves')?.textContent ?? '';
+  const inView = (sel: string) => [...document.querySelectorAll(sel)].filter((e) => !e.closest('details') && !e.closest('header'));
+  const alerts = () => inView('.jp-alert, .risk-box, [role="alert"]').filter((e) => !e.parentElement?.closest('.jp-alert, .risk-box, [role="alert"]'));
+  const heading = () => document.querySelector('.summary-headline')?.textContent ?? '';
+  const viewText = () => {
+    const view = document.querySelector('section.approve')!.cloneNode(true) as Element;
+    // The badge's name for screen readers says what kind of app this is, on every window.
+    view.querySelectorAll('details, .test-app-badge').forEach((e) => e.remove());
+    return view.textContent ?? '';
+  };
+  /** Nothing about the demo, its limit, a value, a balance or real money is in view. */
+  const saysNothingOfTheDemo = () => expect(viewText()).not.toMatch(/real money|real-money demo on|test keys|limit|\$\d|balance|could lose/iu);
+  const OWN_ADDRESSES = { evm: EVM, stellar: USER };
 
-  it('names no recipient when the spoke `to` isn’t the signing address’s own hub wallet (D476)', () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxBridgeDeposit(OTHER, EVM, `0x${'22'.repeat(20)}`) })) }));
-    expect(document.querySelector('.demo-bridge')).toBeNull();
-    expect(pageText()).not.toContain('Recipient on');
-    expect(pageText()).not.toContain('This can move about');
-  });
-
-  const sodaxRequest = (data: string) => send(baseRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data })) }));
+  const sodaxRequest = (data: string, over: Record<string, unknown> = { ownAddresses: OWN_ADDRESSES }) => send(baseRequest({ mainnetDemo: true, ...over, bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data })) }));
   const OTHER_HUB_WALLET = `0x${'22'.repeat(20)}`;
 
-  it('names a swap’s recipient from its own decoding of the bytes (D492)', () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxSwapDeposit(OTHER, EVM));
-    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on Stellar: ${OTHER}`);
-    expect(pageText()).toContain('This can move about');
-    expect(document.querySelector('.demo-bridge')).toBeNull();
+  it('a Sodax bridge or swap to the user’s own wallet: what goes in, what comes out and where, and no warning', async () => {
+    for (const [data, title, out] of [
+      [sodaxBridgeDeposit(USER, EVM), 'Move USDC to Stellar', '+1On Stellar'],
+      [sodaxSwapDeposit(USER, EVM), 'Swap on Sodax', 'at least+0.09On Stellar'],
+    ] as const) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(data);
+      await settle();
+      expect(heading()).toContain(title);
+      expect(card()).toContain('You send');
+      expect(card()).toContain('−1');
+      expect(card()).toContain('You get');
+      expect(card()).toContain(out);
+      expect(alerts()).toHaveLength(0);
+      // The user's own receiver isn't spelled out in the main view.
+      expect(viewText()).not.toContain(USER);
+      saysNothingOfTheDemo();
+      expect(calls).toEqual([]);
+      arm();
+      click(primary());
+      expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
+    }
   });
 
-  // Stage A1: a swap paying out on Solana or Sui names the receiver there in that network's own spelling, read from the
-  // bytes (the vault has bound it to the session's own address before this window opened).
-  it.each([
-    ['Solana', 'solana', new Uint8Array(32).fill(7), (b: Uint8Array) => base58.encode(b)],
-    ['Sui', 'sui', new Uint8Array(32).fill(7), (b: Uint8Array) => `0x${Buffer.from(b).toString('hex')}`],
-  ] as const)('names a swap’s receiver on %s from its own decoding of the bytes', (name, to, bytes, spell) => {
-    startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxEvmSwapDeposit('base', to, EVM, `0x${Buffer.from(bytes).toString('hex')}`));
-    expect(document.querySelector('.demo-swap')?.textContent).toBe(`Swaps on Sodax. Receiver on ${name}: ${spell(bytes)}`);
-    expect(minimumLine()?.textContent).toBe('Minimum you receive: 0.9 USDC');
-    expect(pageText()).toContain('This can move about');
+  it('to anyone else: "They get", never "You get", one red warning, and the receiver whole', () => {
+    for (const data of [sodaxBridgeDeposit(OTHER, EVM), sodaxSwapDeposit(OTHER, EVM)]) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(data);
+      expect(card()).toContain('They get');
+      expect(card()).not.toContain('You get');
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]!.matches('.jp-alert-danger, .danger-box')).toBe(true);
+      expect(alerts()[0]!.textContent).toContain('This pays someone else, not you. It goes to ');
+      expect(viewText()).toContain(OTHER);
+      saysNothingOfTheDemo();
+    }
   });
 
-  it('names no receiver on Solana for one of the wrong length, and no value', () => {
+  it('when the window has no address of the user’s there: it says it can’t check who gets paid, and claims no "You get"', () => {
+    for (const [data, over, receiver] of [
+      [sodaxSwapDeposit(USER, EVM), {}, USER],
+      [sodaxBridgeDeposit(USER, EVM), {}, USER],
+      [sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(32)}`), { ownAddresses: OWN_ADDRESSES }, base58.encode(new Uint8Array(32).fill(7))],
+      [sodaxEvmSwapDeposit('base', 'sui', EVM, `0x${'07'.repeat(32)}`), { ownAddresses: OWN_ADDRESSES }, `0x${'07'.repeat(32)}`],
+    ] as const) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(data, over);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]!.textContent).toContain('Journear can’t check who gets paid. It goes to ');
+      expect(viewText()).toContain(receiver);
+      expect(card()).toContain('You send');
+      expect(card()).not.toMatch(/You get|They get/u);
+    }
+  });
+
+  it('a Solana or Sui receiver is compared with the user’s own there, when the vault sent it', () => {
+    const solana = base58.encode(new Uint8Array(32).fill(7));
+    const sui = `0x${'07'.repeat(32)}`;
+    for (const [to, mine, whose] of [
+      ['solana', { solana }, 'You get'],
+      ['sui', { sui }, 'You get'],
+      ['solana', { solana: base58.encode(new Uint8Array(32).fill(8)) }, 'They get'],
+      ['sui', { sui: `0x${'08'.repeat(32)}` }, 'They get'],
+    ] as const) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(sodaxEvmSwapDeposit('base', to, EVM, `0x${'07'.repeat(32)}`), { ownAddresses: { ...OWN_ADDRESSES, ...mine } });
+      expect(card(), `${to} ${whose}`).toContain(whose);
+      expect(card()).toContain(to === 'solana' ? 'On Solana' : 'On Sui');
+      expect(alerts()).toHaveLength(whose === 'You get' ? 0 : 1);
+    }
+  });
+
+  it('what it can’t read: one warning that it can’t check, what goes in, and no receiver or amount coming out', () => {
+    for (const data of [
+      sodaxBridgeDeposit(USER, EVM, OTHER_HUB_WALLET),
+      sodaxSwapDeposit(USER, EVM, { to: OTHER_HUB_WALLET }),
+      sodaxSwapDeposit(USER, EVM, { creator: OTHER_HUB_WALLET }),
+      sodaxSwapDeposit(USER, EVM, { outputToken: `0x${'33'.repeat(20)}` }),
+      sodaxSwapDeposit(USER, EVM, { deadline: 0n }),
+      sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(31)}`),
+      sodaxEmptyDeposit(EVM),
+      sodaxEmptyDeposit(EVM, OTHER_HUB_WALLET),
+    ]) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(data);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]!.textContent).toContain('Journear can’t check what this does.');
+      expect(card()).toContain('You send');
+      expect(card()).toContain('−1');
+      expect(card()).not.toMatch(/You get|They get/u);
+      expect(viewText()).not.toContain(USER);
+      expect(viewText()).not.toContain('someone else');
+    }
+  });
+
+  it('a permission before a swap: what Sodax may use, and no warning; to anyone else, or without a limit, the warning stays', () => {
+    const permission = (spender: string, amount: bigint) => baseRequest({ mainnetDemo: true, bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', value: '0x0', data: `0x095ea7b3${spender.slice(2).toLowerCase().padStart(64, '0')}${amount.toString(16).padStart(64, '0')}` })) });
     startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(31)}`));
-    expect(document.querySelector('.demo-swap')).toBeNull();
-    expect(pageText()).not.toContain('This can move about');
+    send(permission(SODAX_ASSET_MANAGER_BASE, 5_000_000n));
+    expect(heading()).toContain('Let Sodax use your USDC');
+    expect(card()).toContain('You allow');
+    expect(card()).toContain('up to5');
+    expect(alerts()).toHaveLength(0);
+    saysNothingOfTheDemo();
+    for (const [spender, amount] of [[`0x${'22'.repeat(20)}`, 5_000_000n], [SODAX_ASSET_MANAGER_BASE, 2n ** 256n - 1n], [SODAX_ASSET_MANAGER_BASE, 50_000_000n]] as const) {
+      startDemo(async () => rpcAnswer('0x0'));
+      send(permission(spender, amount));
+      expect(heading()).not.toContain('Let Sodax');
+      expect(alerts().length, `${spender} ${amount}`).toBeGreaterThan(0);
+      expect(viewText().toLowerCase()).toContain(spender.toLowerCase());
+    }
   });
 
   // The hub assets and decimals pinned by packages/core/test/mainnet-demo.test.ts.
@@ -3369,7 +3446,6 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     stellarUsdc: '0x348007B53F25A9A857aB8eA81ec9E3CCBCf440f2',
     stellarEurc: '0x93d5d2382f302fa78350c18b4df3ee0bd09b3945',
   };
-  const minimumLine = () => document.querySelector('.demo-swap-minimum');
   const STELLAR_AM = 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3';
   const STELLAR_USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75';
   const hexScVal = (hex: string) => xdr.ScVal.scvBytes(Buffer.from(hex.replace(/^0x/u, ''), 'hex'));
@@ -3380,189 +3456,62 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
     const addr = (a: string) => new Address(a).toScVal();
     const args = [addr(USER), addr(STELLAR_USDC_SAC), u128(10_000_000n), hexScVal(to), hexScVal(sodaxStellarSwapCalls(over))];
     const auth = sourceAuth(invocation(STELLAR_AM, 'transfer', args, [invocation(STELLAR_USDC_SAC, 'transfer', [addr(USER), addr(STELLAR_AM), i128(10_000_000n)])]));
-    return pubnetRequest({ bytes: txBytes([Operation.invokeContractFunction({ contract: STELLAR_AM, function: 'transfer', args, auth: [auth] })], { soroban: sorobanData(), fee: '100000' }) });
+    return pubnetRequest({ mainnetDemo: true, ownAddresses: { evm: '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826', stellar: USER }, bytes: txBytes([Operation.invokeContractFunction({ contract: STELLAR_AM, function: 'transfer', args, auth: [auth] })], { soroban: sorobanData(), fee: '100000' }) });
   }
 
   it.each([
-    ['XLM', HUB.xlm, 12_340_000n, 'Minimum you receive: 1.234 XLM'],
-    ['USDC', HUB.stellarUsdc, 12_340_000n, 'Minimum you receive: 1.234 USDC'],
-    ['EURC', HUB.stellarEurc, 12_340_000n, 'Minimum you receive: 1.234 EURC'],
-  ] as const)('Base → Stellar: shows the minimum in %s, in its own decimals', (_name, outputToken, minOutput, text) => {
+    ['XLM', HUB.xlm, 12_340_000n],
+    ['USDC', HUB.stellarUsdc, 12_340_000n],
+    ['EURC', HUB.stellarEurc, 12_340_000n],
+  ] as const)('Base → Stellar: the minimum in %s, in its own decimals', (symbol, outputToken, minOutput) => {
     startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { outputToken, minOutput }));
-    expect(minimumLine()?.textContent).toBe(text);
-    expect(minimumLine()?.children).toHaveLength(0);
+    sodaxRequest(sodaxSwapDeposit(USER, EVM, { outputToken, minOutput }));
+    expect(card().split('You get')[1]).toContain(symbol);
+    expect(card().split('You get')[1]).toContain('at least+1.234On Stellar');
   });
 
   it.each([
-    ['ETH', HUB.eth, 1_234_000_000_000_000_000n, 'Minimum you receive: 1.234 ETH'],
-    ['USDC', HUB.baseUsdc, 1_234_000n, 'Minimum you receive: 1.234 USDC'],
-    ['EURC', HUB.baseEurc, 1_234_000n, 'Minimum you receive: 1.234 EURC'],
-  ] as const)('Stellar → Base: shows the minimum in %s, in its own decimals', (_name, outputToken, minOutput, text) => {
+    ['ETH', HUB.eth, 1_234_000_000_000_000_000n],
+    ['USDC', HUB.baseUsdc, 1_234_000n],
+    ['EURC', HUB.baseEurc, 1_234_000n],
+  ] as const)('Stellar → Base: the minimum in %s, in its own decimals', (symbol, outputToken, minOutput) => {
     startDemo(async () => rpcAnswer('0x0'));
     send(stellarSwapRequest({ outputToken, minOutput }));
-    expect(document.querySelector('.demo-swap')?.textContent).toMatch(/^Swaps on Sodax\. Receiver on Base: 0x/u);
-    expect(minimumLine()?.textContent).toBe(text);
+    expect(card().split('You get')[1]).toContain(symbol);
+    expect(card().split('You get')[1]).toContain('at least+1.234On Base');
+    expect(alerts()).toHaveLength(0);
   });
 
-  it.each([
-    ['one stroop of Stellar USDC', () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { minOutput: 1n })), 'Minimum you receive: 0.0000001 USDC'],
-    ['one unit of Base USDC', () => send(stellarSwapRequest({ minOutput: 1n })), 'Minimum you receive: 0.000001 USDC'],
-    ['one wei of ETH', () => send(stellarSwapRequest({ outputToken: HUB.eth, minOutput: 1n })), 'Minimum you receive: 0.000000000000000001 ETH'],
-    ['zero', () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { minOutput: 0n })), 'Minimum you receive: 0 USDC'],
-  ] as const)('shows a very small minimum in full: %s', (_name, request, text) => {
-    startDemo(async () => rpcAnswer('0x0'));
-    request();
-    expect(minimumLine()?.textContent).toBe(text);
-  });
-
-  it('shows no minimum when the popup’s checks fail, or for a request that isn’t a swap', () => {
-    for (const request of [
-      () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { to: OTHER_HUB_WALLET })),
-      () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { creator: OTHER_HUB_WALLET })),
-      () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { outputToken: `0x${'33'.repeat(20)}` })),
-      () => sodaxRequest(sodaxSwapDeposit(OTHER, EVM, { deadline: 0n })),
-      () => send(stellarSwapRequest({}, OTHER_HUB_WALLET)),
-      () => sodaxRequest(sodaxEmptyDeposit(EVM)),
-      () => sodaxRequest(sodaxBridgeDeposit(OTHER, EVM)),
-    ]) {
+  it('a very small minimum is never shown as more than it is', () => {
+    for (const [minOutput, text] of [[1n, 'at least a tiny amount+(less than 0.000001)'], [0n, 'at least+0']] as const) {
       startDemo(async () => rpcAnswer('0x0'));
-      request();
-      expect(minimumLine()).toBeNull();
-      expect(pageText()).not.toContain('Minimum you receive');
+      sodaxRequest(sodaxSwapDeposit(USER, EVM, { minOutput }));
+      expect(card()).toContain(text);
     }
   });
 
-  it.each([
-    ['its spoke `to` isn’t the signing address’s own hub wallet', { to: OTHER_HUB_WALLET }],
-    ['it was created for another hub wallet', { creator: OTHER_HUB_WALLET }],
-  ] as const)('names no recipient and no value when %s (D492)', (_name, over) => {
-    startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxSwapDeposit(OTHER, EVM, over));
-    expect(document.querySelector('.demo-swap')).toBeNull();
-    expect(pageText()).not.toContain('Recipient on');
-    expect(pageText()).not.toContain('This can move about');
-  });
-
-  it('values a plain deposit to the signing address’s own hub wallet, and names no recipient (D492)', () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxEmptyDeposit(EVM));
-    expect(pageText()).toContain('This can move about');
-    expect(document.querySelector('.demo-swap')).toBeNull();
-    expect(document.querySelector('.demo-bridge')).toBeNull();
-  });
-
-  it('shows no value for a plain deposit to another hub wallet (D492)', () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    sodaxRequest(sodaxEmptyDeposit(EVM, OTHER_HUB_WALLET));
-    expect(pageText()).not.toContain('This can move about');
-  });
-
-  it('shows no bridge line for a plain send', () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    send(baseRequest());
-    expect(document.querySelector('.demo-bridge')).toBeNull();
-  });
-
-  it('shows the red banner with the value and the cap, then the balance, read only from Hana’s pinned Base endpoint', async () => {
-    // 0.0005 ETH, 3 USDC and no EURC: $4 + $3.15.
-    startDemo(async (_url, init) => {
-      const body = JSON.parse(init.body as string) as { method: string; params: [{ to?: string }] };
-      if (body.method === 'eth_getBalance') return rpcAnswer('0x1c6bf52634000');
-      return rpcAnswer(body.params[0].to === '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' ? '0x2dc6c0' : '0x0');
-    });
-    send(baseRequest());
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
-    expect(pageText()).not.toContain(TEST_APP_NOTE);
-    expect(document.querySelector('.mainnet-demo')?.getAttribute('role')).toBe('alert');
-    await settle();
-    expect(pageText()).toContain('This account holds about $7.15.');
-    expect(new Set(calls)).toEqual(new Set(['https://mainnet.base.org']));
-    // The request is still approvable as usual: the banner warns, it never blocks.
-    arm();
-    click(primary());
-    expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
-  });
-
-  it('an Arbitrum request (piece F3, D1143) gets the banner, the value and the cap as on Base, the balance read only from Arbitrum’s pinned endpoint', async () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    const arbitrum = { ...BASE_TX, chainId: '0xa4b1' };
-    send(evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest(arbitrum)), context: { chainId: 42161 }, testApp: true, mainnetDemo: true }));
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain('This can move about $8.01 with fees. Journear’s limit is $9.99 each time.');
-    await settle();
-    expect(pageText()).toContain('This account holds about $0.00.');
-    expect(new Set(calls)).toEqual(new Set(['https://arb1.arbitrum.io/rpc']));
-  });
-
-  it('the test-app badge (2026-12-08) never replaces the banner: a real-money request keeps it, its why line and every red and amber box, in view', async () => {
-    startDemo(async () => rpcAnswer('0x0'));
-    const inView = (sel: string) => [...document.querySelectorAll(sel)].filter((e) => !e.closest('details') && !e.closest('header'));
-    const ALERT = '.jp-alert, .risk-box, [role="alert"]';
-    const redAmber = () =>
-      inView(ALERT)
-        .filter((e) => !e.parentElement?.closest(ALERT) && !e.matches('.mainnet-demo') && e.matches('.jp-alert-danger, .danger-box, .jp-alert-warning, .warning-box'))
-        .map((e) => e.textContent);
-    // Base (EVM) and Stellar's public network, the demo flag on and off (the banner is the popup's own reading).
+  it('a plain send on Base, Arbitrum and Stellar: nothing about the demo in view, the test-key note in the fold, every other box as for a live app', async () => {
     const without = (r: Req, key: string): Req => Object.fromEntries(Object.entries(r).filter(([k]) => k !== key)) as Req;
-    for (const make of [baseRequest, pubnetRequest]) {
+    const arbitrumRequest = (over: Record<string, unknown> = {}) => evmRequest({ bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, chainId: '0xa4b1' })), context: { chainId: 42161 }, testApp: true, ...over });
+    for (const make of [baseRequest, arbitrumRequest, pubnetRequest]) {
+      startDemo(async () => rpcAnswer('0x0'));
       send(without(make(), 'testApp'));
-      const live = redAmber();
-      expect(document.querySelector('.mainnet-demo')).toBeNull();
+      const live = alerts().map((e) => e.textContent);
       for (const demoFlag of [true, false]) {
         send(demoFlag ? make({ mainnetDemo: true }) : make());
         await settle();
-        const banner = inView('.mainnet-demo');
-        expect(banner).toHaveLength(1);
-        expect(banner[0]?.getAttribute('role')).toBe('alert');
-        expect(banner[0]?.classList.contains('jp-alert-danger')).toBe(true);
-        expect(banner[0]?.querySelector('p.danger.takeover')?.textContent).toBe(MAINNET_DEMO_BANNER);
-        expect([...banner[0]!.querySelectorAll('p.muted')].map((p) => p.textContent)).toContain(MAINNET_DEMO_WHY);
-        // Every other red and amber box as for a live app, word for word.
-        expect(redAmber()).toEqual(live);
-        // The badge says what kind of app this is (the demo only when it is on: after the security review of PR 232);
-        // nothing in the fold repeats the banner.
+        expect(alerts().map((e) => e.textContent)).toEqual(live);
+        saysNothingOfTheDemo();
         expect(document.querySelector('header .test-app-badge .sr-only')?.textContent).toBe(demoFlag ? TEST_APP_BADGE.name.demo : TEST_APP_BADGE.name.notOnlyTest);
-        expect(document.querySelector('p.test-app-details')).toBeNull();
+        expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
         expect(pageText()).not.toContain('test money only');
       }
+      arm();
+      click(primary());
+      expect(results().at(-1)).toMatchObject({ t: 'hana:approve-result', approved: true });
+      // The window asks nobody for the account's balance.
+      expect(calls).toEqual([]);
     }
-  });
-
-  it('warns strongly when the wallet holds more than $10, and says “Balance unknown” when it can’t read it', async () => {
-    startDemo(async () => rpcAnswer('0x2386f26fc10000')); // 0.01 ETH = $80 (and the same for "USDC")
-    send(baseRequest());
-    await settle();
-    const warning = document.querySelector('.demo-balance');
-    expect(warning?.textContent).toMatch(/^This account holds about \$\d+\.\d\d\. Keep less than \$10\.00 here and move the rest out\.$/u);
-    expect(warning?.className).toContain('danger');
-
-    startDemo(async () => new Response('nope', { status: 500 }));
-    send(baseRequest());
-    await settle();
-    expect(pageText()).toContain('Couldn’t read the balance.');
-  });
-
-  it('reads a Stellar balance from Horizon, counting XLM and Circle’s USDC only', async () => {
-    startDemo(
-      async () =>
-        new Response(
-          JSON.stringify({
-            balances: [
-              { asset_type: 'native', balance: '3.5000000' },
-              { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN', balance: '2.0000000' },
-              { asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USER, balance: '1000.0000000' },
-            ],
-          }),
-          { status: 200 },
-        ),
-    );
-    send(pubnetRequest());
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    await settle();
-    expect(pageText()).toContain('This account holds about $5.60.');
-    expect(calls).toEqual([`https://horizon.stellar.org/accounts/${USER}`]);
   });
 
   describe('with the vault’s prices (D436)', () => {
@@ -3579,56 +3528,39 @@ describe('/approve: the mainnet demo banner (D428, D429)', () => {
         USDT: { usdMicros: '1049790', source: 'live' },
       },
     };
-    // 0.0005 ETH, 3 USDC, no EURC: the same wallet as above, at the market.
-    const balances = async (_url: string, init: RequestInit) => {
-      const body = JSON.parse(init.body as string) as { method: string; params: [{ to?: string }] };
-      if (body.method === 'eth_getBalance') return rpcAnswer('0x1c6bf52634000');
-      return rpcAnswer(body.params[0].to === '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' ? '0x2dc6c0' : '0x0');
+    // The SDK's swap of 0.001 ETH with 0.0005 ETH of network fee: $12 at the fixed table, over the limit; about $3.40
+    // at the market.
+    const ethSwap = (over: Record<string, unknown>) => {
+      const { tx } = SDK_SWAPS.swaps.find((c) => c.name === 'Base ETH → Stellar XLM' && c.fee === 'none') as { tx: { to: string; data: `0x${string}` } };
+      send(baseRequest({ mainnetDemo: true, ownAddresses: { evm: SDK_SWAPS.evmUser, stellar: SDK_SWAPS.user }, ...over, address: SDK_SWAPS.evmUser, bytes: evmTxSigningPayload(parseEvmTxRequest({ ...BASE_TX, to: tx.to, value: `0x${(10n ** 15n).toString(16)}`, data: tx.data, gas: '0x7a120', maxFeePerGas: '0x3b9aca00' })) }));
     };
 
-    it('shows the request’s value and the balance at those prices', async () => {
-      startDemo(balances);
-      send(baseRequest({ demoPrices: LIVE_PRICES }));
-      // 0.001 ETH at $2,251.7985, plus the 100,000 wei fee: $2.2517985…
-      expect(pageText()).toContain('This can move about $2.26 with fees. Journear’s limit is $9.99 each time.');
-      await settle();
-      expect(pageText()).toContain('This account holds about $4.28.');
-    });
-
-    it('warns about the balance at those prices, not the table’s', async () => {
-      startDemo(async (_url, init) => {
-        const body = JSON.parse(init.body as string) as { method: string };
-        return rpcAnswer(body.method === 'eth_getBalance' ? '0x6a94d74f430000' : '0x0'); // 0.03 ETH: $67.55 at the market, $240 at the table
-      });
-      send(baseRequest({ demoPrices: LIVE_PRICES }));
-      await settle();
-      expect(document.querySelector('.demo-balance')?.textContent).toBe('This account holds about $67.56. Keep less than $10.00 here and move the rest out.');
-    });
-
-    it.each([
-      ['a book outside the band', { ...LIVE_PRICES, assets: { ...LIVE_PRICES.assets, ETH: { usdMicros: '900000000', source: 'live' } } }],
-      ['an old book that is malformed', { ...LIVE_PRICES, atMs: 'soon' }],
-    ])('falls back to the fixed table for %s: the highest value it could show', async (_name, book) => {
-      startDemo(balances);
-      send(baseRequest({ demoPrices: book }));
-      expect(pageText()).toContain('This can move about $8.01');
-      await settle();
-      expect(pageText()).toContain('This account holds about $7.15.');
-    });
-
-    it('takes a book older than the vault’s limit: the vault checks the age, this page’s clock may be off', () => {
-      startDemo(balances);
-      send(baseRequest({ demoPrices: { ...LIVE_PRICES, atMs: DEMO_NOW - 3_600_000 } }));
-      expect(pageText()).toContain('This can move about $2.26');
+    it('a Sodax call gets its short view only when those prices put it under the limit, as the vault decides', () => {
+      for (const [book, under] of [
+        [LIVE_PRICES, true],
+        // Older than the vault's limit: the vault checks the age, this page's clock may be off.
+        [{ ...LIVE_PRICES, atMs: DEMO_NOW - 3_600_000 }, true],
+        // Outside the band, malformed or missing: the fixed table.
+        [{ ...LIVE_PRICES, assets: { ...LIVE_PRICES.assets, ETH: { usdMicros: '900000000', source: 'live' } } }, false],
+        [{ ...LIVE_PRICES, atMs: 'soon' }, false],
+        [undefined, false],
+      ] as const) {
+        startDemo(async () => rpcAnswer('0x0'));
+        ethSwap(book === undefined ? {} : { demoPrices: book });
+        // Over the limit the window falls back to its plain reading, with a warning.
+        expect(heading().includes('Swap on Sodax'), JSON.stringify(book)?.slice(0, 90)).toBe(under);
+        expect(alerts().length > 0).toBe(!under);
+        expect(viewText()).not.toContain('$');
+      }
     });
   });
 
-  it('shows no banner (and reads nothing) for a test network or a live app', async () => {
+  it('reads nothing, and has no demo note, for a test network or a live app', async () => {
     startDemo(async () => rpcAnswer('0x0'));
     send(evmRequest({ testApp: true }));
     send(baseRequest({ testApp: undefined }));
     await settle();
-    expect(pageText()).not.toContain(MAINNET_DEMO_BANNER);
+    expect(pageText()).not.toContain(MAINNET_DEMO_WHY);
     expect(calls).toEqual([]);
   });
 });

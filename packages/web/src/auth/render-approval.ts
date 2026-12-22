@@ -1116,12 +1116,11 @@ function suiMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'sui_messa
  * everywhere, not only in {App}.", the app named as every sentence of the window names it (bold, its direction
  * isolated, wrapping like any text however long; "this app" when the window shows no name, D970). A test app's keeps
  * its caution in view, in the same box (the security review of PR 232: a request not limited to test money says so in
- * view); with the real-money demo on, only its first two sentences. The fact that the signature counts on every network stays,
+ * view); with the real-money demo on, the live app's note. The fact that the signature counts on every network stays,
  * word for word, in the fold (`noNetworkFold`).
  */
 export const MESSAGE_AGREE_NOTE: SummaryText = Object.freeze(['Read all of this. Sign only if you agree. It counts everywhere, not only in ', { kind: 'app' }, '.']) as SummaryText;
 export const MESSAGE_AGREE_TEST_APP_NOTE = 'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.';
-export const MESSAGE_AGREE_DEMO_NOTE = 'Read all of this. Sign only if you agree.';
 /**
  * A message Journear can't read (D884 review): the user can't agree with hex, so the advice is raw signing's, and the
  * box is amber like the line above it that says Journear can't read the message (never calmer than it).
@@ -1147,7 +1146,7 @@ function noNetworkNote(d: Dom, kind: 'message' | 'unreadable' | 'raw', ctx: Appr
   const cls = test ? 'note no-network test-app' : 'note no-network';
   if (kind === 'unreadable') return warnLine(d, cls, test ? UNREADABLE_NO_NETWORK_TEST_APP_NOTE : UNREADABLE_NO_NETWORK_NOTE);
   // D1007 piece 1: a message Journear reads; the network fact is in the fold (noNetworkFold). A live app's names the app.
-  if (kind === 'message') return test ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_TEST_APP_NOTE) : ctx.testApp ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_DEMO_NOTE) : noteLine(d, `${cls} message-agree`, ...summaryNodes(d, MESSAGE_AGREE_NOTE, appName));
+  if (kind === 'message') return test ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_TEST_APP_NOTE) : noteLine(d, `${cls} message-agree`, ...summaryNodes(d, MESSAGE_AGREE_NOTE, appName));
   return noteLine(d, cls, test ? RAW_NO_NETWORK_TEST_APP_NOTE : RAW_NO_NETWORK_NOTE);
 }
 

@@ -72,26 +72,39 @@ export function emailOffScopeProblem(scopeId: string, s: SignInScope): string | 
 }
 
 /**
- * What an owner must be told before the last Google sign-in leaves a scope on chain (its last Google client removed, or
- * shared login turned off with no Google client left): at most one of the two, the one that is true there.
- * - `stops_all_sign_in`: nobody could sign in to any app on the scope, by email either.
- * - `locks_out_google_users`: email goes on, but people who may have used Google can't get in, or one of the apps offers
- *   Google alone.
+ * What an owner must be told before Google sign-in is taken off a scope on chain (one of its Google clients removed, or
+ * shared login turned off): at most one of the two, the one that is true there.
+ * - `stops_all_sign_in`: nobody can sign in to any app on the scope any more, by email either.
+ * - `locks_out_google_users`: an app on the scope loses its Google sign-in, and another one goes on.
  */
 export type GoogleRemovalWarning = 'stops_all_sign_in' | 'locks_out_google_users';
 
+/** What is taken off: one of the scope's Google clients, by its aud, or shared login. */
+export type GoogleRemoval = { client: string } | 'shared_login';
+
 /**
- * The warning for the scope as it is, or null: none is needed, or Google stays (another client, or shared login). It is a
- * warning, never a refusal: a misused client must be stoppable at once. A passkey is no way left: it is offered only
- * beside Google. `known` is null when the API didn't say what the apps offer: then someone may have used Google.
+ * The Google sign-in `GET /v1/app` can offer an app on this scope: its pinned client alone where it has one, else any of
+ * the scope's, else a shared one.
  */
-export function googleRemovalWarning(scopeId: string, s: SignInScope, known: Pick<ScopeSignIn, 'methods' | 'googleMaybeUsed'> | null): GoogleRemovalWarning | null {
-  if ((s.allow_shared ? 1 : 0) + s.clients.filter(([p]) => p === 'google').length !== 1) return null;
-  if (!hasEmailClient(scopeId, s)) return 'stops_all_sign_in';
-  if (!known) return 'locks_out_google_users';
-  const withEmail = known.methods.filter((m) => has(m, 'email')).length;
-  if (known.methods.length > 0 && withEmail === 0) return 'stops_all_sign_in';
-  return known.googleMaybeUsed || withEmail < known.methods.length ? 'locks_out_google_users' : null;
+const googleServed = (app: ActiveAppSignIn, s: Pick<SignInScope, 'clients' | 'allow_shared'>): boolean =>
+  app.googleClient !== null ? s.clients.some(([p, a]) => p === 'google' && a === app.googleClient) : s.allow_shared || s.clients.some(([p]) => p === 'google');
+
+/**
+ * The warning before `removed` goes, or null: no active app loses its Google sign-in. It is a warning, never a refusal: a
+ * misused client must be stoppable at once. An app that lists Google and lost it doesn't open at all, with email on too
+ * (`no_google_client`), so email goes on only in an app that offers email alone. `apps` is null when the API didn't say
+ * what they are: then the stronger warning, unless an app can't be hit (a client of the scope's own comes before a shared one).
+ */
+export function googleRemovalWarning(scopeId: string, s: SignInScope, removed: GoogleRemoval, apps: readonly ActiveAppSignIn[] | null): GoogleRemovalWarning | null {
+  const after =
+    removed === 'shared_login'
+      ? { clients: s.clients, allow_shared: false }
+      : { clients: s.clients.filter(([p, a]) => p !== 'google' || a !== removed.client), allow_shared: s.allow_shared };
+  if (apps === null) return removed === 'shared_login' && s.clients.some(([p]) => p === 'google') ? null : 'stops_all_sign_in';
+  const google = apps.filter((a) => has(a.methods, 'google'));
+  if (!google.some((a) => googleServed(a, s) && !googleServed(a, after))) return null;
+  const goesOn = google.some((a) => googleServed(a, after)) || (hasEmailClient(scopeId, s) && apps.some((a) => a.methods === 'email'));
+  return goesOn ? 'locks_out_google_users' : 'stops_all_sign_in';
 }
 
 /** The part of the rules that needs only the app itself: what adding Google to an email-only app may do. */
@@ -101,10 +114,18 @@ export function addGoogleProblem(from: SignInMethods, to: SignInMethods, addGoog
   return addGoogleOn ? null : SIGN_IN_NO_GOOGLE_YET;
 }
 
+/** An app that is on (not suspended or deleted): what it offers, and the one Google client it is pinned to, if any. */
+export interface ActiveAppSignIn {
+  methods: SignInMethods;
+  googleClient: string | null;
+}
+
 /** What the database says about signing in on a scope (ConsoleRpc `scopeSignIn`). */
 export interface ScopeSignIn {
   /** What each of its apps offers (not deleted), in id order. */
   methods: SignInMethods[];
+  /** Its apps that are on, in id order: what `googleRemovalWarning` counts. */
+  activeApps: ActiveAppSignIn[];
   /** Someone may have signed in with Google there (`googleMaybeUsedSql`): true when unsure. */
   googleMaybeUsed: boolean;
   /** False where an app there is email only and the env's `addGoogleToEmailOnly` switch is off: Google can't be let in. */

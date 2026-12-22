@@ -5255,7 +5255,8 @@ into one). Off,
   manifest account whose sha256 isn't the record's, or an env off testnet (`gen-envs`). A test pins the sha256 of each
   contract's four build files (`src/lib.rs`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`); `verify --full`
   rebuilds them with the deploy tool's command and compares with the recorded code hashes (observed to match on two
-  machines with Rust 1.85.1 and cargo-near 0.22.0, 2026-11-19; other hosts unverified); `check-reviewed-near <env>`
+  machines with Rust 1.85.1 and cargo-near 0.22.0, 2026-11-19; not under another user name, whose cargo folder's path
+  gives other bytes, 2026-12-22, D1229); `check-reviewed-near <env>`
   reads both NEAR endpoints (no key, the recorded code hash, no global contract, both agreeing), a go-live gate before
   each pages deploy (not yet run). A request that is exactly a reviewed call (testnet, that account, one function call
   of that method, no deposit, at most 30 Tgas, strict JSON arguments of exactly the reviewed shape, the Signature

@@ -534,7 +534,9 @@ describe('verify:mini: a busy Mini', { timeout: SLOW }, () => {
     expect((await run(m, ['--stop'])).code).toBe(0);
     expect((await going).code).not.toBe(0);
     expect(laptop(m).files).toEqual([]);
+    // The job that has the machine keeps it, and nobody holds back for the stopped run.
     expect(existsSync(join(m.home, `${LOCK_FILE}.held`))).toBe(true);
+    expect(existsSync(join(m.home, WAITING_FILE))).toBe(false);
   });
 
   // macOS's own lockf, which every job on the Mini uses.

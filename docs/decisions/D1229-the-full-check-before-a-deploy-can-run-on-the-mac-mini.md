@@ -27,12 +27,20 @@
   - **The Mini's contract builds name the laptop's cargo folder.** Found in the first trial: a contract's bytes hold the
     path of the builder's cargo folder, so the reviewed NEAR rebuild failed there under another user name. With the path
     rewritten the hash is the deployed one; it is still compared, so nothing else can pass.
+- **Found on the way: our contracts can't be checked by others yet.** A deployed contract's bytes hold the path of the
+  builder's cargo folder, `/Users/<name>/.cargo/registry/…`, for each crate that can panic (in the laptop's builds of
+  2026-12-22: 42 such paths in hana-signer, 23 in the stamps contract, 18 in the guestbook). Measured on the guestbook,
+  with the same source, Rust 1.85.1 and cargo-near 0.22.0: the Mini's build differed from the deployed one, and was the
+  same byte for byte once that path was rewritten. So someone who rebuilds a deployed contract from our source to
+  compare it gets another hash, and could take honest code for changed code. Until mainnet they need the same path, or
+  the compiler option `--remap-path-prefix`. The answer for mainnet is the pinned build image, where everyone has the
+  same path: `mainnet-readiness.md` row 3.3. The user name in those bytes is public on chain; it is not a secret.
 - **Why.** The full check takes the laptop for about 20 minutes, and its load has made timing tests fail. The Mini is
   there, idle for part of the day, and has the tools.
 - **Rejected.** Copying the record file as it is (its text and times would be the Mini's word alone). Running the check
   inside the ssh session (a drop would end it). Carrying the record back by git (the laptop would fetch from the
   Mini). Falling back to the laptop by itself. A signed record: the key would be on the same Mini account that runs
   the branches' code, so it would prove nothing more.
-- Address impact: **none**.
+- Address impact: **none** (no contract, build command or recorded hash changes).
 
 Amends: D1200

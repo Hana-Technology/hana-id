@@ -207,7 +207,11 @@ export async function takeLock({ home, dir, waitMs, lockTry = 5, say, signal, qu
   const marker = join(home, WAITING_FILE);
   let said = 0;
   for (;;) {
-    if (signal?.aborted) return { stopped: true };
+    if (signal?.aborted) {
+      // Nobody is to hold back for a run that is over.
+      rmSync(marker, { force: true });
+      return { stopped: true };
+    }
     touch(marker);
     const child = spawn('lockf', ['-k', '-s', '-t', String(lockTry), join(home, LOCK_FILE), '/bin/sh', '-c', 'echo held; exec cat >/dev/null'], { cwd: dir, env, stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});

@@ -15168,9 +15168,9 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71) but **not on npm yet**. They can be published (no `"private": true`, `publishConfig.access` is
-`public`; D1219), but nothing goes to npm before the Tech Lead's [npm set-up](#npm-set-up-once), which only creates the
-names, and no code before 0.10.0's [publish from its tag](#publish-a-version-to-npm) (D1221). Until then a partner gets tarballs, as a GitHub pre-release on this public repository (D1195, below) or sent
+repository (D71). **Only an empty `0.0.0` is on npm**: the Tech Lead's [npm set-up](#npm-set-up-once) created the four
+names (2026-12-22), and no code goes there before 0.10.0's [publish from its tag](#publish-a-version-to-npm) (D1221;
+they have no `"private": true`, and `publishConfig.access` is `public`, D1219). Until then a partner gets tarballs, as a GitHub pre-release on this public repository (D1195, below) or sent
 directly; public npm under `@hana-id` follows ("Publishing to npm", below). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
@@ -15326,9 +15326,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 
 **Publishing to npm (D1195, D1219, D1221).** Public npm under `@hana-id`; the Tech Lead holds the scope (claimed 2026-12-21,
 D1204, own account, 2FA). **The release point is the SDK tag**: the workflow publishes only when run against a tag
-`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Nothing is on npm yet. The first thing there is an empty `0.0.0`
-of each package, published by hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to
-a package that exists; the workflow publishes every version with code, from 0.10.0, with provenance (D1221).
+`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Only an empty `0.0.0` is on npm: each package's was published by
+hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package that exists (npm
+also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every version with code,
+from 0.10.0, with provenance (D1221).
 
 **The controls are three GitHub settings**, because a tag carries its own copy of the workflow (and of the gate
 script), so anything written in those files can be changed by whoever pushes the tag:
@@ -15411,6 +15412,8 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
 
 ### npm set-up, once
 
+**Done on 2026-12-22: steps 1 to 4, and step 9.**
+
 The Tech Lead, by hand, once, on any day before 0.10.0 is released (D1221). It creates the four names on npm with an
 empty `0.0.0`, so 0.10.0 itself is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
 link that hasn't published within 2 days, so that is step 4 of [Publish a version to npm](#publish-a-version-to-npm), on
@@ -15476,7 +15479,7 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    - `npm config get registry`: `https://registry.npmjs.org/`;
    - `npm config get @hana-id:registry`: `undefined` (anything else sends these packages to another registry);
    - `npm org ls hana-id`: one line, that user name with `owner`. Remove anyone else on npmjs.com before going on;
-   - `npm token list`: nothing but the token this login just made. Revoke any other you don't need:
+   - `npm token list`: nothing, or only the token this login made. Revoke any other you don't need:
      `npm token revoke <id>`.
 
 4. **Publish the four**, one at a time (npm asks for 2FA: the browser, or add `--otp <code>`):
@@ -15488,6 +15491,9 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    npm publish ./hana-id-react-0.0.0.tgz --access public --tag latest
    npm publish ./hana-id-sodax-0.0.0.tgz --access public --tag latest
    ```
+
+   npm stages a new package by itself: it may first show only a `0.0.0-stage` (a stub npm makes, with no code; leave
+   it, no need to deprecate it), and `0.0.0` can take a few minutes to appear. Wait before judging that a line failed.
 
    If one fails, fix the cause and run that line again. Never unpublish: npm then blocks the name for 24 hours and
    `0.0.0` for good.
@@ -15505,7 +15511,8 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 6. **Disallow tokens.** On npmjs.com, for each of `@hana-id/core`, `web`, `react` and `sodax`: the package → Settings →
    Publishing access → **Require two-factor authentication and disallow tokens** → **Update Package Settings**. Trusted
    publishing still works with it.
-7. **Check, while still logged in** (npm can take a few minutes to show a new package):
+7. **Check, while still logged in.** npm may first show `0.0.0-stage`, and `0.0.0` can take a few minutes to appear:
+   wait and run the checks again.
 
    ```sh
    npm access list packages @hana-id
@@ -15526,14 +15533,14 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    git worktree remove ../hana-id-npm-setup
    ```
 
-9. **Docs, in the next PR.** These lines go stale and become "only an empty `0.0.0` is on npm":
-   - this file, "Releasing the SDK packages": "**not on npm yet**" in its first paragraph, and "Nothing is on npm yet"
-     under "Publishing to npm";
-   - `docs/integration.md` section 2: "not on a registry yet";
-   - `docs/system-overview.md`: "ships as tarballs, not on npm";
-   - `docs/roadmap.md`, the "SDK publishing" row: "no packages", "nothing published" (twice);
-   - `docs/mainnet-readiness.md` 4.17: "no packages yet", "nothing published";
-   - `docs/sodax-sdk-integration.md`: "Not published", "no packages".
+9. **Docs** (done 2026-12-22). These lines say that only an empty `0.0.0` is on npm:
+   - this file, "Releasing the SDK packages": its first paragraph and "Publishing to npm";
+   - `docs/integration.md` section 2;
+   - `docs/system-overview.md`, what would bite a partner pilot;
+   - `docs/roadmap.md`, the "SDK publishing" row;
+   - `docs/mainnet-readiness.md` 4.17;
+   - `docs/sodax-sdk-integration.md`: the "Our SDK on npm" row and "**npm.**";
+   - `docs/partner-start-here.md`, the pnpm note under "Your first sign-in".
 
 ### Publish a version to npm
 
@@ -15557,7 +15564,8 @@ login on your machine and no token.
    for p in core web react sodax; do npm view @hana-id/$p versions; done
    ```
 
-   It must print `0.0.0` four times and nothing else. Any other version was not published by these steps: stop, link nothing and find
+   Each must print exactly two versions, `0.0.0-stage` and `0.0.0`. The first is a stub npm made itself when the name
+   was created (no code, no dist-tag). Any other version was not published by these steps: stop, link nothing and find
    out who published it. Then, on npmjs.com, logged in as the owner, for each of `@hana-id/core`, `web`, `react` and
    `sodax`: the package → Settings → Trusted Publisher. **None may be listed yet** (on a second try, delete your own
    expired link; stop if there is one you didn't make). Choose **GitHub Actions**, then:
@@ -15568,14 +15576,15 @@ login on your machine and no token.
    | Repository | `hana-id` |
    | Workflow filename | `publish-sdk.yml` |
    | Environment name | `npm-publish` |
-   | Allowed actions | allow `npm publish`; leave `npm dist-tag` off |
+   | Allowed actions | allow `npm publish`; leave `npm dist-tag` off (`npm stage publish` is always allowed and can't be switched off) |
 
    Save, reopen the page and compare every value: npm doesn't check them, capitals count, and a saved link can't be
    edited (delete it and make a new one). Without `npm publish` allowed, step 5 fails. If 2 days pass before step 5,
    delete the four links and make them again.
 5. **Publish.** Step 2 again with **Dry run** unticked, then approve as in step 3. If it stops half-way: "A half-finished
    publish", above.
-6. **Check** (no login needed; put this version in the first line):
+6. **Check** (no login needed; put this version in the first line). npm can take a few minutes to show what was
+   published: wait and run the checks again before concluding that it failed.
 
    ```sh
    X=0.10.0

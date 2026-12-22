@@ -16,17 +16,39 @@ export const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11
  */
 export const NATIVE_LOG_ADDRESS = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 
+/**
+ * The address a chain with EIP-7708 ("ETH transfers emit a log": Ethereum's Glamsterdam upgrade, live on Sepolia since
+ * 2026-10-06) gives the real log of every coin move of more than 0 between two accounts, by a transaction, a call, a
+ * creation or a selfdestruct (never for fees): the system address of EIP-4788. The chain writes it, `traceTransfers` or
+ * not; no contract can: nobody has a key or a deployment that gives this address, and it had no code on any chain the
+ * preview knows (read 2026-12-22). Not a token either: `balanceOf` there answers nothing.
+ */
+export const SYSTEM_LOG_ADDRESS = '0xfffffffffffffffffffffffffffffffffffffffe';
+
 const word = (address: string): string => `0x${address.slice(2).toLowerCase().padStart(64, '0')}`;
 
 /**
+ * Whether a log only says the coin moved, so it nominates nothing and hides nothing (the coin is read before and after
+ * every call, so its amounts never come from here, and a chain or a node that writes both forms counts nothing twice):
+ *   - a simulator's synthetic log, from exactly NATIVE_LOG_ADDRESS;
+ *   - the chain's own, from exactly SYSTEM_LOG_ADDRESS and in EIP-7708's one shape: Transfer(from, to, amount), 3
+ *     topics, two addresses, one data word. Anything else from there is read as any contract's log: the run is then
+ *     partial or has no result, never complete.
+ */
+export function isCoinLog(log: SimLog): boolean {
+  if (log.address === NATIVE_LOG_ADDRESS) return true;
+  return log.address === SYSTEM_LOG_ADDRESS && isErc20Transfer(log) && topicAddress(log.topics[1]) !== null && topicAddress(log.topics[2]) !== null && /^0x[0-9a-f]{64}$/iu.test(log.data);
+}
+
+/**
  * The tokens (lowercase addresses, first-seen order, no repeats) whose ERC-20 Transfer logs name `user` as sender or
- * receiver. ERC-721 Transfers (4 topics) are not tokens here, and the coin's synthetic logs are left out.
+ * receiver. ERC-721 Transfers (4 topics) are not tokens here, and the coin's own logs (isCoinLog) are left out.
  */
 export function nominateTokens(logs: readonly SimLog[], user: string): string[] {
   const me = word(user);
   const out: string[] = [];
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     if (!isErc20Transfer(log)) continue;
     if (log.topics[1] !== me && log.topics[2] !== me) continue;
     if (!out.includes(log.address)) out.push(log.address);
@@ -148,7 +170,7 @@ export function unreadableItems(logs: readonly SimLog[], user: string): 'too_man
   const me = word(user);
   let over = false;
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     if (log.topics[0] !== TRANSFER_SINGLE_TOPIC && log.topics[0] !== TRANSFER_BATCH_TOPIC) continue;
     if (log.topics.length !== 4) {
       if (namesUser(log, me)) return 'malformed';
@@ -172,7 +194,7 @@ export function nominateItems(logs: readonly SimLog[], user: string): ItemQuery[
   const out: ItemQuery[] = [];
   const seen = new Set<string>();
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const m = itemMoves(log);
     if (m === null || typeof m === 'string' || (m.from !== me && m.to !== me)) continue;
     for (const { id } of m.moves) {
@@ -207,7 +229,7 @@ export function erc721Collections(logs: readonly SimLog[], user: string): string
 export function itemHistory(logs: readonly SimLog[]): Map<string, { readonly mint: boolean; readonly burn: boolean; readonly lastTo: string }> {
   const out = new Map<string, { mint: boolean; burn: boolean; lastTo: string }>();
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const m = itemMoves(log);
     if (m === null || typeof m === 'string' || m.standard !== 'erc721') continue;
     const k = itemKey({ kind: 'owner', collection: log.address, id: (m.moves[0] as { id: bigint }).id });
@@ -234,7 +256,7 @@ function coveredItems(logs: readonly SimLog[], user: string, read: ReadonlyMap<s
   const me = word(user);
   const sums = new Map<string, bigint>();
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const m = itemMoves(log);
     if (m === null || typeof m === 'string' || m.standard !== 'erc1155' || (m.from !== me && m.to !== me)) continue;
     for (const { id, value } of m.moves) {
@@ -294,7 +316,7 @@ export function nominatePermissions(logs: readonly SimLog[], user: string): Perm
   const out: PermissionQuery[] = [];
   const seen = new Set<string>();
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const q = permissionOf(log, user);
     if (q === null || seen.has(permissionKey(q))) continue;
     seen.add(permissionKey(q));
@@ -366,7 +388,7 @@ function agrees(logged: PermissionAfter, read: PermissionAfter): boolean {
 function coveredPermissions(logs: readonly SimLog[], user: string, read: ReadonlyMap<string, PermissionAfter>, blockTime: bigint): Set<string> {
   const last = new Map<string, { log: SimLog; q: PermissionQuery }>();
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const q = permissionOf(log, user);
     if (q !== null) last.set(permissionKey(q), { log, q });
   }
@@ -381,7 +403,7 @@ function coveredPermissions(logs: readonly SimLog[], user: string, read: Readonl
 
 /**
  * Whether the user's call logged a change the engine may not have measured: any log that names the user's address in
- * any topic, other than an ERC-20 Transfer (its token is read), the coin's synthetic logs (the coin is always read), a
+ * any topic, other than an ERC-20 Transfer (its token is read), the coin's own logs (isCoinLog: the coin is always read), a
  * permission log (permissionOf) whose permission was read and agrees with the last such log (`read`: what each
  * permission read after the call, by key; `blockTime`: the simulated block's timestamp; phase 3) and, since phase 4, a
  * collectible log (itemMoves) moving the user's items whose every item was read and agrees with the logs (`items`:
@@ -403,7 +425,7 @@ export function unmeasuredChange(
   const covered = coveredPermissions(logs, user, read, blockTime);
   const itemsCovered = coveredItems(logs, user, items);
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS) continue;
+    if (isCoinLog(log)) continue;
     const shape = STANDARD_SHAPES.find((e) => e.topic === log.topics[0]);
     if (shape && !shape.topics.includes(log.topics.length)) return true;
     if (isErc20Transfer(log) || !namesUser(log, me)) continue;
@@ -419,7 +441,7 @@ export function unmeasuredChange(
 
 /**
  * The contracts (lowercase, first-seen order, no repeats) that emitted a log naming the user's address in any topic,
- * other than an ERC-20 Transfer (nominateTokens has those) and the coin's synthetic logs. Their balances are read too,
+ * other than an ERC-20 Transfer (nominateTokens has those) and the coin's own logs (isCoinLog). Their balances are read too,
  * where they can be: a wrapped coin's Withdrawal(user) has no Transfer log, and its balance is the token that left.
  * A contract that isn't a token (no readable balanceOf) is dropped from the reading, never fails the run; the log
  * itself already made the run partial (unmeasuredChange).
@@ -428,7 +450,7 @@ export function nominateEmitters(logs: readonly SimLog[], user: string): string[
   const me = word(user);
   const out: string[] = [];
   for (const log of logs) {
-    if (log.address === NATIVE_LOG_ADDRESS || isErc20Transfer(log) || !namesUser(log, me)) continue;
+    if (isCoinLog(log) || isErc20Transfer(log) || !namesUser(log, me)) continue;
     if (!out.includes(log.address)) out.push(log.address);
   }
   return out;

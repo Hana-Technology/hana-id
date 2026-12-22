@@ -9989,8 +9989,11 @@ from the members' `sub`s (`GET /api/orgs/:org` `members[].sub`).
 ### An email-only app (D1228)
 
 For a partner whose users sign in by email and nothing else: no Google client, no shared login, nothing about Google for
-the partner to set up. Email works from the first minute, with no waiting change. (The wallet
-pages don't open an app without Google yet, D247: don't hand one over until the build that does is deployed.)
+the partner to set up. Email works from the first minute, with no waiting change.
+
+**The first app without Google waits** until `deploy-check <env>` shows both page Workers (the vault and the sign-in
+pages) on the build that opens such an app (PR 726); from then on, never roll back the API alone. Why, and the order:
+"Pages that open an app without Google" under "Create an environment from scratch" above.
 
 Steps 0 to 3 of the checklist above come first. The partner's owners sign in to our console with Google; their users
 don't, so only the owners are added as test users. Then, for sandbox-dev, with the owner's Google account id from the

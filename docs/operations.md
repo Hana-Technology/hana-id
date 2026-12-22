@@ -16073,20 +16073,12 @@ can't change. So running it again on that tag fails the same way.
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-<<<<<<< HEAD
-3. **Approve it and read it.** When the build is done (up to 30 minutes), open the run → **Review deployments** → tick
-   `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
-   four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
-   whether the trusted publishers are linked.
-4. **0.10.1 only (done): link the trusted publishers, on the day you do step 5** (the links made on 2026-12-22 lapse
-   after 2 days without a publish). npm drops a new link that hasn't published
-=======
 3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
    **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
    made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
    published. A dry run doesn't show whether the trusted publishers are linked.
-4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
->>>>>>> origin/chore/verify-shows-all-failures
+4. **0.10.1 only: link the trusted publishers, on the day you do step 5** (linked on 2026-12-22 for 0.10.0: if that was
+   more than 2 days ago, delete the four links and make them again). npm drops a new link that hasn't published
    within 2 days. First check that nothing else was published:
 
    ```sh

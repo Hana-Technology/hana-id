@@ -54,6 +54,10 @@ const test = base.extend<{ noGoogle: void }>({
   ],
 });
 
+// Never retried: the key export's guarded reveal is a timing-dependent security check, where a pass on a second try is a
+// regression, not flakiness.
+test.describe.configure({ retries: 0 });
+
 const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
 /** An address Google doesn't host, and one it does; fresh per test (the issuer's per-address limits are real here). */
 const outside = (): string => `e2e-only-${rand()}@mail-e2e.example.com`;

@@ -6200,7 +6200,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written, or not within 1 s (blocked storage, a stuck IndexedDB, a very busy device), or another tab signed in at the same moment | the sign-in only waits for the email check, about 1 s later than one that waits from the start. Once on a busy device or with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
@@ -16531,6 +16531,13 @@ login on your machine and no token.
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,
     `window-leaves.test.ts`).
+    An e2e test that says a Google sign-in goes ahead of google-match loads its page with a patient vault
+    (`patientVault` in `instant-signin-steps.ts`): there the vault's 1 s limit on this browser's store and its 300 ms
+    grace for the two NEAR providers are 60 s, because running out of either makes the sign-in wait, which is right for
+    a user and says nothing about the order the test checks. A test whose next sign-in needs the linked sign-in's
+    remembered word waits until the store has it (`waitWordRemembered`): it is written after login() resolved and after
+    the wallet's record (2026-12-22, `signin-no-email-wait.spec.ts`: a store write over 1 s at a load of 97). The
+    limits themselves are tested on the vault's own suite (`member-ahead.test.ts`, `match-not-awaited.test.ts`).
   - **One retry for a failing test (D985).** A test that fails gets one more try. A test that passes on it doesn't fail
     the run, but the step's result says `pass (N passed only on a retry)` and the run ends with a block every line of
     which starts with `!!!`, headed `PASSED ONLY ON A RETRY`, naming each such test and its step. Each one is a flaky

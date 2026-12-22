@@ -611,7 +611,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     const over = await execute('s3', 120);
     expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (owner actions per minute)']);
     expect(n.sent).toHaveLength(OWNER_ACTIONS_GLOBAL_MINUTE);
-  }, 20_000);
+  });
 
   // Many requests into shared limiters: past 30 s loaded (2026-12-11); a timed-out try stops (tryEnded), not filling the retry's.
   it('a request a later window refuses is taken back from the earlier ones (a refusal costs no window)', { timeout: 120_000 }, async ({ onTestFinished }) => {

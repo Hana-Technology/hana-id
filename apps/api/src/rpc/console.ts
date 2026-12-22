@@ -31,6 +31,7 @@ import {
   rotateKeyInput,
   setLogoInput,
   statementsInput,
+  scopeSignInInput,
   turnOffInput,
   updateSettingsInput,
   usageInput,
@@ -48,7 +49,7 @@ import {
 } from '@hana-id/console-core';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
-import { getApp, listApps, listChanges } from '../changes/apps.ts';
+import { getApp, listApps, listChanges, scopeSignIn } from '../changes/apps.ts';
 import { refuse } from '../changes/cas.ts';
 import { withKeyRevokeQuota, withSuspensionQuota } from '../changes/guard.ts';
 import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
@@ -86,6 +87,8 @@ export const CONSOLE_COSTS = {
   listApps: 1,
   getApp: 4,
   listChanges: 1,
+  /** One read of the scope's row, its apps' methods and the signs of a sign-in there. */
+  scopeSignIn: 1,
   removeOrigins: 6,
   /** D934: plan read, a batch of three (commit, version, the rows' flag), one diagnostic read. */
   frameOnlyOrigins: 5,
@@ -221,6 +224,11 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
    */
   frameOnlyOrigins(c: unknown) {
     return runRpc(this.env, 'frameOnlyOrigins', frameOnlyOriginsInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.frameOnlyOrigins, killSwitch: true, breaker: true }, ({ input, db, w }) => frameOnlyOrigins(db, w, input));
+  }
+
+  /** Which ways to sign in a scope's apps offer, whether Google may have been used there and whether it may be added. */
+  scopeSignIn(c: unknown) {
+    return runRpc(this.env, 'scopeSignIn', scopeSignInInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.scopeSignIn }, ({ input, db }) => scopeSignIn(db, input.orgId, input.scopeId, addGoogleOn(this.env)));
   }
 
   /** A kill switch (policy removed, raw signing off): immediate, not counted by the breaker. */

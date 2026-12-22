@@ -26,7 +26,7 @@ for (const chain of ['stellar', 'evm'] as const) {
     await expect(exportWindow.getByText(addresses[chain])).toBeVisible();
 
     const childP = exportWindow.waitForEvent('popup');
-    await exportWindow.getByRole('button', { name: 'Sign in with Google to continue' }).click();
+    await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
     const child = await childP;
     expect(new URL(child.url()).search).toBe('?mode=export');
     await chooseAccount(child);

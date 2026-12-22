@@ -19,6 +19,7 @@ const NO_RETRY_SPECS: Record<string, string> = {
   'approval-window-ui.spec.ts': 'the Approve guard and its line',
   'approve-in-click.spec.ts': 'the reused approval window, fake requests posted to it',
   'consent-fold.spec.ts': 'the Allow guard through the fold’s opening and closing, no button under the pointer (D1058)',
+  'email-only.spec.ts': 'the guarded key reveal',
   'export.spec.ts': 'the guarded key reveal (Show key off until the tick)',
   'home-export.spec.ts': 'the guarded key reveal, the key erased on leaving and after its time',
   'home-shell.spec.ts': "the move flow's guarded Continue",

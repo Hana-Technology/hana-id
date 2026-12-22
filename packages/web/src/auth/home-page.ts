@@ -185,7 +185,7 @@ export const HOME_TEXT = Object.freeze({
   sharedSeen: 'The company behind these apps can see which of them you use with this wallet.',
   /** The Support ID box: the usual line, and on such a wallet, the code labelled as Journear's own (D925, to confirm). */
   supportTitle: 'Support ID',
-  supportLine: 'Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.',
+  supportLine: 'Give this to the app’s support team if you need help. It doesn’t reveal who you are.',
   supportSharedTitle: `${BRAND.company} Support ID`,
   // PR 153's review: true as worded (the company behind these apps can read this code too, an app's support team
   // shouldn't get it), and still plain.
@@ -2258,7 +2258,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function renderSignedOut(): void {
     const google = homeGoogleRoute(config) !== null;
     const email = emailOpen();
-    // The login modal pattern: one primary provider (Google when it is offered), email second, a passkey last (6-6).
+    // Google, then email, as equals: the page serves apps with either, so neither is the main one while both are here.
+    // One of them alone is the main button. A passkey comes last (6-6).
     const provider = (label: string, run: () => void, id: string, primary: boolean, ic: 'google' | 'mail' | 'key'): HTMLButtonElement => {
       const b = d.h('button', { class: primary ? 'jp-provider primary' : 'jp-provider', attrs: { type: 'button', id } }, icon(d, ic), label, icon(d, 'chev-r', 'chev'));
       b.addEventListener('click', (e) => {
@@ -2271,7 +2272,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const passkey = passkeyOpen();
     const webAuthn = passkey && homeHasWebAuthn(win);
     const buttons = [
-      google ? provider('Continue with Google', beginSignIn, 'home-sign-in', true, 'google') : null,
+      google ? provider('Continue with Google', beginSignIn, 'home-sign-in', !email, 'google') : null,
       email ? provider('Continue with email', beginEmailSignIn, 'home-sign-in-email', !google, 'mail') : null,
       webAuthn ? provider(HOME_PASSKEY_TEXT.button, beginPasskeySignIn, 'home-sign-in-passkey', !google && !email, 'key') : null,
     ].filter((b): b is HTMLButtonElement => b !== null);

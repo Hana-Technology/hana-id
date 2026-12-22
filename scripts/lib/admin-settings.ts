@@ -837,7 +837,7 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     const apps = deps.d1(signInRowsSql(row.scope_id)) as unknown as (SignInRow & { google_maybe_used: number })[];
     const plan = planLoginMethods(m, apps, loginMethods, {
       googleMaybeUsed: apps[0]?.google_maybe_used !== 0,
-      scope: loginMethods === 'email' ? await deps.scopeSignIn(row.scope_id) : null,
+      scope: loginMethods !== 'google,email' ? await deps.scopeSignIn(row.scope_id) : null,
       now,
       actor: deps.actor ?? { id: 'cli' },
       requestId: deps.newRequestId?.() ?? `cli_${now}`,

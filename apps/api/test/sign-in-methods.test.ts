@@ -12,10 +12,12 @@ import {
   SIGN_IN_NO_GOOGLE_YET,
   SIGN_IN_PASSKEY_NEEDS_GOOGLE,
   SIGN_IN_SAME_METHODS,
+  googleMaybeUsedSql,
   newId,
 } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearViewCaches } from '../src/views.ts';
+import { clearViewCaches, getScope } from '../src/views.ts';
+import { STOP_SCOPE_READ_MS } from '../src/changes/settings.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { ConsoleRpc } from '../src/rpc/console.ts';
 import { appHeaders, call, chain, newKey, seedApp, uid } from './helpers.ts';
@@ -39,6 +41,8 @@ function onChain(s: Partial<Scope> | ((id: string) => Partial<Scope>) = {}) {
   };
   return near;
 }
+/** For `onChain`: our email client and a Google client. */
+const both = (id: string): Partial<Scope> => ({ clients: [['email', `email:${id}`], GOOGLE] });
 const setMethods = (app: { id: string }, m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?1 WHERE id = ?2').bind(m, app.id).run();
 const methodsOf = async (id: string) => (await appRow(id)).login_methods;
 /** An app nobody has ever signed in to, on a scope of its own. */
@@ -128,6 +132,13 @@ describe('Google stays once someone may have used it', () => {
     expect(await methodsOf(app.id)).toBe('google,email');
   });
 
+  it('a scope without a row counts too: nothing shows that nobody signed in', async () => {
+    const used = async (scope: string) => (await env.DB.prepare(`SELECT ${googleMaybeUsedSql('?1')} AS used`).bind(scope).first<{ used: number }>())!.used;
+    const app = await freshApp();
+    expect(await used(app.scope)).toBe(0);
+    expect(await used(`s${uid()}`)).toBe(1);
+  });
+
   it('a kept session and an identity token count too', async () => {
     onChain();
     for (const table of ['vault_shares', 'identity_usage']) {
@@ -173,9 +184,56 @@ describe('an email-only app', () => {
   });
 });
 
+describe('email can go off only where Google signs people in', () => {
+  it('refused, by the setting and the kill switch, on a scope that takes no Google now; allowed with a Google client or shared login', async () => {
+    const app = await freshApp({ methods: 'google,email' });
+    for (const pending of [[], [{ id: 1, change: { SetAllowShared: { allow: true } }, unlock_at_ms: 1 }]]) {
+      onChain({ pending });
+      expect(await set(app, 'google')).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+      expect(await off(app)).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+    }
+    expect(await methodsOf(app.id)).toBe('google,email');
+    onChain(both);
+    expect(await set(app, 'google')).toEqual({ ok: true, version: 1 });
+    await setMethods(app, 'google,email');
+    onChain({ allow_shared: true });
+    expect(await off(app, 1)).toEqual({ ok: true, version: 2 });
+    expect(await methodsOf(app.id)).toBe('google');
+  });
+
+  it('the kill switch reads the scope as it is now, never a cached one', async () => {
+    const app = await freshApp({ methods: 'google,email' });
+    onChain(both);
+    await getScope(env, app.scope);
+    // The last Google client went a moment later.
+    onChain();
+    expect(await off(app)).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+    expect(await methodsOf(app.id)).toBe('google,email');
+  });
+
+  it('the chain down or silent: the kill switch still works; the setting says to try again', async () => {
+    const down = () => {
+      throw new Error('down');
+    };
+    onChain().views.get_scope = down;
+    const app = await freshApp({ methods: 'google,email' });
+    expect(await set(app, 'google')).toMatchObject({ ok: false, code: 'near_unavailable' });
+    expect(await methodsOf(app.id)).toBe('google,email');
+    expect(await off(app)).toEqual({ ok: true, version: 1 });
+    expect(await methodsOf(app.id)).toBe('google');
+    // Silent: every request to NEAR hangs.
+    await setMethods(app, 'google,email');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined));
+    const from = performance.now();
+    expect(await off(app, 1)).toEqual({ ok: true, version: 2 });
+    expect(performance.now() - from).toBeLessThan(STOP_SCOPE_READ_MS + 2_000);
+    expect(await methodsOf(app.id)).toBe('google');
+  }, 15_000);
+});
+
 describe('apps that share a wallet', () => {
   it('one of several that offer the same can’t change alone, on or off; a deleted one doesn’t count', async () => {
-    onChain();
+    onChain(both);
     const a = await freshApp();
     const b = await sibling(a);
     expect(await set(a, 'google,email')).toMatchObject(refused(SIGN_IN_SAME_METHODS));
@@ -197,8 +255,34 @@ describe('apps that share a wallet', () => {
     expect(await methodsOf(c.id)).toBe('google');
   });
 
-  it('another app of the scope changed between the read and the write: nothing is written', async () => {
+  it('apps that already differ: none goes email only while another offers Google', async () => {
     onChain();
+    const a = await freshApp({ methods: 'google,email' });
+    const b = await sibling(a);
+    expect(await set(a, 'email')).toMatchObject(refused(SIGN_IN_SAME_METHODS));
+    await setMethods(b, 'email');
+    expect(await set(a, 'email')).toEqual({ ok: true, version: 1 });
+  });
+
+  it('scopeSignIn: what the apps offer, whether Google may have been used and may be added; another org’s scope is not found', async () => {
+    const a = await freshApp({ methods: 'google,email' });
+    const b = await sibling(a);
+    const ask = (rpc = consoleRpc(clock), orgId = a.org) => rpc.scopeSignIn({ ...member(), orgId, scopeId: a.scope });
+    expect(await ask()).toEqual({ ok: true, methods: expect.arrayContaining(['google', 'google,email']), activeApps: expect.arrayContaining([{ methods: 'google', googleClient: null }, { methods: 'google,email', googleClient: null }]), googleMaybeUsed: false, canAddGoogle: true });
+    await setMethods(b, 'email');
+    expect(await ask()).toMatchObject({ canAddGoogle: false });
+    expect(await ask(withEnv({ ADD_GOOGLE_TO_EMAIL_ONLY: 'on' }))).toMatchObject({ canAddGoogle: true });
+    await env.DB.prepare('UPDATE apps SET first_login_at = 5, deleted_at = 6 WHERE id = ?1').bind(b.id).run();
+    await env.DB.prepare("UPDATE apps SET google_web_client_id = '1-a.apps.googleusercontent.com' WHERE id = ?1").bind(a.id).run();
+    expect(await ask()).toEqual({ ok: true, methods: ['google,email'], activeApps: [{ methods: 'google,email', googleClient: '1-a.apps.googleusercontent.com' }], googleMaybeUsed: true, canAddGoogle: true });
+    // A suspended app is not on, but it still counts among the scope's.
+    await env.DB.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?1').bind(a.id).run();
+    expect(await ask()).toMatchObject({ methods: ['google,email'], activeApps: [] });
+    expect(await ask(undefined, newOrg())).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
+  it('another app of the scope changed between the read and the write: nothing is written', async () => {
+    onChain(both);
     const a = await freshApp({ methods: 'google,email' });
     const b = await sibling(a);
     const env2 = { ...env, DB: racingDb(() => setMethods(b, 'google,email')) };

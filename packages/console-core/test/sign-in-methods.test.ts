@@ -10,13 +10,18 @@ import {
   SIGN_IN_GOOGLE_ON_CHAIN,
   SIGN_IN_GOOGLE_STAYS,
   SIGN_IN_METHODS,
+  SIGN_IN_LAST_METHOD,
   SIGN_IN_NO_GOOGLE_YET,
   SIGN_IN_PASSKEY_NEEDS_GOOGLE,
   SIGN_IN_SAME_METHODS,
   type SignInChange,
   type SignInScope,
   addGoogleProblem,
+  emailOffScopeProblem,
   emailOnlyScopeProblem,
+  googleRemovalWarning,
+  type ActiveAppSignIn,
+  type GoogleRemoval,
   newAppSignIn,
   signInChangeProblem,
   signInMethodsOf,
@@ -78,6 +83,10 @@ describe('a change', () => {
     expect(change('google,email', 'google', { others: ['email'] })).toBe(SIGN_IN_SAME_METHODS);
     expect(change('google,email', 'google', { others: ['google'] })).toBeNull();
   });
+  it('none goes email only beside an app that still offers Google', () => {
+    for (const others of [['google'], ['google', 'google,email'], ['email', 'google']] as const) expect(change('google,email', 'email', { others: [...others] })).toBe(SIGN_IN_SAME_METHODS);
+    expect(change('google,email', 'email', { others: ['email'] })).toBeNull();
+  });
   it('no change is always fine', () => {
     for (const m of SIGN_IN_METHODS) expect(change(m, m, { others: [m], googleMaybeUsed: true, passkey: true })).toBeNull();
   });
@@ -93,6 +102,58 @@ describe('a scope that can be email only', () => {
     expect(emailOnlyScopeProblem(S, scope({ clients: [EMAIL, GOOGLE] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
     expect(emailOnlyScopeProblem(S, scope({ pending: [{ change: { AddClient: { provider: 'google', aud: 'x' } } }] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
     expect(emailOnlyScopeProblem(S, scope({ pending: [{ change: { SetAllowShared: { allow: true } } }] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
+  });
+});
+
+describe('a scope where email can go off', () => {
+  it('takes Google now; a waiting change that would add it is not enough', () => {
+    expect(emailOffScopeProblem(S, scope())).toBe(SIGN_IN_LAST_METHOD);
+    expect(emailOffScopeProblem(S, scope({ pending: [{ change: { SetAllowShared: { allow: true } } }] }))).toBe(SIGN_IN_LAST_METHOD);
+    expect(emailOffScopeProblem(S, scope({ allow_shared: true }))).toBeNull();
+    expect(emailOffScopeProblem(S, scope({ clients: [EMAIL, GOOGLE] }))).toBeNull();
+    // No email client there either: email signs nobody in, so turning it off takes nothing away.
+    expect(emailOffScopeProblem(S, scope({ clients: [] }))).toBeNull();
+  });
+});
+
+describe('the warning before a Google sign-in leaves a scope', () => {
+  const SECOND: [string, string] = ['google', 'second.apps.googleusercontent.com'];
+  const app = (methods: SignInChange['from'], googleClient: string | null = null): ActiveAppSignIn => ({ methods, googleClient });
+  const warn = (s: Partial<SignInScope>, removed: GoogleRemoval, ...apps: ActiveAppSignIn[]) => googleRemovalWarning(S, scope(s), removed, apps);
+  const own = { client: GOOGLE[1] };
+  it('the last Google: every app that lists it stops opening, with email on too', () => {
+    for (const methods of ['google', 'google,email'] as const) {
+      expect(warn({ clients: [EMAIL, GOOGLE] }, own, app(methods))).toBe('stops_all_sign_in');
+      expect(warn({ clients: [EMAIL], allow_shared: true }, 'shared_login', app(methods), app(methods))).toBe('stops_all_sign_in');
+    }
+  });
+  it('an app pinned to the client loses it though another client or shared login stays', () => {
+    for (const s of [{ clients: [EMAIL, GOOGLE, SECOND] }, { clients: [EMAIL, GOOGLE], allow_shared: true }]) {
+      expect(warn(s, own, app('google,email', GOOGLE[1]))).toBe('stops_all_sign_in');
+      expect(warn(s, own, app('google,email', GOOGLE[1]), app('google,email'))).toBe('locks_out_google_users');
+      expect(warn(s, own, app('google,email'))).toBeNull();
+    }
+    expect(warn({ clients: [GOOGLE, SECOND] }, own, app('google', SECOND[1]))).toBeNull();
+    // Pinned to a client that is gone already: nothing more to lose. A pinned app never uses a shared client.
+    expect(warn({ clients: [GOOGLE] }, own, app('google', SECOND[1]))).toBeNull();
+    expect(warn({ clients: [GOOGLE], allow_shared: true }, 'shared_login', app('google', GOOGLE[1]))).toBeNull();
+  });
+  it('an app with email alone goes on, if the scope has our email client', () => {
+    expect(warn({ clients: [EMAIL, GOOGLE] }, own, app('google'), app('email'))).toBe('locks_out_google_users');
+    expect(warn({ clients: [GOOGLE] }, own, app('google'), app('email'))).toBe('stops_all_sign_in');
+    expect(warn({ clients: [['email', 'email:s5'], GOOGLE] }, own, app('google'), app('email'))).toBe('stops_all_sign_in');
+    expect(warn({ clients: [EMAIL, GOOGLE] }, own, app('email'))).toBeNull();
+  });
+  it('shared login off beside a Google client of the scope: nothing changes; no app that is on: nothing to stop', () => {
+    expect(warn({ clients: [GOOGLE], allow_shared: true }, 'shared_login', app('google'))).toBeNull();
+    expect(warn({ clients: [GOOGLE] }, own)).toBeNull();
+  });
+  it('the API didn’t say: the stronger warning, wherever an app could lose Google', () => {
+    const unknown = (s: Partial<SignInScope>, removed: GoogleRemoval) => googleRemovalWarning(S, scope(s), removed, null);
+    expect(unknown({ clients: [EMAIL, GOOGLE] }, own)).toBe('stops_all_sign_in');
+    expect(unknown({ clients: [EMAIL, GOOGLE, SECOND], allow_shared: true }, own)).toBe('stops_all_sign_in');
+    expect(unknown({ clients: [EMAIL], allow_shared: true }, 'shared_login')).toBe('stops_all_sign_in');
+    expect(unknown({ clients: [GOOGLE], allow_shared: true }, 'shared_login')).toBeNull();
   });
 });
 

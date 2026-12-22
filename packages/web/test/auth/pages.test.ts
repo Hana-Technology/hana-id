@@ -62,8 +62,8 @@ describe('auth page policies', () => {
   it('sets the spec’s CSP per page: base policy, connect-src and frame-ancestors none', () => {
     // The login popup fetches nothing (D77): no connect-src, so default-src 'none' applies.
     expect(authPageCsp(sandbox, 'login')).toBe(`${BASE}; frame-ancestors 'none'`);
-    // The callback reaches Google's tokeninfo too when the env has an email issuer (token_first, D270; below).
-    const tokeninfo = sandbox.emailIssuerUrl ? ' https://oauth2.googleapis.com' : '';
+    // The callback reaches Google's tokeninfo and the issuer (its head start) too when the env has an email issuer (below).
+    const tokeninfo = sandbox.emailIssuerUrl ? ` https://oauth2.googleapis.com ${new URL(sandbox.emailIssuerUrl).origin}` : '';
     expect(authPageCsp(sandbox, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev${tokeninfo}; frame-ancestors 'none'`);
     // sandbox-dev is a dev env on testnet: the approval popup may read a mainnet demo wallet's balance (D429) from
     // Hana's pinned endpoints (Base, Arbitrum and Stellar), and nothing else.
@@ -168,7 +168,7 @@ describe('auth page policies', () => {
     const { emailIssuerUrl: _url, emailIss: _iss, ...noIssuer } = sandbox;
     const withIssuer = { ...noIssuer, emailIssuerUrl: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev', emailIss: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev/v1/email' };
     // The same string apps/api's pages/host.ts sends (its test pins it): a browser enforces both policies.
-    expect(authPageMetaCsp(withIssuer, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://oauth2.googleapis.com`);
+    expect(authPageMetaCsp(withIssuer, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://oauth2.googleapis.com https://hana-id-email-sandbox-dev.tingtc.workers.dev`);
     expect(GOOGLE_TOKENINFO_URL.startsWith(`${GOOGLE_TOKENINFO_ORIGIN}/`)).toBe(true);
     // Only the callback: no other page may reach it.
     for (const p of AUTH_PAGES.filter((x) => x.name !== 'callback')) expect(authPageMetaCsp(withIssuer, p.name), p.name).not.toContain('oauth2.googleapis.com');
@@ -810,7 +810,7 @@ describe('per-env build', () => {
 
     it('the callback page’s preconnect hints are its own connect-src, in order; no other page has any', () => {
       expect(authPagePreconnect(sandbox, 'callback')).toEqual(connectSources(sandbox, 'callback'));
-      expect(authPagePreconnect(sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin, GOOGLE_TOKENINFO_ORIGIN]);
+      expect(authPagePreconnect(sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin, GOOGLE_TOKENINFO_ORIGIN, new URL(sandbox.emailIssuerUrl as string).origin]);
       const { emailIssuerUrl: _u, emailIss: _i, ...noIssuer } = sandbox;
       expect(authPagePreconnect(noIssuer as typeof sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin]);
       for (const page of AUTH_PAGES) if (page.name !== 'callback') expect(authPagePreconnect(sandbox, page.name)).toEqual([]);

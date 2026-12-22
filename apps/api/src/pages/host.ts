@@ -104,8 +104,9 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
   switch (pathname) {
     case '/login/callback':
       // token_first (D270): the callback asks Google's tokeninfo for the access token's `sub`, in an env with an email
-      // issuer only. packages/web src/auth/pages.ts's meta policy lists the same: a browser enforces both.
-      return ["frame-ancestors 'none'", `connect-src ${origins.api}${origins.emailIssuer ? ` ${GOOGLE_TOKENINFO_ORIGIN}` : ''}`];
+      // issuer only, and sends that issuer its head start (packages/web auth/google-seen.ts). packages/web
+      // src/auth/pages.ts's meta policy lists the same: a browser enforces both.
+      return ["frame-ancestors 'none'", `connect-src ${origins.api}${origins.emailIssuer ? ` ${GOOGLE_TOKENINFO_ORIGIN} ${origins.emailIssuer}` : ''}`];
     case '/login/email':
       // The email step (build plan batch 8a): the issuer's start, resend and verify, and the relay write to the API.
       return ["frame-ancestors 'none'", `connect-src ${origins.emailIssuer ? `${origins.emailIssuer} ` : ''}${origins.api}`];

@@ -57,8 +57,8 @@ addresses you sent us.
 
 ## SDK 0.5.0: what changes for you
 
-**Start on SDK 0.10.0.** If you are still on 0.4.x, your code builds with 0.5.0 as it is, and the guide's section 2
-has the steps for each release after it ("Upgrading from 0.4.x to 0.5.0" up to "Upgrading from 0.9.0 to 0.10.0").
+**Start on SDK 0.10.1.** If you are still on 0.4.x, your code builds with 0.5.0 as it is, and the guide's section 2
+has the steps for each release after it ("Upgrading from 0.4.x to 0.5.0" up to "Upgrading from 0.9.0 to 0.10.1").
 What changed for you at 0.5.0:
 
 - **Show `error.userMessage`** to your users, never `error.message`. It is one or two plain sentences: what happened,

@@ -28,7 +28,7 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | One wallet across partner sites | **Works** (one scope); the sign-in and approval windows say the wallet is also used on other apps (D912) |
 | A switch in Sodax's portal | **Built, on sandbox-dev since 2026-12-01, switched on for no organisation**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
 | A per-partner-app usage report for Sodax's backend | **Built, deployed nowhere yet** (D1132 phases 1 and 2): counts per app and UTC day or month (sign-ins, wallet opens, new and active users, failures), read with the platform key, `GET /v1/platform/usage` (`platform-guide.md` "The usage report"); never billed on; approvals and pilot signatures are phases 3 and 4, not built |
-| Our SDK on npm | **Yes**: 0.10.0 (2026-12-22) |
+| Our SDK on npm | **Yes**: 0.10.1 (PUBLISH-DATE) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum, Sonic and Stellar, $9.99 a transaction); real launch needs live keys |
 | Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet, and on mainnet for Journear's staff mainnet demo only (the vault refuses every other app), plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
 
@@ -189,8 +189,8 @@ minified, 31 kB gzipped, loaded only when on. Tested: bundling Sodax's kit with 
 for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a partner already using Sodax's kit has
 its bundler set up for that.
 
-**npm.** `@hana-id/core`, `web`, `react` and `sodax` 0.10.0 are on npm (published 2026-12-22 from the tag
-`sdk-v0.10.0`, with provenance, D1221). Sodax installs them by name; there is no tarball and no GitHub pre-release
+**npm.** `@hana-id/core`, `web`, `react` and `sodax` 0.10.1 are on npm (published PUBLISH-DATE from the tag
+`sdk-v0.10.1`, with provenance, D1221). It is the first version there: 0.10.0 is tagged but its publish failed (D1237). Sodax installs them by name; there is no tarball and no GitHub pre-release
 (D1225). `@hana-id/core` stays BUSL-1.1 (D747). The Tech Lead holds the `hana-id` npm organisation (D1204;
 `operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
@@ -585,7 +585,7 @@ Since 2026-12-22, for the staff demo app: real money, at most $9.99 per request.
 
 | Test | Sent | Arrived |
 |---|---|---|
-| Swap 1.6 USDC on Base to S on Sonic | Base `0xacba58d6da40e4fd426e853102281e67d4cee06485f863cf6818d92867763084` | (not recorded) |
+| Swap 1.6 USDC on Base to S on Sonic | Base `0xacba58d6da40e4fd426e853102281e67d4cee06485f863cf6818d92867763084` | 66.0688 S, Sonic `0x37aaa7914d66d4b56da3dab842f1c108215c107bda2974ee4fd05d2d0bd6745f` |
 | Bridge 0.3 USDC, Base to Sonic | Base `0x7ad3b1d7504fa1c22eb94ed2c45332c8158b3fddccf6201bfc612269eecffcb7` | Sonic `0xede5b69f4f4652c1fdc783a1fa0288fb842642535ae5980ce569ff9c924e44c2` |
 | Swap 50 S to 1.197321 USDC on Base | Sonic `0xffd1e64707de377402d21982da85bca81922762e87d3ec69dddf70e604a01b4f` | Base `0x0822f071ec5a2201e971a1cff3bd4ccede1df70c37363abbfa1338c75a05dd1b` |
 | Bridge 0.3 USDC, Sonic to Base | Sonic `0xcc0193565d6f7c721e6095a6f5e9e84dd42527f7bbe5d6adf1a160fabd917523` | Base `0xb3207ff800a5e5a5f080fa747fa2fca3d3a8d664f5a5a9cca6577a41e33c6e95` |
@@ -638,7 +638,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK: done. 0.10.0 is on npm (2026-12-22, D1225); `@hana-id/core` stays BUSL-1.1.
+- Publishing the SDK: done. 0.10.1 is on npm (D1225, D1237); `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

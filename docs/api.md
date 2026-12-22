@@ -3179,7 +3179,7 @@ warnings. The console's server answers it:
 
 Only apps that are on count (not suspended or deleted; `scopeSignIn`'s `activeApps`). An app that lists Google loses it when
 its pinned client (`google_web_client_id`) goes, whatever else stays; an app without one, when the last Google client goes and
-shared login is off. It then doesn't open at all, with email on too (`GET /v1/app`, `google: null`), so what goes on is an app
+shared login is off. It then doesn't open at all, with email on too (`GET /v1/app`, `409 no_google_client`), so what goes on is an app
 with another Google client, or one that offers email alone. When the API doesn't answer, it is `"stops_all_sign_in"`, unless
 shared login is turned off beside a Google client of the scope's own, which takes nothing from any app. It never blocks: a
 misused client must be stoppable at once.

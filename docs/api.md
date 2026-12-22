@@ -5552,7 +5552,7 @@ the add-on.
 `{"level", "ts", "service": "email-issuer", "event", …}` with typed fields only (`src/log.ts`): `requestId`,
 `endpoint`, `outcome` (`ok`, `rejected`, `error`, `suppressed`), `status`, `code`, `appId`, `scopeId`, `purpose`,
 `jti`, `kid`, `decision`, `limit` (its name, never its key), `subject` (12 characters of a mailbox key, an HMAC),
-`providerStatus`, `latencyMs`, `count`. Events: `request`, `token_minted` (jti, purpose, app, scope, kid), `code_mail`
+`providerStatus`, `count`, and on some `request` lines the step times below. Events: `request`, `token_minted` (jti, purpose, app, scope, kid), `code_mail`
 (`ok`; `suppressed`; `error` with the provider's reason and status), `link_notice`, `limit` (`mailbox:locked` /
 `mailbox:live` / `mailbox:codes` / `domain`, or the window's name), `email_budget` (warn: `code` `global_50`,
 `global_80`, `app_50`, `app_80`), `send_budget_exhausted` (error: `code` `global`, `app` or `reserve`),
@@ -5564,3 +5564,31 @@ staff), `suppression_removed` (warn, staff), `mailbox_guess_limit` (error: `code
 (warn: `appId`, `scopeId`; a user directory write failed, the login went on, D269). Never an address, a code, a
 `sub`, a token, a device or link ticket, an unlock or confirmation token, an access token, a key or a body: `test/privacy.test.ts` greps every line of
 every flow for them.
+
+**Step times.** The `request` line of `google-match`, `google-record` and `verify` also carries these, whatever the
+answer (`src/timing.ts`; no response carries them). `src/log.ts` writes only the step names below, whole milliseconds
+and true or false, and drops anything else (`test/step-times.test.ts`):
+
+| Field | Meaning |
+|---|---|
+| `latencyMs` | ms from the request reaching the Worker's code to the line |
+| `phases` | ms per finished step, below; absent when none finished |
+| `firstInInstance` | true for the first of these three requests a Worker instance serves, so it usually holds no cached reads or keys yet. Preflights and other routes don't count (a `start` before it may have cached `get_scope`). Absent when the router refused the request (`403 origin_not_allowed`, …) |
+| `scopeCached` | true when every `get_scope` of the request came from the instance's 60 s cache; absent when none was needed |
+| `rpcFailover` | true when a NEAR provider gave no answer and the next one was asked (not said for Passport Home's removal code, which asks two providers on purpose) |
+
+| Phase | `google-match` | `google-record` | `verify` | What it waits for |
+|---|---|---|---|---|
+| `limit` | yes | yes | yes | the per-IP limiter object |
+| `app` | yes | yes | yes | the app lookup through the API (`IssuerRpc`); not for a Passport Home code |
+| `scope` | yes | yes | Passport Home codes | `get_scope`; about 0 when cached |
+| `config` | yes | yes | links, Passport Home codes | `get_config`: the shared Google clients (cached 60 s), and a fresh read before a link |
+| `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them |
+| `tokeninfo`, `userinfo` | yes | yes | | Google's two calls, side by side |
+| `hint` | yes | | sign-in codes | the issuer's D1: the Google record's write, or (`verify`) its clean-up and read |
+| `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` makes one such round per Google record found (at most 4). For Passport Home's removal code, `get_account` on two providers |
+| `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
+
+A step made more than once is summed. A step that failed is timed up to its failure; one still on its way when the
+answer left is not in the line. The phases don't add up to `latencyMs`: some overlap, and some waits have no name
+(`docs/operations.md` "The email issuer's step times").

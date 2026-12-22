@@ -4,6 +4,7 @@ import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { COMPATIBILITY_DATE, TEST_MANIFEST, testWranglerConfig } from './scripts/gen-wrangler.ts';
 import { verifyRetry } from '../../scripts/vitest-retry.mjs';
+import { NETWORK_TEARDOWN, refuseOutbound } from '../../scripts/vitest-network.mjs';
 
 // The console Worker under test runs from its generated config (bindings, assets, rate limit, cron) with CONSOLE_DB
 // migrated. Its `API` service binding reaches the real API Worker (apps/api, bundled here with wrangler's dry run) as an
@@ -48,6 +49,8 @@ export default defineConfig(async () => {
       cloudflareTest({
         wrangler: { configPath: TEST_WRANGLER_CONFIG },
         miniflare: {
+          // No live network: a fetch that leaves the Worker for a live host is refused (not a socket) (scripts/vitest-network.mjs; docs/operations.md "No live network in the unit tests").
+          outboundService: refuseOutbound,
           // The console client's secret is a throwaway test value: Google's token endpoint is mocked in the tests.
           bindings: { TEST_MIGRATIONS: migrations, TEST_API_MIGRATIONS: apiMigrations, CONSOLE_GOOGLE_CLIENT_SECRET: 'test-console-client-secret', TEST_IDENTITY_SUB_KEY },
           // MIGRATION_DB and FRESH_DB: empty databases for the migration tests (0005's rebuild, D918).
@@ -86,7 +89,7 @@ export default defineConfig(async () => {
                 IDENTITY_SUB_KEY: TEST_IDENTITY_SUB_KEY,
               },
             },
-            { name: UPSTREAM_WORKER, modules: true, scriptPath: here('./test/fake-upstream.js'), compatibilityDate: COMPATIBILITY_DATE, d1Databases: { FAKE_UPSTREAM: UPSTREAM_DB_ID } },
+            { name: UPSTREAM_WORKER, outboundService: refuseOutbound, modules: true, scriptPath: here('./test/fake-upstream.js'), compatibilityDate: COMPATIBILITY_DATE, d1Databases: { FAKE_UPSTREAM: UPSTREAM_DB_ID } },
           ],
         },
       }),
@@ -94,6 +97,8 @@ export default defineConfig(async () => {
     test: {
       // One retry for a failing test under `pnpm verify` only (D985, scripts/vitest-retry.mjs); nothing otherwise.
       ...verifyRetry(),
+      // Fails the run when a Worker's fetch reached a live host (refuseOutbound, scripts/vitest-network.mjs).
+      globalSetup: [NETWORK_TEARDOWN],
       include: ['test/**/*.test.ts'],
       setupFiles: ['./test/apply-migrations.ts'],
       testTimeout: 30_000,

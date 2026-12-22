@@ -7,7 +7,7 @@
 //   HANA_SHOTS_DIR set (Chromium only) it saves each screen there at desktop and phone width, light and dark.
 import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { chooseAccount, expect, login, newApp, openPartner, test, walletDirectory } from './fixtures.ts';
-import { HOME_APPS, homeTab, routeApps, shots, signIn } from './home-steps.ts';
+import { HOME_APPS, LOCAL_KEYS, MARKER_ONLY, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 const G = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
 const EVM = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -56,8 +56,10 @@ test('lists the app the user signed in to, with its addresses and Support ID, fr
   expect(await home.content()).not.toContain(addresses.stellar.slice(0, 6));
   await expect(home.locator('#home-support-id')).toHaveText(`HANA-${user!.supportCode.slice(0, 4)}-${user!.supportCode.slice(4)}`);
 
-  // Memory only: nothing of the sign-in is in the page's storage or its address, and a reload signs out.
-  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length, url: location.href }))).toEqual({ session: 0, local: 0, url: `${AUTH_ORIGIN}/home` });
+  // Memory only: nothing of the sign-in is in the page's storage or its address, and a reload signs out. The auth
+  // origin's one entry is the partner sign-in's sign-in-first marker (a version and a time, nothing of the account).
+  expect(await home.evaluate(() => ({ session: sessionStorage.length, url: location.href }))).toEqual({ session: 0, url: `${AUTH_ORIGIN}/home` });
+  expect(await home.evaluate(LOCAL_KEYS)).toEqual(MARKER_ONLY);
   await home.reload();
   await expect(home.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
   await expect(home.locator('.home-row')).toHaveCount(0);

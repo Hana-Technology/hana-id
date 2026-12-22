@@ -14,7 +14,11 @@ import { deployTags } from './git.ts';
 import { readLanded } from './landed.ts';
 import { logTail, readRuns } from './runs.ts';
 import type { ConsoleActions, ConsoleData } from './server.ts';
-import { DEPLOY_COMMANDS, type DeployController, nextActions } from './deploy.ts';
+import { DEPLOY_COMMANDS, type DeployController } from './deploy.ts';
+import { coopPassView } from './release.ts';
+import { type GhRun, ghRunner, readReleasePanel } from './release-panel.ts';
+import { sdkView } from './sdk-release.ts';
+import { type EnvNextDeps, envNext, publicNext } from './resume.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WRANGLER_READ = join(HERE, 'wrangler-read.ts');
@@ -201,6 +205,8 @@ export interface DataDeps {
   fetch?: typeof fetch;
   root?: string;
   wranglerRead?: (env: string) => Promise<unknown>;
+  /** The Release panel's gh runner (tests stub it). */
+  gh?: GhRun;
 }
 
 /** Whether any deploy run on the env is in progress on this machine (its record: started, no end, its process alive). */
@@ -215,17 +221,42 @@ export function deployRunning(env: string, o: { root?: string; alive?: (pid: num
   return anyDeployRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
 }
 
-/** The deploy buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks). */
-export function consoleActions(controller: DeployController, o: { root?: string } = {}): ConsoleActions {
+/** Whether a contract step is recorded as running on the env (from this machine's run records). */
+const anyContractRunning = (runs: { upgrades: readonly { running: boolean }[] }): boolean => runs.upgrades.some((u) => u.running);
+
+/** Whether a contract step (contract:prepare … contract:verify) is recorded as running on the env. */
+export function contractRunning(env: string, o: { root?: string; alive?: (pid: number) => boolean } = {}): boolean {
+  return anyContractRunning(readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) }));
+}
+
+/**
+ * The buttons' routes: the controller's state with what the env's latest run offers (Resume, the checks, and after a
+ * run that ended without a word the line and the terminal steps: ./resume.ts). `o` as envNext's deps, and the envs
+ * whose contract steps Build waits for.
+ */
+export function consoleActions(controller: DeployController, o: EnvNextDeps & { envs?: () => string[] } = {}): ConsoleActions {
+  const { envs, ...nextDeps } = o;
   return {
     state: (env) => {
-      const runs = readRuns(env, { tags: [], ...(o.root ? { root: o.root } : {}) });
+      const read = (e: string) => readRuns(e, { tags: [], ...(o.root ? { root: o.root } : {}), ...(o.alive ? { alive: o.alive } : {}) });
+      const runs = read(env);
       const s = controller.state(env);
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), next: nextActions(runs.latest) };
+      // A contract step in a terminal on any env: Build writes the wasm path they all share.
+      const contractElsewhere = !s.busy && (anyContractRunning(runs) || (envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
+      // The COOP check's noted pass (its commit and time), for the Release box.
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)), coopPass: coopPassView(env, o.root), sdk: sdkView({ env }) };
     },
     start: controller.start,
     answer: controller.answer,
     stop: controller.stop,
+    coop: (body, token) => controller.startRelease('coop-canary', body, token),
+    sdkTag: (body, token) => controller.startRelease('sdk-tag', body, token),
+    tarballs: (body, token) => controller.startRelease('sdk-tarballs', body, token),
+    build: (body, token) => controller.startContract('contract-prepare', body, token),
+    check: (body, token) => controller.startContract('contract-verify', body, token),
+    propose: (body, token) => controller.startSigning('contract-propose', body, token),
+    approve: (body, token) => controller.startSigning('contract-approve', body, token),
+    execute: (body, token) => controller.startSigning('contract-execute', body, token),
   };
 }
 
@@ -240,6 +271,8 @@ export function consoleData(deps: DataDeps = {}): ConsoleData {
   const landedCache = cached<unknown>(5_000);
   const contractCache = cached<unknown>(5_000);
   const wranglerFlight = cached<unknown>(0);
+  const releaseCache = cached<unknown>(30_000);
+  const gh = deps.gh ?? ghRunner();
   return {
     envs: () => envs,
     landed: (env) => landedCache(env, () => readLanded(manifest(env), { git, ...(deps.fetch ? { fetch: deps.fetch } : {}) })),
@@ -248,5 +281,6 @@ export function consoleData(deps: DataDeps = {}): ConsoleData {
     wrangler: (env) => wranglerFlight(env, () => (deps.wranglerRead ?? runWranglerRead)(env)),
     runs: async (env) => readRuns(env, { tags: deployTags(git, env), ...(deps.root ? { root: deps.root } : {}) }),
     log: async (env, run, log) => logTail(env, run, log, deps.root ? { root: deps.root } : {}),
+    release: () => releaseCache('release', () => readReleasePanel({ git, gh, cwd: repoRoot })),
   };
 }

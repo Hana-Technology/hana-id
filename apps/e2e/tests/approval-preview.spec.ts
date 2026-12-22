@@ -20,9 +20,9 @@
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
-import { type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
+import { SYSTEM, type World, ZERO, addressAnswer, answer, approvalLog, itemReadKey, nftApprovalLog, nftTransferLog, operatorLog, permit2Log, permKey, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { API_URL, AUTH_ORIGIN, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
-import { animationsDone, expect, fontsLoaded, test, whoWhereOnFirstScreen } from './fixtures.ts';
+import { animationsDone, expect, fontsLoaded, test, unlessLinuxCi, whoWhereOnFirstScreen } from './fixtures.ts';
 
 test.describe.configure({ retries: 0 });
 
@@ -238,8 +238,8 @@ test.describe('the EVM transaction preview, switched off (every env today)', () 
     const res = await page.request.get(`${AUTH_ORIGIN}/approve`);
     const policy = res.headers()['content-security-policy'] ?? '';
     expect(policy).not.toMatch(/e2e-preview/u);
-    // A dev testnet env: the mainnet demo's balance reads (Base, Arbitrum, Stellar), nothing more (D429).
-    expect(policy).toContain('connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org');
+    // A dev testnet env: the mainnet demo's balance reads (Sonic's pair, Base, Arbitrum, Stellar), nothing more (D429).
+    expect(policy).toContain('connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org');
     const popup = await openWindow(page, AUTH_ORIGIN);
     let id = '';
     for (const [chainId, usdc] of [[BASE_SEPOLIA, USDC_BASE_SEPOLIA], [SEPOLIA, USDC_SEPOLIA]] as const) {
@@ -264,9 +264,9 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
   test('/approve’s policy names exactly the providers, header and page alike', async ({ page }) => {
     const res = await page.request.get(`${PREVIEW_AUTH_ORIGIN}/approve`);
     const policy = res.headers()['content-security-policy'] ?? '';
-    expect(policy).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    expect(policy).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     const meta = (await res.text()).match(/<meta http-equiv="content-security-policy" content="([^"]+)"/iu)?.[1] ?? '';
-    expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
+    expect(meta.replace(/&#39;|&apos;/gu, "'")).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${PREVIEW_ORIGINS.join(' ')}`);
     // The other pages are unchanged.
     for (const path of ['/login', '/export']) expect((await page.request.get(`${PREVIEW_AUTH_ORIGIN}${path}`)).headers()['content-security-policy'], path).not.toMatch(/e2e-preview/u);
   });
@@ -524,7 +524,7 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
       await expect(summary.locator('.preview-summary-end')).toHaveText('No limiton all of themSee all 18 ›');
       await expect(summary.locator('.tok')).toHaveCount(4);
       await expect(summary.locator('.tok.more')).toHaveText(`+${V2 ? 14 : 15}`);
-      await firstScreen(popup);
+      await unlessLinuxCi('the fee above the fold with 18 allowances', () => firstScreen(popup));
     });
     await seeAll(popup, popup.locator('.preview-slot button.preview-summary.allow'), 'section.preview-more-allowed', 'keyboard');
     await expect(popup.locator('.preview-fold .preview-more-allowed .preview-row.allow')).toHaveCount(18);
@@ -755,6 +755,27 @@ test.describe('the EVM transaction preview, switched on (PREVIEW_ENV)', () => {
     await popup.waitForTimeout(500);
     await expect(slot(popup)).toHaveCount(0);
     expect(providers.calls.length).toBe(off);
+  });
+
+  test('Sepolia, where every coin move writes a log of its own (EIP-7708): a plain send stays silent, a WETH9 deposit shows its rows', async ({ page, context }) => {
+    const providers = await provide(context);
+    const popup = await openWindow(page, PREVIEW_AUTH_ORIGIN);
+    const weth = '0xfff9976782d46cc05630d1f6ebab18b2324d6b14';
+    const coinLog = (to: string) => transferLog(SYSTEM, ME, to, 1n);
+    // The send: both providers asked, and no line (the amber "couldn't try this out first" was the bug).
+    providers.script = same(baseWorld(SEPOLIA, { change: { native: -1n }, user: { kind: 'ok', gasUsed: 21_000n, logs: [coinLog(UNKNOWN)] } }));
+    await show(popup, SEPOLIA, evmTx(SEPOLIA, { value: 1n, data: '0x', gas: 21_000n }));
+    await expect.poll(() => new Set(providers.calls.filter((c) => c.body.includes('eth_simulateV1')).map((c) => c.origin)).size).toBe(2);
+    await popup.waitForTimeout(500);
+    await expect(slot(popup)).toHaveAttribute('data-state', 'none');
+    await expect(slot(popup)).toBeHidden();
+    // The deposit: the coin's log, then WETH9's own note of it.
+    const deposit = { address: weth, topics: ['0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c', `0x${word(ME)}`], data: `0x${word(1n)}` };
+    providers.script = same(baseWorld(SEPOLIA, { change: { native: -1n, [weth]: 1n }, user: { kind: 'ok', gasUsed: 133_058n, logs: [coinLog(weth), deposit] } }));
+    await show(popup, SEPOLIA, evmTx(SEPOLIA, { to: weth, value: 1n, data: '0xd0e30db0' }));
+    await expect(popup.getByRole('group', { name: 'Estimate: You send less than 0.000001 ETH' })).toBeVisible();
+    await expect(popup.getByRole('group', { name: 'Estimate: You get 1 unit of an unlisted token' })).toBeVisible();
+    await expect(popup.getByText('couldn’t try this out first')).toHaveCount(0);
   });
 
   test('the 8 s limit: providers that never answer give the quiet line', async ({ page, context }) => {

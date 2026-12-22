@@ -20,6 +20,16 @@ export const PERMIT2_CODE_HASHES: Readonly<Record<number, string>> = Object.free
   // (all equal) and matched with Sourcify's verified Permit2 for chain 421614. Awaiting the Tech Lead's re-derive
   // (docs/operations.md "Permit2 code hash pins"); it can't reach a window before the chain moves to PREVIEW_CHAINS.
   421614: '0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4',
+  // Sonic testnet, a candidate (probe only; no manifest can name it): the standard Permit2, deployed there on 2026-12-21
+  // (block 20,544,169), read the same day from three public endpoints (all equal); Base Sepolia's pinned code but for
+  // the two immutables (Sourcify had no verified copy on 14601 that day). Re-derived by the Tech Lead the same day
+  // (docs/operations.md "Permit2 code hash pins"); it still reaches no window: the chain is not in PREVIEW_CHAINS.
+  14601: '0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7',
+  // The staff mainnet demo's chains (limits.ts PREVIEW_MAINNET_DEMO_CHAINS), read with `eth_getCode` on 2026-12-21: 9,152
+  // bytes on each, the two providers of each chain agreeing, and matched with Sourcify's verified Permit2 for each chain.
+  // Re-derived by the Tech Lead on 2026-12-22 (docs/operations.md "Permit2 code hash pins").
+  8453: '0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed', // Base mainnet (Coinbase, PublicNode)
+  146: '0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c', // Sonic mainnet (Sonic Labs, PublicNode)
 });
 
 /**

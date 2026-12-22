@@ -17,8 +17,15 @@
 // is always the sequencer (ARBITRUM_SEQUENCER: Nitro charges the L1 data fee only in a block it made, as a user's
 // transaction is), and no `prevRandao` is sent (Nitro ignores it; PREVRANDAO is the constant 1 there, on the chain as
 // in a run). The reader is the Arbitrum program, with ARBITRUM_READER_EXTRA_GAS more gas.
+//
+// On a Sonic chain one differs: no `time` is sent. Sonic ignores it and always makes the simulated block the base
+// block's time plus SONIC_SIMULATED_BLOCK_SECONDS; the engine still requires exactly that time (measure.ts), so a
+// provider that one day honours an override, or answers another time, fails closed. The rest is as on Ethereum.
+// That fixed + 12 s is a tell: Sonic mainnet's real blocks come far faster, so a contract that records
+// `block.timestamp` each time it is touched sees a gap of 12 s or more only in a test run, and can behave one way there
+// and another in the real send. No override can hide it (Sonic ignores `time`); limits.ts `ChainFamily`.
 import type { DecodedEvmTx } from '../decode/evm.ts';
-import { ARBITRUM_SEQUENCER, type ChainFamily, READER_FUNDING_HEADROOM, readerGasOn } from './limits.ts';
+import { ARBITRUM_SEQUENCER, type ChainFamily, READER_FUNDING_HEADROOM, SONIC_SIMULATED_BLOCK_SECONDS, readerGasOn } from './limits.ts';
 import { type ReadQuery, readerCode, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
 import type { HarmlessNote } from './harmless-notes.ts';
@@ -38,6 +45,8 @@ export interface RoundPlan {
   /** The base block N, as both providers reported it. */
   readonly base: BlockHeader;
   readonly blockSeconds: number;
+  /** Whether the simulated block must have the next slot's number (limits.ts `PreviewChain.slotNumbers`). */
+  readonly slotNumbers?: boolean;
   /** `0x` + 64 hex, chosen at random once per run and sent to both providers (not sent on Arbitrum). */
   readonly prevRandao: string;
   /**
@@ -79,7 +88,8 @@ export function simulatedBlock(plan: RoundPlan): SimulatedBlock {
   const arbitrum = plan.family === 'arbitrum';
   return {
     number: plan.base.number + 1n,
-    timestamp: plan.base.timestamp + BigInt(plan.blockSeconds),
+    // On Sonic the simulation's own fixed step (the chain's profile has the same, limits.ts), whatever the plan says.
+    timestamp: plan.base.timestamp + BigInt(plan.family === 'sonic' ? SONIC_SIMULATED_BLOCK_SECONDS : plan.blockSeconds),
     gasLimit: plan.base.gasLimit,
     feeRecipient: arbitrum ? ARBITRUM_SEQUENCER : plan.base.miner,
     baseFee: simulatedBaseFee(plan.tx, plan.base),
@@ -137,7 +147,7 @@ export function roundBody(id: number, plan: RoundPlan, queries: readonly ReadQue
       {
         blockOverrides: {
           number: q(block.number),
-          time: q(block.timestamp),
+          ...(plan.family === 'sonic' ? {} : { time: q(block.timestamp) }),
           gasLimit: q(block.gasLimit),
           feeRecipient: block.feeRecipient,
           ...(plan.family === 'arbitrum' ? {} : { prevRandao: block.prevRandao }),

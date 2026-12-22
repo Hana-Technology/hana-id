@@ -950,6 +950,10 @@ function form(fields, label, action, opts = {}) {
 /** USD micros as `$9.99` (rounded up to the cent, as the vault shows it). */
 const usdMicros = (n) => `$${(Math.ceil(n / 10_000) / 100).toFixed(2)}`;
 
+/** A mainnet demo signature's network, by its chain: an EVM chain ID, Stellar's `pubnet`, Solana's or Sui's `mainnet`. */
+const demoNetworkLabel = (e) =>
+  e.chain === 'solana' ? `Solana ${e.network}` : e.chain === 'sui' ? `Sui ${e.network}` : e.network === 'pubnet' ? 'Stellar public network' : `EVM chain ${e.network}`;
+
 /**
  * The user's key exports and mainnet demo signatures (D428, D430; StaffUser.events), newest first; nothing when the
  * answer carries no `events` (a list row, or an older API).
@@ -971,7 +975,7 @@ function userEventsBlock(u) {
             ? e.appId === null
               ? `${BRAND.home} signed in again and derived the key (one sign-in opens every chain); the user may have shown or copied it.`
               : 'The export window signed in again and derived the key; the user may have shown or copied it.'
-            : h('span', {}, `${e.network === 'pubnet' ? 'Stellar public network' : `EVM chain ${e.network}`}, about ${usdMicros(e.usdMicros || 0)} from `, h('code', {}, e.address), h('span', { class: 'sub' }, ' reported by the vault')),
+            : h('span', {}, `${demoNetworkLabel(e)}, about ${usdMicros(e.usdMicros || 0)} from `, h('code', {}, e.address), h('span', { class: 'sub' }, ' reported by the vault')),
         ),
       ),
       { empty: 'No key export and no mainnet demo signature in the last 24 months.' },
@@ -2398,7 +2402,7 @@ async function appPage(main, orgId, appId) {
       : settingRow(
           'Mainnet demo',
           app.settings.mainnetDemo
-            ? `On: signs on Base, Arbitrum and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
+            ? `On: signs on Base, Arbitrum, Sonic (where it’s switched on) and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
             : `Off: mainnets refused (D39).${app.sharedWallet ? ' This app shares one wallet with other apps: turning it on asks you to confirm that too.' : ''}`,
           !ro && app.environment === 'test'
             ? actionButton(
@@ -2406,7 +2410,7 @@ async function appPage(main, orgId, appId) {
                 () => api('POST', `${base}/mainnet-demo`, { orgId, on: !app.settings.mainnetDemo, expectedVersion: app.settingsVersion }),
                 app.settings.mainnetDemo
                   ? 'Turn the mainnet demo off? Open wallets stop signing on mainnets within 10 s.'
-                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
+                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum, Sonic (where it’s switched on) and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
                 !app.settings.mainnetDemo,
                 { done: app.settings.mainnetDemo ? 'The mainnet demo is off.' : 'The mainnet demo is on.' },
               )
@@ -3199,7 +3203,7 @@ function evmToolsPanel(d) {
               note('error', 'Only after the engineer says so', 'The box above says the relayer’s key may be used by someone else. Resume only once an engineer has made the key safe or replaced it. Your confirmation is kept in the audit log.'),
               evmToolForm(d, 'resume', 'Resume', [{ name: 'keyConfirmed', type: 'checkbox', label: 'An engineer has confirmed the key is safe or replaced' }, noteField('Ana (engineer) replaced the key at 14:20 UTC and moved the money out')], 'Resume gas sponsorship on the engineer’s word that the key is safe or replaced? The relayer checks the network first, but it can’t tell whether its key is safe.', { danger: true, keyConfirmation: true }),
             ]
-          : evmToolForm(d, 'resume', 'Resume', [noteField('Sent 0.1 test ETH from the faucet; balance now 0.12')], 'Resume gas sponsorship? The relayer checks the network first, and says no if the problem is still there.', { primary: true }),
+          : evmToolForm(d, 'resume', 'Resume', [noteField(`Sent 0.1 ${d.coin || 'test ETH'} from the faucet; balance now 0.12`)], 'Resume gas sponsorship? The relayer checks the network first, and says no if the problem is still there.', { primary: true }),
     ),
     h('div', { class: 'tool' }, h('h3', {}, 'Cancel a slot'), h('p', {}, 'Sends a harmless empty transfer in a slot’s place, so a stuck transaction stops holding up the ones behind it. The user’s action in that slot then doesn’t happen. It is offered only once a slot’s time limit has passed (or while the relayer is paused for a slot stuck past it). Press “Cancel…” on its row above.')),
   );
@@ -3213,9 +3217,9 @@ function evmToolsPanel(d) {
       'div',
       { class: 'tool' },
       h('h3', {}, 'Fill a gap'),
-      h('p', {}, 'Puts a harmless empty transfer into an empty slot so the slots after it can go through. It costs a little ETH for gas, from the relayer wallet. Use it only when the relayer is paused because a slot is empty.'),
+      h('p', {}, `Puts a harmless empty transfer into an empty slot so the slots after it can go through. It costs a little ${d.coinShort || 'ETH'} for gas, from the relayer wallet. Use it only when the relayer is paused because a slot is empty.`),
       t.fill
-        ? evmToolForm(d, 'fill', 'Fill the gap', [slotField({ max: t.fill.max, value: t.fill.suggested ?? '', help: t.fill.suggested !== null ? `The empty slot the relayer found: ${t.fill.suggested}.` : 'The empty slot, from the box above.' }), noteField('Slot 41 is empty after a transaction we did not send')], (n) => `Fill slot ${n} with a harmless empty transfer? It costs a little ETH for gas, from the relayer wallet.`, { danger: true })
+        ? evmToolForm(d, 'fill', 'Fill the gap', [slotField({ max: t.fill.max, value: t.fill.suggested ?? '', help: t.fill.suggested !== null ? `The empty slot the relayer found: ${t.fill.suggested}.` : 'The empty slot, from the box above.' }), noteField('Slot 41 is empty after a transaction we did not send')], (n) => `Fill slot ${n} with a harmless empty transfer? It costs a little ${d.coinShort || 'ETH'} for gas, from the relayer wallet.`, { danger: true })
         : h('p', { class: 'hint' }, 'Not possible now: the relayer has no earlier slot, or its key isn’t loaded.'),
     ),
     h(
@@ -4267,7 +4271,7 @@ const OPENED_MAX = 50;
 /** Labels shared with the partner console's Users screen (apps/console/web/src/pages/Users.tsx). */
 const KIND = { google: 'Google', email: 'Email', apple: 'Apple' };
 const kindLabel = (k) => KIND[k] || k;
-const chainLabel = (c) => (c === 'stellar' ? 'Stellar' : c === 'evm' ? 'EVM' : c === 'near' ? 'NEAR' : c);
+const chainLabel = (c) => (c === 'stellar' ? 'Stellar' : c === 'evm' ? 'EVM' : c === 'near' ? 'NEAR' : c === 'solana' ? 'Solana' : c === 'sui' ? 'Sui' : c);
 /** The help text of every support-reference field (the same rule for the console's and the issuer's audits). */
 const TICKET_HELP = 'Your ticket or case number, e.g. ZD-4127: letters, digits and . _ # : - only. It is recorded in the audit with your name.';
 /** What a support reference that breaks its rule is told (on leaving the field, and on submit). */

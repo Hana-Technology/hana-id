@@ -13,6 +13,12 @@ export interface Env {
    */
   NEAR_RPC_FALLBACK?: string;
   /**
+   * Manifest `rpcFallbackSpares`, when set (a JSON array of URLs): the second NEAR providers the vault asks after
+   * NEAR_RPC_FALLBACK when it fails a two-provider read, so the vault page's CSP `connect-src` lists them too. The
+   * API itself never reads them.
+   */
+  NEAR_RPC_FALLBACK_SPARES?: string;
+  /**
    * The API's own NEAR RPC fallbacks, in order after NEAR_RPC (D435): a JSON array of URLs, from the manifest's
    * `apiRpcFallbacks`, or `[rpcFallback]` when that is unset; written only when non-empty. A call moves to the next
    * one only when an endpoint gives no JSON-RPC answer (near/rpc.ts Rpc).
@@ -100,6 +106,12 @@ export interface Env {
    * and doesn't list `solana` in `walletChains` (solana/switch.ts).
    */
   SOLANA_WALLETS?: string;
+  /**
+   * Optional var (manifest `evm.mainnet.preview` naming Sonic, 146): `"on"` where the env's build signs on Sonic under the
+   * staff mainnet demo (gen-wrangler mainnetDemoSonicVars). Anything else, absent included: POST /v1/mainnet-demo/events
+   * refuses an event on 146, as on any other mainnet the demo doesn't sign on.
+   */
+  MAINNET_DEMO_SONIC?: string;
   /**
    * Optional var (manifest `sui`, Sui phase 1): a JSON array of the testnet GraphQL providers' origins (and the
    * `sui.mainnet` gRPC-web pair's, M2b: the name stays), which the vault page's CSP connect-src adds. Absent or unreadable: no Sui origin (the vault's Sui check then can't reach a provider

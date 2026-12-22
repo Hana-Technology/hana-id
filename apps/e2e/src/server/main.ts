@@ -29,6 +29,10 @@
 //   http://127.0.0.1:4437                  the queue-line env's auth pages (QUEUE_LINE_ENV, D1056), the same way
 //   http://127.0.0.1:4438, :4439           the shorter automatic-approvals window's auth pages (SIMPLER_CONSENT_ENV,
 //                                          and with "Reject" first too; D1058), served the same way
+//   http://127.0.0.1:4456, :4457, :4458    the Solana and Sui mainnet demo env's vault, auth pages and API (SOLSUI_ENV,
+//                                          src/stack.ts), served as if at the e2e vault, auth and API origins
+//   http://127.0.0.1:4459                  the preview env's auth pages served as if at the e2e auth origin (the live
+//                                          smoke runner's test routes that origin here)
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
 //                                          apps/api code on the same D1 and chain, serving the https origins the
 //                                          tests route to them
@@ -41,7 +45,7 @@ import '../port-env.ts'; // first: this checkout's port base, before stack.ts re
 import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, PREVIEW_SONIC_AUTH_ORIGIN, PREVIEW_SONIC_ENV_NAME, PREVIEW_SONIC_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, SOLSUI_ENV_NAME, SOLSUI_PREVIEW_ORIGINS, SOLSUI_VAULT_ORIGINS } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { installClockPropagation } from './stack-clock.ts';
@@ -92,6 +96,9 @@ export async function startStack(fingerprint: string): Promise<void> {
   // here (D1088 review): the one auth host left with /login's passkeys-off policy (`frame-ancestors 'none'` alone), so
   // a spec still loads /login under it (tests/approval-preview.spec.ts).
   await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false }));
+  await serve(PORTS.previewSonicAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_SONIC_ENV_NAME, authOrigin: PREVIEW_SONIC_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_SONIC_ORIGINS.join(' '), passkeys: false }));
+  // The same build behind E2E_ENV's own auth origin, for the live smoke runner's test (it routes AUTH_ORIGIN here).
+  await serve(PORTS.liveSmokePreviewAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false })));
   // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.
   await serve(PORTS.passkeyAuth, partnerHosts, authHost(modules, { ...E2E_PAGES, envName: PASSKEY_ENV_NAME, authOrigin: PASSKEY_AUTH_ORIGIN, passkeys: true }));
   // "Reject" first on red windows (D1049): E2E_ENV's auth host over the switch-on build, as if at its own origin.
@@ -108,6 +115,14 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.simplerConsentAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_ENV_NAME })));
   await serve(PORTS.simplerConsentRejectFirstAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME })));
   await serve(PORTS.api, loopback, (req) => api.handle(req));
+  // Solana and Sui mainnet sends in the staff demo (SOLSUI_ENV): its vault, its auth pages and an API Worker with the two
+  // chains' wallets on, on the same D1 and chain, each as if at E2E_ENV's own origin (a spec's routes send them here).
+  // Its Worker carries the default one's secrets (one env's set), so a user signed in through both has one User ID.
+  const solsui: PagesEnv = { ...E2E_PAGES, envName: SOLSUI_ENV_NAME, evmPreviewOrigins: SOLSUI_PREVIEW_ORIGINS.join(' '), solanaRpcOrigins: SOLSUI_VAULT_ORIGINS.solana, suiGraphqlOrigins: SOLSUI_VAULT_ORIGINS.sui };
+  const solsuiApi = new MockApi(d1, chain, modules, { serves: { envName: SOLSUI_ENV_NAME, vaultOrigin: E2E_PAGES.vaultOrigin, authOrigin: E2E_PAGES.authOrigin, apiUrl: E2E_PAGES.apiUrl }, email: { iss: EMAIL_ISS, publicKeys: [issuerKey.publicJwk] }, chainWallets: true, secretsOf: api });
+  await serve(PORTS.solsuiVault, loopback, servedAt(E2E_PAGES.vaultOrigin, vaultHost(modules, d1, solsui)));
+  await serve(PORTS.solsuiAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, solsui)));
+  await serve(PORTS.solsuiApi, loopback, servedAt(E2E_PAGES.apiUrl, (req) => solsuiApi.handle(req)));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).
   const lanes = new AdminLanes({ access, issuer: issuer.directoryRpc });

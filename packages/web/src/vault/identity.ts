@@ -91,7 +91,7 @@ export async function mintBody(
  */
 export async function demoEventBody(
   privateKey: CryptoKey,
-  i: ProofContext & { issuedAtMs: number; event: { chain: IdentityChain; network: string; kind: string; usdMicros: string }; proof: WalletProof },
+  i: ProofContext & { issuedAtMs: number; event: { chain: IdentityChain | 'solana' | 'sui'; network: string; kind: string; usdMicros: string }; proof: WalletProof },
 ): Promise<MainnetDemoEventBody> {
   const nonce = crypto.getRandomValues(new Uint8Array(IDENTITY_NONCE_BYTES));
   const payload = mainnetDemoEventPayload({ ...i.event, walletProof: i.proof });

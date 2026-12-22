@@ -1,0 +1,30 @@
+{
+  "name": "@hana-id/live-smoke",
+  "version": "0.0.0",
+  "description": "The live smoke test's test calls page: local only, never deployed.",
+  "private": true,
+  "license": "BUSL-1.1",
+  "type": "module",
+  "scripts": {
+    "gen:envs": "tsx ../../packages/web/scripts/gen-envs.ts",
+    "dev": "tsx ../../packages/web/scripts/gen-envs.ts && vite --config vite.config.ts",
+    "test": "tsx ../smoke/scripts/ensure-web-envs.ts && vitest run",
+    "typecheck": "tsx ../smoke/scripts/ensure-web-envs.ts && tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "smoke:live": "tsx ../../packages/web/scripts/gen-envs.ts && tsx runner/main.ts",
+    "test:runner-e2e": "tsx ../../packages/web/scripts/gen-envs.ts && playwright test -c runner/playwright.config.ts"
+  },
+  "dependencies": {
+    "@hana-id/core": "workspace:*",
+    "@hana-id/web": "workspace:*"
+  },
+  "devDependencies": {
+    "@hana-id/env": "workspace:*",
+    "@playwright/test": "1.64.1",
+    "@types/node": "22.20.5",
+    "happy-dom": "21.0.4",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  }
+}

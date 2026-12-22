@@ -134,14 +134,15 @@ describe('the Solana entry (@hana-id/sodax/solana)', () => {
   });
 
   it('exports the networks, their Wallet Standard chain ids (frozen), registerSodaxSolanaWallet and createSodaxSolanaProvider', () => {
-    expect(Object.keys(solana).sort()).toEqual(['SODAX_SOLANA_CHAINS', 'SOLANA_CONFIRM_POLL_MS', 'SOLANA_CONFIRM_TIMEOUT_MS', 'createSodaxSolanaProvider', 'registerSodaxSolanaWallet']);
+    expect(Object.keys(solana).sort()).toEqual(['SODAX_DEPOSIT_NEEDS_RAW_MODE', 'SODAX_DEPOSIT_NOT_ON_DEVNET', 'SODAX_SOLANA_CHAINS', 'SOLANA_CONFIRM_POLL_MS', 'SOLANA_CONFIRM_TIMEOUT_MS', 'createSodaxSolanaProvider', 'registerSodaxSolanaWallet']);
     expect(solana.registerSodaxSolanaWallet).toBeTypeOf('function');
     expect(solana.createSodaxSolanaProvider).toBeTypeOf('function');
     expect([solana.SOLANA_CONFIRM_POLL_MS, solana.SOLANA_CONFIRM_TIMEOUT_MS]).toEqual([2_000, 60_000]);
-    expect(solana.SODAX_SOLANA_CHAINS).toEqual({ devnet: 'solana:devnet' });
+    expect(solana.SODAX_SOLANA_CHAINS).toEqual({ devnet: 'solana:devnet', mainnet: 'solana:mainnet' });
     expect(Object.isFrozen(solana.SODAX_SOLANA_CHAINS)).toBe(true);
-    expectTypeOf<SodaxSolanaNetwork>().toEqualTypeOf<'devnet'>();
+    expectTypeOf<SodaxSolanaNetwork>().toEqualTypeOf<'devnet' | 'mainnet'>();
     expectTypeOf(solana.SODAX_SOLANA_CHAINS.devnet).toEqualTypeOf<'solana:devnet'>();
+    expectTypeOf(solana.SODAX_SOLANA_CHAINS.mainnet).toEqualTypeOf<'solana:mainnet'>();
   });
 });
 
@@ -176,10 +177,11 @@ describe('the Sui entry (@hana-id/sodax/sui)', () => {
     expect(Object.keys(sui).sort()).toEqual(['SODAX_SUI_CHAINS', 'createSodaxSuiProvider', 'registerSodaxSuiWallet']);
     expect(sui.registerSodaxSuiWallet).toBeTypeOf('function');
     expect(sui.createSodaxSuiProvider).toBeTypeOf('function');
-    expect(sui.SODAX_SUI_CHAINS).toEqual({ testnet: 'sui:testnet' });
+    expect(sui.SODAX_SUI_CHAINS).toEqual({ testnet: 'sui:testnet', mainnet: 'sui:mainnet' });
     expect(Object.isFrozen(sui.SODAX_SUI_CHAINS)).toBe(true);
-    expectTypeOf<SodaxSuiNetwork>().toEqualTypeOf<'testnet'>();
+    expectTypeOf<SodaxSuiNetwork>().toEqualTypeOf<'testnet' | 'mainnet'>();
     expectTypeOf(sui.SODAX_SUI_CHAINS.testnet).toEqualTypeOf<'sui:testnet'>();
+    expectTypeOf(sui.SODAX_SUI_CHAINS.mainnet).toEqualTypeOf<'sui:mainnet'>();
   });
 });
 

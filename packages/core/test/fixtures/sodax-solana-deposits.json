@@ -1,0 +1,1191 @@
+{
+  "about": "Real Sodax deposits on Solana mainnet: the wire transaction (base64) and its record as two providers gave it, and the details (the hub calls) read back from the hub transaction Sodax’s relay names, on two Sonic providers. Public chain data. Rebuilt by capture-sodax-solana-deposits.mjs.",
+  "providers": {
+    "solana": [
+      "https://solana-rpc.publicnode.com",
+      "https://api.mainnet-beta.solana.com",
+      "https://solana-mainnet.gateway.tatum.io"
+    ],
+    "sonic": [
+      "https://sonic-rpc.publicnode.com",
+      "https://sonic.drpc.org"
+    ],
+    "relay": "https://api.sodax.com/v1/relay"
+  },
+  "capturedAt": "2026-12-18T09:20:41.945Z",
+  "transactions": [
+    {
+      "signature": "fFCGe4g5Zu7pcuqjLP3vQ5TBoHkVVdCdsjQtXo9dD1GUebx6ATS4UvRnaQt2Z731bKWx2UkRBUSSA9JTvXriD4n",
+      "label": "SOL deposit, the SDK shape (5 SOL, no priority fee)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482737288,
+      "time": "2026-12-17T20:20:28.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "5000000000",
+      "transaction": "ASD7FeXyId/ZG5EK0u58OqyAW15sedpy9bt7Fz3I+32E86bWBsn+HICWg1TpJDRupwktNqlG0nP+dwL1ZZmDcQOAAQAGCk3BD1+oSBmz1oOfmmDWBSY5lw/n1+9PKEq0T4r2Klq0Pzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TnWQcWDy3FNBDq0VvnZUr9lTVvesLJhhM7wKcjtheyvVTmSEt2eHRIRQzjjG6aUVYIz2slkaUmaWyJBFPaELi32AwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAACRTPoVflhyOwUztsTFFh6Uz4m+pPukMe6qLX+xPEqAnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlZdzO7EzbA5KWKpVfMGU5N26LPW9PoZAw37BiZy1zqLtEqqQAOkkusc85ZVIL4DzZLM9+B+0CvRt8s5XpKXGugbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCplFPZ4bWLdAscXxur8zCGp4O7oVrnvUanZ7+hWtpz58kDBAAFAsBcFQAEAAkDAAAAAAAAAAAFCwAGAQIFBQcFCAkDTKM0yOeMA0W6APIFKgEAAAAUAAAA7rJ9nBNxyYIdB9ur0KxELkbVxHYgAAAAXd/5CnAG0kbu1B1JbCGge390wybXspmj7yI1/QoQAX8A",
+      "balances": [
+        {
+          "account": "6EX8tZeaPfoWu4d5peZYtub2sS8YYY7x2Bk2yiJHpqpP",
+          "pre": 10304488662,
+          "post": 5304483662
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY",
+          "pre": 182536627718,
+          "post": 187536627718
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [],
+        "post": []
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "11111111111111111111111111111111",
+              "accounts": [
+                "6EX8tZeaPfoWu4d5peZYtub2sS8YYY7x2Bk2yiJHpqpP",
+                "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY"
+              ],
+              "data": "0200000000f2052a01000000",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "6EX8tZeaPfoWu4d5peZYtub2sS8YYY7x2Bk2yiJHpqpP",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c080000000f87ea00000000000000000000000000000000000000000000000000000000000000000a04dc10f5fa84819b3d6839f9a60d6052639970fe7d7ef4f284ab44f8af62a5ab494eeb27d9c1371c9821d07dbabd0ac442e46d5c47685012a05f200a05ddff90a7006d246eed41d496c21a07b7f74c326d7b299a3ef2235fd0a10017f",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001200000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf636000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b30000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef000000000000000000000000000000000000000000000000000000012a05f200000000000000000000000000000000000000000000000000000000000000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000002e4016f02e300000000000000000000000000000000000000000000000000000000000000206296355c09c2ee4f8f426d8d050d3b121ac8612c1c8722a431566e79a2bbc46f000000000000000000000000eeb27d9c1371c9821d07dbabd0ac442e46d5c4760000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf63600000000000000000000000013b70564b1ec12876b20fab5d1bb630311312f4f0000000000000000000000000000000000000000000000000000000129b9a6c000000000000000000000000000000000000000000000000008f4a1961c1fdca4000000000000000000000000000000000000000000000000000000006b24453300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000001c000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000000204dc10f5fa84819b3d6839f9a60d6052639970fe7d7ef4f284ab44f8af62a5ab40000000000000000000000000000000000000000000000000000000000000014a3723c5d807bcb3d84b37eb6c19d26409d55789400000000000000000000000000000000000000000000000000000000000000000000000000000000000000410100000000000000000000000000000000000000000000000000000000004c4b40000000000000000000000000f9f4fb5cc1e4455f8c6fd0ca48090058443a5e7f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18074,
+        "status": "executed",
+        "txHash": "0x4c4d37b7bc16aedf4e015210bdeb9cc68d51f8a10a2238e37a362f6783daceb6",
+        "block": 84248779,
+        "message": "f87ea00000000000000000000000000000000000000000000000000000000000000000a04dc10f5fa84819b3d6839f9a60d6052639970fe7d7ef4f284ab44f8af62a5ab494eeb27d9c1371c9821d07dbabd0ac442e46d5c47685012a05f200a05ddff90a7006d246eed41d496c21a07b7f74c326d7b299a3ef2235fd0a10017f"
+      }
+    },
+    {
+      "signature": "7GemBG7aQnkkfJHksjK9StGTSaG9ZqJMkqBTpcSJWPpuBdDDFjSvp8a6BZGQmNZomFUz8oKCWeTQUoMcdwnHW2d",
+      "label": "USDC deposit, the SDK shape (100.0085 USDC, no priority fee)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482427816,
+      "time": "2026-12-17T01:53:26.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "100008500",
+      "transaction": "AQVoKRlkoA+f/ZLv87eWRFTY63MvwZ5jub+egQ+NRd6vMQg62OSLwMTAws/lPPwRIoLhVU05fTiK7crUXlglcAKAAQAHDJWk4Us0CSSYiEMXfa/ItobhkqMn0bUd7I00CNKS7coCPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TkQvlNt1t733s5eE1QDrxSg+bbCGo1bcmtC4/Q5yevuO0IprWflbfloIjeQ0oDpoMzD6KwUiy+dEQArKqqtduEZOZIS3Z4dEhFDOOMbppRVgjPayWRpSZpbIkEU9oQuLfYDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAJFM+hV+WHI7BTO2xMUWHpTPib6k+6Qx7qotf7E8SoCcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACVl3M7sTNsDkpYqlV8wZTk3bos9b0+hkDDfsGJnLXOosb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11h7RKqkADpJLrHPOWVSC+A82SzPfgftAr0bfLOV6SlxroG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqeU7o2SNB4l+MoVE9cFHN/P3WB9p8mQddVF4nENMe++EAwUABQLAXBUABQAJAwAAAAAAAAAABgsABwEGAgMICQoLBEyjNMjnjANFujQC9gUAAAAAFAAAAM2aiOrgcohOUjQoY8XB+asLhtvoIAAAABIPSMHAmtoSMOcDQIni2ucYQskrA6d3nnPtnQl/i5YkAA==",
+      "balances": [
+        {
+          "account": "B59ZvpLcQ78LC7iwg3kcLSquWsp4LpxRexRNCus5obgu",
+          "pre": 40289747,
+          "post": 40284747
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "5TGmXdf9Hr2uEGjeJeF7PyX4rQZbPmwCadZp6ZRV28Cx",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "pre": 564515923047,
+          "post": 564515923047
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "9026580233",
+            "decimals": 6
+          },
+          {
+            "account": "5TGmXdf9Hr2uEGjeJeF7PyX4rQZbPmwCadZp6ZRV28Cx",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "B59ZvpLcQ78LC7iwg3kcLSquWsp4LpxRexRNCus5obgu",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "100008500",
+            "decimals": 6
+          }
+        ],
+        "post": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "9126588733",
+            "decimals": 6
+          },
+          {
+            "account": "5TGmXdf9Hr2uEGjeJeF7PyX4rQZbPmwCadZp6ZRV28Cx",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "B59ZvpLcQ78LC7iwg3kcLSquWsp4LpxRexRNCus5obgu",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "0",
+            "decimals": 6
+          }
+        ]
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "accounts": [
+                "5TGmXdf9Hr2uEGjeJeF7PyX4rQZbPmwCadZp6ZRV28Cx",
+                "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+                "B59ZvpLcQ78LC7iwg3kcLSquWsp4LpxRexRNCus5obgu"
+              ],
+              "data": "0c3402f6050000000006",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "B59ZvpLcQ78LC7iwg3kcLSquWsp4LpxRexRNCus5obgu",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07f000000f87da0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a095a4e14b340924988843177dafc8b686e192a327d1b51dec8d3408d292edca0294cd9a88eae072884e52342863c5c1f9ab0b86dbe88405f60234a0120f48c1c09ada1230e7034089e2dae71842c92b03a7779e73ed9d097f8b9624",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000320000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b3000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a8330000000000000000000000000000000000000000000000000000000005f6023400000000000000000000000000000000000000000000000000000000000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a83300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000004447e7ef24000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e0000000000000000000000000000000000000000000000000000000005f6023400000000000000000000000000000000000000000000000000000000000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a833000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044f3fef3a3000000000000000000000000b7c213cbd24967de9838fa014668fddb338f724b0000000000000000000000000000000000000000000000056be590e1dba740000000000000000000000000000000000000000000000000000000000000000000000000000000000060c5681bd1db4e50735c4ca3386005a4ba4937c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000e4c6b4180b000000000000000000000000b7c213cbd24967de9838fa014668fddb338f724b00000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000005f6023400000000000000000000000000000000000000000000000000000000000000c00000000000000000000000000000000000000000000000000000000000000014bb170b7f84bcc915ac3a5834be1a8c345a9906f2000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18053,
+        "status": "executed",
+        "txHash": "0x2d435b14f15fff323121b22803fb610266d51f610f8464734d47a0e344a8a40e",
+        "block": 84212631,
+        "message": "f87da0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a095a4e14b340924988843177dafc8b686e192a327d1b51dec8d3408d292edca0294cd9a88eae072884e52342863c5c1f9ab0b86dbe88405f60234a0120f48c1c09ada1230e7034089e2dae71842c92b03a7779e73ed9d097f8b9624"
+      }
+    },
+    {
+      "signature": "2GJgJEHJftHo6wtSMf3wgywCDA9rxX5Pqew6XDtEQBARYJTUdGvtDiarQf9CF2uisgsK82YFYWq2t6usUAeCogHf",
+      "label": "SOL deposit with a priority fee (50,000 micro-lamports a unit)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482722354,
+      "time": "2026-12-17T19:26:30.000Z",
+      "status": "success",
+      "fee": 75000,
+      "amount": "34252223",
+      "transaction": "AT83G4w2vzZPty/Na7EAmdsdnLFImrZuXsDqB8iaCNpJ8SkvBlLlLM5iz0F530509x+zlAlls7zI3ovGt51psQKAAQAGCvgx4sNiAGPji198xlDssbLRahi9rjH4rMV4/lXltnrUPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TnWQcWDy3FNBDq0VvnZUr9lTVvesLJhhM7wKcjtheyvVTmSEt2eHRIRQzjjG6aUVYIz2slkaUmaWyJBFPaELi32AwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAACRTPoVflhyOwUztsTFFh6Uz4m+pPukMe6qLX+xPEqAnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlZdzO7EzbA5KWKpVfMGU5N26LPW9PoZAw37BiZy1zqLtEqqQAOkkusc85ZVIL4DzZLM9+B+0CvRt8s5XpKXGugbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpxbBk8tNd/+Zrxx6rQBIe5L1lJst9ABj0OZ3ZrqlOT8oDBAAFAsBcFQAEAAkDUMMAAAAAAAAFCwAGAQIFBQcFCAkDTKM0yOeMA0W6v6UKAgAAAAAUAAAAn/NhFQ9lNU12mRU6NDjlhhJMPOUgAAAAmkqpx31fLNf8ByQHxTI5s09YLNK08SqaLQGmALT9jRsA",
+      "balances": [
+        {
+          "account": "HhrEEyqypskwvvsqAvEAHETv9gJ8MazkDqDx8Qxd8jc7",
+          "pre": 1756419068,
+          "post": 1722091845
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY",
+          "pre": 182502375495,
+          "post": 182536627718
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [],
+        "post": []
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "11111111111111111111111111111111",
+              "accounts": [
+                "HhrEEyqypskwvvsqAvEAHETv9gJ8MazkDqDx8Qxd8jc7",
+                "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY"
+              ],
+              "data": "02000000bfa50a0200000000",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "HhrEEyqypskwvvsqAvEAHETv9gJ8MazkDqDx8Qxd8jc7",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07f000000f87da00000000000000000000000000000000000000000000000000000000000000000a0f831e2c3620063e38b5f7cc650ecb1b2d16a18bdae31f8acc578fe55e5b67ad4949ff361150f65354d7699153a3438e586124c3ce584020aa5bfa09a4aa9c77d5f2cd7fc072407c53239b34f582cd2b4f12a9a2d01a600b4fd8d1b",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000160000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000003200000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf636000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b3000000000000000000000000dea692287e2ce8cb08fa52917be0f16b1dacdc8700000000000000000000000000000000000000000000000000000000020aa5bf00000000000000000000000000000000000000000000000000000000000000000000000000000000dea692287e2ce8cb08fa52917be0f16b1dacdc8700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000004447e7ef240000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf63600000000000000000000000000000000000000000000000000000000020aa5bf00000000000000000000000000000000000000000000000000000000000000000000000000000000dea692287e2ce8cb08fa52917be0f16b1dacdc87000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b3000000000000000000000000553434896d39f867761859d0fe7189d2af70514e0000000000000000000000000000000000000000000000000079b03720aeb60000000000000000000000000000000000000000000000000000000000000000000000000000000000553434896d39f867761859d0fe7189d2af70514e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000084617ba037000000000000000000000000dea692287e2ce8cb08fa52917be0f16b1dacdc870000000000000000000000000000000000000000000000000079b03720aeb600000000000000000000000000924b1b35adf81006b09e4fca5354ba12663922aa000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18073,
+        "status": "executed",
+        "txHash": "0x8cb4e3e340e311077d9a1dc8be3bad794778dd8b7c358f128d65e96afba3a820",
+        "block": 84247075,
+        "message": "f87da00000000000000000000000000000000000000000000000000000000000000000a0f831e2c3620063e38b5f7cc650ecb1b2d16a18bdae31f8acc578fe55e5b67ad4949ff361150f65354d7699153a3438e586124c3ce584020aa5bfa09a4aa9c77d5f2cd7fc072407c53239b34f582cd2b4f12a9a2d01a600b4fd8d1b"
+      }
+    },
+    {
+      "signature": "3hEdZ5CbeMeoqBBEvELRvMTnYsG82VmBCobtkXMjQdDADzZYVzmrX4NkMg539KeMvcqkCVMC6S9JiNXKkXnfCVg6",
+      "label": "USDC deposit with a priority fee and two instructions a wallet added (Lighthouse)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482595177,
+      "time": "2026-12-17T11:51:10.000Z",
+      "status": "success",
+      "fee": 145000,
+      "amount": "2000000",
+      "transaction": "AYa7K8hLx5oiPnctv8yXAdDwSYE5rzIXS2yVeKe2sPeZn17tmZhIN9s+PlWmHpXOeg4AzJlzXwZjO/KLydTVvwOAAQAIDTM87XsqTLqQocwMdMbSezeYyl8kFecfxBsa7nHDBaNaEL5Tbdbe997OXhNUA68UoPm2whqNW3JrQuP0Ocnr7js5khLdnh0SEUM44xumlFWCM9rJZGlJmlsiQRT2hC4t9j84Lc2+cfOlF/HfcTXy5fK5HxZq+Gy5qvqoLopYF/k5uzDgwCOZ1LmDLGJ4XhW5GcEBFh1O2rUaNeT46sJtFIgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJFM+hV+WHI7BTO2xMUWHpTPib6k+6Qx7qotf7E8SoCclZdzO7EzbA5KWKpVfMGU5N26LPW9PoZAw37BiZy1zqIDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAMb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11h7RKqkADpJLrHPOWVSC+A82SzPfgftAr0bfLOV6SlxroE3615Yv+x3ZJdCp+15tAM5hlbqLs6kf0H75hgxel7uAbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpKUrsQRDgd4aC6ugH6ncgMZDBuQJWlYRVU80wa/SSTyoFCAAFAsBcFQAIAAkDoIYBAAAAAAAGCwAFAwYBBAcJCgwCTKM0yOeMA0W6gIQeAAAAAAAUAAAACX/YjxvWJnhiWISp6Xe/UFQOWPUgAAAALleJLp314b6Ki4bhnqcPFBRPtUapvwBLspKEajj48DMLAQAaBgUDAO7fwQ0AAAAABAMAAAEAAAAAAAAAAAALAQRACgUGCAJbbAkAAAAAAAQDAAAGAAAAAAAAAAAAATM87XsqTLqQocwMdMbSezeYyl8kFecfxBsa7nHDBaNaAAcAAAA=",
+      "balances": [
+        {
+          "account": "4T1gHVpLRDPJQrsW1QUfHMYuCBLzVLgP7tu1yuoWtYGH",
+          "pre": 307891109,
+          "post": 307746109
+        },
+        {
+          "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "DbiU7EtfnX7ae6TLW8AePEAxTx87UjhDb56fmsuxAWoq",
+          "pre": 1855569,
+          "post": 1855569
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "pre": 564515923047,
+          "post": 564515923047
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",
+          "pre": 2665447,
+          "post": 2665447
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "9126588733",
+            "decimals": 6
+          },
+          {
+            "account": "DbiU7EtfnX7ae6TLW8AePEAxTx87UjhDb56fmsuxAWoq",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "4T1gHVpLRDPJQrsW1QUfHMYuCBLzVLgP7tu1yuoWtYGH",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "2823417",
+            "decimals": 6
+          }
+        ],
+        "post": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "9128588733",
+            "decimals": 6
+          },
+          {
+            "account": "DbiU7EtfnX7ae6TLW8AePEAxTx87UjhDb56fmsuxAWoq",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "4T1gHVpLRDPJQrsW1QUfHMYuCBLzVLgP7tu1yuoWtYGH",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "823417",
+            "decimals": 6
+          }
+        ]
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "accounts": [
+                "DbiU7EtfnX7ae6TLW8AePEAxTx87UjhDb56fmsuxAWoq",
+                "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+                "4T1gHVpLRDPJQrsW1QUfHMYuCBLzVLgP7tu1yuoWtYGH"
+              ],
+              "data": "0c80841e000000000006",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "4T1gHVpLRDPJQrsW1QUfHMYuCBLzVLgP7tu1yuoWtYGH",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07e000000f87ca0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a0333ced7b2a4cba90a1cc0c74c6d27b3798ca5f2415e71fc41b1aee71c305a35a94097fd88f1bd62678625884a9e977bf50540e58f5831e8480a02e57892e9df5e1be8a8b86e19ea70f14144fb546a9bf004bb292846a38f8f033",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000080000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000320000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b3000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a83300000000000000000000000000000000000000000000000000000000001e848000000000000000000000000000000000000000000000000000000000000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a83300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000000000000000000000000000000000000000000000000000004447e7ef24000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e00000000000000000000000000000000000000000000000000000000001e848000000000000000000000000000000000000000000000000000000000000000000000000000000000abbb91c0617090f0028bdc27597cd0d038f3a833000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044f3fef3a3000000000000000000000000b2e81dddffcc9e49e9c9ded644091dfecf4ff4e70000000000000000000000000000000000000000000000001bc16d674ec800000000000000000000000000000000000000000000000000000000000000000000000000000000000060c5681bd1db4e50735c4ca3386005a4ba4937c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000e4c6b4180b000000000000000000000000b2e81dddffcc9e49e9c9ded644091dfecf4ff4e7000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000001e848000000000000000000000000000000000000000000000000000000000000000c000000000000000000000000000000000000000000000000000000000000000140e659996c75dcb352e95e130d79831e3e2fa82a8000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18060,
+        "status": "executed",
+        "txHash": "0xdcc02df34ef617aa0eb48f8c404347aec6699df3f7e01a5e2caeabcf7624280f",
+        "block": 84230053,
+        "message": "f87ca0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a0333ced7b2a4cba90a1cc0c74c6d27b3798ca5f2415e71fc41b1aee71c305a35a94097fd88f1bd62678625884a9e977bf50540e58f5831e8480a02e57892e9df5e1be8a8b86e19ea70f14144fb546a9bf004bb292846a38f8f033"
+      }
+    },
+    {
+      "signature": "4km3KgyBLZeHHVRt1Qdo6SSzh8dHpzmsRrAFjkP6mFhjqduskNgUoyUZ9hQ74bFcoQJJmyNgY5Mmyz4F6FxBYg4E",
+      "label": "SOL deposit with no hash, to a hub wallet that is not the signer’s (not the SDK)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482696612,
+      "time": "2026-12-17T17:54:15.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "22386685667",
+      "transaction": "AbvJkK5Zz+GfupTywUSf6q/0Ki4BY8FWG9Whea/mwC24Ut1sdm2i8yzPkBFm21pQY5vbDUYBGQfWmj5vZ2u0QA+AAQAGCqOycplzkgTj3ytlUR7H4I9+1HoUZjV9D3rP5hyz+JkoPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TnWQcWDy3FNBDq0VvnZUr9lTVvesLJhhM7wKcjtheyvVTmSEt2eHRIRQzjjG6aUVYIz2slkaUmaWyJBFPaELi32AwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAACRTPoVflhyOwUztsTFFh6Uz4m+pPukMe6qLX+xPEqAnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlZdzO7EzbA5KWKpVfMGU5N26LPW9PoZAw37BiZy1zqLtEqqQAOkkusc85ZVIL4DzZLM9+B+0CvRt8s5XpKXGugbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCp/ryANl3xNyOQBd0EmNhtWgI2IWlB6pOrWifRJ8sMU/QDBAAFAsBcFQAEAAkDAAAAAAAAAAAFCwAGAQIFBQcFCAkDLKM0yOeMA0W647ZZNgUAAAAUAAAARPWDC+0JFuJnRglarBlXlOytHgcAAAAAAA==",
+      "balances": [
+        {
+          "account": "C21GwF2PsnYyTUuMafQPPM6fKbkQ8RV5EsqXaYvQspDu",
+          "pre": 22387636673,
+          "post": 946006
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY",
+          "pre": 161835356673,
+          "post": 184222042340
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [],
+        "post": []
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "11111111111111111111111111111111",
+              "accounts": [
+                "C21GwF2PsnYyTUuMafQPPM6fKbkQ8RV5EsqXaYvQspDu",
+                "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY"
+              ],
+              "data": "02000000e3b6593605000000",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "C21GwF2PsnYyTUuMafQPPM6fKbkQ8RV5EsqXaYvQspDu",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c060000000f85ea00000000000000000000000000000000000000000000000000000000000000000a0a3b27299739204e3df2b65511ec7e08f7ed47a1466357d0f7acfe61cb3f899289444f5830bed0916e26746095aac195794ecad1e0785053659b6e380",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": null
+    },
+    {
+      "signature": "5ez9kNLYWo1nitawjPR99dGxC4zGTm8tYCCREQcBx87yAps31VSQyM2BszVrNDS94SFAg9L2yK5VXbU5R4DLJAfB",
+      "label": "USDT deposit (a token the listing does not have)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482618080,
+      "time": "2026-12-17T13:13:05.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "372501111",
+      "transaction": "AejTO2jPEyS2HYrXXTfAMF+Z2l6rZBnQ3aVgAk3Cf2XNADOQn3N2pPNQNtjG0ARsEYOMLMHlSUWsccwOfe3SgAKAAQAHDN8BbqyQFLkZiHNPPjSK0aRi+UkT9AeejK0pUVjKCo23Pzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+Tms8gaBduV13v0SHS5kXmNutNie4pXAQOEOtn36U0145DvhCGw1sHKtZym+F5awn1pkngLVeq3vhjEDV6nA6HOoOZIS3Z4dEhFDOOMbppRVgjPayWRpSZpbIkEU9oQuLfYDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAJFM+hV+WHI7BTO2xMUWHpTPib6k+6Qx7qotf7E8SoCcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACVl3M7sTNsDkpYqlV8wZTk3bos9b0+hkDDfsGJnLXOos4BDmCv7bInF71jGS9UFFo/llozu4LSxwKess4eIIJk7RKqkADpJLrHPOWVSC+A82SzPfgftAr0bfLOV6SlxroG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqU3X2f2oUCpeTjdAU71ulW5yt2hUbvdPbkVnSLLBXCikAwUABQLAXBUABQAJAwAAAAAAAAAABgsABwEGAgMICQoLBEyjNMjnjANFunfqMxYAAAAAFAAAAL5Sj+EV5CWXOe81A1azKbl8HajeIAAAAHrJQHhdMFpzsDTLbYXmsYBmKOUuUnAjRwfK/kbhKGljAA==",
+      "balances": [
+        {
+          "account": "G1XBdoFDrrpsirGdBtNy7hdtTtLeqFcDEcxQPW1qK6Nr",
+          "pre": 7708426,
+          "post": 7703426
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "Ce7B1M9u5yVEQWcHv8SPfgKJSN9N9FLAwL5hc5NVwHkP",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "52k5KJbVTKhHRjM5VsjMdZNpvhuMYa75KJQuNyA3zgqd",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          "pre": 214258300924,
+          "post": 214258300924
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [
+          {
+            "account": "Ce7B1M9u5yVEQWcHv8SPfgKJSN9N9FLAwL5hc5NVwHkP",
+            "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "5915347102",
+            "decimals": 6
+          },
+          {
+            "account": "52k5KJbVTKhHRjM5VsjMdZNpvhuMYa75KJQuNyA3zgqd",
+            "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "owner": "G1XBdoFDrrpsirGdBtNy7hdtTtLeqFcDEcxQPW1qK6Nr",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "372501111",
+            "decimals": 6
+          }
+        ],
+        "post": [
+          {
+            "account": "Ce7B1M9u5yVEQWcHv8SPfgKJSN9N9FLAwL5hc5NVwHkP",
+            "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "6287848213",
+            "decimals": 6
+          },
+          {
+            "account": "52k5KJbVTKhHRjM5VsjMdZNpvhuMYa75KJQuNyA3zgqd",
+            "mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            "owner": "G1XBdoFDrrpsirGdBtNy7hdtTtLeqFcDEcxQPW1qK6Nr",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "0",
+            "decimals": 6
+          }
+        ]
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "accounts": [
+                "52k5KJbVTKhHRjM5VsjMdZNpvhuMYa75KJQuNyA3zgqd",
+                "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+                "Ce7B1M9u5yVEQWcHv8SPfgKJSN9N9FLAwL5hc5NVwHkP",
+                "G1XBdoFDrrpsirGdBtNy7hdtTtLeqFcDEcxQPW1qK6Nr"
+              ],
+              "data": "0c77ea33160000000006",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "G1XBdoFDrrpsirGdBtNy7hdtTtLeqFcDEcxQPW1qK6Nr",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07f000000f87da0ce010e60afedb22717bd63192f54145a3f965a33bb82d2c7029eb2ce1e208264a0df016eac9014b91988734f3e348ad1a462f94913f4079e8cad295158ca0a8db794be528fe115e4259739ef350356b329b97c1da8de841633ea77a07ac940785d305a73b034cb6d85e6b1806628e52e5270234707cafe46e1286963",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000120000000000000000000000000891c7ab9047eb087b5a988a2638e7056f67adc5c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b30000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef000000000000000000000000000000000000000000000000000000001633ea77000000000000000000000000000000000000000000000000000000000000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000002e4016f02e300000000000000000000000000000000000000000000000000000000000000202e4be982121a2df2aefea8ffd29f844a5be66066829a4c1ed82162fe48bc44d0000000000000000000000000be528fe115e4259739ef350356b329b97c1da8de000000000000000000000000891c7ab9047eb087b5a988a2638e7056f67adc5c000000000000000000000000dcd9578b51ef55239b6e68629d822a8d97c95b8600000000000000000000000000000000000000000000000000000000162e3b62000000000000000000000000000000000000000000000000039337b4fed241e9000000000000000000000000000000000000000000000000000000006b23e0ff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000001700000000000000000000000000000000000000000000000000000000000001c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000020df016eac9014b91988734f3e348ad1a462f94913f4079e8cad295158ca0a8db7000000000000000000000000000000000000000000000000000000000000001486af8f1049123b2a5db812b28a4d4fd40decdd04000000000000000000000000000000000000000000000000000000000000000000000000000000000000004101000000000000000000000000000000000000000000000000000000000005af15000000000000000000000000af3c63d376e4ced7156df8938502c73464162e800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18061,
+        "status": "executed",
+        "txHash": "0x882294643fe2c467be7e03fa445c0d30767df6d5b32d46501725a55a5e2c93e9",
+        "block": 84232577,
+        "message": "f87da0ce010e60afedb22717bd63192f54145a3f965a33bb82d2c7029eb2ce1e208264a0df016eac9014b91988734f3e348ad1a462f94913f4079e8cad295158ca0a8db794be528fe115e4259739ef350356b329b97c1da8de841633ea77a07ac940785d305a73b034cb6d85e6b1806628e52e5270234707cafe46e1286963"
+      }
+    },
+    {
+      "signature": "3f848qULrZk1rfA7pG23fCtvWxyqv74DmRZ2kHiTrC8EaQo3WX8yGYJtreCGhKoo1hSUP89ey8tKgAjpAiw6Mbnd",
+      "label": "a 9-decimal token deposit (a token the listing does not have)",
+      "providers": [
+        "https://solana-rpc.publicnode.com",
+        "https://api.mainnet-beta.solana.com"
+      ],
+      "slot": 482575172,
+      "time": "2026-12-17T10:39:29.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "28000000000",
+      "transaction": "AYTonGGePNBr6OLOSpNp7kejgXCuPnqCe9iH6JgfJMj+49MmRvHiMAMiEQelwCqyXKd9Q0XrQ0hLT0Q+DbZeUw6AAQAHDMufJkVaSFGV+JFueVcvpEtXWF6XytfmNsf7/iFH+zYCPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TnjyaBI3XiifN94xH44cdcxOQS0bHQaQaF+Pmd4Vx1EFRLzTbGKpevdq4Thd4nqPddvvhWBbJ8Ezw5RFdOxFE9uOZIS3Z4dEhFDOOMbppRVgjPayWRpSZpbIkEU9oQuLfYDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAJFM+hV+WHI7BTO2xMUWHpTPib6k+6Qx7qotf7E8SoCcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACVl3M7sTNsDkpYqlV8wZTk3bos9b0+hkDDfsGJnLXOoiphiKYbs6Qb75bt43EVntuhLw5gALympd+eOaw1VSpw7RKqkADpJLrHPOWVSC+A82SzPfgftAr0bfLOV6SlxroG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqX33+pAPHwymF1plMUaFbddjyv4ZE+ZtzOdxNHlKU/nrAwUABQLAXBUABQAJAwAAAAAAAAAABgsABwEGAgMICQoLBEyjNMjnjANFugAY7oQGAAAAFAAAADfkEGcOL98epr26W5t4wuRDOe9JIAAAAGv2+z07O+HvYAvEaBwRlqocuGq4iK04OLW7/+eGN6K8AA==",
+      "balances": [
+        {
+          "account": "EhrWtMedA7mFZBBFir1bppsk4WHEC81TyFnHbzENWETK",
+          "pre": 83780775,
+          "post": 83775775
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "GLBsG4mF51C8nmXNStu6FsAi5rreyVatpimh7DiwhFbi",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "2GyX1XwLmPh7PWQB2RVnoxvX62CXCf583DogzedHNrmB",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+          "pre": 1461600,
+          "post": 1461600
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [
+          {
+            "account": "GLBsG4mF51C8nmXNStu6FsAi5rreyVatpimh7DiwhFbi",
+            "mint": "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "299950750334359",
+            "decimals": 9
+          },
+          {
+            "account": "2GyX1XwLmPh7PWQB2RVnoxvX62CXCf583DogzedHNrmB",
+            "mint": "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+            "owner": "EhrWtMedA7mFZBBFir1bppsk4WHEC81TyFnHbzENWETK",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "28155048619",
+            "decimals": 9
+          }
+        ],
+        "post": [
+          {
+            "account": "GLBsG4mF51C8nmXNStu6FsAi5rreyVatpimh7DiwhFbi",
+            "mint": "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "299978750334359",
+            "decimals": 9
+          },
+          {
+            "account": "2GyX1XwLmPh7PWQB2RVnoxvX62CXCf583DogzedHNrmB",
+            "mint": "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+            "owner": "EhrWtMedA7mFZBBFir1bppsk4WHEC81TyFnHbzENWETK",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "155048619",
+            "decimals": 9
+          }
+        ]
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "accounts": [
+                "2GyX1XwLmPh7PWQB2RVnoxvX62CXCf583DogzedHNrmB",
+                "3rSPCLNEF7Quw4wX8S1NyKivELoyij8eYA2gJwBgt4V5",
+                "GLBsG4mF51C8nmXNStu6FsAi5rreyVatpimh7DiwhFbi",
+                "EhrWtMedA7mFZBBFir1bppsk4WHEC81TyFnHbzENWETK"
+              ],
+              "data": "0c0018ee840600000009",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "EhrWtMedA7mFZBBFir1bppsk4WHEC81TyFnHbzENWETK",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c080000000f87ea02a6188a61bb3a41bef96ede371159edba12f0e6000bca6a5df9e39ac35552a70a0cb9f26455a485195f8916e79572fa44b57585e97cad7e636c7fbfe2147fb36029437e410670e2fdf1ea6bdba5b9b78c2e44339ef49850684ee1800a06bf6fb3d3b3be1ef600bc4681c1196aa1cb86ab888ad3838b5bbffe78637a2bc",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000012000000000000000000000000014c65b1cdc0b821569081b1f77342da0d0cbf439000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b30000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000684ee1800000000000000000000000000000000000000000000000000000000000000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000284016f02e3000000000000000000000000000000000000000000000000000000000000002011e9435a62bf7caf6f00665dad60084bcd5be2bbd89acbc2a89eaa46008c4b1400000000000000000000000037e410670e2fdf1ea6bdba5b9b78c2e44339ef4900000000000000000000000014c65b1cdc0b821569081b1f77342da0d0cbf4390000000000000000000000007c7d53eecda37a87ce0d5bf8e0b24512a48dc9630000000000000000000000000000000000000000000000000000000684ee18000000000000000000000000000000000000000000000001afdb2c5ec41115eb66000000000000000000000000000000000000000000000000000000006b23bd0700000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000009200000000000000000000000000000000000000000000000000000000000001c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000020cb9f26455a485195f8916e79572fa44b57585e97cad7e636c7fbfe2147fb360200000000000000000000000000000000000000000000000000000000000000146249898219925c5d4b6de91e8e7c0c4a21142c78000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18059,
+        "status": "executed",
+        "txHash": "0xe51ffaf8e895d58a342d5dad40027a39dea4ce8815ab514fbe18f0f004825056",
+        "block": 84227763,
+        "message": "f87ea02a6188a61bb3a41bef96ede371159edba12f0e6000bca6a5df9e39ac35552a70a0cb9f26455a485195f8916e79572fa44b57585e97cad7e636c7fbfe2147fb36029437e410670e2fdf1ea6bdba5b9b78c2e44339ef49850684ee1800a06bf6fb3d3b3be1ef600bc4681c1196aa1cb86ab888ad3838b5bbffe78637a2bc"
+      }
+    },
+    {
+      "signature": "5RbgT5MjitpejdZGCCHQcj7P7qZCYjjnLHBKbP2VVh1gbNPJsWcV1rCAQcYTmeUNE4x8bax1XZrUgWzZRGsemd8m",
+      "label": "SOL deposit whose amount’s leading byte is 0x80 or more (3 SOL, 0xb2d05e00)",
+      "providers": [
+        "https://api.mainnet-beta.solana.com",
+        "https://solana-mainnet.gateway.tatum.io"
+      ],
+      "slot": 482394834,
+      "time": "2026-12-16T23:55:28.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "3000000000",
+      "transaction": "Ad1HwuurMxX16rJ5IFAa51OG0suISmlaywrZhGuepEdc27ArtDTto4lYbR+PdPmzljjxQXara4koKdlnecWh1gKAAQAGCpYHk8v0J712ktijLER0EDQdgyCZW76GHMiwc4OSwrHOPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TnWQcWDy3FNBDq0VvnZUr9lTVvesLJhhM7wKcjtheyvVTmSEt2eHRIRQzjjG6aUVYIz2slkaUmaWyJBFPaELi32AwZGb+UhFzL/7K26csOb57yM5bvF9xJrLEObOkAAAACRTPoVflhyOwUztsTFFh6Uz4m+pPukMe6qLX+xPEqAnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlZdzO7EzbA5KWKpVfMGU5N26LPW9PoZAw37BiZy1zqLtEqqQAOkkusc85ZVIL4DzZLM9+B+0CvRt8s5XpKXGugbd9uHXZaGT2cvhRs7reawctIXtX1s3kTqM9YV+/wCpF6qZfh6vdbUnpjzMKM971pAJ6L4QTGOKVHHHVJbNafQDBAAFAsBcFQAEAAkDAAAAAAAAAAAFCwAGAQIFBQcFCAkDTKM0yOeMA0W6AF7QsgAAAAAUAAAAd4WcqryCSksNJXX+M/WauaX24QYgAAAA7qXT4hSUuee9x+ZL8h4zG6lGS4TpXB/FqTCaIGF9sLYA",
+      "balances": [
+        {
+          "account": "B6ereuDEaD5WbyXQ67yXrkpdtDSZMdLkv9GfDTe1MWNy",
+          "pre": 3101500951,
+          "post": 101495951
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY",
+          "pre": 164175345674,
+          "post": 167175345674
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 271230698,
+          "post": 271230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [],
+        "post": []
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "11111111111111111111111111111111",
+              "accounts": [
+                "B6ereuDEaD5WbyXQ67yXrkpdtDSZMdLkv9GfDTe1MWNy",
+                "FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY"
+              ],
+              "data": "02000000005ed0b200000000",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "B6ereuDEaD5WbyXQ67yXrkpdtDSZMdLkv9GfDTe1MWNy",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07f000000f87da00000000000000000000000000000000000000000000000000000000000000000a0960793cbf427bd7692d8a32c447410341d8320995bbe861cc8b0738392c2b1ce9477859caabc824a4b0d2575fe33f59ab9a5f6e10684b2d05e00a0eea5d3e21494b9e7bdc7e64bf21e331ba9464b84e95c1fc5a9309a20617db0b6",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001200000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf636000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b30000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef00000000000000000000000000000000000000000000000000000000b2d05e00000000000000000000000000000000000000000000000000000000000000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000002e4016f02e30000000000000000000000000000000000000000000000000000000000000020ca1adbde222138487999fcddf53e9f1aae0188775e364fc5e0a657b0e4dbaa8700000000000000000000000077859caabc824a4b0d2575fe33f59ab9a5f6e1060000000000000000000000000c09e69a4528945de6d16c7e469dea6996fdf63600000000000000000000000013b70564b1ec12876b20fab5d1bb630311312f4f00000000000000000000000000000000000000000000000000000000b2a297400000000000000000000000000000000000000000000000000536f45c38553609000000000000000000000000000000000000000000000000000000006b23261200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000001c00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002400000000000000000000000000000000000000000000000000000000000000020960793cbf427bd7692d8a32c447410341d8320995bbe861cc8b0738392c2b1ce0000000000000000000000000000000000000000000000000000000000000014b3904dfa4f7b5162817c74ec167a31b90691a02b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000410100000000000000000000000000000000000000000000000000000000002dc6c0000000000000000000000000f9f4fb5cc1e4455f8c6fd0ca48090058443a5e7f0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 18052,
+        "status": "executed",
+        "txHash": "0x4ce276873a812c4b843911e87b7c2ee3c213da3c9fab2c1298e5c289e9168dbb",
+        "block": 84208842,
+        "message": "f87da00000000000000000000000000000000000000000000000000000000000000000a0960793cbf427bd7692d8a32c447410341d8320995bbe861cc8b0738392c2b1ce9477859caabc824a4b0d2575fe33f59ab9a5f6e10684b2d05e00a0eea5d3e21494b9e7bdc7e64bf21e331ba9464b84e95c1fc5a9309a20617db0b6"
+      }
+    },
+    {
+      "signature": "iAjeSBhb3w9gjCGgGpqaGHqFgKQijsmimyXVr35LwMLtxKidjLvXT6rvnGXGznd16RdTYEgdgwfRByPPZCmwqUP",
+      "label": "USDC deposit whose amount’s leading byte is 0x80 or more (11.941229 USDC, 0xb6372d)",
+      "providers": [
+        "https://api.mainnet-beta.solana.com",
+        "https://solana-mainnet.gateway.tatum.io"
+      ],
+      "slot": 479905514,
+      "time": "2026-12-10T18:46:53.000Z",
+      "status": "success",
+      "fee": 5000,
+      "amount": "11941229",
+      "transaction": "ASOAaD6aAUIzA6P253/rh5SQMS7exrNWNSHAzDnq3H18RW5Hp/bJJoMJtHzfPtT3CQZVcXdPCVZB6dIbIfn/SwSAAQAHDCslbBkJkRVp/sbLdIALlUXmPC0ylQvbhOMvO7wdphLOPzgtzb5x86UX8d9xNfLl8rkfFmr4bLmq+qguilgX+TkQvlNt1t733s5eE1QDrxSg+bbCGo1bcmtC4/Q5yevuO2CbFXAYaHlWrGhfkmqZ/y39Liuef9zlSwRldBVPg9FHOZIS3Z4dEhFDOOMbppRVgjPayWRpSZpbIkEU9oQuLfYDBkZv5SEXMv/srbpyw5vnvIzlu8X3EmssQ5s6QAAAAJFM+hV+WHI7BTO2xMUWHpTPib6k+6Qx7qotf7E8SoCcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACVl3M7sTNsDkpYqlV8wZTk3bos9b0+hkDDfsGJnLXOosb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11h7RKqkADpJLrHPOWVSC+A82SzPfgftAr0bfLOV6SlxroG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqanfaTgtFEWfIc3J5/qgpz0cPE5DMsoYb+aNuND9b/lAAwUABQLAXBUABQAJAwAAAAAAAAAABgsABwEGAgMICQoLBEyjNMjnjANFum01tgAAAAAAFAAAAGtgEh5aOwUgvdX6X0wO1PA+0jP6IAAAAKcZC8977zXs7/zgLOczeAMsNM/xYg7A8+MYa59UJ8P9AA==",
+      "balances": [
+        {
+          "account": "3uRdPhbitUCCkwKJtBPdQGCfuLz89rLTExr4KtPuuYt5",
+          "pre": 81187028,
+          "post": 81182028
+        },
+        {
+          "account": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+          "pre": 3404135,
+          "post": 3404135
+        },
+        {
+          "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+          "pre": 2039280,
+          "post": 2039280
+        },
+        {
+          "account": "7W7JABTGJ6nMAHqYVUFGv4nyAy5mi83Wns4A3aYMQsfk",
+          "pre": 754475,
+          "post": 754475
+        },
+        {
+          "account": "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms",
+          "pre": 5929920,
+          "post": 5929920
+        },
+        {
+          "account": "ComputeBudget111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH",
+          "pre": 1241440,
+          "post": 1241440
+        },
+        {
+          "account": "11111111111111111111111111111111",
+          "pre": 1,
+          "post": 1
+        },
+        {
+          "account": "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+          "pre": 953520,
+          "post": 953520
+        },
+        {
+          "account": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "pre": 564001705209,
+          "post": 564001705209
+        },
+        {
+          "account": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+          "pre": 1141440,
+          "post": 1141440
+        },
+        {
+          "account": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "pre": 261230698,
+          "post": 261230698
+        }
+      ],
+      "tokenBalances": {
+        "pre": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "10058389789",
+            "decimals": 6
+          },
+          {
+            "account": "7W7JABTGJ6nMAHqYVUFGv4nyAy5mi83Wns4A3aYMQsfk",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "3uRdPhbitUCCkwKJtBPdQGCfuLz89rLTExr4KtPuuYt5",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "11941229",
+            "decimals": 6
+          }
+        ],
+        "post": [
+          {
+            "account": "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "10070331018",
+            "decimals": 6
+          },
+          {
+            "account": "7W7JABTGJ6nMAHqYVUFGv4nyAy5mi83Wns4A3aYMQsfk",
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "owner": "3uRdPhbitUCCkwKJtBPdQGCfuLz89rLTExr4KtPuuYt5",
+            "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+            "amount": "0",
+            "decimals": 6
+          }
+        ]
+      },
+      "innerInstructions": [
+        {
+          "index": 2,
+          "instructions": [
+            {
+              "program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+              "accounts": [
+                "7W7JABTGJ6nMAHqYVUFGv4nyAy5mi83Wns4A3aYMQsfk",
+                "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+                "28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg",
+                "3uRdPhbitUCCkwKJtBPdQGCfuLz89rLTExr4KtPuuYt5"
+              ],
+              "data": "0c6d35b6000000000006",
+              "stackHeight": 2
+            },
+            {
+              "program": "GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB",
+              "accounts": [
+                "3uRdPhbitUCCkwKJtBPdQGCfuLz89rLTExr4KtPuuYt5",
+                "B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch",
+                "11111111111111111111111111111111",
+                "4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms"
+              ],
+              "data": "392822b2bd0a411a920000000000000000000000000000001400000060c5681bd1db4e50735c4ca3386005a4ba4937c07e000000f87ca0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a02b256c1909911569fec6cb74800b9545e63c2d32950bdb84e32f3bbc1da612ce946b60121e5a3b0520bdd5fa5f4c0ed4f03ed233fa83b6356da0a7190bcf7bef35eceffce02ce73378032c34cff1620ec0f3e3186b9f5427c3fd",
+              "stackHeight": 2
+            }
+          ]
+        }
+      ],
+      "details": "0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000120000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000600000000000000000000000000000000000000000000000000000000000000044095ea7b30000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000000b6356d000000000000000000000000000000000000000000000000000000000000000000000000000000006382d6ccd780758c5e8a6123c33ee8f4472f96ef0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000002e4016f02e300000000000000000000000000000000000000000000000000000000000000205846dbafe7b9f69c8eb1a5c60cdc5e0c5985826145be22837346a260c7ce697b0000000000000000000000006b60121e5a3b0520bdd5fa5f4c0ed4f03ed233fa000000000000000000000000c3f020057510ffe10ceb882e1b48238b43d78a5e0000000000000000000000000f78b995d113712deeb17d96638e9d7525d409c60000000000000000000000000000000000000000000000000000000000b5d8230000000000000000000000000000000000000000000000000000000000b594d1000000000000000000000000000000000000000000000000000000006b1af4c500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000687900000000000000000000000000000000000000000000000000000000000001c000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000024000000000000000000000000000000000000000000000000000000000000000202b256c1909911569fec6cb74800b9545e63c2d32950bdb84e32f3bbc1da612ce00000000000000000000000000000000000000000000000000000000000000144737794d6858414190ce21eb54fe3608d2c3848a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000041010000000000000000000000000000000000000000000000000000000000005d4a0000000000000000000000008c2477e46c44bbe2776c099c29a61e3d09db6b640000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "hub": {
+        "connSn": 17979,
+        "status": "executed",
+        "txHash": "0xea34cbc6d1b2d9a80ae1fd97cbd4264c86db343aa0b8bb74b8731e9def628d24",
+        "block": 83927417,
+        "message": "f87ca0c6fa7af3bedbad3a3d65f36aabc97431b1bbe4c2d2f6e0e47ca60203452f5d61a02b256c1909911569fec6cb74800b9545e63c2d32950bdb84e32f3bbc1da612ce946b60121e5a3b0520bdd5fa5f4c0ed4f03ed233fa83b6356da0a7190bcf7bef35eceffce02ce73378032c34cff1620ec0f3e3186b9f5427c3fd"
+      }
+    }
+  ]
+}

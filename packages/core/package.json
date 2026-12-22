@@ -1,8 +1,7 @@
 {
   "name": "@hana-id/core",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Pure TypeScript core of Journear Passport (formerly Hana ID; no DOM): byte layouts, CKD, derivation v1, signers, decoders, token checks and protocol message schemas.",
-  "private": true,
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",
@@ -46,6 +45,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
@@ -123,6 +123,7 @@
   "scripts": {
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
+    "prepublishOnly": "node -e \"console.error('Publish the .tgz from pack (docs/operations.md), not from this folder.'); process.exit(1)\"",
     "test": "vitest run",
     "test:anvil": "vitest run -c vitest.anvil.config.ts",
     "gen-vectors": "node scripts/gen-layout-vectors.mjs && node scripts/gen-derivation-vectors.mjs && node scripts/gen-derivation-near-vectors.mjs && node scripts/gen-derivation-solana-vectors.mjs && node scripts/gen-derivation-sui-vectors.mjs && node scripts/gen-identity-vectors.mjs && node scripts/gen-home-vectors.mjs && node scripts/gen-evm-sponsor-vectors.mjs && node scripts/gen-passkey-vectors.mjs && node scripts/gen-passkey-removal-vectors.mjs && node scripts/gen-passkey-signup-backup-vectors.mjs && node scripts/gen-wallet-fingerprint-vectors.mjs && node scripts/gen-activity-vectors.mjs",

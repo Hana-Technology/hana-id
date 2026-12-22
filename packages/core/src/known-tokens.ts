@@ -5,7 +5,12 @@
 //
 // Adding an entry: only an address the token's issuer publishes in its own documentation, with that page and the date
 // it was read beside the entry. An address a third party lists (an explorer label, an aggregator, a blog) is left out.
-// One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED).
+// One named exception: Solana mainnet USDC (SODAX_TYPES_SOLANA_USDC), whose match with Circle's page the Tech Lead checked
+// (D1175). And one standing exception, the Tech Lead's: a token used only in Sodax routes that no issuer's page lists may cite Sodax's published package
+// (@sodax/types) as its source, once the Tech Lead has checked it (SODAX_TYPES_SPOKE_USDT: Base's and Arbitrum's USDT;
+// for Arbitrum's, USDT0's page lists it but isn't relied on, as its row says).
+// And two rows whose source is their network's own page, not an issuer's, accepted by the Tech Lead: Sonic's USDT and
+// WETH, from Sonic Labs' contract addresses page.
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
 // test/known-tokens.test.ts checks every entry's shape and source, that the Stellar asset contracts are the ones the
 // listed assets derive to, and that every token of the mainnet demo (MAINNET_DEMO, still the source of the demo's
@@ -18,7 +23,7 @@
 // 3) by network and the coin's type as Sui prints it (`0x` and 64 hex characters, `::module::NAME`), compared exactly.
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 
-/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network, a Solana cluster. */
+/** Where a token lives: an EVM chain ID, a Stellar network passphrase, a NEAR network, a Solana cluster or a Sui network. */
 export type TokenNetwork =
   | { readonly kind: 'evm'; readonly chainId: number }
   | { readonly kind: 'stellar'; readonly networkPassphrase: string }
@@ -82,17 +87,33 @@ const READ_SUI = '2026-12-16';
 const READ_SUI_MAINNET = '2026-12-17';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
+/** The day the Tech Lead checked the Sonic rows and Base's and Arbitrum's USDT (the Sonic sign-off). */
+const READ_SONIC_TOKENS = '2026-12-22';
+/**
+ * Sonic Labs' contract addresses page, section "Sonic Mainnet", tab "Tokens": Wrapped S (wS), Wrapped Ether (WETH), USDC
+ * and USDT "(Bridged)". Sonic Labs issues wS and runs the Gateway bridge that mints WETH.
+ */
+const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses';
+/**
+ * Sodax's packaged Base and Arbitrum USDT (`BASE_MAINNET`, `ARBITRUM_MAINNET`: USDT with these addresses and 6 decimals),
+ * which the Sodax hub names back for its USDT vault's two spoke members (test/fixtures/sodax-usdt-vault-reads.json). The
+ * source for both rows by the Tech Lead's rule for tokens used only in Sodax routes.
+ */
+const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
+const checkedToken = (symbol: string, name: string, decimals: number, sources: readonly string[]): KnownTokenEntry =>
+  Object.freeze({ symbol, name, decimals, kind: 'token', sources, read: READ_SONIC_TOKENS });
+const spokeUsdt = (): KnownTokenEntry => checkedToken('USDT', 'Tether USD', 6, [SODAX_TYPES_SPOKE_USDT]);
+
 /**
  * Solana mainnet USDC (M3c): the one exception to "only an address the issuer publishes". The id is the one
- * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; it is not yet checked
- * against Circle's page by a person. That check is a switch-on step (the M3 plan's section 4, step 6), and until then
- * nothing signs on Solana mainnet. The decimals are Circle's (CIRCLE_DECIMALS). When the check is done, the entry takes
- * CIRCLE_USDC in place of this source and the day it was read. (Sui mainnet USDC, the same id as MAINNET_DEMO's, cites
+ * @sodax/types 2.4.0 lists and Sodax's hub names back (`assetInfo`), the same as MAINNET_DEMO's; the Tech Lead checked it
+ * against Circle's page on 2026-12-18 and it matches (D1175 point 3; a switch-on step, the M3 plan's section 4, step 6).
+ * The decimals are Circle's (CIRCLE_DECIMALS). The entry may take CIRCLE_USDC and that day in place of this source. (Sui mainnet USDC, the same id as MAINNET_DEMO's, cites
  * Circle's page since piece M5b: READ_SUI_MAINNET.)
  */
-const SODAX_TYPES_UNCHECKED = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo; not yet checked against Circle’s page by a person)';
+const SODAX_TYPES_SOLANA_USDC = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo)';
 const READ_SOLSUI_MAINNET = '2026-12-17';
-const mainnetUsdcUnchecked = (): KnownTokenEntry => Object.freeze({ ...usdc([SODAX_TYPES_UNCHECKED, CIRCLE_DECIMALS]), read: READ_SOLSUI_MAINNET });
+const solanaMainnetUsdc = (): KnownTokenEntry => Object.freeze({ ...usdc([SODAX_TYPES_SOLANA_USDC, CIRCLE_DECIMALS]), read: READ_SOLSUI_MAINNET });
 
 const usdc = (sources: readonly string[] = [CIRCLE_USDC, CIRCLE_DECIMALS]): KnownTokenEntry => Object.freeze({ symbol: 'USDC', name: 'USD Coin', decimals: 6, kind: 'token', sources, read: READ });
 const eurc = (): KnownTokenEntry => Object.freeze({ symbol: 'EURC', name: 'Euro Coin', decimals: 6, kind: 'token', sources: [CIRCLE_EURC, CIRCLE_DECIMALS], read: READ });
@@ -115,17 +136,44 @@ const PUB_EURC = stellarAsset('EURC', CIRCLE_EURC);
 const TEST_USDC = stellarAsset('USDC', CIRCLE_USDC);
 const TEST_EURC = stellarAsset('EURC', CIRCLE_EURC);
 
-/** The reviewed list. Seeded conservatively: only what the issuers' own pages list. */
+/**
+ * The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_SOLANA_USDC, the
+ * Sodax-route exception (SODAX_TYPES_SPOKE_USDT) and Sonic's USDT and WETH (Sonic Labs' page).
+ */
 export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
   evm: Object.freeze({
     // Mainnets.
     1: Object.freeze({ '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48': usdc(), '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c': eurc() }), // Ethereum
     10: Object.freeze({ '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85': usdc() }), // OP Mainnet
     137: Object.freeze({ '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359': usdc() }), // Polygon PoS
-    8453: Object.freeze({ '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': usdc(), '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': eurc() }), // Base
-    42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc() }), // Arbitrum One
+    // Base. Its USDT (checked by the Tech Lead 2026-12-22): Base's standard-bridge copy of Tether's Ethereum USDT
+    // (`l1Token` is Tether's USDT, `l2Bridge` is 0x4200…0010); neither Tether nor Base publishes it, so Sodax's package.
+    8453: Object.freeze({
+      '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913': usdc(),
+      '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': eurc(),
+      '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt(),
+    }),
+    // Arbitrum One. Its USDT (checked by the Tech Lead 2026-12-22) is USDT0, owned by the Safe USDT0's docs list; its
+    // contract calls itself "USD₮0" and the window says "USDT", as Sodax's SDK shows it (the Tech Lead's answer,
+    // 2026-12-21). Tether's own page doesn't list it. USDT0's docs page (docs.usdt0.to/technical-documentation/deployments)
+    // lists this address, but that domain now redirects to docs.tenet.network, which couldn't be explained, so the Tech
+    // Lead chose Sodax's package.
+    42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc(), '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9': spokeUsdt() }),
     // Circle's page read again 2026-12-17 for its Avalanche C-Chain row (Sodax piece F4).
     43114: Object.freeze({ '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E': Object.freeze({ ...usdc(), read: READ_AVALANCHE }) }), // Avalanche C-Chain
+    // Sonic mainnet, checked by the Tech Lead 2026-12-22. Each was also read from the chain by two providers
+    // (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals).
+    146: Object.freeze({
+      // wS: Sonic Labs' page (Sonic Labs issues it). The Tech Lead looked at its verified code on sonicscan.
+      '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': checkedToken('wS', 'Wrapped Sonic', 18, [SONIC_LABS_CONTRACTS]),
+      // USDC: Circle's address page, row "Sonic", read 2026-12-22. The row's date is that page's: Circle's decimals page, also
+      // cited, was not read again that day. An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
+      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_TOKENS }),
+      // USDT: Sonic Labs' page, "USDT (Bridged)"; no page names an issuer, and the Tech Lead accepts this one as the source.
+      '0x6047828dc181963ba44974801FF68e538dA5eaF9': checkedToken('USDT', 'Tether USD', 6, [SONIC_LABS_CONTRACTS]),
+      // WETH ("Wrapped Ether on Sonic"): Sonic Labs' page, accepted the same way; its minter is Sonic Labs' Gateway bridge.
+      '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': checkedToken('WETH', 'Wrapped Ether', 18, [SONIC_LABS_CONTRACTS]),
+    }),
     // Test networks.
     11155111: Object.freeze({ '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238': usdc(), '0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4': eurc() }), // Ethereum Sepolia
     84532: Object.freeze({ '0x036CbD53842c5426634e7929541eC2318f3dCF7e': usdc(), '0x808456652fdb597867f38412077A9182bf77359F': eurc() }), // Base Sepolia
@@ -167,9 +215,9 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
       '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU': Object.freeze({ ...usdc(), read: READ_SOLANA }),
       HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr: Object.freeze({ ...eurc(), read: READ_SOLANA }),
     }),
-    // USDC only, the mainnet demo's (MAINNET_DEMO.solana.tokens, pinned equal by test): see SODAX_TYPES_UNCHECKED.
+    // USDC only, the mainnet demo's (MAINNET_DEMO.solana.tokens, pinned equal by test): see SODAX_TYPES_SOLANA_USDC.
     mainnet: Object.freeze({
-      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: mainnetUsdcUnchecked(),
+      EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: solanaMainnetUsdc(),
     }),
   }),
   sui: Object.freeze({
@@ -180,13 +228,36 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
       '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI }),
     }),
     // Circle's USDC page, row "Sui" (mainnet), read 2026-12-17 by an agent for piece M5b (the Sodax Sui reader's hub
-    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Nothing signs a Sui
-    // mainnet transaction yet (Sui is testnet only for the vault).
+    // asset table names it): the Tech Lead's check of Circle's page is still owed (M5 plan section 7). Since M3e the vault
+    // signs a Sui mainnet send only under the staff mainnet demo's rule (no manifest turns it on).
     mainnet: Object.freeze({
       '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC': Object.freeze({ ...usdc(), read: READ_SUI_MAINNET }),
     }),
   }),
 }) as KnownTokenList;
+
+// The review is the Tech Lead's, the only signer (an agent's read never counts as the review). A row moves into
+// KNOWN_TOKENS in the reviewed change that records the Tech Lead's check (its `owed` done, its sources then the ones
+// the check confirmed), or is deleted if the check fails; each row stands alone, so dropping one touches nothing else.
+/**
+ * A row read but not yet reviewed. Not on KNOWN_TOKENS: knownToken and every reader of the list never see it, so it
+ * changes nothing. Deleting a row never clears its token: the mainnet demo takes a token only once its row is on KNOWN_TOKENS with the
+ * same address, symbol and decimals (mainnet-demo.ts rowCleared), so a deleted row's token stays out.
+ */
+export interface KnownTokenAwaiting extends KnownTokenEntry {
+  // The check is the Tech Lead's.
+  /** What still has to be checked before the row can be listed. */
+  readonly owed: string;
+}
+
+// The rows awaiting the Tech Lead. The Sonic rows and Base's and Arbitrum's USDT were checked on 2026-12-22 and moved to
+// KNOWN_TOKENS. A new row is added here first, with what is owed.
+/**
+ * The rows not yet reviewed, by network as KNOWN_TOKENS is. None today.
+ */
+export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenAwaiting>>>> } = Object.freeze({
+  evm: Object.freeze({}),
+});
 
 /**
  * The entry for exactly this id on exactly this network, or null. EVM addresses match in any letter case (one

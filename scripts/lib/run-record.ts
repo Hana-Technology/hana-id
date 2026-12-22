@@ -25,19 +25,27 @@ import { repoRoot } from '@hana-id/env';
 import { ensureSecretDir, DIR_MODE, FILE_MODE, secretsDir } from './secrets.ts';
 
 /** The commands that write a run record. */
-export const RUN_COMMANDS = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate', 'contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify'] as const;
+export const RUN_COMMANDS = ['deploy:all', 'deploy:env', 'deploy:prepare', 'deploy:migrate', 'contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify', 'coop-canary', 'sdk-tag', 'sdk-tarballs'] as const;
 export type RunCommand = (typeof RUN_COMMANDS)[number];
 /** The contract upgrade's steps (lib/contract-upgrade.ts STEPS): their runs are linked by build and proposal (D1093). */
 export const CONTRACT_COMMANDS = ['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify'] as const;
 export type ContractCommand = (typeof CONTRACT_COMMANDS)[number];
 export const isContractCommand = (c: string): c is ContractCommand => (CONTRACT_COMMANDS as readonly string[]).includes(c);
 /**
- * The kept runs are counted per group (D1093): the full deploys (deploy:all, deploy:env), the step-by-step ones
- * (deploy:prepare, deploy:migrate), and the contract upgrade's steps. Prepares run often: they never push out a deploy.
+ * The release steps the deploy console runs (the COOP check: the COOP canary; the SDK tag; the SDK tarballs). Not a
+ * deploy: never a deploy's latest.
  */
-export type RunGroup = 'deploy' | 'deploy-step' | 'contract';
+export const RELEASE_COMMANDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'] as const;
+export const isReleaseCommand = (c: string): c is (typeof RELEASE_COMMANDS)[number] => (RELEASE_COMMANDS as readonly string[]).includes(c);
+/**
+ * The kept runs are counted per group (D1093): the full deploys (deploy:all, deploy:env), the step-by-step ones
+ * (deploy:prepare, deploy:migrate), the contract upgrade's steps, and the release steps (the COOP check, the SDK tag and tarballs). Prepares
+ * and COOP checks run often: they never push out a deploy.
+ */
+export const RUN_GROUPS = ['deploy', 'deploy-step', 'contract', 'release'] as const;
+export type RunGroup = (typeof RUN_GROUPS)[number];
 export const runGroup = (command: string): RunGroup =>
-  /^contract[:-]/u.test(command) ? 'contract' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
+  /^contract[:-]/u.test(command) ? 'contract' : /^(?:coop-canary|sdk-tag|sdk-tarballs)(?![a-z])/u.test(command) ? 'release' : /^deploy[:-](?:prepare|migrate)(?![a-z])/u.test(command) ? 'deploy-step' : 'deploy';
 /** deploy:all's own legs; deploy:env's steps follow inside `workers`. */
 export const LEGS = ['install', 'prepare', 'confirm', 'migrate', 'workers'] as const;
 export type Leg = (typeof LEGS)[number];
@@ -72,6 +80,13 @@ export type RunEvent =
    * after it. Public values only: never a key, a signature or a transaction.
    */
   | { type: 'upgrade'; codeHash: string; proposal?: number; member?: string; layout?: number }
+  /**
+   * A restore point deploy:migrate took just before it changed a database (also in deploy:all's record): a D1's Time
+   * Travel bookmark (`key` its group: api, issuer, console, watchdog), or for the usage ledger (`key` ledger, no db or
+   * bookmark) the time before it, which is the event's own time. A bookmark is not a secret: it only names a moment
+   * of the database for `wrangler d1 time-travel restore`. So a crashed run's restore commands can be given exactly.
+   */
+  | { type: 'restore-point'; key: string; db?: string; bookmark?: string }
   | {
       type: 'run-ended';
       verdict: RunVerdict;
@@ -434,6 +449,15 @@ const STEP_ID = /^[a-z0-9-]{1,40}$/u;
 const LOG_NAME = /^\d{2}-[a-z0-9-]{1,40}\.log$/u;
 const HEAD = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 const ENV = /^[a-z0-9-]{1,40}$/u;
+/** A database's group in deploy:migrate (deploy-prepare.ts databasesOf: ledger, api, issuer, console, watchdog). */
+const DB_KEY = /^[a-z]{2,20}$/u;
+/** A D1 database's name (Cloudflare: letters, digits, `-`, `_`). */
+export const D1_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+/**
+ * A D1 Time Travel bookmark, as `wrangler d1 time-travel info` prints it ("⚠️ The current bookmark is '…'", or the
+ * JSON's "bookmark"): four hex groups, 8-8-8-32 (docs/operations.md shows one). Matched whole: never through redact.
+ */
+export const BOOKMARK = /^[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}$/u;
 const TAG = /^[a-z0-9-]{1,60}$/u;
 /** A NEAR code hash (base58 of 32 bytes). */
 const CODE_HASH = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/u;
@@ -491,6 +515,14 @@ export function sanitizeEvent(e: unknown): RunEvent | null {
       const f = pick(r.for, ['confirm', 'env-name'] as const);
       return f ? { type: 'waiting', for: f } : null;
     }
+    case 'restore-point': {
+      const key = name(r.key, DB_KEY);
+      if (!key) return null;
+      if (key === 'ledger') return r.db === undefined && r.bookmark === undefined ? { type: 'restore-point', key } : null;
+      const db = name(r.db, D1_NAME);
+      const bookmark = name(r.bookmark, BOOKMARK);
+      return db && bookmark ? { type: 'restore-point', key, db, bookmark } : null;
+    }
     case 'tag':
       return { type: 'tag', tag: name(r.tag, TAG) ?? null, pushed: r.pushed === true, ...opt('why', text(r.why)) };
     case 'upgrade': {
@@ -525,7 +557,7 @@ export function sanitizeEvent(e: unknown): RunEvent | null {
 
 export const RUNS_DIR = 'runs';
 /** A run id: its start time (UTC), the command, 6 random hex characters. */
-export const RUN_ID_RE = /^\d{8}T\d{6}Z-(?:deploy-(?:all|env|prepare|migrate)|contract-(?:prepare|propose|approve|execute|verify))-[0-9a-f]{6}$/u;
+export const RUN_ID_RE = /^\d{8}T\d{6}Z-(?:deploy-(?:all|env|prepare|migrate)|contract-(?:prepare|propose|approve|execute|verify)|coop-canary|sdk-tag|sdk-tarballs)-[0-9a-f]{6}$/u;
 /** The group of a run id (its command). */
 const idGroup = (id: string): RunGroup => runGroup(id.slice(17));
 export const RUN_LOG = 'run.log';

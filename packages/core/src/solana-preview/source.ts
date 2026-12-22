@@ -16,6 +16,9 @@
 // slot. Approve's re-check is one simulateTransaction per provider. Nothing here is sent to the network, signed or kept;
 // the only data leaving the browser is the two addresses and the unsigned transaction (D1095 point 5).
 //
+// A Sodax deposit's check (deposit-check.ts; the approval window's) runs the same way: genesis every time, the watched accounts,
+// then the unsigned run with its inner instructions asked for (`innerInstructions: true`), on mainnet only.
+//
 // D1173: the staff mainnet demo's test run may rest on one provider (PublicNode). Only with `oneProvider: true` and
 // `network: 'mainnet'` (the window passes it only in a demo build): its one reading stands for both sides of the same
 // agreement (agreeSolanaReads(a, a), agreeTokenReads(…, a, a, …)), so every shape, slot and exact-change rule still
@@ -26,6 +29,7 @@ import type { PreviewTransport } from '../evm-preview/types.ts';
 import { SOLANA_GENESIS_HASH_OF, type SolanaCheckNetwork, decodeSolanaMessage, isSolanaCheckNetwork, encodeSolanaTransaction, solanaPlainTransfer } from '../solana/codec.ts';
 import { base58 } from '@scure/base';
 import { agreeSolanaReads } from './agree.ts';
+import { type SolanaDepositCheck, type SolanaDepositCheckRequest, type SolanaDepositProviderRead, agreeDepositReads, parseDepositSimulation, solanaDepositKeys, solanaDepositWatched } from './deposit-check.ts';
 import { SolanaReadError, parseAccounts, parseSimulation, rpcResult } from './parse.ts';
 import { agreeTokenReads, tokenKeyIndex, tokenWatched } from './token-check.ts';
 import { SOLANA_RENT_SYSVAR, parseTokenSimulation } from './token-parse.ts';
@@ -80,6 +84,17 @@ export interface SolanaTestRunSource {
    * first five back; then agreeTokenReads, with its one retry at the later slot.
    */
   tokenCheck(req: SolanaTokenCheckRequest, signal: AbortSignal): Promise<SolanaTokenCheck>;
+}
+
+/**
+ * The Sodax deposit's check (deposit-check.ts), on the same providers and spacing. Per provider: getGenesisHash every
+ * time, getMultipleAccounts of the watched accounts (the signer, the vault, the signer's token account for a token),
+ * then simulateTransaction of the unsigned deposit with the same accounts back and its inner instructions; then
+ * agreeDepositReads, with its one retry at the later slot. Approve's re-check runs it again whole (sameDepositCheck).
+ * Never rejects. The approval window's held check of a Sodax deposit (preview/solana-deposit-check.ts) asks it.
+ */
+export interface SolanaDepositCheckSource {
+  depositCheck(req: SolanaDepositCheckRequest, signal: AbortSignal): Promise<SolanaDepositCheck>;
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -167,7 +182,7 @@ function tokenWireOf(req: SolanaTokenCheckRequest, network: SolanaCheckNetwork):
 const sameSend = (a: SolanaTokenSend, b: SolanaTokenSend): boolean => (Object.keys(a) as (keyof SolanaTokenSend)[]).every((k) => a[k] === b[k]) && Object.keys(a).length === Object.keys(b).length;
 
 /** The test run on two providers (on one in the staff mainnet demo only, D1173). */
-export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource {
+export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRunSource & SolanaDepositCheckSource {
   const network = o.network;
   if (!isSolanaCheckNetwork(network)) throw new TypeError('solana-preview: network must be devnet or mainnet');
   const count: number = o.endpoints.length;
@@ -220,10 +235,11 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
     }
   }
 
-  const simulateParams = (wire: string, watched: readonly string[], minContextSlot: number | null) => [
+  const simulateParams = (wire: string, watched: readonly string[], minContextSlot: number | null, innerInstructions = false) => [
     wire,
     {
       encoding: 'base64',
+      ...(innerInstructions ? { innerInstructions: true } : {}),
       sigVerify: false,
       replaceRecentBlockhash: false,
       commitment: SOLANA_TEST_RUN_COMMITMENT,
@@ -260,6 +276,23 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
       const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
       const back = watched.slice(0, TOKEN_WATCHED_AFTER);
       const sim = parseTokenSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, back, Math.max(before.slot, minContextSlot ?? 0)), signal), back.length, keys);
+      if (sim.slot < before.slot) return { kind: 'unavailable', why: 'malformed' };
+      return { kind: 'read', beforeSlot: before.slot, slot: sim.slot, before: before.accounts, simulation: sim.simulation };
+    } catch (e) {
+      return { kind: 'unavailable', why: whyOf(e, signal) };
+    }
+  }
+
+  /** One provider's reading of a deposit: genesis every time, the watched accounts, then the run with its inner instructions. */
+  async function depositRead(ep: Endpoint, wire: string, keys: readonly string[], outer: number, watched: readonly string[], minContextSlot: number | null, signal: AbortSignal): Promise<SolanaDepositProviderRead> {
+    try {
+      const genesis = await call(ep, 'getGenesisHash', [], signal);
+      if (genesis !== genesisHash) {
+        ep.proved = false;
+        return { kind: 'unavailable', why: 'chain' };
+      }
+      const before = parseAccounts(await call(ep, 'getMultipleAccounts', [watched, { commitment: SOLANA_TEST_RUN_COMMITMENT, encoding: 'base64', ...(minContextSlot === null ? {} : { minContextSlot }) }], signal), watched.length);
+      const sim = parseDepositSimulation(await call(ep, 'simulateTransaction', simulateParams(wire, watched, Math.max(before.slot, minContextSlot ?? 0), true), signal), watched.length, keys, outer);
       if (sim.slot < before.slot) return { kind: 'unavailable', why: 'malformed' };
       return { kind: 'read', beforeSlot: before.slot, slot: sim.slot, before: before.accounts, simulation: sim.simulation };
     } catch (e) {
@@ -312,6 +345,40 @@ export function solanaTestRunSource(o: SolanaTestRunSourceOptions): SolanaTestRu
         if (first.kind !== 'retry') return first;
         const [c, d] = (await both(first.minContextSlot)) as [SolanaTokenProviderRead, SolanaTokenProviderRead];
         const second = agreeTokenReads(req.send, w.keys, c, d, true);
+        return second.kind === 'retry' ? { kind: 'disagree' } : second;
+      } catch {
+        return { kind: 'unavailable', why: 'network' };
+      }
+    },
+    async depositCheck(req, signal) {
+      // Sodax deposits are on mainnet only: a source for another network has none to check.
+      if (network !== 'mainnet') return { kind: 'unavailable', why: 'unsupported' };
+      let wire: string;
+      let keys: string[] | null;
+      let outer: number;
+      try {
+        const message = decodeSolanaMessage(req.messageBytes);
+        keys = solanaDepositKeys(req, message);
+        outer = message.instructions.length;
+        wire = base64Encode(encodeSolanaTransaction([new Uint8Array(64)], req.messageBytes));
+      } catch {
+        keys = null;
+        outer = 0;
+        wire = '';
+      }
+      if (keys === null) return { kind: 'unavailable', why: 'unsupported' };
+      const k = keys;
+      const watched = solanaDepositWatched(req.expected);
+      const both = async (min: number | null) => {
+        const reads = await Promise.all(endpoints.map((ep) => depositRead(ep, wire, k, outer, watched, min, signal)));
+        return single ? [reads[0], reads[0]] : reads;
+      };
+      try {
+        const [a, b] = (await both(null)) as [SolanaDepositProviderRead, SolanaDepositProviderRead];
+        const first = agreeDepositReads(req, k, a, b, false);
+        if (first.kind !== 'retry') return first;
+        const [c, d] = (await both(first.minContextSlot)) as [SolanaDepositProviderRead, SolanaDepositProviderRead];
+        const second = agreeDepositReads(req, k, c, d, true);
         return second.kind === 'retry' ? { kind: 'disagree' } : second;
       } catch {
         return { kind: 'unavailable', why: 'network' };

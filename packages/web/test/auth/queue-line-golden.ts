@@ -78,12 +78,19 @@ export function drawWindow(msg: Record<string, unknown>, opts: { sponsor?: boole
   return html;
 }
 
-/** Every fixture at every place, by `placeName`: `#app`'s HTML with `over` on top of the test env. */
-export function queueWindows(over: Partial<HanaEnv> = {}): Record<string, string> {
+/** The names `queueWindows` draws, in its order: every fixture, every variant, then the automatic-approvals window. */
+export const queueSources = (): readonly string[] => [...FIXTURES.map((f) => f.name), ...VARIANTS.map((v) => v.name), 'consent'];
+
+/**
+ * Every fixture at every place, by `placeName`: `#app`'s HTML with `over` on top of the test env. `only`: one of
+ * `queueSources()`, for a test that takes them one at a time.
+ */
+export function queueWindows(over: Partial<HanaEnv> = {}, only?: string): Record<string, string> {
   const out: Record<string, string> = {};
+  const wanted = (name: string): boolean => only === undefined || only === name;
   vi.useFakeTimers();
   try {
-    for (const f of FIXTURES)
+    for (const f of FIXTURES.filter((x) => wanted(x.name)))
       for (const place of PLACES) {
         const m = f.make();
         m.id = 'f'.repeat(32);
@@ -91,9 +98,9 @@ export function queueWindows(over: Partial<HanaEnv> = {}): Record<string, string
         m.queued = place[1];
         out[placeName(f.name, place)] = drawWindow(m, { sponsor: f.sponsor === true, over });
       }
-    for (const v of VARIANTS)
+    for (const v of VARIANTS.filter((x) => wanted(x.name)))
       for (const place of PLACES) out[placeName(v.name, place)] = drawWindow(coinSend({ ...v.over, id: 'f'.repeat(32), position: place[0], queued: place[1] }), { over });
-    for (const place of PLACES) out[placeName('consent', place)] = drawWindow(consentAt(place[0], place[1]), { over });
+    if (wanted('consent')) for (const place of PLACES) out[placeName('consent', place)] = drawWindow(consentAt(place[0], place[1]), { over });
   } finally {
     vi.useRealTimers();
   }

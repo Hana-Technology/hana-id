@@ -204,7 +204,47 @@ export function renderRun(r, o = {}) {
 
 // ---- The Deploy button ----
 
-const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks' };
+const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks', 'contract-prepare': 'Building', 'contract-verify': 'Checking', 'contract-propose': 'Propose', 'contract-approve': 'Approve', 'contract-execute': 'Execute' };
+/** Build and Check: the contract's runs in the same slot. */
+const CONTRACT_KIND = { 'contract-prepare': 'Build', 'contract-verify': 'Check' };
+/** Propose, Approve and Execute: the runs that sign (a console started with --sign). */
+export const SIGN_STEP = { 'contract-propose': 'propose', 'contract-approve': 'approve', 'contract-execute': 'execute' };
+/** How a signing step's send ended. */
+export const SEND_LINE = { sent: 'Sent.', 'not-sent': 'Not sent.', unsure: 'Not sure yet. Checking…' };
+
+/** A council member's short name: council-b for hana-id-council-b-dev1.testnet (else the whole account). */
+export function memberShort(a) {
+  const m = /^(?:[a-z0-9]+-)*?(council-[a-z0-9]+)(?:-[a-z0-9]+)*\./u.exec(String(a ?? ''));
+  return m ? m[1] : String(a ?? '');
+}
+/** A time on the chain's clock, as the hour, minute and second. */
+export const clock = (ms) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
+/** A signing run's title: its button. */
+const signTitle = (r) => (r.kind === 'contract-approve' ? `Approve as ${esc(memberShort(r.input?.member))}` : r.kind === 'contract-propose' ? `Propose as ${esc(memberShort(r.input?.member))}` : 'Execute');
+
+/** Why a contract step ended badly: its last REFUSED or FAILED line, or its error. */
+function stepReason(r) {
+  const line = [...r.lines].reverse().find((l) => /^(REFUSED|FAILED): /u.test(l));
+  return line ? line.replace(/^(REFUSED|FAILED): /u, '') : r.error ?? '';
+}
+
+/** How a run of this console ended, in one line; a signing step's with Try again when the env is not waiting on a check. */
+function endedLine(r, d) {
+  if (SIGN_STEP[r.kind]) {
+    const why = r.exit === 0 ? '' : stepReason(r);
+    const again = d?.sign && !d.unsure && r.exit !== 0 && r.send === 'not-sent' && !d.busy
+      ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="sign" data-step="${SIGN_STEP[r.kind]}"${r.input?.member ? ` data-member="${esc(r.input.member)}"` : ''}${r.input?.proposal !== undefined ? ` data-proposal="${esc(r.input.proposal)}"` : ''}>Try again</button></div>`
+      : '';
+    return `<p class="sub">${signTitle(r)}: ${esc(SEND_LINE[r.send] ?? '')}${why ? ` ${esc(why)}` : ''}</p>${again}`;
+  }
+  const c = CONTRACT_KIND[r.kind];
+  if (c) {
+    if (r.exit === 0) return `<p class="sub">${c === 'Check' ? 'Check passed.' : 'Built.'}</p>`;
+    const why = stepReason(r);
+    return `<p class="sub">${c} failed${why ? `: ${esc(why)}` : '.'}</p>`;
+  }
+  return `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>`;
+}
 
 /**
  * The Deploy box: the buttons, or the run the console runs now (its question and its text), or the last one's end.
@@ -214,13 +254,16 @@ const KIND_TITLE = { deploy: 'Deploying', checks: 'Running the checks' };
 export function renderDeploy(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
   if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
-  const r = d.run;
+  // The COOP check shows in the Release box; here it only makes the console busy.
+  const r = d.run && !isReleaseKind(d.run.kind) ? d.run : null;
   const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>${r.done ? 'Output of the last run here' : 'Output'}</summary><pre class="log" id="deploy-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
-    const title = r.kind === 'resume' ? `Resuming from ${esc(r.from)}` : KIND_TITLE[r.kind] ?? 'Deploying';
+    const title = r.kind === 'resume' ? `Resuming from ${esc(r.from)}` : SIGN_STEP[r.kind] ? signTitle(r) : KIND_TITLE[r.kind] ?? 'Deploying';
     const q = r.question;
-    const ask = q
+    const ask = q?.sign
+      ? signQuestion(q, o)
+      : q
       ? `<div class="jp-alert jp-alert-warning confirm">
           <p>${q.code ? `Read the plan below, then type <code>${esc(q.code)}</code> or <code>${esc(q.env)}</code> to deploy.` : `Type <code>${esc(q.env)}</code> to go on.`}</p>
           <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
@@ -228,19 +271,181 @@ export function renderDeploy(d, o = {}) {
           <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
         </div>`
       : '';
-    return `<div class="row"><div><div class="big">${title}</div><div class="sub">${esc(when(r.startedAt))} · from this page</div></div>${statusBadge('running')}</div>${err}${ask}${lines(true)}`;
+    const stop = !q && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">${title}</div><div class="sub">${esc(when(r.startedAt))} · from this page</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
   }
-  const busy = d.busy ? `<p class="muted">The console is deploying ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
   const off = busy || o.sending ? ' disabled' : '';
   const buttons = `<div class="actions">
       <button type="button" class="jp-btn jp-btn-primary" data-act="start" data-kind="deploy"${off}>Deploy</button>
       ${d.next?.resume ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="resume" data-from="${esc(d.next.resume)}"${off}>Resume from ${esc(d.next.resume)}</button>` : ''}
       ${d.next?.checks ? `<button type="button" class="jp-btn jp-btn-secondary" data-act="start" data-kind="checks"${off}>Run the checks again</button>` : ''}
     </div>`;
-  const ended = r ? `<p class="sub">${r.exit === 0 ? 'Finished.' : 'Stopped. What happened is under Last deploy.'}${r.error ? ` ${esc(r.error)}` : ''}</p>` : '';
-  return `${busy}${err}${buttons}
+  const ended = r ? endedLine(r, d) : '';
+  const lost = d.next?.lost ? lostNote(d.next.lost, Boolean(d.next.resume)) : '';
+  return `${busy}${err}${buttons}${lost}
     <p class="muted">The same steps as <code>pnpm deploy:all ${esc(o.env ?? '<env>')}</code>. If wrangler has a question, the step stops and you finish it in your terminal.</p>
     ${ended}${lines(false)}`;
+}
+
+// ---- Release: the COOP check, the SDK tag, the tarballs ----
+
+/** The release steps' run kinds (src/release.ts RELEASE_KINDS). */
+const RELEASE_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
+const isReleaseKind = (k) => RELEASE_KINDS.includes(k);
+
+/** The COOP check's result line by its exit code (src/release.ts COOP_RESULT, COOP_EXIT): the canary's 0, 1, 2, then the console's. */
+export const COOP_RESULT = {
+  0: 'COOP check passed.',
+  1: "COOP check found a problem. Don't release.",
+  2: "COOP check couldn't finish. Run it again.",
+  124: 'COOP check took over 5 minutes: stopped.',
+  130: 'COOP check stopped.',
+};
+export const coopResult = (exit) => COOP_RESULT[exit] ?? "COOP check didn't run.";
+/** The same by the run's outcome (src/release.ts COOP_EXIT's keys). */
+const OUTCOME_EXIT = { pass: 0, finding: 1, inconclusive: 2, failed: 3, timeout: 124, stopped: 130 };
+const COOP_ALERT = { 0: 'success', 1: 'danger' };
+/** Why a pass was not noted (src/release.ts NOT_NOTED). */
+const NOT_NOTED = {
+  dirty: 'Not noted: the checkout has changes. Commit or stash, then run it again.',
+  moved: 'Not noted: HEAD moved while it ran. Run it again.',
+  write: 'Not noted: coop-passed.json could not be written.',
+};
+
+/** A COOP check's result line, from its structured result (else its exit code). */
+export function coopResultLine(r) {
+  const res = r.result;
+  if (!res) return { exit: r.exit, text: coopResult(r.exit) };
+  const exit = OUTCOME_EXIT[res.outcome] ?? r.exit;
+  const extra = res.noted ? `Noted for ${short(res.noted, 12)}.` : res.notNoted ? (NOT_NOTED[res.notNoted] ?? '') : '';
+  return { exit, text: [coopResult(exit), extra, res.cleared ? 'The earlier pass is removed.' : ''].filter(Boolean).join(' ') };
+}
+
+/** A size in bytes, as a person reads it. */
+const size = (n) => (n >= 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+
+/** The tarballs and their sums (src/sdk-release.ts TarballFile), with the folder they are in. */
+function tarballTable(folder, files) {
+  if (!folder || !files || !files.length) return '';
+  const rows = files.map((f) => `<tr><td><code>${esc(f.name)}</code></td><td>${esc(size(f.size))}</td><td><code class="sum">${esc(f.sha256)}</code></td></tr>`).join('');
+  return `<p class="sub">Folder: <code>${esc(folder)}</code> <button type="button" class="jp-btn jp-btn-secondary" data-act="copy" data-text="${esc(folder)}">Copy</button></p>
+    <table class="tarballs"><thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** The SDK tag's result line (src/sdk-release.ts SdkTagResult). */
+export function sdkTagLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not pushed.' };
+  if (res.outcome === 'pushed') return { kind: 'success', text: `Pushed ${res.tag} on ${short(res.commit ?? '', 7)}.` };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Not pushed. Nothing was tagged.' };
+  return { kind: 'danger', text: `Not pushed: ${res.why ?? 'see the output'}` };
+}
+
+/** The tarballs' result line (src/sdk-release.ts TarballResult). */
+export function tarballLine(res) {
+  if (!res) return { kind: 'warning', text: 'Not built.' };
+  if (res.outcome === 'built') return { kind: 'success', text: res.already ? 'Built already. A rebuild from the tag gives the same sums.' : 'Built. SHA256SUMS checked.' };
+  if (res.outcome === 'stopped') return { kind: 'warning', text: 'Stopped. Nothing was written to the folder.' };
+  return { kind: 'danger', text: `Not built: ${res.why ?? 'see the output'}` };
+}
+
+const RUNNING_TITLE = { 'coop-canary': 'COOP check…', 'sdk-tag': 'Tagging…', 'sdk-tarballs': 'Building tarballs…' };
+const RUNNING_SUB = { 'coop-canary': 'up to 5 min', 'sdk-tag': 'asks before it pushes', 'sdk-tarballs': 'a few minutes' };
+
+/**
+ * The Release box: the COOP check, the SDK tag and the tarballs; a run while it runs (the tag's question, Stop, its
+ * output), its result, the last COOP pass noted for a commit, and the tarballs already built.
+ * @param {any} d the deploy state (/api/deploy)
+ * @param {{error?: string, sending?: boolean, now?: number}} [o]
+ */
+export function renderRelease(d, o = {}) {
+  if (!d) return '<p class="muted">Reading…</p>';
+  if (d.error) return `<div class="jp-alert jp-alert-danger">${esc(d.error)}</div>`;
+  const r = d.run && isReleaseKind(d.run.kind) ? d.run : null;
+  const err = o.error ? `<div class="jp-alert jp-alert-danger">${esc(o.error)}</div>` : '';
+  const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>Output</summary><pre class="log" id="release-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
+  if (r && !r.done) {
+    const q = r.question;
+    const ask = q && q.push
+      ? `<div class="jp-alert jp-alert-warning confirm">
+          <p>Pushes <code>${esc(q.push.tag)}</code> on <code title="${esc(q.push.commit)}">${esc(short(q.push.commit, 7))}</code>. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
+          <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
+          <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Push</button>
+          <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+        </div>`
+      : '';
+    const stop = !ask && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
+    return `<div class="row"><div><div class="big">${RUNNING_TITLE[r.kind]}</div><div class="sub">${esc(when(r.startedAt))} · ${RUNNING_SUB[r.kind]}</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
+  }
+  const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
+  const off = busy || o.sending ? ' disabled' : '';
+  let result = '';
+  if (r && r.kind === 'coop-canary') {
+    const line = coopResultLine(r);
+    result = `<div class="jp-alert jp-alert-${COOP_ALERT[line.exit] ?? 'warning'}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tag') {
+    const line = sdkTagLine(r.result);
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>`;
+  } else if (r && r.kind === 'sdk-tarballs') {
+    const line = tarballLine(r.result);
+    const res = r.result;
+    // Sums that differ: the folder's and the rebuild's, both shown.
+    const both = res?.existing ? `<p class="sub">In the folder:</p>${tarballTable(res.folder, res.existing)}<p class="sub">From the rebuild:</p>${tarballTable(res.folder, res.files)}` : '';
+    result = `<div class="jp-alert jp-alert-${line.kind}">${esc(line.text)}</div>${res?.outcome === 'built' ? tarballTable(res.folder, res.files) : both}`;
+  }
+  const p = d.coopPass;
+  const age = p ? (o.now ?? Date.now()) - Date.parse(p.passedAt) : 0;
+  const expired = p && (p.expired || !(age >= 0) || age > (p.maxAgeMs ?? 86_400_000));
+  const pass = p
+    ? `<p class="sub">Last pass: <code title="${esc(p.commit)}">${esc(short(p.commit))}</code> · ${esc(when(p.passedAt))}${expired ? ` · ${badge('warning', 'expired')} (over 24 h: run it again)` : ` · ${esc(duration(age))} ago`}</p>`
+    : '<p class="sub">No COOP pass yet.</p>';
+  const sdk = d.sdk ?? null;
+  const tagLabel = sdk && sdk.version ? `Tag sdk-v${esc(sdk.version)}` : 'Tag SDK';
+  const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
+  const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
+  // The tarballs already in the release folder (shown when the last run here didn't just show them).
+  // What the folder says it was built from; only a build or rebuild here confirms it.
+  const bf = sdk && sdk.builtFrom;
+  const builtLine = bf
+    ? bf.confirmed
+      ? `<p class="sub">Tarballs built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>):</p>`
+      : `<p class="sub">Folder says: built from <code>${esc(bf.tag)}</code> (<code>${esc(short(bf.commit, 7))}</code>) on ${esc(when(bf.builtAt))}. Not confirmed here yet: Build tarballs rebuilds and compares.</p>`
+    : '';
+  const built = sdk && sdk.files && sdk.files.length && bf && !(r && r.kind === 'sdk-tarballs' && r.result?.outcome === 'built') ? `${builtLine}${tarballTable(sdk.folder, sdk.files)}` : '';
+  return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>
+    ${result}${pass}${sdkNote}${built}
+    <p class="muted">Run the COOP check before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>
+    <p class="muted">The SDK tag goes on the deployed develop commit, after the deploy's checks and a COOP check pass. The tarballs are built from the tag.</p>${lines(false)}`;
+}
+
+/**
+ * A signing step's question: "What is signed" (public values only), then the code to type. Its input takes the code
+ * only (data-env is empty).
+ */
+function signQuestion(q, o) {
+  const s = q.sign;
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  return `<div class="jp-alert jp-alert-warning confirm">
+      <p><strong>What is signed</strong></p>
+      <dl class="three">${row('Signed by', esc(s.signedBy))}${row('Key', `<code>${esc(s.key)}</code> <span class="muted">${esc(s.keyFile)}</span>`)}${row('To', esc(s.to))}${row('Call', esc(s.call))}${row('Arguments', `<code>${esc(s.args)}</code>`)}${row('Deposit', esc(s.deposit))}${row('Gas', esc(s.gas))}</dl>
+      <p>Signs one transaction. Type <code>${esc(q.code)}</code> to send.</p>
+      <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="">
+      <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Send</button>
+      <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
+    </div>`;
+}
+
+/**
+ * After a deploy that ended without a word: one line (under Resume, or why there is none) and, for a stop in the
+ * databases, what to do in the terminal (text and commands to copy; the console runs none of them).
+ * @param {{line: string, recovery: {text?: string, cmd?: string}[]}} l
+ * @param {boolean} resumable
+ */
+function lostNote(l, resumable) {
+  const steps = (l.recovery ?? []).map((x) => `<li>${x.text ? esc(x.text) : ''}${x.cmd ? cmdLine(x.cmd) : ''}</li>`).join('');
+  return `<div class="${resumable ? 'sub' : 'jp-alert jp-alert-warning'} lost"><p>${esc(l.line)}</p>${steps ? `<ul class="recovery">${steps}</ul>` : ''}</div>`;
 }
 
 /** Whether an answer typed in the Deploy box is one the question takes: the plan's code or the env name. */
@@ -270,10 +475,74 @@ export function upgradeLegs(c, chainNow) {
 }
 
 /**
+ * Propose, Approve and Execute, by where the upgrade stands: one button per council member (a key is never picked for
+ * the person); Approve for the members who have not voted on this build's proposal; Execute once the chain's clock
+ * passes the wait. Off without --sign, and while an unclear send is checked.
+ * @param {any} c the contract view
+ * @param {number} chainNow
+ * @param {{off: boolean, sign?: boolean, unsure?: boolean}} a
+ */
+function signButtons(c, chainNow, a) {
+  const b = c.build;
+  if (!b || b.from === 'executed') return '';
+  if (!a.sign) return '<p class="muted">Signing is off. Start with <code>--sign</code>.</p>';
+  const off = a.off || a.unsure ? ' disabled' : '';
+  const btn = (step, label, extra = '') => `<button type="button" class="jp-btn jp-btn-primary" data-act="sign" data-step="${step}"${extra}${off}>${label}</button>`;
+  const note = a.unsure ? `<p class="muted">${esc(SEND_LINE.unsure)}</p>` : '';
+  if (b.from === 'prepared') return `${note}<div class="actions">${c.members.map((x) => btn('propose', `Propose as ${esc(memberShort(x))}`, ` data-member="${esc(x)}"`)).join('')}</div>`;
+  if (b.from === 'proposal') {
+    const prop = c.proposals.filter((p) => p.upgradeTo === b.codeHash).at(-1);
+    if (!prop) return note;
+    const voted = new Set([...prop.approvals, ...prop.rejections]);
+    const left = prop.needed - prop.approvals.length;
+    const more = left === 1 ? '<p class="sub">Needs one more approval.</p>' : '';
+    return `${note}${more}<div class="actions">${c.members.filter((x) => !voted.has(x)).map((x) => btn('approve', `Approve as ${esc(memberShort(x))}`, ` data-member="${esc(x)}" data-proposal="${esc(prop.id)}"`)).join('')}</div>`;
+  }
+  if (b.from === 'pending' && c.pending) {
+    const ready = chainNow >= c.pending.readyAtMs;
+    const line = ready ? 'Ready to execute.' : `Execute from ${esc(clock(c.pending.readyAtMs))} (chain time).`;
+    // Never sent by itself: the button turns on, and a person presses it and types the code.
+    return `${note}<p class="sub">${line}</p><div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="sign" data-step="execute"${ready ? off : ' disabled'}>Execute</button></div>`;
+  }
+  return note;
+}
+
+/**
+ * Build and Check (contract:prepare, contract:verify): runs of the console's one slot, shown in the Deploy box.
+ * @param {any} c the contract view
+ * @param {{off: boolean, elsewhere?: boolean}|null|undefined} a null: the console has no buttons
+ */
+function contractButtons(c, a) {
+  if (!a) return '';
+  const checkFirst = c.build?.from === 'executed';
+  const off = a.off ? ' disabled' : '';
+  const btn = (step, label, primary) => `<button type="button" class="jp-btn ${primary ? 'jp-btn-primary' : 'jp-btn-secondary'}" data-act="contract" data-step="${step}"${off}>${label}</button>`;
+  const note = a.elsewhere ? '<p class="muted">A contract step is running in a terminal.</p>' : '';
+  // Build again while the council votes on (or has passed) a build: asked first, the env name typed.
+  const ask = a.confirming && buildUnderWay(c)
+    ? `<div class="jp-alert jp-alert-warning confirm">
+        <p>An upgrade is under way. Build again? It replaces the build the council is voting on. Type <code>${esc(c.env)}</code> to build.</p>
+        <div class="actions"><input id="build-confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-env="${esc(c.env)}">
+        <button type="button" class="jp-btn jp-btn-primary" data-act="build-confirm" disabled>Build</button>
+        <button type="button" class="jp-btn jp-btn-secondary" data-act="build-cancel">Cancel</button></div>
+      </div>`
+    : '';
+  return `${note}${ask || `<div class="actions">${btn('build', 'Build', !checkFirst)}${btn('check', 'Check', checkFirst)}</div>`}
+    <p class="muted">Build: <code>contract:prepare</code>. Check: <code>contract:verify</code>. No keys; output under Deploy.</p>
+    <p class="muted">Don't switch branches while it builds.</p>`;
+}
+
+/** An upgrade is in flight: a proposal for a build, or a passed one waiting to execute. Build then asks first. */
+export const buildUnderWay = (c) => c?.build?.from === 'proposal' || c?.build?.from === 'pending';
+
+/**
  * @param {any} c the contract view
  * @param {number} chainNow the chain's time now (ms): its block time plus the time since
+ * @param {{actions?: {off: boolean, elsewhere?: boolean, confirming?: boolean, sign?: boolean, unsure?: boolean}|null}} [o] the
+ *   Build and Check buttons (none: status only); confirming: Build was pressed while an upgrade is under way; sign: the
+ *   console was started with --sign (Propose, Approve, Execute); unsure: an unclear send is being checked
  */
-export function renderContract(c, chainNow) {
+export function renderContract(c, chainNow, o = {}) {
   if (!c) return '<p class="muted">Reading…</p>';
   if (c.error) return `<div class="jp-alert jp-alert-danger">${esc(c.error)}</div>`;
   if (c.problem) return `<p class="muted">${esc(c.problem)}</p>`;
@@ -315,11 +584,14 @@ export function renderContract(c, chainNow) {
     : '';
   return `
     <div class="row"><div><div class="big">${big}</div><div class="sub">${liveLine}</div></div>${pill}</div>
-    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${props}${source}
+    ${findings}${b ? legs(upgradeLegs(c, chainNow)) : ''}${next}${o.actions ? signButtons(c, chainNow, o.actions) : ''}${contractButtons(c, o.actions)}${props}${source}
     <p class="muted">Council: ${esc(c.members.join(', '))} (${esc(c.dao ?? '')}). One vote per person.</p>`;
 }
 
 // ---- History ----
+
+/** Commands shown by another name in the history. */
+const COMMAND_NAMES = { 'coop-canary': 'COOP check', 'sdk-tag': 'SDK tag', 'sdk-tarballs': 'SDK tarballs' };
 
 /** @param {any} r runs view */
 export function renderHistory(r) {
@@ -337,12 +609,72 @@ export function renderHistory(r) {
       }
       const t = h.tag;
       const run = h.run;
-      const what = [run ? esc(run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}` : badge('success', 'Tagged');
+      const what = [run ? esc(COMMAND_NAMES[run.command] ?? run.command) : 'tag', t ? esc(t.name) : '', t?.prs !== null && t?.prs !== undefined ? `${esc(t.prs)} PR${t.prs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      const resumed = run?.resumedBy ? ` <span class="muted">resumed by the run of ${esc(when(run.resumedBy.at))}</span>` : '';
+      const status = run ? `${statusBadge(run.status)}${run.failedAt && run.status !== 'pass' ? ` <span class="muted">at ${esc(run.failedAt)}</span>` : ''}${resumed}` : badge('success', 'Tagged');
       return `<tr><td>${esc(when(h.at))}</td><td>${what}</td><td>${status}</td><td class="num">${run ? esc(duration(run.durationMs)) : ''}</td></tr>`;
     })
     .join('');
   return `<div class="jp-table-wrap"><table class="jp-table"><tbody>${rows}</tbody></table></div>
     ${r.unreadable ? `<p class="muted">${esc(r.unreadable)} record(s) could not be read.</p>` : ''}
     <p class="muted">Runs and contract steps from this machine (.secrets/&lt;env&gt;/runs/); tags from git.</p>`;
+}
+
+const PR_STATE = { OPEN: ['info', 'open'], MERGED: ['success', 'merged'], CLOSED: ['neutral', 'closed'] };
+const PR_MERGEABLE = { MERGEABLE: 'can merge', CONFLICTING: 'has conflicts', UNKNOWN: 'merge state unknown' };
+const count = (l) => (Array.isArray(l) ? l.length : 0);
+/** The real count when the server sent one (the list is cut), else the list's length. */
+const real = (n, l) => (Number.isInteger(n) && n >= count(l) ? n : count(l));
+/** What a pass carries besides the pass, as deploy:env lists it: skipped steps, retried tests, earlier failures. */
+function stampExtras(s) {
+  const parts = [];
+  if (real(s.skippedCount, s.skipped)) parts.push(`${real(s.skippedCount, s.skipped)} skipped`);
+  if (real(s.flakyCount, s.flaky)) parts.push(`${real(s.flakyCount, s.flaky)} passed only on a retry`);
+  if (real(s.earlierFailuresCount, s.earlierFailures)) parts.push(`${real(s.earlierFailuresCount, s.earlierFailures)} failed in an earlier run`);
+  if (!parts.length) return { text: '', details: '' };
+  const items = [...(s.skipped ?? []).map((x) => `Skipped: ${x}`), ...(s.flaky ?? []).map((x) => `Retry: ${x}`), ...(s.earlierFailures ?? []).map((x) => `Earlier failure: ${x}`)];
+  return { text: `, with ${parts.join(', ')}`, details: `<details><summary>Details</summary><ul class="held">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` };
+}
+/** A recorded full check: passed (and what it carries), too old, dated ahead, or none. */
+const stampLine = (s) => {
+  if (!s) return 'Full check: commit not fetched here.';
+  if (s.status === 'none') return 'No full check yet.';
+  if (s.status === 'future') return `Full check dated in the future${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}: run it again.`;
+  if (s.status === 'old') return 'Full check too old: run it again.';
+  const x = stampExtras(s);
+  return `Full check passed${s.finishedAt ? ` (${esc(when(s.finishedAt))})` : ''}${esc(x.text)}.${x.details}`;
+};
+
+/**
+ * The Release panel (read only): next against develop, the held PRs, the release PR and the full checks.
+ * @param {any} p the /api/release answer
+ */
+export function renderReleasePanel(p) {
+  if (!p) return '<p class="muted">Reading…</p>';
+  if (p.error) return `<div class="jp-alert jp-alert-danger">${esc(p.error)}</div>`;
+  const n = p.next ?? {};
+  const ahead = Number.isSafeInteger(n.ahead) ? n.ahead : null;
+  const nextLine =
+    ahead === null ? 'next or develop not fetched here.' : ahead === 0 ? 'next has nothing new for develop.' : `next is ${esc(ahead)} commit${ahead === 1 ? '' : 's'} ahead of develop.`;
+  const fetched = p.fetchedAt ? `<p class="sub">Last fetched ${esc(when(p.fetchedAt))}. The console doesn't fetch.</p>` : '<p class="sub">Never fetched here.</p>';
+  const nextStamp = n.commit ? `<div class="sub">next <code title="${esc(n.commit)}">${esc(short(n.commit, 7))}</code>: ${stampLine(n.stamp)}</div>` : '';
+  const h = p.held ?? {};
+  const held = h.error
+    ? `<p class="sub">Held: ${esc(h.error)}</p>`
+    : Array.isArray(h.prs) && h.prs.length
+      ? `<p class="sub">Held (not in the release):</p><ul class="held">${h.prs.map((x) => `<li>#${esc(x.number)} ${esc(x.title)}</li>`).join('')}</ul>${Number(h.more) > 0 ? `<p class="sub">and ${esc(Number(h.more))} more</p>` : ''}`
+      : '<p class="sub">Held: none.</p>';
+  const r = p.release;
+  let rel = '<p class="sub">No release branch.</p>';
+  if (r) {
+    const pr = r.pr;
+    if (pr) {
+      const base = pr.intoDevelop ? `Into <code>${esc(pr.base)}</code>` : `${badge('warning', 'not into develop')} (base <code>${esc(pr.base)}</code>)`;
+      const mismatch = r.headMatches === false ? `<p class="jp-alert jp-alert-warning">GitHub's head <code>${esc(short(pr.head, 7))}</code> differs from the fetched branch${r.local ? ` (<code>${esc(short(r.local, 7))}</code>)` : ''}. Fetch, or check the PR.</p>` : '';
+      const check = pr.intoDevelop ? `: ${stampLine(r.stamp)}` : '';
+      rel = `<p>Release PR #${esc(pr.number)} <code>${esc(r.branch)}</code> ${badge(...(PR_STATE[pr.state] ?? ['neutral', pr.state]))}</p>
+        <div class="sub">${base}${pr.state === 'OPEN' ? ` · ${esc(PR_MERGEABLE[pr.mergeable] ?? PR_MERGEABLE.UNKNOWN)}` : ''} · head <code title="${esc(pr.head)}">${esc(short(pr.head, 7))}</code>${check}</div>${mismatch}`;
+    } else rel = `<p><code>${esc(r.branch)}</code></p><p class="sub">${esc(r.error ?? 'No PR for this branch.')}</p>`;
+  }
+  return `<p>${nextLine}</p>${fetched}${nextStamp}${rel}${held}<p class="muted">To hold a PR out of a release, add the <code>hold</code> label on GitHub. Read only: merge on GitHub.</p>`;
 }

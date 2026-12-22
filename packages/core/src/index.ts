@@ -3,7 +3,7 @@
 // (`@hana-id/core/derivation`), signers, approval decoders, the ID-token check and the protocol message schemas.
 
 /** Package version, kept equal to package.json (test/index.test.ts). */
-export const VERSION = '0.9.0';
+export const VERSION = '0.10.0';
 
 export * from './addresses.ts';
 export * from './api-request-id.ts';
@@ -60,3 +60,5 @@ export * from './decode/json.ts';
 // - EVM addresses: addresses.ts's parseEvmAddress (→ bytes) and isEvmAddress are the root's; decode/hex.ts's string
 //   forms stay at `@hana-id/core/decode`.
 export { bytesToBigInt, checksumAddress, parseHex0x, toHex0x } from './decode/hex.ts';
+// Sodax's hub wallet of a spoke user (offline, the factory's formula): the add-on checks a Solana deposit's relay data with it.
+export { sodaxHubWallet } from './sodax-deposit.ts';

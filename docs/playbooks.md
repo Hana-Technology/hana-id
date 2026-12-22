@@ -27,7 +27,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Pending removal of a key Google still publishes](#published-key-removal) | critical | `published_key_removal` |
 | [Pending key change for an issuer the watchdog cannot check](#unverifiable-key-change) | critical | `unverifiable_key_change` |
 | [First run: an active key not in Google's JWKS](#unknown-active-key-first-run) | critical | `unknown_active_key_first_run` |
-| [Governance change](#governance-change) | critical | `governance_change`, `passkey_config_unavailable` |
+| [Governance change](#governance-change) | critical | `governance_change`, `passkey_config_unavailable`, `code_hash_unread` |
 | [The watchdog acted again for an open incident](#watchdog-acted-again) | critical | `automatic_action` |
 | [A cancel, pause or updater-key deletion the watchdog sent failed](#protective-action-failed) | critical | `protective_action_failed` |
 | [The watchdog can't act](#watchdog-cannot-act) | critical | `not_a_watchdog`, `watchdog_key_missing`, `wrong_network`, `pins_invalid` |
@@ -40,6 +40,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [The watchdog's confirmation of a Google key failed](#confirm-failed) | warning | `confirm_failed` |
 | [Key change confirmed, executed or cancelled (info)](#key-change-lifecycle) | info | `key_change_confirmed`, `key_change_executed`, `key_change_cancelled` |
 | [A scheduled config change came into force (info)](#config-matured) | info | `config_matured` |
+| [The signer's code hash recorded as a baseline (info)](#code-hash-baseline) | info | `code_hash_baseline` |
 | [The watchdog's first run (info)](#watchdog-first-run) | info | `first_run` |
 | [Relayer running out of funds (balance or a pool key's allowance)](#relayer-out-of-funds) | critical | `relayer_balance_critical`, `relayer_allowance_critical`, `relayer_pool_empty`, `relayer_balance_low`, `relayer_allowance_low` |
 | [Email signer policy differs from the pins](#signer-policy-mismatch) | critical | `signer_policy_mismatch`, `signer_policy_transition` |
@@ -402,15 +403,17 @@ At its first run (empty D1) the watchdog found an active kid that Google doesn't
 
 ### Governance change
 
-`governance-change` · critical · alert kinds: `governance_change`, `passkey_config_unavailable`
+`governance-change` · critical · alert kinds: `governance_change`, `passkey_config_unavailable`, `code_hash_unread`
 
-An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.
+An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passkey removal wait included) or console-audience change, a passkey address added or dropped, a pause or unpause, a raised session floor, new code on the signer, the owner DAO's code or policy, or the owner's immediate issuer actions. Alert only: confirm the council meant it.
 
 **Signals**
 
 - Critical `governance_change` page with one line per change (`field: before -> after`, lists as removed / added).
-- Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`.
+- Fields: `pending_upgrade`, `owner`, `pending_owner`, `pending_withdrawal`, `watchdogs`, `updater_keys`, `pending_updater_keys`, the delays, `console_audiences`, `paused`, `unpaused_at_ms`, `sessions_valid_from_ms`, `owner_code_hash`, `owner_policy`, `issuer`, `issuer_keys`, `email_issuer`, `email_issuer_keys`, `email_signer_policy`, `unrecorded_wallets`, `exit_clients`, `pending_exit_clients`, `retire_delay_ms`, `pending_retire_delay`, `passkey_origins`, `pending_passkey_origins`, `mpc`, `ckd_domain_id`, `state_version`, `code_hash`.
+- `code_hash`: the signer's code hash differs from the last run's. Normally the run after an executed upgrade; on a dev env whose `governance_delay_ms` is under 5 min it can be the first sign of the upgrade (its `pending_upgrade` came and went between two runs). With no council upgrade at all it was a `DeployContract` signed with the signer's full-access key (sandbox-dev only). `details.views: "unread"`: the hash was read but the views failed (new code that broke one), so nothing else was diffed this run. Not seen: code swapped and swapped back between two runs, or an RPC that keeps answering the old hash.
 - Critical `passkey_config_unavailable:<reason>`: `get_passkey_config` failed (`read_failed`), answered in another shape (`malformed`) or is missing on a contract whose `state_version` is 6 or more (`missing`). The passkey addresses are not diffed until a good read, which is then judged against the last good one.
+- Critical `code_hash_unread`: the signer's code hash (`view_account`) failed while its views read. Every protective step still ran on the views; only the code was not checked. The last stored hash is kept, so the next run that reads it compares with it (and pages `code_hash` if the code changed meanwhile).
 
 **Impact**
 
@@ -449,14 +452,21 @@ An upgrade, owner transfer, withdrawal, watchdog, updater-key, delay (the passke
    corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
    ```
 
-5. **A removed Google kid Google still publishes** (who: the Tech Lead). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
+5. **New code on the signer** (who: the Tech Lead). `code_hash` changed: match `after` with the hash of the upgrade the council executed (`upgrade_executed` / `state_migrated` in the signer's receipts, `contract:verify`). No executed council upgrade with that hash: someone deployed with a key on the signer account (sandbox-dev keeps a full-access key): treat that key as compromised and follow [unexpected-owner-action](#unexpected-owner-action). With `details.views: "unread"` the new code broke a view: until the views read again the watchdog takes no protective action (no cancel, confirm or pause) and diffs nothing, so treat it as urgent and read the key queue and governance by hand (`admin <env> governance:status`) until it reports a full run again. `code_hash_unread`: read the signer's `view_account` code hash yourself (`governance:status`, `contract:verify`) and match it as above; one that persists while other reads work is the RPC failing (or lying about) that one read, so check the watchdog's RPC.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> owner:proposals
+   corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
+   ```
+
+6. **A removed Google kid Google still publishes** (who: the Tech Lead). `issuer_keys` lost a kid without a queued removal (`remove_issuer_key`): logins signed with it break until the updater re-proposes it and it waits the issuer-key delay.
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env> --dry-run
    corepack pnpm --filter @hana-id/scripts run post-google-keys <env>
    ```
 
-6. **A DAO policy that is no longer 2 of 3** (who: the Tech Lead). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
+7. **A DAO policy that is no longer 2 of 3** (who: the Tech Lead). `owner_policy` or `owner_code_hash` changed: `deploy-contract` now blocks on every run and `governance:status` reports it. Unless it was a planned member change, the council itself was reshaped: follow [unexpected-owner-action](#unexpected-owner-action).
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run deploy-contract <env>
@@ -948,6 +958,37 @@ A delay decrease (the passkey removal wait included) or a console-audience, shar
 - `get_config()` matches the manifest.
 
 **Refs:** [`docs/contract-interface.md#delays`](contract-interface.md#delays), D86 (`docs/decisions.md`) · **See also:** [unexpected-owner-action](#unexpected-owner-action)
+
+<a id="code-hash-baseline"></a>
+
+### The signer's code hash recorded as a baseline (info)
+
+`code-hash-baseline` · info · alert kinds: `code_hash_baseline`
+
+The watchdog's last stored snapshot had no signer code hash, so this run's hash became the baseline without a comparison.
+
+**Signals**
+
+- Info `code_hash_baseline` with `details.code_hash`.
+
+**Impact**
+
+- Expected once, at the first run of the watchdog build that reads the code hash. Code deployed before that run is not compared: it is taken as the starting point.
+
+**Steps**
+
+1. **Check the baseline is the code the council deployed** (who: the Tech Lead). Match `details.code_hash` with the hash of the last upgrade the council executed (`contract:verify`, or `upgrade_executed` in the signer's receipts). Another hash, or this alert again without a watchdog deploy (its stored snapshot was replaced): follow [governance-change](#governance-change)'s "New code on the signer". If it follows a `code_hash_unread`, no earlier hash was compared, so check this one by hand before trusting it.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> governance:status
+   curl -H "authorization: Bearer $(jq -r .WATCHDOG_STATUS_TOKEN .secrets/<env>/watchdog-secrets.json)" https://<workerName>.<subdomain>.workers.dev/status
+   ```
+
+**Verify**
+
+- Later runs raise no `code_hash_baseline`; a later code change pages `governance_change` (`code_hash`).
+
+**Refs:** [`docs/operations.md#watchdog-alerts-runbook`](operations.md#watchdog-alerts-runbook) · **See also:** [governance-change](#governance-change), [watchdog-compromised](#watchdog-compromised)
 
 <a id="watchdog-first-run"></a>
 
@@ -1626,7 +1667,7 @@ An `evm_relay_stuck` security event, or the System status tile “Gas sponsorshi
 
 1. **Read the tile** (who: anyone). Open System status. The tile says why in one sentence and what to do as numbered steps. The code for engineers under it (for example `relayer_cannot_send · insufficient_funds`) is what to quote to an engineer.
 
-2. **Do the steps** (who: the Tech Lead). Follow the numbered steps on the tile. Most often the relayer wallet is out of test ETH: first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from a Base Sepolia faucet, once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
+2. **Do the steps** (who: the Tech Lead). Follow the numbered steps on the tile. Most often the relayer wallet is out of its test coins (test ETH; test S on Sonic testnet): first open the wallet on the block explorer, and if money went out in transfers nobody at Journear made, stop and tell an engineer now (the next step); otherwise send the amount the tile names to its address from the faucet the tile names (a Base Sepolia faucet; the Sonic testnet faucet on Sonic testnet), once (the tile's balance can be up to 30 s old: press Check again on the tile to see the new amount, never send twice). It restarts by itself within 2 minutes of the money arriving (D890, where the settings switch it on), and the tile then says “Restarted by itself after a refill”: you don't need to press Resume. Press Resume on the Gas sponsorship page only when the tile says it can't or hasn't restarted by itself (it already restarted by itself 3 times today, it ran out again within 30 minutes of restarting by itself, the relayer saw another problem during the pause, restarting by itself is switched off in the settings, there is no second network server from another provider, the two network servers don't agree about the wallet, or the tile names another thing holding it back), after the same check of the wallet; if Resume says no, ask an engineer. Every tool there asks for a note, says what it will do before it does it, and is recorded in the audit log.
 
 3. **If the key may be someone else’s, the engineer first** (who: the Tech Lead). If the box says the key may be used by someone else (a slot used by a transaction Journear didn't send, a gap, more transactions than the relayer sent, the network saying another sender holds its numbers, or a program attached to the relayer wallet, D890 review): don't send money to the wallet; tell an engineer now. The engineer follows “A relayer key leaked” in the runbook (gas sponsorship off, the money moved out, the key replaced), then uses the slot tools under Advanced. Press Resume only when the engineer says the key is safe or replaced: the page asks you to confirm that, also when such a sign was seen after a pause that started for another reason. Your tick is your own recorded statement, not a second person's approval.
 
@@ -1666,7 +1707,7 @@ An `evm_relay_auto_resumed` security event: the relayer had paused because its w
 
 **Steps**
 
-1. **Check who sent the money** (who: anyone). Ask in the team who sent test ETH to the relayer wallet. If it was one of us, there is nothing more to do.
+1. **Check who sent the money** (who: anyone). Ask in the team who sent test ETH (or test S on Sonic testnet) to the relayer wallet. If it was one of us, there is nothing more to do.
 
 2. **Check the wallet’s transactions** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. The money that went out should be Journear's own sponsored actions (many small transactions). If money went out in transfers nobody at Journear made, tell an engineer now: the engineer follows “A relayer key leaked” in docs/operations.md.
 
@@ -1688,7 +1729,7 @@ An `evm_relay_auto_resumed` security event: the relayer had paused because its w
 
 `evm-relay-balance-low` · warning
 
-An `evm_relay_balance_low` security event, or the tile saying “Low on money”: the relayer's wallet holds less than `lowBalanceEth` (sandbox-dev 0.05 test ETH), or too little to cover three times over everything in flight plus the next action.
+An `evm_relay_balance_low` security event, or the tile saying “Low on money”: the relayer's wallet holds less than `lowBalanceEth` (sandbox-dev on Base Sepolia: 0.05 test ETH; on Sonic testnet the agreed line is 2 test S), or too little to cover three times over everything in flight plus the next action.
 
 **Signals**
 
@@ -1704,7 +1745,7 @@ An `evm_relay_balance_low` security event, or the tile saying “Low on money”
 
 1. **Check it is ordinary use** (who: anyone). On the Gas sponsorship page, open the relayer wallet on the block explorer. Many small transactions to users' accounts is ordinary use. A large transfer out that nobody at Journear made means the key leaked: tell an engineer at once.
 
-2. **Add test ETH** (who: the Tech Lead). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”) to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev: 0.07 test ETH). Never send real money.
+2. **Add test coins** (who: the Tech Lead). Send test ETH from a Base Sepolia faucet (docs.base.org, “Network faucets”), or on Sonic testnet test S from the Sonic testnet faucet (testnet.soniclabs.com/account), to the relayer wallet's address shown on the tile: at least the low line plus a day's budget (sandbox-dev on Base Sepolia: 0.07 test ETH). Never send real money.
 
 **Verify**
 
@@ -1722,7 +1763,7 @@ An `evm_relay_balance_low` security event, or the tile saying “Low on money”
 
 `evm-relay-budget-high` · warning
 
-An `evm_relay_budget_high` security event: today's reservations for sponsored gas reached 80% of `dailyBudgetEth` on a network (sandbox-dev 0.02 test ETH).
+An `evm_relay_budget_high` security event: today's reservations for sponsored gas reached 80% of `dailyBudgetEth` on a network (sandbox-dev on Base Sepolia: 0.02 test ETH).
 
 **Signals**
 
@@ -1832,7 +1873,7 @@ An `evm_relay_nonce_taken` security event: a slot (the relayer's transaction num
 
 **Impact**
 
-- The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test ETH only). Users' own accounts are not at risk: the key can only pay fees.
+- The relayer's key is in someone else's hands: they can spend what is in the relayer's wallet (test coins only: test ETH, test S). Users' own accounts are not at risk: the key can only pay fees.
 - How urgent: at once.
 
 **Steps**

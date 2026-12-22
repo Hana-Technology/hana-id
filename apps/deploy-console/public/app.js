@@ -1,12 +1,15 @@
 // The deploy console's page (D1086, D1094): fetches the server's JSON, renders it with render.js, and keeps it fresh.
 // Every request is same-origin and carries the HttpOnly cookie the start link set. No inline script anywhere (CSP
 // script-src 'self'): the buttons are handled by delegation below. The only requests that change anything are the
-// Deploy box's: a JSON POST with the console's token (start) or the run's (answer, stop), read from /api/deploy.
-import { answerFits, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle } from './render.js';
+// Deploy box's, the Release box's steps, the contract's Build and Check, and (a console started with --sign) its
+// Propose, Approve and Execute: a JSON POST with the console's token (start, COOP check, build, check, propose, approve,
+// execute) or the run's (answer, stop), read from /api/deploy. The page never asks the server to plan a transaction:
+// that happens on a press only. The Release panel is a GET (/api/release), read only.
+import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderReleasePanel, renderRun, runSectionTitle } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', sending: false };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', releasePanel: null, sending: false, buildConfirm: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -43,10 +46,26 @@ function paintContract() {
   const chainNow = c && c.blockMs ? c.blockMs + (Date.now() - state.contractAt) : Date.now();
   // Keep open <details> open across the countdown's repaint.
   const open = [...$('contract').querySelectorAll('details')].map((d) => d.open);
-  $('contract').innerHTML = renderContract(c, chainNow);
+  const typing = $('build-confirm-input');
+  const typed = typing ? { value: typing.value, focus: document.activeElement === typing } : null;
+  $('contract').innerHTML = renderContract(c, chainNow, { actions: contractActions() });
+  const input = $('build-confirm-input');
+  if (input && typed) {
+    input.value = typed.value;
+    if (typed.focus) input.focus();
+  }
+  fitBuild();
   [...$('contract').querySelectorAll('details')].forEach((d, i) => {
     if (open[i] !== undefined) d.open = open[i];
   });
+}
+
+/** Build and Check: offered once the deploy state is read; off while anything runs or a request is out. */
+function contractActions() {
+  const d = state.deploy;
+  if (!d || d.error || !d.token) return null;
+  const off = state.sending || Boolean(d.busy) || Boolean(d.elsewhere) || Boolean(d.contractElsewhere);
+  return { off, elsewhere: Boolean(d.contractElsewhere), confirming: state.buildConfirm && !off, sign: d.sign === true, unsure: d.unsure === true };
 }
 
 /** Repaints a section without closing what the person opened. */
@@ -67,6 +86,16 @@ async function loadLanded() {
   }
   keepOpen('landed', renderLanded(state.landed, state.wrangler, { busy: state.wranglerBusy, error: state.wranglerError }));
 }
+/** The Release panel: read only, refreshed with the builds (every minute). */
+async function loadReleasePanel() {
+  try {
+    state.releasePanel = await get('/api/release');
+    keepOpen('release-panel', renderReleasePanel(state.releasePanel));
+  } catch (e) {
+    state.releasePanel = { error: e.message };
+    $('release-panel').innerHTML = renderReleasePanel(state.releasePanel);
+  }
+}
 async function loadContract() {
   try {
     state.contract = await get(q('/api/contract'));
@@ -75,6 +104,7 @@ async function loadContract() {
     state.contract = { error: e.message };
   }
   paintContract();
+  readAtDue();
 }
 async function loadRuns() {
   try {
@@ -94,13 +124,24 @@ function paintDeploy() {
   const out = $('deploy-lines');
   const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
   keepOpen('deploy', renderDeploy(state.deploy, { env: state.env, error: state.deployError, sending: state.sending }));
+  const lines = $('deploy-lines');
+  if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
+  paintContract();
+  // The question is in the Deploy box, or the Release box for the SDK tag: one of them at most.
+  paintRelease();
   const next = $('confirm-input');
   if (next && typed && typed.question === next.dataset.question) {
     next.value = typed.value;
     if (typed.focus) next.focus();
   }
   fitAnswer();
-  const lines = $('deploy-lines');
+}
+/** Repaints the Release box, keeping the output scrolled to the end. */
+function paintRelease() {
+  const out = $('release-lines');
+  const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
+  keepOpen('release', renderRelease(state.deploy, { error: state.releaseError, sending: state.sending }));
+  const lines = $('release-lines');
   if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
 }
 /** The Deploy box's button is on only when the answer typed fits the question. */
@@ -110,36 +151,89 @@ function fitAnswer() {
   if (input && b) b.disabled = state.sending || !answerFits(input.value, input.dataset.code, input.dataset.env);
 }
 async function loadDeploy() {
+  const was = state.deploy?.run;
   try {
     state.deploy = await get(q('/api/deploy'));
   } catch (e) {
     state.deploy = { error: e.message };
   }
   paintDeploy();
+  // A run of this console just ended (a vote, an execute): the chain is read again at once.
+  const now = state.deploy?.run;
+  if (was && !was.done && now && now.id === was.id && now.done) void loadContract();
 }
-async function act(fn) {
+/** The chain is read once when the governance wait ends (not every second). */
+let dueTimer = null;
+let dueAt = 0;
+function readAtDue() {
+  const c = state.contract;
+  const left = c?.pending && c.blockMs ? c.pending.readyAtMs - (c.blockMs + (Date.now() - state.contractAt)) : 0;
+  if (!c?.pending || left <= 0 || dueAt === c.pending.readyAtMs) return;
+  dueAt = c.pending.readyAtMs;
+  if (dueTimer) clearTimeout(dueTimer);
+  dueTimer = setTimeout(() => void loadContract(), left + 1000);
+}
+async function act(fn, where = 'deployError') {
   state.sending = true;
   state.deployError = '';
+  state.releaseError = '';
   paintDeploy();
   try {
     await fn();
   } catch (e) {
-    state.deployError = e.message;
+    state[where] = e.message;
   }
   state.sending = false;
   await loadDeploy();
   void loadRuns();
 }
 const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token, { env: state.env, kind: b.dataset.kind, ...(b.dataset.from ? { from: b.dataset.from } : {}) }));
+/** The Release box's steps: the COOP check, the SDK tag (it asks before it pushes) and the tarballs. */
+const RELEASE_PATHS = { coop: '/api/release/coop', 'sdk-tag': '/api/release/sdk-tag', tarballs: '/api/release/tarballs' };
+const RELEASE_RUN_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
+const startRelease = (step) => act(() => post(RELEASE_PATHS[step], state.deploy?.token, { env: state.env }), 'releaseError');
+const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
+/** Propose, Approve, Execute (and Try again: the same press again, with a new plan and a new code). */
+function startSign(b) {
+  const step = b.dataset.step;
+  if (step !== 'propose' && step !== 'approve' && step !== 'execute') return;
+  const body = { env: state.env };
+  if (step !== 'execute') body.member = b.dataset.member;
+  if (step === 'approve') body.proposal = Number(b.dataset.proposal);
+  return act(() => post(`/api/contract/${step}`, state.deploy?.token, body)).then(() => loadContract());
+}
+/** Build asks first while an upgrade is under way (the env name typed); Check never does. */
+function startContract(b) {
+  const step = b.dataset.step === 'check' ? 'check' : 'build';
+  if (step === 'build' && buildUnderWay(state.contract)) {
+    state.buildConfirm = true;
+    paintContract();
+    $('build-confirm-input')?.focus();
+    return;
+  }
+  void postContract(step);
+}
+/** The confirm's Build is on only once the env name is typed. */
+function fitBuild() {
+  const input = $('build-confirm-input');
+  const b = document.querySelector('button[data-act="build-confirm"]');
+  if (input && b) b.disabled = state.sending || !answerFits(input.value, '', input.dataset.env);
+}
+function confirmBuild() {
+  const input = $('build-confirm-input');
+  if (!input || !answerFits(input.value, '', input.dataset.env)) return;
+  state.buildConfirm = false;
+  void postContract('build');
+}
 const answer = () => {
   const r = state.deploy?.run;
   const input = $('confirm-input');
   if (!r || !input) return;
-  return act(() => post('/api/deploy/answer', r.token, { id: r.id, question: input.dataset.question, code: input.dataset.code || null, answer: input.value.trim() }));
+  return act(() => post('/api/deploy/answer', r.token, { id: r.id, question: input.dataset.question, code: input.dataset.code || null, answer: input.value.trim() }), RELEASE_RUN_KINDS.includes(r.kind) ? 'releaseError' : 'deployError');
 };
 const stopRun = () => {
   const r = state.deploy?.run;
-  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }));
+  if (r) return act(() => post('/api/deploy/stop', r.token, { id: r.id }), RELEASE_RUN_KINDS.includes(r.kind) ? 'releaseError' : 'deployError');
 };
 
 async function readWrangler() {
@@ -178,13 +272,23 @@ document.addEventListener('click', (ev) => {
   } else if (act === 'wrangler') void readWrangler();
   else if (act === 'log') void showLog(b.dataset.run, b.dataset.log);
   else if (act === 'start') void startRun(b);
+  else if (act === 'coop' || act === 'sdk-tag' || act === 'tarballs') void startRelease(act);
+  else if (act === 'contract') startContract(b);
+  else if (act === 'sign') void startSign(b);
+  else if (act === 'build-confirm') confirmBuild();
+  else if (act === 'build-cancel') {
+    state.buildConfirm = false;
+    paintContract();
+  }
   else if (act === 'confirm') void answer();
   else if (act === 'stop-run') void stopRun();
 });
 document.addEventListener('input', (ev) => {
   if (ev.target?.id === 'confirm-input') fitAnswer();
+  if (ev.target?.id === 'build-confirm-input') fitBuild();
 });
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target?.id === 'build-confirm-input') return confirmBuild();
   if (ev.key !== 'Enter' || ev.target?.id !== 'confirm-input') return;
   const b = document.querySelector('button[data-act="confirm"]');
   if (b && !b.disabled) void answer();
@@ -207,8 +311,8 @@ async function start() {
     location.search = `?env=${encodeURIComponent(sel.value)}`;
   });
   paint();
-  await Promise.all([loadLanded(), loadContract(), loadRuns(), loadDeploy()]);
-  // Fresh without a button: the run every 2 s while one runs (else every 15 s), the builds every minute, the chain
+  await Promise.all([loadLanded(), loadContract(), loadRuns(), loadDeploy(), loadReleasePanel()]);
+  // Fresh without a button: the run every 2 s while one runs (else every 15 s), the builds and the Release panel every minute, the chain
   // every 30 s, the countdown every second.
   let tick = 0;
   setInterval(() => {
@@ -218,7 +322,10 @@ async function start() {
       void loadRuns();
       void loadDeploy();
     }
-    if (tick % 60 === 0) void loadLanded();
+    if (tick % 60 === 0) {
+      void loadLanded();
+      void loadReleasePanel();
+    }
     if (tick % 30 === 0) void loadContract();
     else if (state.contract?.pending) paintContract();
   }, 1000);

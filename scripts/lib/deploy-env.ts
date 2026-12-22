@@ -44,7 +44,7 @@ import { basename, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { LOGIN_RELAY_PATH, RELAY_ID_HEADER, REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
-import { type Manifest, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
+import { type Manifest, evmMainnetPreviewPinProblems, evmPreviewDevEnvProblem, evmPreviewPinProblems, isDevEnv, parseManifest, repoRoot } from '@hana-id/env';
 import { WRANGLER_ENV_REFUSED, dotEnvAssigned } from '@hana-id/env/local-build';
 import { type Stamp, checkoutState, gitIn, readStamp, stampProblem } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
@@ -774,6 +774,18 @@ export function previousDeployTag(git: GitRun, env: string, head: string): strin
  * Everything checked before anything runs, from local files and git only (so a dry run checks it too): the manifest
  * (exists, testnet, the schema), the environment, the tree, the commit, the verify record and the stamps key.
  */
+/**
+ * The pre-flight's refusals for the manifest's preview blocks (exported for its tests, which hand it manifests that
+ * skipped the schema): `evm.preview` outside a dev env or with a chain unpinned or awaiting (evmPreviewPinProblems
+ * repeats the dev-env refusal, defence in depth: each message once), and the staff mainnet demo's
+ * `evm.mainnet.preview` likewise (a testnet dev env, each chain pinned and not awaiting the Tech Lead's re-derive), as
+ * the pages' build and `gen api` refuse them.
+ */
+export function previewRefusals(m: Manifest, pins: Readonly<Record<number, string>>, awaiting: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD): string[] {
+  const devEnv = evmPreviewDevEnvProblem(m);
+  return [...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(m, pins, awaiting)]), ...evmMainnetPreviewPinProblems(m, pins, awaiting)];
+}
+
 export function preflight(o: {
   env: string;
   manifestText: string | null;
@@ -825,11 +837,7 @@ export function preflight(o: {
   // Permit2 code hash is pinned. The auth Worker's config (`gen api`, pages-wrangler) and the pages' build (packages/web
   // gen-envs, inside the pages step, after the API is deployed) refuse the same at their steps: refused here, nothing
   // runs. deploy:prepare, deploy:migrate and deploy:all share this pre-flight.
-  if (out.manifest) {
-    // evmPreviewPinProblems repeats the dev-env refusal (defence in depth): each message once.
-    const devEnv = evmPreviewDevEnvProblem(out.manifest);
-    out.refusals.push(...new Set([...(devEnv ? [devEnv] : []), ...evmPreviewPinProblems(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)]));
-  }
+  if (out.manifest) out.refusals.push(...previewRefusals(out.manifest, o.permit2Pins ?? PERMIT2_CODE_HASHES));
 
   for (const k of WRANGLER_ENV_REFUSED) if (o.processEnv[k] !== undefined) out.refusals.push(`${k} is set: it changes what wrangler deploys from a config; unset it`);
   out.refusals.push(...endpointRefusals(o.processEnv, o.dotEnv));
@@ -1542,13 +1550,35 @@ export const localDay = (ms: number): string => {
 /** The git commands that write (the tag and its push): exit status, and stdout and stderr together. */
 export type GitWrite = (args: string[]) => { status: number; output: string };
 
-/** The real one: no shell, never a prompt (GIT_TERMINAL_PROMPT=0: a push that needs a login fails instead of waiting). */
+/**
+ * The real one: no shell, never a prompt (gitWriteEnv: a push that needs a login or a passphrase fails instead of
+ * waiting).
+ */
 export function gitWriteIn(cwd: string): GitWrite {
   return (args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 });
+    const cfg = spawnSync('git', ['config', '--get', 'core.sshCommand'], { cwd, encoding: 'utf8', timeout: 10_000 });
+    const sshCommand = cfg.status === 0 ? cfg.stdout.trim() || null : null;
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: gitWriteEnv(process.env, sshCommand), timeout: 120_000 });
     return { status: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `${r.error.message}\n` : ''}` };
   };
 }
+
+/**
+ * The environment of a git write: the caller's, with no terminal prompt, no askpass helper (GIT_ASKPASS and
+ * SSH_ASKPASS empty, SSH_ASKPASS_REQUIRE=never), and ssh in batch mode: `ssh -o BatchMode=yes`, or the repository's
+ * `core.sshCommand` with `-o BatchMode=yes` appended (GIT_SSH_COMMAND would override it otherwise). A GIT_SSH_COMMAND
+ * the person set is kept as it is.
+ */
+export function gitWriteEnv(base: NodeJS.ProcessEnv, sshCommand: string | null = null): NodeJS.ProcessEnv {
+  const ssh = base.GIT_SSH_COMMAND ?? (sshCommand ? `${sshCommand} -o BatchMode=yes` : 'ssh -o BatchMode=yes');
+  return { ...base, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GIT_SSH_COMMAND: ssh };
+}
+
+/**
+ * A tag's push: an explicit refs/tags refspec, never --force (a tag of that name on the remote is refused, not moved),
+ * and --no-follow-tags (push.followTags=true would carry every other local annotated tag reachable from it along).
+ */
+export const tagPushArgv = (name: string, remote = 'origin'): string[] => ['push', '--no-follow-tags', remote, `refs/tags/${name}:refs/tags/${name}`];
 
 /** The deploy tags on a commit. */
 const deployTagsOn = (git: GitRun, env: string, head: string): string[] => (git1(git, ['tag', '--points-at', head]) ?? '').split('\n').filter((t) => deployTagRe(env).test(t));
@@ -1624,8 +1654,8 @@ const shownGitOutput = (output: string): string[] =>
  * origin's tags (`git ls-remote --tags origin`, through the runner that never prompts): each name, and the commit each
  * points at (the peeled `^{}` line of an annotated tag); null when origin can't be read.
  */
-export function remoteTags(write: GitWrite): Map<string, string> | null {
-  const r = write(['ls-remote', '--tags', 'origin']);
+export function remoteTags(write: GitWrite, remote = 'origin'): Map<string, string> | null {
+  const r = write(['ls-remote', '--tags', remote]);
   if (r.status !== 0) return null;
   const out = new Map<string, string>();
   for (const line of r.output.split('\n')) {
@@ -1661,7 +1691,7 @@ export function deployTag(o: { git: GitRun; write: GitWrite; env: string; head: 
     ];
   }
   const out = [`Deploy tag: made ${name} on ${head.slice(0, 12)}: "${message.split('\n')[0]}"`];
-  const pushed = write(['push', 'origin', `refs/tags/${name}:refs/tags/${name}`]);
+  const pushed = write(tagPushArgv(name));
   if (pushed.status === 0) out.push(`Deploy tag: pushed to origin (git push origin ${name}):`, ...shownGitOutput(pushed.output));
   else out.push(`!!! Deploy tag: made here, but the push to origin failed (exit ${pushed.status}). The deploy itself passed. git said:`, ...shownGitOutput(pushed.output), `  Push it yourself (never --force): git push origin ${name}`);
   return out;

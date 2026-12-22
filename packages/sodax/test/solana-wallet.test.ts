@@ -9,7 +9,7 @@ import type { WalletAdapterCompatibleStandardWallet } from '@solana/wallet-adapt
 import { VersionedTransaction } from '@solana/web3.js';
 import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from '@wallet-standard/features';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { type SodaxSolanaStandardWallet, type SodaxSolanaWalletFeatures, registerSodaxSolanaWallet } from '../src/solana.ts';
+import { SODAX_DEPOSIT_NOT_ON_DEVNET, type SodaxSolanaStandardWallet, type SodaxSolanaWalletFeatures, registerSodaxSolanaWallet } from '../src/solana.ts';
 import { STANDARD_WALLET_ICON } from '../src/wallet-standard.ts';
 import { rejection } from './helpers.ts';
 import {
@@ -93,8 +93,8 @@ describe('registration', () => {
     expect(() => registerSodaxSolanaWallet(null as never, { network: 'devnet' })).toThrow('registerSodaxSolanaWallet takes the Journear Passport client (createHana)');
     expect(() => registerSodaxSolanaWallet({} as never, { network: 'devnet' })).toThrow(TypeError);
     expect(() => registerSodaxSolanaWallet(hana, null as never)).toThrow('registerSodaxSolanaWallet takes { network }');
-    expect(() => registerSodaxSolanaWallet(hana, { network: 'mainnet' as never })).toThrow("network must be 'devnet'");
-    expect(() => registerSodaxSolanaWallet(hana, {} as never)).toThrow("network must be 'devnet'");
+    expect(() => registerSodaxSolanaWallet(hana, { network: 'mainnet-beta' as never })).toThrow("network must be 'devnet' or 'mainnet'");
+    expect(() => registerSodaxSolanaWallet(hana, {} as never)).toThrow("network must be 'devnet' or 'mainnet'");
     vi.stubGlobal('window', undefined);
     expect(() => registerSodaxSolanaWallet(hana, { network: 'devnet' })).toThrow('registerSodaxSolanaWallet needs a browser window');
   });
@@ -242,6 +242,107 @@ describe('standard:disconnect and standard:events', () => {
   });
 });
 
+// M4: an entry for Solana mainnet, for Journear's staff mainnet demo. The entry is never the gate: it lists
+// `solana:mainnet` and passes the request on; the vault refuses every app outside the demo (mainnet_not_allowed).
+describe('a mainnet entry', () => {
+  function mainnet(hana = new FakeHana(), demo = true) {
+    page();
+    hana.setDemo(demo);
+    const reg = registerSodaxSolanaWallet(hana.client, { network: 'mainnet' });
+    return { hana, vault: hana.vault, ...reg, f: reg.wallet.features };
+  }
+
+  it('lists solana:mainnet only, on the wallet and its account', async () => {
+    const { wallet, f } = mainnet();
+    expect(wallet.chains).toEqual(['solana:mainnet']);
+    const { accounts } = await f['standard:connect'].connect();
+    expect(accounts[0]?.chains).toEqual(['solana:mainnet']);
+  });
+
+  it('asks the vault for mainnet (chain absent or solana:mainnet), and passes its mainnet_not_allowed through, before any window', async () => {
+    const { f, vault } = mainnet();
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const bytes = unsignedLegacy(legacy([transfer()]));
+    for (const chain of [undefined, 'solana:mainnet'] as const) {
+      const e = await rejection(f['solana:signTransaction'].signTransaction({ account: account!, transaction: bytes, ...(chain ? { chain } : {}) }));
+      expect([e.code, (e.data as { reason: string }).reason]).toEqual([4100, 'mainnet_not_allowed']);
+    }
+    expect(vault.seen('solana_signTransaction').map((c) => c.params)).toEqual([
+      { network: 'mainnet', transaction: base64Encode(bytes) },
+      { network: 'mainnet', transaction: base64Encode(bytes) },
+    ]);
+  });
+
+  it('in the staff demo (the vault allows it): signed for mainnet', async () => {
+    const { f, vault } = mainnet();
+    vault.mainnetAllowed = true;
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const bytes = unsignedLegacy(legacy([transfer()]));
+    const [out] = await f['solana:signTransaction'].signTransaction({ account: account!, transaction: bytes });
+    expect(base64Encode(out!.signedTransaction)).toBe(signSolanaTransfer(SEED, decodeSolanaTransaction(bytes).messageBytes, 'mainnet').signedTransaction);
+  });
+
+  // D1185 point 1: advisory listing. The entry lists the account on mainnet only in the staff demo; the vault stays the gate.
+  it('outside the staff demo lists no account, and follows the demo turning on and off', async () => {
+    const { hana, wallet, f } = mainnet(new FakeHana(), false);
+    hana.setDemo(false, false); // not known yet: sign-in goes on, no account listed
+    const seen: number[] = [];
+    f['standard:events'].on('change', ({ accounts }) => seen.push(accounts?.length ?? -1));
+    expect((await f['standard:connect'].connect()).accounts).toEqual([]);
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(true, false); // still not known: still none
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(false); // known off: none
+    expect(wallet.accounts).toEqual([]);
+    hana.setDemo(true);
+    expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
+    hana.setDemo(false);
+    expect(wallet.accounts).toEqual([]);
+    expect(seen).toEqual([1, 0]);
+  });
+
+  it('a client without the demo fields (an older one) lists no mainnet account; a devnet entry lists as before', async () => {
+    const hana = new FakeHana();
+    (hana as { mainnetDemoKnown?: boolean }).mainnetDemoKnown = undefined as never;
+    hana.mainnetDemo = { evmChains: [8453] };
+    page();
+    const reg = registerSodaxSolanaWallet(hana.client, { network: 'mainnet' });
+    expect((await reg.wallet.features['standard:connect'].connect()).accounts).toEqual([]);
+    reg.unregister();
+    const { wallet, f } = setup(new FakeHana());
+    await f['standard:connect'].connect();
+    expect(wallet.accounts.map((a) => a.address)).toEqual([SOLANA]);
+  });
+
+  it('connect outside the staff demo (known): refused before the sign-in window, in the vault’s words', async () => {
+    const { hana, f } = mainnet(new FakeHana(), false);
+    await expect(f['standard:connect'].connect()).rejects.toMatchObject({ code: 4100, message: 'Journear doesn’t sign on Solana mainnet yet.', data: { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' }, userMessage: 'Journear doesn’t sign on Solana mainnet yet.' });
+    expect(hana.login).not.toHaveBeenCalled();
+    // In the demo, and on devnet with the demo off, connect signs in as before.
+    hana.setDemo(true);
+    expect((await f['standard:connect'].connect()).accounts.map((a) => a.address)).toEqual([SOLANA]);
+    const dev = new FakeHana();
+    dev.setDemo(false);
+    const { f: df } = setup(dev);
+    expect((await df['standard:connect'].connect()).accounts.map((a) => a.address)).toEqual([SOLANA]);
+  });
+
+  it('unregister stops following the demo', () => {
+    const { hana, unregister } = mainnet();
+    expect(hana.demoListeners.size).toBe(1);
+    unregister();
+    expect(hana.demoListeners.size).toBe(0);
+  });
+
+  it('refuses devnet’s chain before any request', async () => {
+    const { f, vault } = mainnet();
+    const [account] = (await f['standard:connect'].connect()).accounts;
+    const e = await rejection(f['solana:signTransaction'].signTransaction({ account: account!, transaction: unsignedLegacy(legacy([transfer()])), chain: 'solana:devnet' }));
+    expect([e.code, e.message]).toEqual([-32602, "network must be 'mainnet'"]);
+    expect(vault.seen('solana_signTransaction')).toEqual([]);
+  });
+});
+
 describe('solana:signTransaction', () => {
   it('signs a plain SOL send, legacy and v0: the same bytes reach the vault, the signed transaction comes back', async () => {
     const { f, vault, account } = await connected();
@@ -283,7 +384,8 @@ describe('solana:signTransaction', () => {
         expect(e).toBeInstanceOf(HanaError);
         expect(e.code).toBe(4100);
         expect(e.data).toEqual({ reason: fx.reason, chain: 'solana' });
-        expect(e.message).toBe(SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
+        // A Sodax deposit on this devnet entry: the rule's reason, in words that say deposits are mainnet's only.
+        expect(e.message).toBe(fx.sodaxDeposit ? SODAX_DEPOSIT_NOT_ON_DEVNET : SOLANA_TRANSACTION_REFUSALS[fx.reason as keyof typeof SOLANA_TRANSACTION_REFUSALS]);
         expect(vault.calls).toEqual([]);
       });
     }

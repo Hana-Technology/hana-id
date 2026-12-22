@@ -4,7 +4,7 @@
 // it printed to go on; the contract upgrades, each one's steps linked by its build and the council's proposal (D1093);
 // and the history: run records, upgrades and deploy tags, newest first.
 import { CHECK_STEPS, DEPLOY_STEPS, plainText } from '@hana-id/scripts/lib/deploy-env.ts';
-import { type RecordedEvent, type RunCommand, type RunVerdict, isContractCommand, listRuns, readRunEvents, readTail, redact, stepLogPath } from '@hana-id/scripts/lib/run-record.ts';
+import { type RecordedEvent, type RunCommand, type RunVerdict, isContractCommand, isReleaseCommand, KEEP_RUNS, listRuns, RUN_GROUPS, readRunEvents, readTail, redact, stepLogPath } from '@hana-id/scripts/lib/run-record.ts';
 import type { DeployTag } from './git.ts';
 
 export type PartState = 'done' | 'now' | 'todo' | 'fail' | 'skip';
@@ -426,10 +426,21 @@ export function upgrades(runs: readonly RunView[]): UpgradeView[] {
 
 export interface HistoryRow {
   at: string;
-  run: Pick<RunView, 'id' | 'command' | 'status' | 'durationMs' | 'failedAt' | 'head'> | null;
+  /** `resumedBy`: the run that went on from where this one stopped (resumedBy). */
+  run: (Pick<RunView, 'id' | 'command' | 'status' | 'durationMs' | 'failedAt' | 'head'> & { resumedBy?: { id: string; at: string; status: RunStatus } }) | null;
   tag: DeployTag | null;
   /** A contract upgrade's steps, as one row (at its newest step: D1093). */
   upgrade?: Pick<UpgradeView, 'key' | 'codeHash' | 'proposal' | 'status' | 'startedAt' | 'lastAt' | 'legs'> | null;
+}
+
+/**
+ * The run that resumed a deploy that failed or ended without a word: the next deploy run after it is a deploy:env
+ * with `--from` on the same commit (the console's Resume, or the terminal's resume command). Else null.
+ */
+export function resumedBy(runs: readonly RunView[], r: RunView): RunView | null {
+  if (!['fail', 'lost'].includes(r.status) || (r.command !== 'deploy:all' && r.command !== 'deploy:env') || !r.head) return null;
+  const next = runs.filter((x) => x.id !== r.id && Date.parse(x.startedAt) >= Date.parse(r.startedAt) && x.id > r.id).sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  return next && next.command === 'deploy:env' && next.head === r.head && next.flags.some((f) => f.startsWith('--from ')) ? next : null;
 }
 
 /** Runs, upgrades and tags, newest first; a run that made a tag is one row with it, an upgrade's steps one row. */
@@ -439,7 +450,8 @@ export function history(runs: readonly RunView[], tags: readonly DeployTag[], li
   const rows: HistoryRow[] = runs.map((r) => {
     const t = r.tag?.name ? (byName.get(r.tag.name) ?? null) : null;
     if (t) used.add(t.name);
-    return { at: r.startedAt, run: { id: r.id, command: r.command, status: r.status, durationMs: r.durationMs, failedAt: r.failedAt, head: r.head }, tag: t };
+    const by = resumedBy(runs, r);
+    return { at: r.startedAt, run: { id: r.id, command: r.command, status: r.status, durationMs: r.durationMs, failedAt: r.failedAt, head: r.head, ...(by ? { resumedBy: { id: by.id, at: by.startedAt, status: by.status } } : {}) }, tag: t };
   });
   for (const t of tags) if (!used.has(t.name)) rows.push({ at: t.at, run: null, tag: t });
   for (const u of ups) rows.push({ at: u.lastAt, run: null, tag: null, upgrade: { key: u.key, codeHash: u.codeHash, proposal: u.proposal, status: u.status, startedAt: u.startedAt, lastAt: u.lastAt, legs: u.legs } });
@@ -468,13 +480,31 @@ export interface RunsDeps {
   tags: DeployTag[];
 }
 
+/** How many records readRuns reads: every kept run of every group (so a day of COOP checks hides no deploy), plus one starting per group. */
+export const RUNS_READ = (KEEP_RUNS + 1) * RUN_GROUPS.length;
+
 /** The env's run records and tags as the page shows them. */
 export function readRuns(env: string, deps: RunsDeps): RunsView {
+  const { views, unreadable } = readViews(env, deps);
+  const deploys = views.filter((v) => !isContractCommand(v.command) && !isReleaseCommand(v.command));
+  const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
+  // The release steps show in the history only: never a deploy's latest, its Resume or its checks.
+  const checks = views.filter((v) => isReleaseCommand(v.command));
+  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history([...deploys, ...checks], deps.tags, 30, ups), unreadable };
+}
+
+/** The env's newest deploy:all or deploy:env run (the ones that deploy and check every piece), or null. */
+export function latestFullDeploy(env: string, deps: Omit<RunsDeps, 'tags'>): RunView | null {
+  return readViews(env, { ...deps, tags: [] }).views.find((v) => v.command === 'deploy:all' || v.command === 'deploy:env') ?? null;
+}
+
+/** The env's kept run records, newest first, as views. */
+function readViews(env: string, deps: RunsDeps): { views: RunView[]; unreadable: number } {
   const now = (deps.now ?? Date.now)();
   const views: RunView[] = [];
   let unreadable = 0;
-  // The kept runs: 30 of each of the three groups (run-record.ts KEEP_RUNS), and the one starting.
-  for (const f of listRuns(env, { ...(deps.root ? { root: deps.root } : {}), limit: 100 })) {
+  // The kept runs: KEEP_RUNS of each group (run-record.ts), and the one starting in each.
+  for (const f of listRuns(env, { ...(deps.root ? { root: deps.root } : {}), limit: RUNS_READ })) {
     try {
       const v = runView(f.id, readRunEvents(f.file).events, { now, alive: deps.alive ?? processAlive });
       if (v) views.push(v);
@@ -483,9 +513,7 @@ export function readRuns(env: string, deps: RunsDeps): RunsView {
       unreadable++;
     }
   }
-  const deploys = views.filter((v) => !isContractCommand(v.command));
-  const ups = upgrades(views.filter((v) => isContractCommand(v.command)));
-  return { latest: latestDeploy(deploys), running: deploys.filter((v) => v.status === 'running'), upgrades: ups.slice(0, 10), history: history(deploys, deps.tags, 30, ups), unreadable };
+  return { views, unreadable };
 }
 
 /** The statuses whose run shows "What stopped" and how to go on. */

@@ -45,7 +45,7 @@ import { parseEvmSponsorConfig } from '../../api/src/evm/sponsor-config.ts';
 import { SPONSOR_DELEGATES } from '@hana-id/core/evm-sponsor';
 import { PREVIEW_CHAINS, isEndpointUrl } from '@hana-id/core/evm-preview';
 // The manifest's own rules for the block (apps/e2e doesn't depend on @hana-id/env: read from its source).
-import { evmPreviewOrigins, evmPreviewProblems } from '../../../packages/env/src/evm-preview.ts';
+import { evmMainnetPreviewProblems, evmPreviewOrigins, evmPreviewProblems } from '../../../packages/env/src/evm-preview.ts';
 import { passkeyProblems } from '../../../packages/env/src/schema.ts';
 import { e2eRelayer } from '../src/relayer-key.ts';
 import {
@@ -168,7 +168,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, previewSonicAuth: 4514, vault: 4520, liveVault: 4521, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, solsuiVault: 4556, solsuiAuth: 4557, solsuiApi: 4558, liveSmokePreviewAuth: 4559, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -181,7 +181,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(33);
+    expect(new Set(Object.values(PORTS)).size).toBe(38);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -232,7 +232,7 @@ describe('the e2e env', () => {
     // E2E_ENV keeps the switch off, so every other spec sees today's approval window.
     expect(E2E_ENV).not.toHaveProperty('evmPreview');
     expect(LIVE_ENV).not.toHaveProperty('evmPreview');
-    const { name: _n, authOrigin: _a, evmPreview, ...rest } = PREVIEW_ENV;
+    const { name: _n, authOrigin: _a, evmPreview, evmMainnetPreview, ...rest } = PREVIEW_ENV;
     // …and no passkeys (passkey piece 6-3): the passkey domain is E2E_ENV's auth host alone.
     const { name: _en, authOrigin: _ea, passkey: _ep, ...e2eRest } = E2E_ENV;
     expect(rest).toEqual(e2eRest);
@@ -245,8 +245,14 @@ describe('the e2e env', () => {
     for (const c of Object.values(evmPreview!)) for (const u of [c.rpc, c.rpcFallback]) expect(isEndpointUrl(u), u).toBe(true);
     const block = { chains: evmPreview! };
     expect(evmPreviewProblems({ name: 'sandbox-e2e', network: 'testnet', evm: { preview: block } })).toEqual([]);
+    // The staff mainnet demo's preview too: Base mainnet, with endpoints the engine and the manifest's rules accept.
+    expect(E2E_ENV).not.toHaveProperty('evmMainnetPreview');
+    expect(Object.keys(evmMainnetPreview!)).toEqual(['8453']);
+    const mainnetBlock = { chains: evmMainnetPreview! };
+    for (const c of Object.values(evmMainnetPreview!)) for (const u of [c.rpc, c.rpcFallback]) expect(isEndpointUrl(u), u).toBe(true);
+    expect(evmMainnetPreviewProblems({ name: 'sandbox-e2e', network: 'testnet', evm: { preview: block, mainnet: { preview: mainnetBlock } } })).toEqual([]);
     // EVM_PREVIEW_ORIGINS as a deploy writes it.
-    expect(PREVIEW_ORIGINS).toEqual(evmPreviewOrigins(block));
+    expect(PREVIEW_ORIGINS).toEqual([...new Set([...evmPreviewOrigins(block), ...evmPreviewOrigins(mainnetBlock)])].sort());
     // Nothing resolves them: reserved `.test` names, answered by the spec's routes.
     for (const o of PREVIEW_ORIGINS) expect(new URL(o).hostname.endsWith('.test')).toBe(true);
   });
@@ -307,19 +313,23 @@ describe('the e2e env', () => {
     expect(Number(new URL(SIGNIN_FIRST_UPSTREAM).port)).toBe(PORTS.signinFirstAuth);
   });
 
-  it('builds sign-in first from a copy of signin-first.ts with only the switch changed; a source already switched on builds as it is; anything else is refused', () => {
+  it('builds sign-in first from a copy of signin-first.ts with only the switch changed; a source already switched on (as it ships) builds as it is; anything else is refused', () => {
     const real = readFileSync(fileURLToPath(new URL('../../../packages/web/src/auth/signin-first.ts', import.meta.url)), 'utf8');
-    const copy = withSigninFirst(real);
-    expect(copy).toContain(SIGNIN_FIRST_ON);
-    expect(copy).not.toContain(SIGNIN_FIRST_OFF);
-    const a = real.split('\n');
+    // Switched on as it ships (operations.md step 4, the go-live's one-line change): the copy is the source.
+    expect(real).toContain(SIGNIN_FIRST_ON);
+    expect(real).not.toContain(SIGNIN_FIRST_OFF);
+    expect(withSigninFirst(real)).toBe(real);
+    // Switched off again (the same one line): the copy changes that line only, back on.
+    const off = real.replace(SIGNIN_FIRST_ON, SIGNIN_FIRST_OFF);
+    const copy = withSigninFirst(off);
+    expect(copy).toBe(real);
+    const a = off.split('\n');
     const b = copy.split('\n');
     expect(b.length).toBe(a.length);
     expect(a.filter((line, i) => line !== b[i])).toEqual([SIGNIN_FIRST_OFF]);
-    // The go-live's one-line change (operations.md step 4): the env keeps building, unchanged.
-    expect(withSigninFirst(copy)).toBe(copy);
-    expect(() => withSigninFirst(real.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
-    expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(off.replace(SIGNIN_FIRST_OFF, ''))).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${off}\n${SIGNIN_FIRST_OFF}`)).toThrow(/exactly once/u);
+    expect(() => withSigninFirst(`${off}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
     expect(() => withSigninFirst(`${real}\n${SIGNIN_FIRST_ON}`)).toThrow(/exactly once/u);
   });
 
@@ -356,8 +366,16 @@ describe('the e2e env', () => {
 
   it('the fixture’s records pass the gate only with its own notes table, and name notes that don’t exist (so they can’t pass for real reviews)', async () => {
     const { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } = await import('../src/reviewed-calls-fixture.ts');
-    const { PROGRAM_REVIEW_NOTES, isLiveReviewedCall } = await import('@hana-id/core/decode');
-    expect(WINDOW_REVIEWED_PROGRAMS).toHaveLength(15);
+    const { PROGRAM_REVIEW_NOTES, REVIEWED_PROGRAMS, isLiveReviewedCall } = await import('@hana-id/core/decode');
+    // Every built entry, in the build's order, each the same entry but for its waits and its record: an entry still
+    // waiting on a piece not built yet (Sui's, Solana's) is signed here too, so its card can be seen once the piece lands.
+    expect(WINDOW_REVIEWED_PROGRAMS.map((e) => e.id)).toEqual(REVIEWED_PROGRAMS.map((e) => e.id));
+    WINDOW_REVIEWED_PROGRAMS.forEach((e, i) => {
+      const { waitsOn: _w, review: _r, ...identity } = e;
+      const { waitsOn: _rw, review: _rr, ...realIdentity } = REVIEWED_PROGRAMS[i]!;
+      expect(identity, e.id).toEqual(realIdentity);
+      expect(e.waitsOn, e.id).toEqual([]);
+    });
     for (const e of WINDOW_REVIEWED_PROGRAMS) {
       expect(isLiveReviewedCall(e, WINDOW_REVIEW_NOTES), e.id).toBe(true);
       expect(isLiveReviewedCall(e, PROGRAM_REVIEW_NOTES), e.id).toBe(false);
@@ -382,6 +400,10 @@ describe('the e2e env', () => {
       ['sodax-avalanche-bridge', false],
       ['sodax-ethereum-swap', true],
       ['sodax-ethereum-bridge', false],
+      ['sodax-sui-swap', true],
+      ['sodax-sui-bridge', false],
+      ['sodax-solana-swap', true],
+      ['sodax-solana-bridge', false],
     ]);
   });
 
@@ -884,6 +906,21 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
     const api = new MockApi(new D1Shim(), chain, modules, { nearRpc, fingerprint: 'f00d' });
     expect(await (await call(api, '/__e2e/health')).json()).toEqual({ ok: true, fingerprint: 'f00d', clockOffsetMs: 0 });
     expect((await call(api, '/__e2e/health', { origin: PARTNER_ORIGIN })).status).toBe(403);
+  });
+});
+
+describe('serve: idle connections', () => {
+  it('never closes an idle connection itself (the client does), and says so by naming no idle limit', async () => {
+    const [server] = await serve(0, ['127.0.0.1'], async () => new Response('ok'));
+    try {
+      expect(server!.keepAliveTimeout).toBe(0);
+      const res = await fetch(`http://127.0.0.1:${(server!.address() as AddressInfo).port}/`, { method: 'POST', body: '{}' });
+      expect(await res.text()).toBe('ok');
+      // Node names its idle limit in `Keep-Alive: timeout=5` when it has one; a client then keeps the connection that long.
+      expect(res.headers.get('keep-alive')).toBeNull();
+    } finally {
+      await new Promise((resolve) => server!.close(() => resolve(undefined)));
+    }
   });
 });
 

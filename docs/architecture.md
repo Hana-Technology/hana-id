@@ -61,7 +61,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `admin app:settings` | `develop` | Code done |
 | `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
-| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock | `feat/deploy-console-phase1`, `feat/deploy-console-phase2` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console") |
+| `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Its Release box's COOP check (`src/release.ts`) runs the COOP canary in the same slot (fixed argv, own process group, 5-minute limit) and notes a pass for a clean commit in `.secrets/<env>/coop-passed.json`; its SDK tag and tarballs (`src/sdk-release.ts`) tag the deployed develop commit `sdk-v<x>` after the deploy's checks and a fresh COOP pass on it (fixed push argv, never `--force`, origin's push URL checked) and build the four tarballs with `SHA256SUMS` and `PROVENANCE.json` from the tag in a temporary worktree (a staging folder renamed into place) into `~/Documents/hana-id-releases/sdk-<x>/`. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent; its Propose, Approve and Execute (`runSigningStep`, on only with `--sign`, sandbox envs only through the console's own gate `src/sign-gate.ts`) run `contractPropose`, `contractApprove` and `contractExecute` asked for the transaction's code, one send per code, an unclear send checked by hash on both providers. The Release box's read-only panel (`src/release-panel.ts`) shows `origin/next` against `origin/develop`, the held PRs (GitHub label `hold`, D1187), the newest release PR's state and the recorded `verify --full` passes, through git reads and three fixed `gh` reads (host and repo pinned, a fork's PR skipped, refused while `GH_HOST`, `GH_REPO` or `GH_ENTERPRISE_TOKEN` is set); no Merge button | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-coop-check`, `feat/console-contract-build-check`, `feat/console-council-signing`, `feat/console-sdk-tag`, `feat/console-release-panel` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "The COOP check", "The SDK tag and tarballs from the console", "Build and Check from the console", "Propose, Approve and Execute from the console", "The Release panel") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
 | Batch C5: the API's `ConsoleRpc` and `AdminRpc` entrypoints (CAS writes on `app_changes`, keys, settings, staff proposals, notice ack, cancel, expedite, the breaker and hot-DB budget) and drift detection | `develop` (from `feat/batch-c-5`) | Merged and in the sandbox-dev API; the console (C7) and admin (C8) Workers bind them there since M4 |
 | Batch C6: member proposals (`ConsoleRpc.changeOrigins` / `proposeChange`, the API's own step-up check), `ConsoleRpc.ownerAction`, the owner-action precheck's nonce recompute, the safety budget and `owner_cap` events, the owner-pool allowance alert, the console sink scope in `deploy-contract` | `develop` (from `feat/batch-c-6-merge`) | Merged; in the sandbox-dev API, and the sink plan run there 2026-11-06 (sink `s3`, D416; milestone M3) |
@@ -173,7 +173,7 @@ Who talks to whom:
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
-| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
+| Vault → NEAR RPC | JSON-RPC (manifest `rpc`; `rpcFallback` only when `rpc` errors or times out, one endpoint per answer: `packages/web/src/near-call.ts`; and both read separately to confirm any path that isn't the signed-in identity's own: `packages/web/src/path-check.ts`, D263, the second of them `rpcFallback` or, only when its read fails, the next `rpcFallbackSpares` entry, D1209; and one request per Google sign-in to `rpcFallback` that only opens its connection, its answer never read: D994's warm-up, "Sign-in speed in the browser") | `get_session` re-sync, the login's registry check (`scope_for_client`, or `get_scope` and `get_config`), `get_identity` (the path, batch 7), `get_account` and `get_config().unrecorded_wallets` (links), the email keys and policy, `EXPERIMENTAL_tx_status` polling; the export window the same |
 | Vault, export window → Google | `https://www.googleapis.com/oauth2/v3/certs` | JWKS for the defence-in-depth RS256 check |
 | Partner page → API | `fetch` from the partner origin | `GET /v1/app` (any key); `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke` only for test-scope apps in dev envs (`apps/smoke`) |
 | API → NEAR | NEAR RPC: `rpc`, then `apiRpcFallbacks` in order (else `rpcFallback`), moving on only when an endpoint gives no JSON-RPC answer (network, timeout, 5xx, 429, not JSON-RPC, not synced), never for an answer; one request's calls stay on the endpoint that answered last; a failed-over `send_tx` resends the same signed bytes and is then polled by hash, never re-signed (`apps/api/src/near/rpc.ts`, D435); a cron run's shared budget (`CronBudget`, 40 a run: each job's share, the safety checks' reserved first, D1141 phase 2), taken in `callOne` before each fetch (requests pass none), or the platform's subrequest limit (only `fetch()`'s own throw: a provider's answer with the same words is an ordinary failure) stops a call where it is, never a failover and never an endpoint marked down, the limit logged as `subrequest_limit` (`apps/api/src/call-limit.ts`, D1141) | Views (`get_config`, `get_scope`, `scope_for_client`, `get_session`, `session_key_in_use`, `get_issuer`; for the cron and `GET /v1/governance` also `get_key_changes`, `get_governance`, `view_access_key_list`), `send_tx`, `tx` |
@@ -502,9 +502,10 @@ message.
      Hana's own screen (what Google will ask and why: Hana uses the address to find a wallet and keeps it with the
      account, never sharing it with the app; Continue or Not now, D264, D269), then asks once more without
      `prompt=none`.
-   - **Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING = false` in
-     `packages/web/src/auth/signin-first.ts`, a code constant; with it off the pages neither read nor write the
-     marker and everything in this step is as above).** Under token_first, a browser that has signed in here before
+   - **Sign-in first on a returning browser (D1057; switched on in the code on 2026-12-18, not deployed yet:
+     `SIGNIN_FIRST_FOR_RETURNING = true` in `packages/web/src/auth/signin-first.ts`, a code constant; with it off the
+     pages neither read nor write the marker and everything in this step is as above, which is what the deployed
+     pages do until the next page deploy).** Under token_first, a browser that has signed in here before
      for this Google client uses second_request's order for the login's own request, so the ID token reaches the
      vault without waiting for tokeninfo and the silent second trip (about 1.2 s, measured stages). The marker is
      one `localStorage` entry on the auth origin per Google client id, `hana.signin-first.<clientId>` = `{v: 1, at}`
@@ -522,8 +523,12 @@ message.
      `login_required`, `account_selection_required`: another Google account on a shared computer, a revoked grant, a
      Workspace policy) turns the marker into a 30-day "not before" (the browser is back on token_first's order) and
      is written to slot 1 as `{error: 'access_denied'}` with **no screen**: never Hana's explainer, no second Google
-     request. Any other answer (a transient `server_error`, a malformed one) is relayed as it is and leaves the
-     marker alone. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
+     request; Google's own `access_denied` is taken the same way. Any other answer (`server_error`,
+     `temporarily_unavailable`, `invalid_request`, a malformed one) is relayed as it is and turns the marker into a
+     one-day "not before" (`PAUSE_MS`; a longer one in force is kept): a transient error costs a day of token_first,
+     a lasting one can't make an identity with no wallet meet `email_match_unavailable` on every retry. A token the
+     claim allow-list stops on this order's first leg (`token_has_pii`) turns the marker into a 30-day "not before"
+     too. When google-match waits for slot 1, that is a wait on the window (`popupWait`, D347): a window
      closed before it writes slot 1 ends the sign-in with `login_cancelled` (`popup_closed`), not at the 5-minute
      limit. The window goes on to the follow-up mode, so the vault's rules in step 3 decide: a
      user with a wallet or an account signs in as usual and the window closes on `leave`; only a Google identity
@@ -581,13 +586,23 @@ message.
 5. **The path** (batch 7): without a link, `get_identity` of the signed-in identity (the view's key checked against
    the computed one): own → its own path, active member → its account root's, pending → `link_pending` (with
    `effectiveAtMs`, also told to the popup; for an email sign-in the popup gets `link_waiting` instead, step 7). Any path that isn't the identity's own (a member's root, a link's target
-   root, a path a pairing failure moved to) is confirmed on `rpc` and `rpcFallback`, each read alone: the same view
+   root, a path a pairing failure moved to) is confirmed on `rpc` and a second provider, each read alone: the same view
    on both, and the root `own` on both; else `api_unavailable` with `path_unconfirmed` or `path_disputed`, never the
-   own path instead (D263). The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
+   own path instead (D263). The second provider is a short pinned list (D1209): `rpcFallback`, then the manifest's
+   `rpcFallbackSpares` (sandbox-dev: dRPC, then ZAN), each read alone, the next asked only when the one before FAILED
+   (a network error, HTTP 429 or 5xx, an error answer, no answer in time; `firstAnswerInTurn`). An answer ends the
+   list whatever it says, so a disagreeing answer is still `path_disputed` and a malformed one is refused as before,
+   never skipped past (`"error": null` beside a result is an answer, `hasRpcError`; on the list's other reads a
+   no-error body out of shape is final, `usableOrMalformed`); `rpc` is never replaced. An attacker can cause an
+   earlier entry's failure, so the guarantee is `rpc` plus any one listed operator (`docs/security.md`). The list shares one read's limit (8 s): each later entry gets only
+   what is left, none with less than 1 s, so the worst case is what it was with one second provider. The same list
+   serves the passkey check, a partner's contract code (D900) and a test app's block and key reads; the plain
+   fallback (`rpc`, then `rpcFallback`) and the warm-up (`rpcFallback` alone) are unchanged. The two providers are read side by side (`confirmPath`, `packages/web/src/path-check.ts`:
    the view and the root on both at once, the verdict after every answer), in the vault and in the export window, so a
    slow second provider costs one round, not one per read; a read of that round that fails (a 429, a 5xx, a network
    error; never an answer) is asked once more on the same provider after a pause, within its 8 s (`retryAfterPause`,
-   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"); still, that round is as slow as the slower provider
+   the vault's `retriedViews`; see the passkey sign-in's "A failed read is made once more"; with a list, the list once
+   more from its first entry, in what is left of the same 8 s); still, that round is as slow as the slower provider
    (`rpc.testnet.near.org`, sandbox-dev's until D977: about 3.3 s on every member's sign-in; dRPC since, about
    0.25 s). These reads are inside the vault's `chain` timing stage, before `POST /v1/login`. D980: for a Google
    sign-in where google-match runs, they start beside it, right after the ID token's check, in one round:
@@ -1143,6 +1158,9 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 `TEST_EVM_CHAINS`, and typed data whose domain `chainId` is outside it (4100 `mainnet_not_allowed`). Messages, typed
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
+Sonic testnet (14601) is on `TEST_EVM_CHAINS` ("Sonic (test network)", coin S); Sonic (146) is only in
+`KNOWN_EVM_MAINNETS` ("Sonic (real money)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
+is on neither list (D1197): a test app refuses it like any unknown chain.
 
 Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
 `sui_signPersonalMessage` whose message is a blind hash follows the raw-signing rule. `isHashMessage`
@@ -1320,7 +1338,10 @@ up, e.g. a Soroban call whose authorizations hold anything but that call, a pool
 risk in a plain line above them, red where what can't be read could move value or control with no visible bound
 (raw signing, unknown contract calls, unexplained typed data, extra authorizations, left-out value steps), amber
 otherwise. A token's symbol and decimals come only from Journear's reviewed list (`packages/core/src/known-tokens.ts`,
-D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts), with the line "This
+D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts, Sonic mainnet's
+four tokens, and Base's and Arbitrum's USDT from Sodax's package (the Tech Lead's exception for tokens used only in
+Sodax routes, D1220); a row not yet checked waits in `KNOWN_TOKENS_AWAITING_TECH_LEAD`, which no lookup answers, empty
+since 2026-12-22), with the line "This
 is the real USDC token (…)."; any other amount reads "N units of an unlisted token" with a line that
 Journear can't tell what it is worth. Addresses and keys in sentences are short, each written out once in its own
 labelled row (D859), the label above it, in one piece on nearly even lines (D876; spacing them in groups of four
@@ -1389,7 +1410,9 @@ it. Rules in `docs/security.md`. The consent screen (`packages/web/src/auth/rend
 contract as "✓ {verified name}" when `(chain, address)` is on Hana's verified list, otherwise as "{partner name} ·
 named by {app}" (flagged "— not the verified …" when the name imitates a verified one), always with the short address
 and a "View on {explorer}" link when the chain's explorer is known. The list and the explorer URLs are pinned data in
-`packages/core/src/verified-contracts.ts`, built into the popup bundle; nothing reads them from D1 or the API. Besides
+`packages/core/src/verified-contracts.ts` (`EVM_EXPLORERS`: viem's explorer for each chain; Sonic testnet 14601 links
+to `testnet.sonicscan.org` under the name `SONIC_TESTNET_EXPLORER_NAME`; local chains have no
+link), built into the popup bundle; nothing reads them from D1 or the API. Besides
 Sodax's contracts, the list has Journear's demo check-in on each chain where `packages/core/src/demo-check-in.ts` pins
 it (31337 today; Base Sepolia's line comes with the delegate's deploy), whose `checkIn()` the approval summary reads
 in plain words (D854). With the build's switch `approvalWindow.simplerConsent` on (D1058; on in sandbox-dev's
@@ -1428,7 +1451,8 @@ list. `parseLabelDocument` is the strict parser of a
 and its code or Wasm hash; enumerations and an address book; per method a call's constraints, a verb from
 `PARTNER_VERBS`, a checked object phrase, an ordered sentence and typed fields) with `LABEL_LIMITS` and a stable code,
 path and plain message per refusal; `partnerTextProblem` is the one text rule for every piece of partner text (a Latin
-allowlist, no claim words, no Journear or reviewed-list names, no address- or amount-like runs, no "you", no jargon);
+allowlist, no claim words, no Journear or reviewed-list names (every listed token's symbol and name counts, on every
+network and in every env, so a label holding the word "wS" or "Wrapped Sonic" is refused), no address- or amount-like runs, no "you", no jargon);
 `labelRequestOf` reads a request from `decodeApprovalRequest`'s output (a pure helper beside the decoders, which are
 unchanged); `matchLabel` takes the document, the request and, for NEAR, the code hash (the vault's read, D900; a
 Soroban transaction's is its own footprint's, `sorobanFootprintCode`; missing means no match) and returns either the format, structured sentence parts and each field's true value with
@@ -1550,7 +1574,8 @@ wallet, so check who is asking each time."). Code: `packages/web/src/auth/shared
   shown quoted in the partner-words box (it is the partner's text, set apart from Journear's sentence), the marks
   inside the box with the name, so they sit tight against it (2026-11-25).
 - Path: `GET /v1/app` → `otherApps: {count, names}` on the vault's own read only (`Origin: VAULT_ORIGIN`), one D1
-  statement a read, field left out on a failed read → the vault keeps the latest answer that had it
+  statement a read, field left out on a failed read → the vault keeps the newest-sent answer that had it (by send order, never by
+  clock)
   (`vault/other-apps.ts`, names cut by Passport Home's `homeAppName`) → `hana:auth-params` (the login popup, which hands
   it to the email step in its sessionStorage context) and each `hana:approve-request` / `hana:consent-request`, only
   when `count` ≥ 1. The vault keeps the last answer that named other apps in the vault origin's localStorage
@@ -1675,17 +1700,44 @@ Solana request and export is refused (4200), no provider is asked. The block may
 `EVM_PREVIEW_ORIGINS`). Each pair's `rpcFallback` may be left out only where the env's mainnet use is the staff demo
 (a testnet `local*`/`sandbox*` env, `isSolanaMainnetDemoEnv`): the demo runs Solana mainnet on PublicNode alone
 (D1173); anywhere else the schema refuses one provider, and two given meet every pair rule. The vault builds a mainnet `SolanaView` from `solanaMainnet` only in a demo build (a test
-app in a dev testnet env; else none, and no mainnet provider is ever asked), and no mainnet request reaches it: the
-port still takes only `devnet` (M3 opens mainnet). In such a build each devnet request is also asked of it (M2g, the
-test-send check, below).
+app in a dev testnet env; else none, and no mainnet provider is ever asked). Since M3d the port takes `mainnet`, and
+a mainnet request reaches the view only under the staff demo: the env's `solana.mainnet.demoSends` flag
+(`HanaEnv.solanaMainnetSends`), the test-send check wired (`solanaTestSendWired`), a demo build and the staff switch
+(`vault.ts` `solanaMainnetRules`, `signing.ts` `solanaMainnetAllowed`; any other app or build gets `mainnet_not_allowed`
+before any popup). The subject's network is the one value the providers, the window and the signer see; a mainnet
+request is asked of mainnet's view before the popup and again before signing. In such a build each devnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`) and never stores
 it. The identity token's wallet proofs stay as they were; the wallet record carries it beside NEAR's (v3 proofs, D1099:
 "Wallet directory" above), and Passport Home shows, compares and moves it (below). `PortAddresses` gains an optional `solana`, sent only to an SDK whose hello names `SOLANA_SDK_MIN`
 (0.9.0) or later; an older SDK can't sign for or export it either (`signingAddresses`, 4200). The approval window
 refuses a Solana request itself in a build without the switch (shown unreadable, no Approve). The SDK's `hana.solana` (`packages/web/src/client/solana.ts`) has `address`, `publicKey`,
-`signTransaction({ network: 'devnet', transaction })`, `signMessage({ message })` and `offchainMessage(text)`;
-`hana.exportKey('solana')` exports the key.
+`signTransaction({ network: 'devnet' | 'mainnet', transaction })`, `signMessage({ message })` and
+`offchainMessage(text)`; `hana.exportKey('solana')` exports the key. Since M4 of the Solana and Sui mainnet plan the
+SDK (and `@hana-id/sodax/solana`, whose entry then lists `solana:mainnet`) passes `'mainnet'` on as asked, for any app:
+the SDK is never the gate. The vault's any-app rule in `approvalSubject` (D1177) signs it only for a test app with the
+fresh staff switch in a build with the Solana mainnet rule, and refuses every other app with `mainnet_not_allowed`
+before any approval is shown or provider asked (the SDK has already opened the popup in the click, so a blank popup
+opens and closes), in the chain's own words, `SOLANA_MAINNET_OFF` / `SUI_MAINNET_OFF` (D1185 point 2; the test-app
+line stays for the other chains); `hana.sui` and `@hana-id/sodax/sui` likewise (`sui:mainnet`, D1179). The mainnet
+wallet entries list the account only when `hana.mainnetDemo` is on once known (`listsMainnetAccount`, following
+`mainnetDemoChanged`; D1185 point 1), and once the demo is known off their `connect()` refuses before `hana.login()`
+with the same chain line (not known yet: sign-in goes on): advisory, the vault stays the gate. `tokenSend` takes an
+optional `network` too (D1184): `'devnet'` by default for Solana (mainnet checks mainnet's listed tokens and rule),
+`'testnet'` by default for Sui (mainnet builds the gas-coin form only; the fee-from-balance form names testnet and is
+-32602 on mainnet, `SUI_TOKEN_SEND_ERRORS.mainnetBalanceFee`); it decides nothing about who may sign.
+
+`solana_signTransaction` also takes an optional `sodaxData` (the M6 plan's section 2.5): a Sodax deposit's details
+(the hub calls whose keccak256 the deposit signs) as `0x` and lowercase hex of 0 to 8 KiB (`SODAX_DATA_MAX_BYTES`,
+`isSodaxDataHex`, `packages/core/src/protocol.ts`), one spelling only; the port drops any other. The SDK sends it only
+when the app passes `hana.solana.signTransaction({ network, transaction, sodaxData })` and refuses another spelling
+with -32602. The vault (`approvalSubject`, `packages/web/src/vault/signing.ts`) refuses it beside anything that isn't
+a call to Sodax's pinned asset manager on mainnet (core `solanaSodaxDataAllowed`, the predicate
+`solanaSodaxTransaction` uses too): 4100 `solana_other_program`, before any popup. Nothing reads it yet: the vault gives
+its rule and its signer no Sodax option, so a Sodax deposit is refused as without it, and `signRequest` refuses a
+Solana request carrying details before the key is derived. An older vault refuses the unknown key (no reply), so no
+version gate is needed.
 
 `solana_signTransaction {network: 'devnet', transaction}` (base64 of a wire transaction, at most 1,232 bytes; approval
 kind `solana_tx`, context `{solanaNetwork: 'devnet'}`, so the digest binds it as `solana:devnet`). The approval bytes
@@ -1722,11 +1774,14 @@ and data are as above.
 `solanaMainnet`), every devnet request is also asked of mainnet's view about the same recent blockhash, started at the
 same time as the devnet check (`chain-network.ts` `withMainnetCheck`, shared with Sui): `SolanaView.blockhashOnAny`,
 the reverse of the devnet question. Each mainnet provider is asked its genesis hash first, every time, then
-`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` (no later than the
-answer's slot) and `getBlockTime` of it (on a JSON-RPC error answer, once more for the slot
-`SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within `SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's
-server-corrected clock (`Clock`), so a node stuck behind can't answer "no". One round, no re-ask, the whole check
-within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to four calls a provider, 8 s each), aborted
+`isBlockhashValid` at `processed`, and after a "no" its freshness: `getSlot` at `finalized` and `getBlockTime` of it
+(on a JSON-RPC error answer, once more for the slot `SOLANA_BLOCK_TIME_FALLBACK_SLOTS`, 4, before it), within
+`SOLANA_MAINNET_MAX_STATE_AGE_MS` (30 s) of the vault's server-corrected clock (`Clock`), so a node stuck behind can't
+answer "no". A "no" read at a slot before that finalized slot (a load-balanced endpoint: the node that answered is a
+slot or two behind the one that gave the finalized slot, common on mainnet) is asked once more after
+`SOLANA_MIN_SLOT_REASK_MS` (800 ms) with `minContextSlot` set to it; behind again, a JSON-RPC error answer (-32016 or
+any other code) or any other failure is unavailable (`SolanaView.atOrAfter`). One round otherwise, no other re-ask, the whole check
+within `SOLANA_MAINNET_CHECK_BUDGET_MS` (20 s, as Sui's: the bound on up to five calls a provider, 8 s each), aborted
 as soon as the devnet check refuses. Any mainnet provider calling the blockhash current is 4100 `solana_is_mainnet`
 (whatever the other answered, or if it failed); a provider failing, out of time, out of shape, not on mainnet or not
 fresh with no "current" from the other, or two "no" more than 32 slots apart, is `api_unavailable`
@@ -1744,7 +1799,7 @@ AdvanceNonceAccount in both shapes (a plain send's second instruction, a token s
 the mainnet view, nothing changes. Left (security.md "Solana, phase 1"): a timing race, with one provider or two (a
 mainnet blockhash made up to roughly 15-20 s ahead of a lagging provider (its finalized block under 30 s old)), which the ask before signing shrinks.
 The window shows the EVM plain send's words ("{App} wants to send 0.5 SOL to
-{recipient}", the network "Solana (test network)", the fee exact: 5,000 lamports per signature), the "What changes"
+{recipient}", the network "Solana (test network)", or "Solana mainnet" for a staff mainnet demo request (D1178), the fee exact: 5,000 lamports per signature), the "What changes"
 row, and in the folded details "Solana transaction": To, Amount (SOL and lamports) and Block hash. The signer
 (`solana/sign.ts`) re-decodes and re-checks the message against its own key's address, signs it and returns
 `{signature: base58, signedTransaction: base64}` (the one signature slot filled), ready for `sendTransaction`.
@@ -1836,8 +1891,13 @@ block may also carry a `mainnet` sub-block (M2b, D1164; no env has one; envs/REA
 gRPC-web providers, both required, which become `HanaEnv.suiMainnet` (and `suiMainnetPreview` for the window's test
 run) and join `SUI_GRAPHQL_ORIGINS` (and `EVM_PREVIEW_ORIGINS`). The vault builds a mainnet `SuiGrpcView` from
 `suiMainnet` only in a demo build (a test app in a dev testnet env; else none, and no mainnet provider is ever asked),
-and no mainnet request reaches it: the port still takes only `testnet` (M3 opens mainnet). In such a build each
-testnet request is also asked of it (M2g, the test-send check, below).
+Since M3e the port takes `mainnet`, and a mainnet request reaches the view only under the staff demo: the env's
+`sui.mainnet.demoSends` flag (`HanaEnv.suiMainnetSends`), the test-send check wired (`suiTestSendWired`), a demo build
+and the staff switch (`vault.ts` `suiMainnetRules`, `signing.ts` `suiMainnetAllowed`; any other app or build gets
+`mainnet_not_allowed` before any popup). The subject's network is the one value the providers (with the signing rule
+run for it), the window and the signer see; a Sui send has no ask again before signing (a coin at its version and
+digest is a fixed fact). A mainnet send's network row reads "Sui mainnet". In such a build each testnet request is
+also asked of it (M2g, the test-send check, below).
 
 With it, the vault derives the address from PRK at login and every unlock (`vault.ts` `solanaOf`, which gives both)
 and never stores it; the wallet record carries it beside NEAR's (v4 proofs, "Wallet directory" above), and Passport
@@ -1859,9 +1919,9 @@ against `TransactionDataBuilder.getDigestFromBytes`). A shared-object input keep
 whether it is passed `mutable` (true only for Sui's `Mutable` access; `NonExclusiveWrite` decodes and is not), and
 `suiPureBytes` reads a pure input as exactly one BCS `vector<u8>` (shortest ULEB128 length, no byte after, else
 `length_not_canonical`, `length_past_end` or `bytes_after_end`): what the Sodax Sui deposit reader reads
-(`readSodaxSuiDeposit`, below), which no signing rule reads and nothing calls yet. A rule that pins a shared object a
-Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). One shape is signed (`suiPlainSend`, the same function in the
-vault, the window and the signer): the sender is the user, who is also the gas owner (so the only signer) and pays
+(`readSodaxSuiDeposit`, below). A rule that pins a shared object a
+Move function takes `&mut` requires `mutable === true` and never accepts `false` (so `NonExclusiveWrite` is refused). For a plain SUI send (`suiPlainSend` in the vault,
+window and signer), the sender is the user, who is also the gas owner (so the only signer) and pays
 from 1 to 32 gas payment entries: their own coins and at most one coin reservation of their own SUI address balance
 (D1108; as `tx.build` adds it first when the address has a balance). A reservation is an object ref whose digest is the
 amount (u64le) ‖ the epoch (u32le) ‖ twenty `0xac` bytes and whose id is the balance's accumulator field id (a dynamic
@@ -1916,14 +1976,14 @@ one shape with no coin object, a plain SUI send paid by the address balance's re
 mainnet: the reservation's mask binds it to testnet offline. The line is `errors.ts` `REQUEST_NOT_SIGNED`, shared
 with signing.ts. Without the mainnet view, nothing changes. Solana's devnet path asks mainnet the same way
 ("Solana requests" above). The window shows "{App} wants to send 0.5 SUI to {recipient}", the
-network "Sui (test network)", the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
+network "Sui (test network)" ("Sui mainnet" for a mainnet send, M3e), the fee as its most ("Up to {gas budget} SUI"), and in the folded details "Sui
 transaction": To, Amount (SUI and MIST), Max fee (SUI and MIST) and Transaction ID. The signer (`sui/sign.ts`
 `signSuiTransfer`) re-decodes and re-checks the bytes against its own key's address, signs BLAKE2b-256(`[0, 0, 0]` ‖
 bytes) and returns `{bytes, signature, digest}` (`signature` base64 of `0x00 ‖ signature ‖ public key`, `digest` the
 transaction's base58 id), ready for `executeTransaction`.
 
 **Token sends (phase 3a, D1122; built; signed only where phase 3b's check runs, below, which is off in every env).** The vault, the window and
-the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`): a transaction with a Move call, a coin object
+the signer all call `suiTransaction` (`packages/core/src/sui/token.ts`). In its default rule, `suiSendTransaction`, a transaction with a Move call, a coin object
 or a `FundsWithdrawal` among its inputs goes to `suiTokenSend`, anything else to `suiPlainSend` as above. The decoder
 now keeps every Move call's type arguments (`typeArguments`, canonical `SuiTypeTag`s; `suiTypeText` prints them as Sui
 does, `0x` and 64 hex characters, `::module::Name`, `<…>` joined by ", ") and refuses a module, function or type name
@@ -1947,7 +2007,7 @@ transferred, the shape `coinWithBalance` builds), `sui_token_no_amount` (a whole
 `tokenSend` (`{from, to, coinType, coinPackage, coinName, amount, coins, gasBudget, gasPrice, gasCoins, reservation,
 feeFromBalance}`; a plain send is `send: 'sui'` with `transfer`, the only one the phase 2 test run reads). The window:
 "{App} wants to send 25 USDC to {recipient}" and "This is the real USDC token ({type})." for a type on
-`KNOWN_TOKENS.sui` (testnet: Circle's USDC; mainnet: none), or "25,000,000 units of an unlisted token" and the
+`KNOWN_TOKENS.sui` (testnet and mainnet: Circle's USDC; the mainnet one is checked against Circle's page, D1175), or "25,000,000 units of an unlisted token" and the
 unlisted line, with the amber copy line ("This is not the USDC Journear knows ({type}). It may be a copy.",
 `suiImitatedSymbol`) for an unlisted type whose module or struct name, `_` taken out, has a listed symbol's shape; one "What changes" row
 to the recipient; the fee "Up to {gas budget} SUI"; no big "Sends" figure; in the fold To, Token (the whole type),
@@ -2220,22 +2280,20 @@ only when it is exact again (a coin spent in another tab meanwhile turns it ambe
 A plain SUI send is unchanged: silent, never held. The probe's token run (`scripts/lib/sui-token-probe.ts`,
 docs/operations.md) checks it on testnet by hand.
 
-### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163; nothing uses it yet)
+### Solana and Sui mainnet network checks: core groundwork (M2a, D1137, D1163)
 
-Core names both mainnets so later pieces can check that a provider is on one; nothing can ask for, approve or sign a
-mainnet Solana or Sui transaction. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
+Core names both mainnets for the provider checks. `SOLANA_MAINNET_GENESIS_HASH` (mainnet-beta's, `5eykt4Us…`) and
 `SUI_MAINNET_CHAIN_IDENTIFIER` (`4btiuiMP…`, exported now) sit beside the test networks' in frozen maps,
 `SOLANA_GENESIS_HASH_OF` (`devnet`, `mainnet`) and `SUI_CHAIN_IDENTIFIER_OF` (`testnet`, `mainnet`), with
-`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). They are check names, not port names:
-`isSolanaNetwork` and `isSuiNetwork` (`approval.ts`) still take only `devnet` and `testnet`, so the port refuses a
-request or approval context naming `mainnet`; `mainnetOfRequest` still returns null for both; the SDK gates
-(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and no mainnet one exists; `suiTransaction` still refuses a
+`isSolanaCheckNetwork` / `isSuiCheckNetwork` (own keys of those maps only). The port now recognizes `mainnet` on both
+networks for staff demo sends (M3d and M3e). The SDK gates
+(`SOLANA_SDK_MIN`, `SUI_SDK_MIN`, 0.9.0) are unchanged and the public SDK still uses the test networks. `suiTransaction` refuses a
 testnet request's mainnet reservation or expiry, so the Sui signer refuses one. A Solana message names no network, so
 `signSolanaTransfer`'s network only picks the token list: Solana's network gates are the port and the vault's provider
 check. `test/solsui-mainnet-pins.test.ts` pins each by behaviour, and the signers' rule lines as a tripwire (gate 6
 rewritten in M3c, below).
 
-**The rules take a required network; Solana and Sui sends are valued (M3c, D1172; nothing reaches it yet).** Every
+**The rules take a required network; Solana and Sui sends are valued (M3c, D1172).** Every
 Solana and Sui rule and signer takes the network with no default and throws a TypeError without one:
 `solanaTransaction`, `solanaTokenSend`, `buildSolanaTokenSend`, `signSolanaTransfer(seed, bytes, network)`,
 `suiGasRule`, `suiPlainSend`, `suiTokenSend`, `suiTransaction` and `signSuiTransfer(seed, bytes, network)`. The decoder
@@ -2249,16 +2307,18 @@ refused offline: `solana_other_network` ("This token is on another Solana networ
 or `sui_other_network`; one both list passes on each, and SOL, SUI and unlisted tokens are untouched. The
 signer is still no Solana network gate: the same plain SOL bytes sign to the same signature under either name.
 `KNOWN_TOKENS.solana.mainnet` and `.sui.mainnet` list USDC, as `MAINNET_DEMO` does: Solana's sourced from @sodax/types 2.4.0
-and the hub, not yet checked against Circle's page by a person; Sui's from Circle's page (M5b, read by an agent). The demo's valuation (`mainnet-demo.ts`
+and the hub; Sui's from Circle's page (M5b, read by an agent); the Tech Lead checked both against Circle's page on 2026-12-18 and both match (D1175). The demo's valuation (`mainnet-demo.ts`
 `assessSolana`, `assessSui`, and `assessMainnetDemoDecoded`, `assessMainnetDemo` after its decode) values a request
 that claims mainnet and is the signer's own (a send from another address is `mainnet_demo_unknown_call`): a plain SOL send as its 5,000-lamport fee and the SOL; USDC on Solana as the fee, the USDC and a
 `setup` movement of `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (2,039,280 lamports) always; a plain SUI send as its gas budget
 and the SUI; USDC on Sui as the gas budget and the USDC; a token not in `MAINNET_DEMO` is `mainnet_demo_unpriced`. The Tech Lead's short lines (D1172): a can't-value refusal
-reads "The demo can't value this, so it won't sign it" and a missing price "No price for this token, so the demo won't
-sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
+reads "The demo can't value this, so it won't sign it", a send from another wallet "This send is from another wallet,
+so the demo won't sign it." (`DEMO_OTHER_WALLET_WORDS`, the Tech Lead's wording, D1175 point 1, still
+`mainnet_demo_unknown_call` with `detail` "a send from another address") and a missing price "No price for this
+token, so the demo won't sign it"; the case stays in the assessment's `detail` (and the token in `token`), which the vault's 4100 data carries.
 `demoNetworkOf` returns `{chain: 'solana' | 'sui', network: 'mainnet'}` only for a transaction that claims mainnet, so
-a devnet or testnet request is valued by nothing. No approval subject can name either mainnet yet (gate 2), so
-`assessMainnetDemo` never reaches this code; M3d and M3e open the port and the vault.
+a devnet or testnet request is valued by nothing. Since M3d (Solana) and M3e (Sui) the port takes `mainnet`, and the
+vault lets such a request reach this code only under the staff demo's rule.
 
 The test runs' sources take the network to prove: `solanaTestRunSource({network})` (`devnet` or `mainnet`; required
 since M3c, no default) needs each provider's genesis hash to be that network's, and `suiTestRunSource({network})`
@@ -2330,7 +2390,9 @@ injects requests the vault never builds, to show the popup refuses them).
 ### EVM gas sponsorship: the vault and the SDK (D838, D855, D856; built, not live)
 
 **Not live:** no deployed env has `evm.sponsor` (so no build reports a sponsored chain) and no deployed Worker has the
-relayer; nothing is deployed. The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
+relayer; nothing is deployed. The supported test chains include Base Sepolia (84532, OP Stack) and Sonic testnet
+(14601, not OP Stack, coin S, 10% of unused gas billed): both off, neither has a pinned delegate (`docs/operations.md`
+"Sonic testnet (14601): supported, switched off"). The local e2e stack runs the flow against apps/api's own routes (`docs/api.md` "EVM gas
 sponsorship", the session proof checked) and the real relayer object (`EvmRelayer`), which signs with a key the stack
 makes at its first run (`apps/e2e/src/relayer-key.ts`, in `.build/`) and broadcasts to the mocked EVM chain
 (`apps/e2e/src/server/partner.ts` `MockEvm`: it mines each sponsored transaction at once and runs it as the delegate
@@ -2458,7 +2520,7 @@ staff ─Access+CSRF─▶ POST /api/evm-relay/:chain/act {token, tool, slot?, n
 
 `AdminRpc.systemStatus` gains `evmRelay` per sponsored chain when the env has `evm.sponsor` (else nothing is read):
 the relayer object's staff status, today's reservations on the env's day budget (the handlers' RateLimiter, read
-only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"), in
+only), the relayer's balance and the pinned delegate's code hash (two reads of the trusted read endpoint). The admin Worker turns it into one tile per chain, "Gas sponsorship (Base Sepolia)" (staff's name for it, D879; users still read "free network fees"; on Sonic testnet "Gas sponsorship (Sonic testnet)", amounts in the chain's coin from `EVM_RELAY_CHAINS`: "test S" there, "test ETH" elsewhere, and its SonicScan (testnet) links), in
 plain words (`apps/admin/src/evm-relay.ts`: Working, Paused: needs a person, Paused: needs money and Restarting by
 itself (a pause for money before and after the refill, D890), Low on money, Not set up; why in a sentence and numbered
 steps per halt reason; the code for engineers apart), with its own Check again (`GET /api/status?fresh=1`: past the
@@ -2486,15 +2548,28 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Pro key → Demo key → no key → fixed table; cached 5 minutes, used up to 15). The vault re-checks every book against
    the same band (`parseMainnetDemoPrices`, `@hana-id/core/mainnet-demo-prices`) and values requests with it, the
    fixed table standing in; it re-reads every 5 minutes while the demo is on and tells the SDK (`mainnetDemoPrices`
-   port event, then `hana.mainnetDemo.prices`). The book has six assets (ETH, XLM, USDC, EURC, SOL, SUI; SOL and SUI
-   since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them, but no request reaches it yet); the port event carries its four-asset view (`mainnetDemoPagePrices`),
-   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly SOL's or SUI's) when
-   one of the four is live; a change to SOL or SUI alone sends nothing unless it moves that time.
+   port event, then `hana.mainnetDemo.prices`). The book has eight assets (ETH, XLM, USDC, EURC, SOL, SUI, S, USDT;
+   SOL and SUI since M3a, D1167; M3c's Solana and Sui valuation, D1172, reads them; S, Sonic's coin, at $0.008 to
+   $0.15 and USDT at $0.95 to $1.05 for Sonic mainnet, CoinGecko `sonic-3` and `tether`, which no request reaches
+   until the demo signs on Sonic). A price belongs to a **price asset**, not a symbol: each listed token names the
+   asset it is valued at (`DemoAsset.priceAsset`; for Sonic `MAINNET_DEMO_SONIC_PRICE_ASSETS`: wS as S, WETH as ETH),
+   and the valuation, the stale-prices rule after the table's expiry (`demoValuation`'s `usedFixed`: any price asset
+   the request was valued with on the fixed table) and the swap floor all key on it. The port event carries the whole
+   book to an SDK whose hello names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and `MAINNET_DEMO_SONIC_SDK_MIN` (both
+   0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to an older one (`mainnetDemoPricesForSdk`):
+   the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly one of the other four's)
+   when one of the four is live; for that SDK a change to SOL, SUI, S or USDT alone sends nothing unless it moves that
+   time. The SDK from 0.10.0 takes either (`parseMainnetDemoPricesEvent`; a six-asset book is refused); its
+   `prices.assets` has `SOL`, `SUI`, `S` and `USDT` when the vault sent them. An API and a vault on either side of
+   the asset list's change refuse each other's book whole and use the fixed table.
 1. The vault page (`handleVaultPage`) inlines `settings.mainnetDemo: true`; the vault (a dev testnet build only,
    `demoBuild`) sends the SDK the `mainnetDemo` port event with the rules right after the hello. The SDK keeps it as
    `hana.mainnetDemo` and its EVM provider lets exactly those chains through its early D39 check: Base, and Arbitrum
-   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`: an
-   older SDK's check drops an event naming Arbitrum, which would turn the demo off for it on Base too).
+   only for an SDK whose hello names `MAINNET_DEMO_ARBITRUM_SDK_MIN` (0.9.0) or later (`mainnetDemoState(sdk)`,
+   `mainnetDemoEvmChainsForSdk`: an older SDK's check drops an event naming Arbitrum, which would turn the demo off for
+   it on Base too). Sonic (146) is gated the same way at `MAINNET_DEMO_SONIC_SDK_MIN` (0.10.0): the SDK's check takes
+   `MAINNET_DEMO_SDK_EVM_CHAINS` (8453, 42161, 146) from 0.10.0, but the vault names 146 to no SDK until 146 joins
+   `MAINNET_DEMO_EVM_CHAINS` (it signs nothing there yet).
 2. A sign request names Base, Arbitrum or Stellar's public network: `sign()` re-reads `GET /v1/app` if its `mainnetDemo` is
    older than 10 s (`freshMainnetDemo`; a failed read refuses), then `approvalSubject` runs
    `assessMainnetDemo(subject, serverNow)` (`packages/core/src/mainnet-demo.ts`): the request must decode into
@@ -2517,14 +2592,13 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    within the gas limit), unlike Base, whose L1 fee is outside it and small. The demo's listing names no later
    network, so a deposit on Optimism, Polygon, BNB Chain, Avalanche or Ethereum is unread ("a Sodax deposit on a chain
    Journear doesn't list") and a swap or bridge to one is refused as before. **Solana and Sui as payout networks
-   (stage A1, D1137).** `SODAX_PAYOUT_NETWORKS` (Solana relay id 1) are destinations only: no asset manager, no
-   reviewed entry, and nothing signed on them is read. Sui (relay id 21) is a Sodax spoke network since piece M5b
+   (stage A1, D1137).** Both were destinations only at first (no asset manager, no reviewed entry, nothing signed on
+   them read); Solana (relay id 1) became a Sodax spoke network in piece M6b (below). Sui (relay id 21) is a Sodax spoke network since piece M5b
    (stage A2, D1137): its `SODAX_NETWORKS` row pins Sui mainnet's chain identifier, the one reviewed asset manager package
    (version 11, `0xc43a…1a72`, immutable: `asset_manager::transfer`), the `Config` and the connection `State` (each by
    id and initial shared version, read from two providers 2026-12-17); its USDC member is in `SODAX_USDC_VAULT_MEMBERS`
    and SUI and Circle's USDC are in `SODAX_HUB_ASSETS` (Circle's mainnet USDC on the token list). As a destination it
-   counts exactly as before (only when the receivers can receive on Sui), and the demo's bridge still names it a
-   delivery-only member. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
+   counts exactly as before (only when the receivers can receive on Sui), and the demo now lists it as a source too. `readSodaxSuiDeposit` reads a Sui mainnet deposit from the signed bytes alone: `not_sodax`
    unless the chain is mainnet's and a Move call names the pinned package (an earlier version, `0xa17a…` where the types
    live, or the same bytes on testnet are not Sodax's); then the sender is the signer and pays its own gas; exactly one
    of three command lists (SUI: split of the gas coin, then the call; a token: optional merge, a split, the call; a whole
@@ -2532,30 +2606,248 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    0; the Config and State exactly the pinned shared objects passed mutable; `to` one canonical 20-byte vector, the
    signer's own hub wallet for relay id 21; `data` one canonical vector, read by the same hub-call rules as EVM and
    Stellar. A whole coin has no amount in its bytes: it is `whole_coin` (its coins named, never an amount guessed), which a
-   caller must treat as refused until piece M5g reads the balances from two providers and reads it again. Nothing calls it: no entry, no signing rule, no window, and
-   `readSodaxDeposit` still reads a Sui request as `not_sodax`; the reviewed entries, the reviewed listing and the
-   upgrade watch leave Sui out until pieces M5c and M5d. Fixtures: real deposits from two providers
+   caller must treat as refused until it reads the balances and reads it again with `wholeCoin: { coins, amount }`,
+   used only when `coins` is exactly the deposit's (id, version, digest, in order). Since M5g the vault does (below).
+   M5g: in `sign()`, under the demo's Sodax option only, `readSuiWholeCoin` (chain-network.ts) asks both mainnet
+   providers for the coins at their versions with the `bcs` read mask; `SuiGrpcView.wholeCoinTotal` counts a balance
+   only from bytes that hash to the coin's digest in the transaction (core `suiCoinObjectBalance`) and needs both
+   totals equal (one re-ask when exactly one vouches). The amount goes into `SubjectRules.sodaxSui.wholeCoin`, so the
+   subject, the demo's value and cap, the coin check, the window's `ownAddresses` and the signer all read the deposit
+   with it; the window gets it as `suiWholeCoin` (protocol.ts `SuiWholeCoinField`, decimal strings) beside the wide
+   `ownAddresses`. The decoded request carries it (`wholeCoin`) so `readSodaxDeposit` reads it alike; the demo's
+   assessment never takes it from there, only from its own parameter.
+   In M5e, core's `suiTransaction` accepts a third shape only with a trusted `sodax` option on mainnet. The
+   approval decoder's `sodaxSui` option produces `sui_tx` with `send: 'sodax'` for a swap or bridge. The
+   whole-request reader and the demo read the transaction again with their own listings and receivers. The demo
+   and the signer need both ends of the route reviewed (below, M5f). The signer checks the key's address and
+   refuses the window's display-only mode. No change to address derivation.
+   In M5f the vault supplies the option only in the staff demo (`SubjectRules.sodaxSui`, set by `suiSodaxRules`: a
+   demo build with `sui`, Sui mainnet's view and the Sui mainnet rule, the staff switch on or the decision deferred to
+   `sign()`), with the session's own wallets as receivers (`suiSodaxOptions`). `checkSuiNetwork` reads the deposit
+   with the same option and asks both mainnet providers for every coin it spends beside the gas coins; only the option
+   that check returns reaches `signRequest`, which passes it to `signSuiTransfer`. Another package given Sodax's pinned
+   Config or connection State is refused `sui_sodax_changed` ("Sodax changed this program since Journear checked it.").
+   The window decodes a Sui deposit only for a demo request in a dev testnet build with `sui` and `sui.mainnet`, with
+   the recipient shown (the vault bound it), and shows the demo banner; the reviewed card ("Swap on Sodax" or "Move USDC
+   to {network}") needs the entry live and the vault's wide `ownAddresses`. The window posts `hana:approve-takes
+   { own: 2 }` right before each hello; `OwnAddresses` gains optional `sui` and `solana` (a `sui_tx` only with
+   `sui` equal to its address). The vault sends that wide form only to a window that said so and only beside a request
+   that needs it (signed on Sui, or paying out on Sui or Solana); any other window gets today's `{evm, stellar}`
+   reading, and a Sodax deposit from Sui is never sent to it (`sui_reload`, "Reload this page and try again."). Both
+   Sui entries stay unsigned and waiting on M5f until the Tech Lead signs. The demo (`assessSodaxSui`) and the signer
+   (`signSuiTransfer`) accept a swap or bridge only when both ends of its route are live, as for Solana (the Tech Lead's
+   decision of 2026-12-21): `liveSuiRoute` (`sui/sodax.ts`) over the shared `liveSodaxRoute` (`sodax-route.ts`), the Sui entry of the
+   reading and the payout network's own entry of the same reading, by the rule the window's card uses
+   (`destinationCovered`). A payout on Solana counts only while Solana takes payouts (`REVIEWED_SODAX_SOLANA_PAYOUTS`);
+   a payout on Sui itself never does. The Sui entry alone (`liveSuiDeposit`) only decides whether the vault reads a
+   whole-coin deposit's coins (`readSuiWholeCoin`). Tests: `packages/core/test/sui-sodax-demo.test.ts` ("both ends of
+   the route"), `sui-sodax-route-switch-off.test.ts`.
+   Sui has two reviewed entries (`sodax-sui-swap`, `sodax-sui-bridge`, both unsigned, the swap also waiting on
+   S1, `ContractChain` `{ kind: 'sui', chainIdentifier }`, the program the
+   package id, on the verified list) and is a destination of every entry; the reviewed listing has Sui as a source and
+   a destination, and Solana (from the hub-asset table since piece M6b) likewise, with its own two entries since piece M6d. In the reviewed reading a swap paying out on Sui or Solana the user's
+   own addresses can't receive on is no reviewed reading (null), no longer red `unchecked_chain`, so the window shows
+   the generic red unless a window that takes the wide form gets the user's Sui or Solana address (M5f); a card on Sui needs Sui's
+   entry of the reading live and the user's own Sui address, and a card on Solana the same on Solana (below, piece M6d; Solana's entries are unsigned, so none shows today). The upgrade watch reads Sui since piece M5c (`check-reviewed-programs`: the package, its
+   `UpgradeCap`, the Config, connection State, rate limits and admin caps over gRPC-web from two providers, the
+   multisig offline; `scripts/lib/sui-program-read.ts`; `sui-package-diff` for a new version). Fixtures: real deposits from two providers
    (`packages/core/test/fixtures/capture-sodax-sui-deposits.mjs`) and SDK-built ones, never signed or sent
-   (`capture-sodax-sui-sdk.mjs`). `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
+   (`capture-sodax-sui-sdk.mjs`). **Solana as a Sodax source (M6, in pieces; nothing calls its reader yet).** Piece M6a
+   adds the pure pieces a Solana deposit will be read with, in `packages/core/src/solana/sodax.ts`, and nothing calls
+   them: `decodeSolanaComputeBudgetData` (`SetComputeUnitLimit`, 5 bytes, at most 1,400,000; `SetComputeUnitPrice`, 9
+   bytes; any other Compute Budget instruction refused), `solanaComputeBudget(message)` (over the whole message: its
+   Compute Budget instructions exactly a limit then a price with no accounts, and no Ed25519, secp256k1 or secp256r1
+   signature-checking instruction anywhere, since the cluster bills their signatures too) with `solanaMaxFeeLamports`
+   (5,000 a signature + ⌈limit × price ÷ 1,000,000⌉, bigint, never short),
+   `decodeSodaxSolanaTransferData` and `sodaxSolanaTransferCall` (the asset manager's Anchor `transfer`: exactly 76
+   bytes, amount above 0, a 20-byte `to`, a 32-byte hash; the program the caller pins and exactly eleven accounts),
+   `solanaProgramDataAddress` (the upgradeable loader's address for a program's code, which the upgrade check will
+   read; no user address involved) and `sodaxSolanaHubMessage` (the RLP `[token, from, to, amount, hash]` the asset
+   manager hands the connection). Each refusal has a reason (`SodaxSolanaCodecReason`), nothing throws on hostile
+   bytes. `packages/core/test/solana-sodax-codec.test.ts` checks them against three real deposits whose recorded
+   signatures verify (`fixtures/sodax-solana-m6a-samples.json`: the fee each paid, and the `send_message` bytes the
+   chain recorded), against `@solana/web3.js`, and with the hostile cases and a seeded fuzz. Piece M6b makes Solana a
+   `SODAX_NETWORKS` row of its own kind (`SodaxSolanaNetwork`; `SODAX_PAYOUT_NETWORKS`, the payout members and
+   `SODAX.bridge.payoutUsdc` are gone): Solana mainnet's genesis hash, relay id 1, the asset manager
+   (`AnCCJjhe…V8qKH`) and the connection (`GxS8i6D9…MUXB`) with their program-data accounts, the asset manager's config
+   (seed `config-seed`), the SOL vault (`vault_native`), the authority (`dapp_authority`), USDC's token vault
+   (`vault_seed` and the mint), the connection's config (`config`), and the hub it hands deposits to (chain 146, the hub
+   asset manager), read from two providers 2026-12-18 and each derived again offline by a test. Its USDC member joins
+   `SODAX_USDC_VAULT_MEMBERS`, and SOL and Circle's USDC join `SODAX_HUB_ASSETS`, so the reviewed listing's Solana
+   comes from the table. As a destination nothing changes (only where the receivers can receive on Solana), and the
+   demo's bridge still names Solana's and Sui's members delivery-only (`MAINNET_DEMO.sodaxBridge.payoutUsdc`). Solana's
+   records and entries came later (pieces M6c and M6d, below). `readSodaxSolanaDeposit(message, genesisHash, signer, { listing, receivers, nowMs, fees, data })`
+   reads a Solana mainnet deposit from the signed message and the details the app hands over: `not_sodax` unless the
+   genesis hash is mainnet's and an instruction calls the pinned asset manager; then no lookup table; one signer, not
+   read-only, the session's own address (key 0, so it pays); exactly three instructions, the compute-unit limit, the
+   price and `transfer`; each of the eleven accounts against its seat's pin, compared per seat (SOL's shape: the SOL
+   vault and the asset manager's id as "none" in the three token seats; a token's: the mint listed, else
+   `unlisted_asset`, its pinned vault, and the signer's own classic-Token account for it); the message's keys exactly
+   those, the asset manager and the Compute Budget program, each once, with exactly the SDK's writable set (4 of 10 keys
+   for SOL, 5 of 12 for a token); `to` the signer's own hub wallet for relay id 1, before the details; then the details:
+   none is `needs_data` (everything else checked, a refusal for every caller), and given ones must hash (keccak256) to
+   the signed 32 bytes, else `unknown_call`, and are read by the same hub-call rules as EVM, Stellar and Sui. A read
+   deposit's `maxFee` is the bigint fee bound, and `solana` holds what the test run must see (piece M6e): the vault, the
+   token account and mint, the connection, hub chain 146, the hub asset manager, and the `send_message` RLP built from
+   the checked seats and the signer's key. Nothing calls it, and `readSodaxDeposit` still reads a Solana request as
+   `not_sodax`. Fixtures: real deposits by other users (public chain data) from two Solana providers, with their
+   details read back from the hub transaction Sodax's relay API names, on two Sonic providers
+   (`packages/core/test/fixtures/capture-sodax-solana-deposits.mjs`, which takes further signatures on its command line
+   for the Tech Lead's own deposits; `sodax-solana-deposits.json`); `packages/core/test/sodax-solana-deposit.test.ts`
+   and `sodax-m6b-differential.test.ts`. Piece M6e adds the rules of the two gates every Solana deposit passes (the vault
+   asks the first since M6g, the window the second since M6h). The upgrade check
+   (`packages/core/src/solana/sodax-gate.ts`, in the root entry): `sodaxSolanaUpgradeParams()` is one
+   `getMultipleAccounts` (base64, `confirmed`, a 219-byte slice) of the asset manager, its program data, the connection,
+   its program data and the asset manager's config; `sodaxSolanaUpgradeCheck` (or `sodaxSolanaUpgradeCheckAnswer` on
+   the raw result) holds it to `SODAX_SOLANA_UPGRADE_PINS` in `sodax-networks.ts` (each program the loader's and pointing
+   at its derived program data; each program data's whole size and first 45 bytes: kind, last-deploy slot, upgrade
+   authority; the config's sha256) and says `unchanged`, `changed` or `unavailable`. The deposit check
+   (`packages/core/src/solana-preview/deposit-check.ts`, workspace only): `solanaTestRunSource` gains `depositCheck(req)`
+   (`SolanaDepositCheckSource`; the `SolanaTestRunSource` interface itself is unchanged) on the same providers and
+   spacing: genesis, `getMultipleAccounts` of the signer, the vault and the token account, then `simulateTransaction`
+   with `innerInstructions: true`; `agreeDepositReads` holds each reading to the exact deposit (`depositVerdict`: the
+   amounts measured from the run's own start, the token account's other bytes, exactly the transfer and `send_message`
+   with its whole frame, `sodaxSolanaSendMessageData`) and gives `exact` (with the fee), `not_exact`, `would_fail`,
+   `disagree` or `unavailable`; `sameDepositCheck` is Approve's re-check and `solanaDepositCheckHolds` what holds
+   Approve (on only for `exact`: a deposit that would fail holds it too, unlike a token send; D1191). The request is the reader's `solana`, amount and `maxFee` with the message bytes, held to the bytes and the
+   row (`solanaDepositKeys`: no lookup table, the one writable signer at key 0, the amount, `maxFee` and hub message,
+   the vault the row's pin, the token account the signer's derived one; not the seats or the details, which are the
+   reader's). Recorded provider answers (read-only, unsigned): `packages/core/test/fixtures/sodax-solana-gate-runs.json`;
+   tests `packages/core/test/solana-sodax-gate.test.ts` and `packages/core/test/solana-preview/deposit-check.test.ts`.
+   Piece M6d gives Solana its two reviewed entries, `sodax-solana-swap` and `sodax-solana-bridge` (`reviewed-programs.ts`),
+   unsigned, the swap waiting on S1 (until piece M6h both also waited on `M6h`, a deposit signed on Solana read as a
+   Sodax deposit with both gates around it; M6h lifted it): `ContractChain` gains `{ kind: 'solana', genesisHash }` (`verified-contracts.ts`, compared exactly, as
+   are program ids), the asset manager program is on the verified list as "Sodax Asset Manager" on Solana mainnet (Solscan
+   its explorer), each entry's program is that id and its function `transfer(amount: u64, to: bytes, data: bytes)` with
+   its eleven seats named, and its `code` is every Solana record of the upgrade watch (the three programs, the two
+   configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the multisig,
+   the Squads v4 program it runs on, the three published interfaces) then the hub's and each destination's. Every other entry now delivers on Solana, so
+   its `code` names Solana's records too (a swap, Solana's two hub assets; every bridge, Solana's USDC vault member, as
+   the vault holds it). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS` in
+   `sodax-hub-assets.ts` beside the reviewed listing (on, as before; off: no entry delivers on Solana or names its
+   records, unless it is Solana's own, and `destinationCovered` refuses Solana, so no card pays out there whatever is
+   signed). A card paying out on Solana needs Solana's own entry of that reading live, the switch on, and the user's
+   own Solana address. Tests: `packages/core/test/reviewed-programs-solana.test.ts`.
+   Piece M6f reads a Sodax deposit signed on Solana, but only where a caller asks for it. `solanaSodaxTransaction`
+   (`packages/core/src/solana/sodax-transaction.ts`) is `solanaTransaction` exactly unless the caller passes the `sodax`
+   option (`{ listing, receivers, nowMs, data? }`, trusted build and session data only) on mainnet; then a message that
+   calls the pinned asset manager is read by `readSodaxSolanaDeposit` and nothing else: a swap or bridge read whole is
+   its third result (`send: 'sodax'`); no details is `solana_sodax_needs_data` ("This is missing its details.",
+   the Tech Lead's answer A to the plan's question 7), never a reading; a deposit with no hub calls, an unread one, and
+   details beside anything that isn't a Sodax deposit (or off mainnet) are `solana_other_program`. The request decoder
+   takes the same option (`sodaxSolana`) and returns the `solana_tx` variant `send: 'sodax'` with the reading, the
+   details (a copy) and the message; with no option (the window and every other caller today) a Sodax deposit is
+   refused as before. `signSolanaTransfer` takes the option too, reads the deposit again from the key's own address and
+   hashes the details again, and signs only with the session's own receivers (never `'shown'`) and the route's own
+   live entries (`liveSolanaRoute`, `solana/sodax-entry.ts`, since M6g: the source entry and the payout network's own entry of the same reading, the rule the window's card uses; the shared `liveSodaxRoute` in `sodax-route.ts`, Sui's rule too): a build that doesn't pass the option can't sign the shape.
+   `readSodaxDeposit` reads the variant again from its own details (never a caller's `data`). The reviewed reading's
+   `reviewedCallChainOf` names Solana's chain and the deposit's own `transfer` program for that variant only, and the
+   signing address is checked against `own.solana` only (never `own.sui`). The demo (`assessMainnetDemo`, which takes
+   the details as a sixth argument and passes the option for a Solana request with receivers) reads the variant again
+   with its own listing, clock and receivers and accepts a swap or bridge only when both ends of its route are live
+   (`liveSolanaRoute`): unsigned, as all are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the
+   deposit, both in the cap; a swap's floor as on Base.
+   Tests: `packages/core/test/solana-sodax-demo.test.ts`, `solana-sodax-vault-core.test.ts`.
+   **The vault (piece M6g).** `packages/web/src/vault/signing.ts`: `SubjectRules.sodaxSolana` (`{ nowMs }`) is set by
+   `solanaSodaxRules` only for a Solana mainnet request in a demo build whose env has `solana`, the mainnet view (built,
+   not refused), the build's Solana mainnet rule and the window's mainnet check (`solanaMainnetPreview`), with the
+   staff switch read fresh (sign()) or deferred (the early check). With it, `approvalSubject` reads the request with
+   `solanaSodaxOptions` (the demo's listing, the session's own wallets, never `'shown'`, and the request's details
+   converted once by `requestSodaxData`; presence is `!== undefined`, so `0x` is present): no details is
+   `solana_sodax_needs_data` before any popup; a deposit the reader reads but can't accept gets the demo's own reason
+   and words; the demo's block values it with the same details. `vault.ts` `sign` then, for a request that reads as a
+   deposit (`solanaSodaxDeposit`), asks gate 1 (`chain-network.ts` `checkSodaxSolanaUpgrade`, `SolanaView.sodaxUpgradeCheck`)
+   after the blockhash check and before any popup, sends the window the wide `ownAddresses` (with `solana`, the request's
+   address) and the details only to a window that posted `hana:approve-takes { own: 3 }` (any other ends `reload`, 4100
+   `solana_reload`, "Reload this page and try again."; without the wide form it is refused before any popup), asks the
+   blockhash again after the popup, reads the staff switch fresh (its time and prices), then asks gate 1 again as the
+   last wait before the key, and passes `signRequest` a
+   `SolanaSodaxSigning` (the option's receivers, the fresh time and prices). `signRequest` takes the details from the
+   same request object, converted once, runs `assessMainnetDemo` on the approved bytes and those details with the
+   session's wallets, and derives the key only if that is ok; details or the option without the other, off mainnet or
+   with `'shown'` receivers are refused before the key, as the guard before M6g did. Gate 1 on each provider
+   (`SolanaView.upgradeOn`): the genesis hash, then its finalized slot proved fresh (`getSlot` at `finalized`, that
+   block's time within 30 s), then the sliced `getMultipleAccounts` with `minContextSlot` set to that slot
+   (`sodaxSolanaUpgradeParams(minContextSlot)`); a node behind it (an answer from an earlier slot, or a JSON-RPC error
+   answer: -32016 or any other code) is asked once more after 800 ms, then unavailable. A failure with no JSON-RPC
+   answer (no answer, an HTTP error, too large, out of time, malformed) or an answer without its slot is unavailable at
+   once, never asked again (`SolanaView.atOrAfter`). No slot-gap rule between the two providers: each is held to its own
+   fresh finalized slot. Tests:
+   `packages/web/test/vault/solana-sodax-vault.test.ts`, `solana-sodax-signer.test.ts`, `approvals-takes.test.ts`.
+   **The window (piece M6h).** `packages/web/src/auth/approve-page.ts` posts `hana:approve-takes { own: 2 }`, then
+   `{ own: 3 }`, then its hello (the vault keeps the last it accepts, so a vault cached from before M6g keeps 2;
+   operations.md "Release note: M6g, then M6h"). It decodes a Solana request with the `sodaxSolana` option only for a
+   demo request (`testApp`, the staff switch's `mainnetDemo`) in a dev testnet build with `solana`, `solana.mainnet`,
+   its `demoSends` and the window's mainnet check, with the recipient shown (`'shown'`: the vault bound it) and the
+   details the message carries (`sodaxData`, converted once): without them the request is unread ("This is missing its
+   details."), and details that don't hash to the signed hash leave it unread too; either way there is no Approve and
+   no check. A deposit read whole renders as a Sui deposit does: the demo banner (valued with the same details; display
+   only), the summary's red, or the reviewed card ("Swap on Sodax", "Move USDC to {network}") with both ends live and
+   the vault's wide `ownAddresses`; the fold has "Max fee" (`maxFee` in SOL and lamports) and "Block hash". Gate 2 is
+   the third held check (`preview/solana-deposit-check.ts`, on the chain-neutral `held-check.ts`, beside the token
+   sends'): the window's mainnet source (`solanaWindowSources`, one provider only in the staff demo) runs
+   `depositCheck` on the reading's own `solana`, amount and `maxFee` with the exact bytes; Approve stays off while it
+   runs and for every result but `exact` (`solanaDepositCheckHolds`). A run that would fail shows "This would fail if
+   sent now. Check your balance, then check again." (D1191) with "Check again"; not exact the red "more leaving" line;
+   disagree and couldn't check the token check's words with "Check again". Approve's re-check (result older than
+   10 s) runs it again whole and lets the press through only on `exact` at the same fee (`sameDepositCheck`). The
+   `'shown'` reading never lets Approve on: only the check does, and the vault values the deposit again with the
+   session's own wallets before the key. Tests: `packages/web/test/auth/approve-solana-sodax.test.ts`,
+   `apps/e2e/tests/mainnet-demo-solana-deposit.spec.ts`.
+   Piece M6i is the add-on's side: `createSodaxSolanaProvider(…).signAndSendSodaxDeposit({ tx, relayData })`
+   (`packages/sodax/src/solana-provider.ts`, mainnet only) takes Sodax's raw-mode result, checks the shape, the user's
+   `from`, that `relayData.address` is the user's hub wallet (core's `sodaxHubWallet`, relay id 1; the vault's check of
+   the deposit's `to` stays the real one), the details' spelling (`0x` hex, at most 8 KiB, sent lowercased as
+   `sodaxData`) and that the message calls
+   Sodax's asset manager (`solanaSodaxDataAllowed`), then asks `hana.solana.signTransaction` with the details, checks
+   the signed bytes and broadcasts; it returns the signature and the relay data and never calls Sodax's relay. Before
+   M6g the vault refused the deposit (`solana_not_one_instruction`); since M6g it reads it, and since M6h the window holds Approve on its test run (above). The kit path (`buildV0Txn`, a wallet's
+   `signTransaction`) still refuses a deposit with the rule's reason, in developer words that name that member on
+   mainnet and say deposits are mainnet's only on devnet. Positive fixtures:
+   `packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by `@sodax/sdk` 2.4.0 in raw mode. Tests:
+   `packages/sodax/test/solana-sodax-deposit.test.ts`.
+   `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a, which nothing reads yet: the deposit on the source chain is what is valued), and `SODAX_USDC_VAULT_PAYOUT_MEMBERS` lets the bridge deliver USDC there. The recipient is
+   M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values
+   the payout at the book's live price by symbol (M3f). The USDC bridge lists Sui as a spoke and Solana for payout only (the demo's `sodaxBridge.payoutUsdc`: Solana is a spoke network of the shared reader since M6b, whose reader the demo doesn't call). The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
    ("Receiver on Solana: …"); `MAINNET_DEMO_RULE` and the SDK's `mainnetDemo` event are unchanged (they list signing
-   networks). The reviewed listing has no Solana or Sui, so a partner app's card and `ownAddresses` don't change. The reader takes a deposit's network from its own chain id (and asset manager), derives the
+   networks). The reviewed listing has Sui since M5d (its two entries unsigned, so a partner app's card doesn't change) and Solana only as a payout network until M6b adds its entries. Since M5f a window that posts `hana:approve-takes` also receives the user's Sui or Solana address in `ownAddresses` beside a payout there (the wide form, below). The reader takes a deposit's network from its own chain id (and asset manager), derives the
    hub wallet from that network's relay id, and lets a swap or bridge deliver only to a network the caller's listing
    has, a swap's output being one of that destination network's own listed assets. It never throws: a deposit is read completely (`deposit`, `swap`, `bridge`) or not
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
+   **A swap's minimum (M3f, D1174).** Last, after the cap: a swap whose deposited and output assets both have live
+   prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
+   rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
+   with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
+   price fixed no floor can be computed: a swap that starts or ends on Sonic is then refused
+   (`mainnet_demo_unknown_call`, D1216, D1223), any other is taken without one. Sends, transfers,
+   approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
+   Solana and Sui mainnet (M3g) are read from the build's pinned mainnet providers for the window
+   (`solanaMainnetPreview`, `suiMainnetPreview`): each must first prove mainnet (Solana's genesis hash, Sui's chain
+   identifier) and every provider given must answer the same amounts, else the line says "Couldn’t read the balance."
+   Solana: one `getMultipleAccounts([user, the user's USDC token account])`; the token account counts only when it is a
+   classic Token account of USDC's mint owned by the user (another owner or mint is unknown, never zero); the staff
+   demo's one-provider build (D1173) reads its one provider alone, as the window's test run does. Sui: `StateService/
+   GetBalance` for SUI and for USDC (its `balance`, address balance plus coins), the answer naming the coin type asked.
+   On a Solana mainnet token send the window's two-provider check also holds Approve, with the red "more leaving"
+   line, when the setup fee both agree on is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (core
+   `solanaTokenSetupOverMax`): the banner's value and the vault's cap count that much, so a higher fee would be short.
    Never auto-approved.
 4. After signing, the vault reports `POST /v1/mainnet-demo/events` (chain, network, kind, USD value), signed by the
    session key with the session's wallet proof of the address; no key or bytes. The API checks the proofs, the
    session on chain and single use, and stores a `mainnet_signature` row naming the session's user, shown to staff
-   as "reported by the vault".
+   as "reported by the vault". Since M3b (hot-DB migration 0061) the API also takes a Solana or Sui report (`network`
+   `mainnet`, `solana_tx` / `sui_tx`, the Sui proof's 97 bytes), only where the env has that chain's wallet switch on;
+   since M3d the vault sends a Solana one and since M3e a Sui one (each wallet proof made with the signature, by the
+   same key; it shows the session controls the address and is not tied to the transaction), once the switch-on sets
+   `demoSends`.
 
 ### Revoke and logout
 
@@ -2786,7 +3078,7 @@ changes, and, as a catch-all, on any pointer or key input after a guarded button
 (sections 40 px apart, no dividers, their parts 12 px apart; devices, ways to sign in, the name and the move in a card
 each); on an app's page the addresses as one card of rows beside the Support ID from 900 px; and the line a failed copy
 leaves keeps the space of its longest sentence at the foot of the addresses' card. Served like the other auth pages (`home.html`,
-`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} https://www.googleapis.com`
+`AUTH_PAGE_PATHS`) with `frame-ancestors 'none'; connect-src {apiUrl} {rpc} {rpcFallback} {rpcFallbackSpares} https://www.googleapis.com`
 (the export window's list, D583) and the files origin in `img-src`. It drops its opener at load, refuses to run framed and acts only on real clicks. Sign-in: a click opens the
 child `/login?mode=home`, which takes `hana:home-params` only from its same-origin opener at `/home` (D552), recomputes
 `homeNonce`, and goes to Google with the shared client (`scope=openid`, the account chooser); `/login/callback` relays
@@ -3128,7 +3420,7 @@ this tab holds; a logout or new login in `'session'` mode relies on the share's 
 | Platform API (D927; spec piece P3, A3) | `{API}/v1/platform/…`, a network's backend only (never a browser: an `Origin` is refused, no CORS). Each request signed with a platform key in force here: plain ES256 over ten lines (version, `ENV_NAME`, `SIGNER_ACCOUNT`, method, path and query, key id, timestamp, nonce, `Idempotency-Key`, the body's sha256), the signature raw `r ‖ s`, both S values. Checked in order: first the per-IP flood brake on every request (D943: the Rate Limiting binding `PLATFORM_IP_LIMIT`, 100 per 10 s, approximate and per Cloudflare location, before any body read, D1, Durable Object or signature work; `429 platform:ip:requests`; the self-revoke's path 20 more; fails closed, the self-revoke's path still asking its 20 before going on; the in-Worker stand-in for the zone rule while on `workers.dev`), then the per-IP window of requests not admitted (30 a minute; past it, an id not announced here gets the one 401 with no D1 read, an announced one goes on under its own overflow for that address, and a self-revoke's signature is checked before any refusal), no `Origin`, the shapes, ±60 s, the key and signature (one identical 401 for every failure, the same work for a known or unknown key), the org's switch and the freeze mirror, the nonce (held on a pinned object per key), the key's own windows (60 a minute, 2 000 a day), for an ordinary call the org's bucket and the platform's own global bucket, never the console's (D938: the two surfaces share no bucket), for a kill switch its org's kill bucket only (D935), and the platform's own breaker apart from the console's; every limiter on its object's monotone clock, and at most 20 organisations with the platform on (D935). Two routes in P3: the key's own state (`GET /v1/platform/credential`) and its self-revoke (allowed while switched off or frozen); every admitted call is written to `platform_calls` (13 months). The app operations are piece P4's (next row) | `apps/api/src/platform/request.ts`, `routes.ts`, `ip-limit.ts`, console-core `platform-request.ts`, migration 0032 |
 | Platform app operations (D929; spec piece P4, A4, A8, A9) | Nine routes, only on the key's reach: apps its org created through the platform, on a test scope the key names, not deleted (anything else answers exactly like an app that doesn't exist). Create a test app on a scope staff marked as a shared wallet (its own User IDs and creator from the scope's row inside the batch; a name that reads like another app's on that scope refused; its first web addresses as platform proposals), list and read the apps (an allowlisted view), propose web addresses (the live rules on every scope: no loopback, no http, no mixed scripts), remove them (at once), cancel the platform's own waiting ones, suspend and resume (who holds the partner bit: a member's suspension, or one a member took over, is resumed only by a member), create and revoke publishable keys. Each write reuses the console's and staff's writer with the platform's reach in its plan read and its commit predicate (with the key in force and the org on and not frozen, but for the kill switches), an Idempotency-Key whose ledger request id answers a retry with the first result for 7 days (`platform_requests`) and `already_applied` after, and the org's quotas (2 creations an hour and 5 a day, 20 web addresses an hour and 30 a day, 30 waiting (a `429` from the plan read of a create or a proposal, after PR 160's review), 10 apps). A web address the platform proposed comes into force at least 24 h after its announcement (a `local*` test env's own delay), held by the database (`platform_origin_waits` and its triggers), with no waiver and no expedite; nothing brings it sooner until P10's owner confirmation | `apps/api/src/platform/ops.ts`, `routes.ts`, `src/changes/{cas,apps,origins,lifecycle,suspension}.ts`, console-core `platform-ops.ts`, migration 0033 |
 | Platform usage report (D1132 phase 2; `apps/api/src/platform/usage.ts`) | Two reads, on the same reach as the app operations (not deleted, the org's switch on and not frozen, held in the one statement that reads the rows): `GET /v1/platform/usage` (every app) and `GET /v1/platform/apps/:appId/usage` (one, else `not_found`), per UTC day or month, from the hot DB's `app_usage_days` (never the usage ledger: no Neon wake-up), with each row's `final` state, `asOf` (the roll-up's last good run) and `stale` (none for 6 hours). Exact counts per app only, nothing across apps; built through console-core's allowlist (`platform-usage.ts`). Its own windows per key on top of the key's: 10 a minute, 100 a UTC day (a refusal gives back its address's slot of requests not admitted). A page is a keyset walk down the platform's live apps' partial index on `apps (org_id, id)` (migration 0055) and the table's primary key, so it reads about its own rows. Never billed on (statements are). Phase 3 (D1144): each row also carries `approvals`, the vault frame's own count of its approval windows by chain and kind (shown, approved, rejected, auto), from the hot DB's `app_activity_days` (migration 0057), marked `reportedByBrowser: true` (an estimate: the browser's word); a period with approvals and no ledger row has a row too. Phase 4 (D1158): each row also carries `pilotSignatures`, the staff mainnet demo's signatures counted by chain (`evm`, `stellar`), no amounts, from `app_usage_days.pilot_json` (migration 0058), which the hourly roll-up copies from the hot DB's `user_events` (no Neon read); marked `reportedByBrowser: true`, never billed on | `apps/api/src/platform/usage.ts`, `routes.ts`, `request.ts` (`PLATFORM_WINDOWS.report`), console-core `platform-usage.ts`, `apps/api/migrations/0055_platform_apps_index.sql`, `0058_app_usage_pilot.sql` |
-| Approval counter (D1144, the usage report's phase 3; built, deployed nowhere yet) | The vault frame counts each approval request it shows (`shown`), each approved and signed (`approved`), each ended without an Approve (`rejected`: every D1156 reason, rejected, window closed, timed out or unmatched) and each signed under an accepted auto-approve policy (`auto`), by chain and kind only, in memory (at most 64 keys); every 5 minutes while there are any (D1151), and when the tab is hidden or goes away (keepalive, best effort), it sends them, signed by the live session's key over core's `hana-id/activity/v1` layout, to `POST /v1/vault/activity` (at most 20 a tab an hour, at most 40 entries of at most 50 each, never retried, given up after 10 s; the counts leave the tab as the request is issued, so a report whose signing fails keeps them). Counting is a map update in a try and a report is never awaited by a request: it can't delay a window or a signature. The API checks the gate, the signature, the session on chain in the app's scope, a single-use marker and its own caps (40 an hour and 2 000 events a day a session, 50 000 events a day an app, and rows read and written a day per session, app and env: 20 000 / 400, 100 000 / 2 000 (an app a fifth of the env, D1151), 500 000 / 10 000, each report reserving its worst case and settled to D1's `meta`, an overage always added, a failed write keeping its reserve; a refused report gives back its day windows, never the session's hour; one reserve and one settle per limiter object, 7 Durable Object calls a report), then adds the counts to the app's row of the day and of the month in `app_activity_days` (one batch, two rows); no usage event, no Neon | `packages/web/src/vault/activity.ts`, `approvals.ts` (`onShown`), `vault.ts`, `packages/core/src/activity.ts`, `apps/api/src/vault/activity.ts`, `apps/api/migrations/0057_app_activity_days.sql` |
+| Approval counter (D1144, the usage report's phase 3; live on sandbox-dev since its 2026-12-18 deploy) | The vault frame counts each approval request it shows (`shown`), each approved and signed (`approved`), each ended without an Approve (`rejected`: every D1156 reason, rejected, window closed, timed out or unmatched) and each signed under an accepted auto-approve policy (`auto`), by chain and kind only, in memory (at most 64 keys); every 5 minutes while there are any (D1151), and when the tab is hidden or goes away (keepalive, best effort), it sends them, signed by the live session's key over core's `hana-id/activity/v1` layout, to `POST /v1/vault/activity` (at most 20 a tab an hour, at most 40 entries of at most 50 each, never retried, given up after 10 s; the counts leave the tab as the request is issued, so a report whose signing fails keeps them). Counting is a map update in a try and a report is never awaited by a request: it can't delay a window or a signature. The API checks the gate, the signature, the session on chain in the app's scope, a single-use marker and its own caps (40 an hour and 2 000 events a day a session, 50 000 events a day an app, and rows read and written a day per session, app and env: 20 000 / 400, 100 000 / 2 000 (an app a fifth of the env, D1151), 500 000 / 10 000, each report reserving its worst case and settled to D1's `meta`, an overage always added, a failed write keeping its reserve; a refused report gives back its day windows, never the session's hour; one reserve and one settle per limiter object, 7 Durable Object calls a report), then adds the counts to the app's row of the day and of the month in `app_activity_days` (one batch, two rows); no usage event, no Neon | `packages/web/src/vault/activity.ts`, `approvals.ts` (`onShown`), `vault.ts`, `packages/core/src/activity.ts`, `apps/api/src/vault/activity.ts`, `apps/api/migrations/0057_app_activity_days.sql` |
 | Platform screens (D930; spec piece P5, A11) | Reads only. The partner console: Platform keys (each key's wallet settings, last use, who registered and accepted it, "Working, expires soon" in its last 30 days), Platform activity (the backend's calls, any member), each app the backend made marked "Made by your backend" with its key's label, its shared wallet and User IDs, the web addresses it asked for marked and their 24 h wait, who holds the app's suspension (Journear, an owner, or the backend, which an owner can take over), the Audit naming the key by its label with a filter. The admin portal: the org's limits, keys' last use and Activity, the Platform queue across orgs (every waiting platform web address and key), "Made by the platform" and the partner bit's holder on an app, the mainnet demo's shared-wallet warning (H3). The admin Worker's notice step sends one email per platform request (L14) with the real wait and no waiver. The owner's confirmation and its page are P10's (next row) | `apps/api/src/platform/activity.ts`, `apps/console/src/platform-keys.ts` (`activityRoute`), `apps/console/web/src/pages/PlatformActivity.tsx`, `apps/admin/src/notices.ts`, `apps/admin/public/app.js` |
 | Owner confirmations (D931; spec piece P10, A15) | A web address the platform asked for, or one staff add to a platform-created app or a shared wallet (four eyes, D917), waits 24 h after its email unless a second person confirms it, then works at once. The email's Confirm link opens the console's confirmation page (`/confirm/:changeId`: the request's web addresses, one tick box each, none ticked, no "confirm all"; Confirm hidden from a viewer and from an owner who isn't an on-chain owner of the scope); Confirm is the fresh sign-in of kind `origin.confirm`, whose callback calls `ConsoleRpc.confirmOrigins`; the API verifies the token (its nonce over exactly those changes), reads the scope's owners on chain uncached, and commits one batch whose predicate holds every rule (the request, the state, the key, the switch, the freeze, the suspension). A second staff member confirms a staff one in the admin portal's Platform queue (`AdminRpc.confirmStaffOrigins`). `origin_confirmations` (migration 0034) is the only record that lets a web address come in early, held by triggers; `staff_origin_waits` holds four-eyes staff proposals' waits. The admin Worker emails owners too, with the Confirm link, and sends the confirmation's notice with a one-click removal link per web address (`/remove/:changeId#t=`, 7 days); the queue lists confirmed web addresses for 7 days. The `local*` exception to the 24 h needs the name, testnet and a loopback API URL | `apps/api/src/changes/confirm.ts`, `apps/api/migrations/0034_origin_confirmations.sql`, `apps/console/src/confirmations.ts`, `apps/console/migrations/0007_origin_confirm_step_up.sql`, `apps/admin/src/notices.ts`, `apps/admin/public/app.js` |
 | Guarded changes (origin adds, auto-approve policies, raw signing on) | Proposed by Hana staff (the CLI, or `AdminRpc.addOrigins` / `proposeChange`) or by an on-chain `Owner::Oidc` of the scope through the console (`ConsoleRpc.changeOrigins` / `proposeChange`: a step-up token bound to the exact change and version, verified by the API: signature, console audience, `iat` ≤ 300 s, nonce, uncached owner check, single use; the console's screens are C10); in force only once announced and `appChangeDelayMs` later (24 h in production; 60 s on sandbox-dev). The admin Worker announces after its notice is accepted (batch C8); until then, in an env without an admin Worker, `admin app:changes:announce <id>` does it with no email. `AdminRpc.ackNotice` starts the clock the same way (and stores the cancel link's token hash). A change not announced within 7 days is cancelled by the API's hourly cron, which also records activations (the app reads answer a change in force as `active` before then, D701), promotes policies and raw signing, and flags origins, policies and raw signing no announced change or the 0006 baseline explains (drift, `apps/api/src/changes/drift.ts`). D915: an app on a scope Journear staff marked as shared by several partners' apps (`scopes.app_user_ids`, set by `AdminRpc.setScopeAppUserIds`, one way, refused while any app of the scope has a policy) or created by the platform (`apps.created_by_kind`) never gets an auto-approve policy: `proposeChange` (both entrypoints, in its plan read and its commit predicate), the console's `policy.set` and `admin app:settings` refuse it ("Auto-approve is off for apps that share a wallet"), the console and the admin portal show no policy editor for it, and drift flags any policy found on one (`shared_wallet_policy`). After PR 145's review: every reader of an app's settings serves no policy for such an app whatever D1 holds; only test scopes can be marked (live shared scopes need their own review first); `createApp` (`appUserIds`, the CLI's `--shared-wallet`) marks a scope it creates in the same write; migration 0026's triggers keep the mark one way against a direct write, and drift also reads the ledger's mark. The initial origins of an app whose scope `app:create` created skip the delay while the scope shows no sign of a user (`no_session` waiver: no `first_session_at`, which every session-pool relay attempt writes, no other origin ever in force, no share, session marker (written once the first session-pool relay settled; batch C4) or identity row; decided in the announcement's SQL) | `scripts/lib/admin-apps.ts`, `apps/api/src/guarded/cron.ts`, migrations 0006, 0009 and 0026 |
@@ -4163,11 +4455,11 @@ counted as no pin; the pages' build refuses to run while a chain in `PREVIEW_CHA
 |---|---|
 | `types.ts` | `PreviewRequest` (chain, the user's address, the decoded transaction exactly as it will be signed), `PreviewRun` (`ok` with every balance read before and after, the fee charged and every permission read before and after (`PermissionChange`: an ERC-20 `allowance(user, spender)`, a Permit2 allowance (amount, expiry), an operator for all of a collection, and since phase 4 a single item's `getApproved(id)`), every item read before and after (`ItemChange`: an ERC-721 item's owner, an ERC-1155 item's count held by the user) and every collection count its items account for (`CountChange`, phase 4); `partial`, the same but the logs show a change it doesn't measure; `too_many`; `reverted` with `revert`, `out_of_gas` or `insufficient_funds` and the contract's reason when it decodes as plain text; `unavailable` with why and, since phase 5, `cause: 'transaction'` when the transaction itself stopped the run;
 `disagree`), the `PreviewSource` swap point (`run` never rejects), `PreviewTransport` |
-| `source.ts` | `previewSource({ chainId, endpoints: [a, b] })`: two providers that must agree. Per provider at most 4 calls, each raced against the caller's signal: its latest block; block N (the lower of the two, only from the one ahead; another block at that height is `stale`); round 1; round 2 only when the logs nominate a token, a permission or an item not yet read (`too_many` only when each provider's own nominations are over 20 tokens, over 20 permissions or over 20 items (`MAX_ITEMS`, phase 4); one alone: unavailable; round 2 must name no permission or item it didn't read). Gas (D1102): a transaction whose gas limit is above the chain's `maxTxGas` (`limits.ts` `MAX_TX_GAS`, carried in each `PREVIEW_CHAINS` / `PREVIEW_CANDIDATE_CHAINS` profile beside the block time: Sepolia 16,777,216, EIP-7825's 2^24; Base Sepolia and OP Sepolia the same, from the largest gas limit seen in recent Base Sepolia transactions (16,700,000) and the OP Stack following Ethereum's limit, at or under what the chain accepts; Arbitrum Sepolia's 32,000,000, Nitro's per-transaction limit, in its candidate profile) is refused before any call, `unavailable` with `cause: 'transaction'`, because some providers silently give a simulated call less gas than it asked for (PublicNode and dRPC cap at 50,000,000 on Base Sepolia) and a contract reading `gasleft()` could then behave one way only in the test run. Every call of a round therefore asks for at most `maxTxGas` (each read at most `maxReaderGas(family)`: 6.7 million, 8.8 million on an Arbitrum chain), and the whole round (user's call at the limit, both reads at their largest) fits in `LOWEST_PROVIDER_GAS_CAP` (50,000,000, the lowest cap seen; a provider takes one request's calls from one pool), checked when the source is built. The block check keeps room for every cap too: the transaction's gas limit plus twice the reader's gas at 60 queries (13.4 million gas reserved since phase 4). When either provider's round 1 says "insufficient funds" without naming the account (anvil's and the spec's texts) and neither is unavailable, each such provider's `eth_getBalance(user, N)` decides (one more call, within the 4): short of the value plus gas limit × fee cap, "would fail, short of funds"; otherwise unavailable. Chains: Sepolia and Base Sepolia only (`PREVIEW_CHAINS`); a mainnet, another chain or contract creation is refused before any call, and so is a base block whose fee recipient is the user. Phase 6's candidates, OP Sepolia and Arbitrum Sepolia (`PREVIEW_CANDIDATE_CHAINS`), only with `probeCandidate: true`, which only the probe passes (web tests check the pages' source never names them or their chain ids). Each profile has a family (`ChainFamily`, D1107): `'ethereum'`, or `'arbitrum'` for Arbitrum Sepolia, whose rounds use the Arbitrum reader, the sequencer (`ARBITRUM_SEQUENCER`, `0xA4B0…6572`, Nitro's `BatchPosterAddress`) as the fee recipient whatever the base block's `miner` (a block made from a delayed message names its L1 sender), and the base block's `l1BlockNumber` read strictly (refused if absent; two providers reporting different ones: stale). The block-room check uses the family's read size. Phase 5's `cause: 'transaction'` (no result because of the transaction itself, so the window says so on a double-check): a gas limit above the chain's `maxTxGas` (D1102) or too near the block's (no simulation made); an ERC-1155 log from or to the user not in its standard shape; a token the call's own `Transfer` nominated whose balance can't be read, or a listed token the call left unreadable (read before, not after); an answer over 512 KiB to a simulation request. The first three count only when both providers say so (round 2 counts as the transaction's only the tokens each provider itself nominated in round 1, or listed ones); an oversized simulation answer from either provider is enough (`both()`; the security review of PR 455: a call padding its logs to the byte could otherwise put one answer just over the cap and one just under, and reach silence; one provider alone can force at most a false amber line). Since D1100 also both providers failing the test run itself after answering the block reads normally (each timed out, refused it with an error answer, or failed at the HTTP level: `both()`'s `simulation`); one failing stays without it, as do an unsupported method, a broken answer, a stale block or a failure before the test run. Since D1101 a pinned harmless note (`harmless-notes.ts`: WETH9's `Deposit` at its address on Sepolia and Base Sepolia, its code hash pinned and checked by the probe) doesn't make the run partial when the contract's balance read for the user rose by exactly the logged amounts (`measure.ts` `harmlessLogs`) |
-| `request.ts` | One round = one `eth_simulateV1` request, one simulated block on N: reader, the user's call, reader, each read from its own fresh sender funded for its own call plus the same headroom (so `BALANCE(ORIGIN)` reads alike). Validation on; the transaction's own gas, fees and nonce (the user's nonce overridden to the transaction's, never their balance); block N + 1 with N's fee recipient and gas limit, N's timestamp plus the chain's block time, N's base fee capped at the transaction's fee cap, a fresh random `prevRandao` (the same for both providers); `traceTransfers` on. On an Arbitrum chain (D1107): the Arbitrum reader, the sequencer as fee recipient, no `prevRandao` sent (Nitro reads 1 whatever is sent) and each read 2,100,000 gas more (`ARBITRUM_READER_EXTRA_GAS`: two ArbSys calls of at most 50,000, and room for the L1 data fee Nitro takes out of a call's gas before it runs) |
-| `reader.ts` | The reader: hand-assembled EVM code placed by a state override at a fresh random address. It returns the block as the EVM sees it (chain id, the base block's hash, number, timestamp, base fee, fee recipient, `prevRandao`, gas limit, `BLOBBASEFEE`), the user's coin balance, then each query in the calldata (7 words: the contract, the selector, the argument and answer sizes, up to 3 arguments; 4 words out: a flag and up to 3 answer words): a token's `balanceOf(user)`, `allowance(user, spender)`, `isApprovedForAll(user, operator)` or Permit2's `allowance(user, token, spender)`, and since phase 4 (the code unchanged, only new queries) an ERC-721 item's `ownerOf(id)`, an ERC-1155 item's `balanceOf(user, id)` and a single item's `getApproved(id)`, the id a whole 256-bit word (a STATICCALL with at most 100,000 gas; the flag says whether it answered exactly the expected size; with the flag set, unused answer words must be zero). Since D1107 a second program, `ARBITRUM_READER_CODE` (223 bytes, pinned in its test; `readerCode(family)` picks it), for an Arbitrum chain, where NUMBER is the L1 block number, BLOCKHASH reads L1 and BLOBBASEFEE fails the whole call: the same header words and the same query loop byte for byte, but word 1 is ArbSys's (0x64) `arbBlockHash(arbBlockNumber() - 1)`, word 8 ArbSys's `arbBlockNumber()` in place of the blob base fee, and word 2 still NUMBER; each ArbSys STATICCALL has at most 50,000 gas and must succeed with exactly 32 bytes, or the reader reverts (the run unavailable). The assembler pushes two-byte jump targets once a program passes 255 bytes (neither does) |
-| `parse.ts`, `measure.ts` | Strict reading of answers (the decoders' JSON parser: duplicate keys refused; exact ids, shapes and hex; 512 KiB at most); every override checked in the returned block and in both readings (`BLOBBASEFEE`, not overridable: non-zero and the same in both); on an Arbitrum chain (D1107) instead `arbBlockNumber()` = N + 1, the base block's hash from `arbBlockHash`, NUMBER = the base block's `l1BlockNumber`, PREVRANDAO = 1 and COINBASE the sequencer, each in both readings, and no blob base fee; the fee = gas used × the price paid in the simulated block; a listed or `Transfer`-nominated token that can't be read makes the run unavailable, an emitter that can't be read is left out (the run is partial anyway); a permission is checked for its shape (an operator 0 or 1; Permit2's amount under 2^160, expiry and nonce under 2^48) and one that can't be read is left out, so its log keeps the run partial; phase 4: an owner word above 160 bits is a failed read, and a failed read counts as "no owner" (or "nobody approved") only before when the item's first ERC-721 `Transfer` in the run is a mint, or after when its last is a burn, otherwise the item is left out and the run partial; a collection's own count (`balanceOf(user)`) whose change equals the net of its read items is accounted for (no token row, D2 of D1076), otherwise it stays a token row and the run partial; "short of funds" when the provider's message names the user's address, `maybe_short` (the balance check above) when a funds error names nobody, intrinsic gas always the user's, every other error "unavailable" |
-| `discover.ts` | ERC-20 `Transfer` logs (3 topics) that name the user nominate tokens to read; the coin's synthetic logs (`0xEeee…EEeE`) don't. `unmeasuredChange`: any log naming the user's address in any topic other than an ERC-20 `Transfer` (approvals, operators of ERC-721/1155/777/6909, collectibles, ownership, roles, a wrapped coin's `Deposit`/`Withdrawal`), or a standard event it can't attribute, makes the run `partial`; `nominateEmitters`: the contracts that emitted such logs are read too (round 2), and left out if they can't be read. Phase 4: an ERC-721 `Transfer` (4 topics) from or to the user nominates the item's `ownerOf(id)`; an ERC-1155 `TransferSingle` or `TransferBatch` from or to the user its `balanceOf(user, id)` (a batch only in its canonical encoding of two equal arrays of at most 20, its length checked before anything is parsed; since the security review of PR 419 (`unreadableItems`), a batch from or to the user declaring more than 20 ids, zero values counted, makes the whole run `too_many` (each provider's own, as for every cap), and any other ERC-1155 log from or to the user that isn't in its standard shape makes it `unavailable`, so no row shows beside a send it couldn't read; the user only as the operator nominates nothing and stays partial); an ERC-721 `Approval` (4 topics) by the user its `getApproved(id)`. Such a log stops making the run partial only when the read agrees with it (`coveredItems`): an ERC-721 owner after equal to the last `Transfer`'s `to` (a burn: no owner), an ERC-1155 count change equal to the logs' net, an item approval after equal to the last `Approval`'s approved (its data empty). Nothing a collection says about itself is read: no `tokenURI`, `uri`, `name` or `symbol` (D1 of D1076; a test checks the engine's source for those selectors). Phase 3: an `Approval` (3 topics) or `ApprovalForAll` by the user nominates the emitter's `allowance(user, spender)` or `isApprovedForAll(user, operator)`, and Permit2's `Approval` or `Permit` by the user, only when emitted by Permit2 itself (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), its `allowance(user, token, spender)` (`nominatePermissions`); such a log no longer makes the run partial once its permission was read and the read agrees with the last log for it (review M1 of PR 270: the log is used only to distrust the read): an ERC-20 `Approval`'s one-word value equal to the allowance after, `ApprovalForAll`'s flag equal to the operator after, Permit2's logged expiry (0: the block's time, as Permit2 stores it) equal and its amount no larger (Permit2's `transferFrom` spends with no log). A contract that logs a grant its own view hides stays partial. A change with no log at all is not seen (D976's known gaps). Amounts never come from logs, and neither do permissions: each is read from the contract before and after. `revertReason`: an exact `Error(string)` of display-safe text, cut to 120 characters |
+| `source.ts` | `previewSource({ chainId, endpoints: [a, b] })`: two providers that must agree. Per provider at most 4 calls, each raced against the caller's signal: its latest block; block N (the lower of the two, only from the one ahead; another block at that height is `stale`); round 1; round 2 only when the logs nominate a token, a permission or an item not yet read (`too_many` only when each provider's own nominations are over 20 tokens, over 20 permissions or over 20 items (`MAX_ITEMS`, phase 4); one alone: unavailable; round 2 must name no permission or item it didn't read). Gas (D1102): a transaction whose gas limit is above the chain's `maxTxGas` (`limits.ts` `MAX_TX_GAS`, carried in each `PREVIEW_CHAINS` / `PREVIEW_CANDIDATE_CHAINS` profile beside the block time: Sepolia 16,777,216, EIP-7825's 2^24; Base Sepolia and OP Sepolia the same, from the largest gas limit seen in recent Base Sepolia transactions (16,700,000) and the OP Stack following Ethereum's limit, at or under what the chain accepts; Arbitrum Sepolia's 32,000,000, Nitro's per-transaction limit, in its candidate profile; Sonic testnet's 16,777,216 in its candidate profile, the engine's own, the chain having no such rule) is refused before any call, `unavailable` with `cause: 'transaction'`, because some providers silently give a simulated call less gas than it asked for (PublicNode and dRPC cap at 50,000,000 on Base Sepolia) and a contract reading `gasleft()` could then behave one way only in the test run. Every call of a round therefore asks for at most `maxTxGas` (each read at most `maxReaderGas(family)`: 6.7 million, 8.8 million on an Arbitrum chain), and the whole round (user's call at the limit, both reads at their largest) fits in the chain's lowest provider cap (`providerGasCap`: `LOWEST_PROVIDER_GAS_CAP`, 50,000,000, the lowest cap seen, a provider taking one request's calls from one pool; on Sonic testnet `PROVIDER_GAS_CAPS`' 31,000,000, Sonic Labs' endpoint's silent cap, measured 2026-12-21: a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call; on Sonic mainnet its 40,000,000, Sonic Labs' silent cap a call there (PublicNode's 50,000,000); the round on either is 30,177,216), checked when the source is built (`roundFitsProviders`). The block check keeps room for every cap too: the transaction's gas limit plus twice the reader's gas at 60 queries (13.4 million gas reserved since phase 4). When either provider's round 1 says "insufficient funds" without naming the account (anvil's and the spec's texts) and neither is unavailable, each such provider's `eth_getBalance(user, N)` decides (one more call, within the 4): short of the value plus gas limit × fee cap, "would fail, short of funds"; otherwise unavailable. Chains: Sepolia and Base Sepolia only (`PREVIEW_CHAINS`); a mainnet, another chain or contract creation is refused before any call, and so is a base block whose fee recipient is the user. Phase 6's candidates, OP Sepolia, Arbitrum Sepolia and Sonic testnet (`PREVIEW_CANDIDATE_CHAINS`), only with `probeCandidate: true`, which only the probe passes (web tests check the pages' source never names them or their chain ids). The staff mainnet demo's table (`PREVIEW_MAINNET_DEMO_CHAINS`: Base mainnet, 8453, Ethereum's family, a simulated block the base block's + 1 s (blocks come about 0.2 s apart, timestamps in whole seconds), `maxTxGas` 2^24, its block's 40,000,000 the round's bound, a 25-block gap between the providers' latest, `MAX_BLOCK_GAPS`, against the shared 8; and Sonic mainnet, 146, Sonic's family as Sonic testnet, a simulated block always the base block's + 12 s with no `time` sent, `maxTxGas` 2^24, the round under Sonic Labs' 40,000,000, a 3-block gap, `MAX_BLOCK_GAPS`, about 5 s of its real blocks at about 1.7 s each, proposed before the probe's cadence on the real pair) only with `mainnetDemo: true` (read only as the options' own field, as `probeCandidate`: a polluted prototype asks for neither), which only the probe and the demo's window pass; `PREVIEW_CHAINS` and `isPreviewChain` stay test networks only, and only a manifest's `evm.mainnet.preview` block switches a mainnet on (sandbox-dev's alone has one). Each profile has a family (`ChainFamily`, D1107): `'ethereum'`, `'sonic'` for Sonic testnet and Sonic mainnet (below, in `request.ts`), or `'arbitrum'` for Arbitrum Sepolia, whose rounds use the Arbitrum reader, the sequencer (`ARBITRUM_SEQUENCER`, `0xA4B0…6572`, Nitro's `BatchPosterAddress`) as the fee recipient whatever the base block's `miner` (a block made from a delayed message names its L1 sender), and the base block's `l1BlockNumber` read strictly (refused if absent; two providers reporting different ones: stale). The block-room check uses the family's read size. Phase 5's `cause: 'transaction'` (no result because of the transaction itself, so the window says so on a double-check): a gas limit above the chain's `maxTxGas` (D1102) or too near the block's (no simulation made); an ERC-1155 log from or to the user not in its standard shape; a token the call's own `Transfer` nominated whose balance can't be read, or a listed token the call left unreadable (read before, not after); an answer over 512 KiB to a simulation request. The first three count only when both providers say so (round 2 counts as the transaction's only the tokens each provider itself nominated in round 1, or listed ones); an oversized simulation answer from either provider is enough (`both()`; the security review of PR 455: a call padding its logs to the byte could otherwise put one answer just over the cap and one just under, and reach silence; one provider alone can force at most a false amber line). Since D1100 also both providers failing the test run itself after answering the block reads normally (each timed out, refused it with an error answer, or failed at the HTTP level: `both()`'s `simulation`); one failing stays without it, as do an unsupported method, a broken answer, a stale block or a failure before the test run. Since D1101 a pinned harmless note (`harmless-notes.ts`: WETH9's `Deposit` at its address on Sepolia and Base Sepolia, its code hash pinned and checked by the probe) doesn't make the run partial when the contract's balance read for the user rose by exactly the logged amounts (`measure.ts` `harmlessLogs`) |
+| `request.ts` | One round = one `eth_simulateV1` request, one simulated block on N: reader, the user's call, reader, each read from its own fresh sender funded for its own call plus the same headroom (so `BALANCE(ORIGIN)` reads alike). Validation on; the transaction's own gas, fees and nonce (the user's nonce overridden to the transaction's, never their balance); block N + 1 with N's fee recipient and gas limit, N's timestamp plus the chain's block time, N's base fee capped at the transaction's fee cap, a fresh random `prevRandao` (the same for both providers); `traceTransfers` on. On an Arbitrum chain (D1107): the Arbitrum reader, the sequencer as fee recipient, no `prevRandao` sent (Nitro reads 1 whatever is sent) and each read 2,100,000 gas more (`ARBITRUM_READER_EXTRA_GAS`: two ArbSys calls of at most 50,000, and room for the L1 data fee Nitro takes out of a call's gas before it runs). On a Sonic chain (Sonic testnet, a candidate, probe only): no `time` sent, since Sonic's simulation ignores it and always makes the simulated block the base block's time + 12 s (`SONIC_SIMULATED_BLOCK_SECONDS`; the profile's block time must be 12, `previewChain` refuses another), and exactly that time is required in the returned block and both readings, so a provider giving any other time fails closed (`malformed`); the reader is the Ethereum program byte for byte and every other check is Ethereum's (the zero-address `miner` as fee recipient). Sonic charges a call its real use plus a tenth of the gas it left unused, rounded down (`chargedGas`), in a run as on the chain: the fee from the run's gas used is what leaves the account, and the out-of-gas test (gas used = gas limit) still holds |
+| `reader.ts` | The reader: hand-assembled EVM code placed by a state override at a fresh random address. It returns the block as the EVM sees it (chain id, the base block's hash, number, timestamp, base fee, fee recipient, `prevRandao`, gas limit, `BLOBBASEFEE`), the user's coin balance, then each query in the calldata (7 words: the contract, the selector, the argument and answer sizes, up to 3 arguments; 4 words out: a flag and up to 3 answer words): a token's `balanceOf(user)`, `allowance(user, spender)`, `isApprovedForAll(user, operator)` or Permit2's `allowance(user, token, spender)`, and since phase 4 (the code unchanged, only new queries) an ERC-721 item's `ownerOf(id)`, an ERC-1155 item's `balanceOf(user, id)` and a single item's `getApproved(id)`, the id a whole 256-bit word (a STATICCALL with at most 100,000 gas; the flag says whether it answered exactly the expected size; with the flag set, unused answer words must be zero). Since D1107 a second program, `ARBITRUM_READER_CODE` (223 bytes, pinned in its test; `readerCode(family)` picks it; a Sonic chain gets the Ethereum program), for an Arbitrum chain, where NUMBER is the L1 block number, BLOCKHASH reads L1 and BLOBBASEFEE fails the whole call: the same header words and the same query loop byte for byte, but word 1 is ArbSys's (0x64) `arbBlockHash(arbBlockNumber() - 1)`, word 8 ArbSys's `arbBlockNumber()` in place of the blob base fee, and word 2 still NUMBER; each ArbSys STATICCALL has at most 50,000 gas and must succeed with exactly 32 bytes, or the reader reverts (the run unavailable). The assembler pushes two-byte jump targets once a program passes 255 bytes (neither does) |
+| `parse.ts`, `measure.ts` | Strict reading of answers (the decoders' JSON parser: duplicate keys refused; exact ids, shapes and hex; 512 KiB at most); every override checked in the returned block and in both readings (`BLOBBASEFEE`, not overridable: non-zero and the same in both); a `slotNumber` (EIP-7843) a provider gives must be readable (absent or null counts as none) and two different ones for one base block are `stale`, on every chain; on a chain marked `slotNumbers` in `limits.ts` (Sepolia only) the returned block's must also be there and the base block's + 1 where either provider's base block has one; the reader doesn't read SLOTNUM yet (a nested call of capped gas could); on an Arbitrum chain (D1107) instead `arbBlockNumber()` = N + 1, the base block's hash from `arbBlockHash`, NUMBER = the base block's `l1BlockNumber`, PREVRANDAO = 1 and COINBASE the sequencer, each in both readings, and no blob base fee; the fee = gas used × the price paid in the simulated block; a listed or `Transfer`-nominated token that can't be read makes the run unavailable, an emitter that can't be read is left out (the run is partial anyway); a permission is checked for its shape (an operator 0 or 1; Permit2's amount under 2^160, expiry and nonce under 2^48) and one that can't be read is left out, so its log keeps the run partial; phase 4: an owner word above 160 bits is a failed read, and a failed read counts as "no owner" (or "nobody approved") only before when the item's first ERC-721 `Transfer` in the run is a mint, or after when its last is a burn, otherwise the item is left out and the run partial; a collection's own count (`balanceOf(user)`) whose change equals the net of its read items is accounted for (no token row, D2 of D1076), otherwise it stays a token row and the run partial; "short of funds" when the provider's message names the user's address, `maybe_short` (the balance check above) when a funds error names nobody, intrinsic gas always the user's, every other error "unavailable" |
+| `discover.ts` | ERC-20 `Transfer` logs (3 topics) that name the user nominate tokens to read; the coin's own logs don't (`isCoinLog`): a simulator's synthetic ones, from exactly `0xEeee…EEeE`, and the real ones a chain with EIP-7708 writes for every coin move of more than 0 between two accounts, from exactly the system address `0xffff…fffe` and in the EIP's one shape (Ethereum's Glamsterdam upgrade: Sepolia since 2026-10-06, Hoodi since 2026-12-15, no mainnet date yet). The coin is read before and after every call, so neither form is ever an amount and both at once count nothing twice. `unmeasuredChange`: any log naming the user's address in any topic other than an ERC-20 `Transfer` (approvals, operators of ERC-721/1155/777/6909, collectibles, ownership, roles, a wrapped coin's `Deposit`/`Withdrawal`), or a standard event it can't attribute, makes the run `partial`; `nominateEmitters`: the contracts that emitted such logs are read too (round 2), and left out if they can't be read. Phase 4: an ERC-721 `Transfer` (4 topics) from or to the user nominates the item's `ownerOf(id)`; an ERC-1155 `TransferSingle` or `TransferBatch` from or to the user its `balanceOf(user, id)` (a batch only in its canonical encoding of two equal arrays of at most 20, its length checked before anything is parsed; since the security review of PR 419 (`unreadableItems`), a batch from or to the user declaring more than 20 ids, zero values counted, makes the whole run `too_many` (each provider's own, as for every cap), and any other ERC-1155 log from or to the user that isn't in its standard shape makes it `unavailable`, so no row shows beside a send it couldn't read; the user only as the operator nominates nothing and stays partial); an ERC-721 `Approval` (4 topics) by the user its `getApproved(id)`. Such a log stops making the run partial only when the read agrees with it (`coveredItems`): an ERC-721 owner after equal to the last `Transfer`'s `to` (a burn: no owner), an ERC-1155 count change equal to the logs' net, an item approval after equal to the last `Approval`'s approved (its data empty). Nothing a collection says about itself is read: no `tokenURI`, `uri`, `name` or `symbol` (D1 of D1076; a test checks the engine's source for those selectors). Phase 3: an `Approval` (3 topics) or `ApprovalForAll` by the user nominates the emitter's `allowance(user, spender)` or `isApprovedForAll(user, operator)`, and Permit2's `Approval` or `Permit` by the user, only when emitted by Permit2 itself (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), its `allowance(user, token, spender)` (`nominatePermissions`); such a log no longer makes the run partial once its permission was read and the read agrees with the last log for it (review M1 of PR 270: the log is used only to distrust the read): an ERC-20 `Approval`'s one-word value equal to the allowance after, `ApprovalForAll`'s flag equal to the operator after, Permit2's logged expiry (0: the block's time, as Permit2 stores it) equal and its amount no larger (Permit2's `transferFrom` spends with no log). A contract that logs a grant its own view hides stays partial. A change with no log at all is not seen (D976's known gaps). Amounts never come from logs, and neither do permissions: each is read from the contract before and after. `revertReason`: an exact `Error(string)` of display-safe text, cut to 120 characters |
 | `expect.ts` | Phase 5 (D1096; an ERC-721 collection's own count may fall by the items the card sends, for an item whose owner couldn't be read: no false red): `cardPromise(summary, decoded)`, the exact card's promise in raw units read from the transaction itself, paired one to one with the card's rows (a coin send; a listed token's `transfer`, `transferFrom` from the user, `approve`, `increaseAllowance`; a collectible's transfers and `setApprovalForAll(true)` on a known contract), or `null` when any row doesn't pair (then no double-check, never a guess); `cardMismatch(promise, run)`: more leaving (coin: before − after − the fee counted, above the card's; any token or item leaving the card doesn't name, or more of it) and more allowed (an allowance grown past the card's; any operator, Permit2 grant or item approval to someone new the card doesn't name). Less leaving and anything arriving are not a mismatch |
 | `agree.ts` | `agreeRuns`: either unavailable → unavailable (with `cause` only when both are, with the same cause); different outcomes (complete against partial too), base blocks, gas, fee, any balance, permission, item (its id, owner or count) or accounted-for collection count read → disagree; both fail → would fail |
 | `view.ts` | `previewKind` (phase 5: `'estimate'` where the exact card is absent or says "and maybe more", `'check'` where it says exactly what moves and pairs with a promise, else `null`), `previewWanted` (either) and `previewView`. On a check window the view is silent (no line, no row) while loading, for a complete run matching the card, and for a provider's fault; a mismatch gives `more_leaving` / `more_allowed` (danger) with the run's rows, `not_tried` (amber) a no-result caused by the transaction and a partial run matching the card (a change it couldn't read; the security review of PR 455), `notTriedView` that line alone for Approve's re-check, and "would fail", "short of funds", "too many", "didn't agree" as on every window. Otherwise: estimated rows (`EstimatedMovement`, `basis: 'estimate'`, smallest units, token names only from `known-tokens.ts`) permissions (`EstimatedPermission`, `direction: 'allow'`, via a token, Permit2 or a collection, the spender, the amount or `null` for no limit, Permit2's expiry (not shown), `emptyBalance` (a token's own allowance on a token whose balance was read as 0 before and after): a row only when an allowance grows, a Permit2 allowance is non-zero and grows or lasts longer, an operator is newly given, or (phase 4) a single item's approval is given to someone new), collectible rows (phase 4: `token.kind: 'collectible'` with its collection, the item number as a decimal string, ERC-721 or ERC-1155, and a name only from Journear's list (`kind: 'collectible'`; none listed today), never from the collection; an ERC-721 item is a row when the user owned it before and not after (out, 1) or the reverse (in, 1), an ERC-1155 item by its count's change) and line codes (`loading`, `unavailable`, `nothing_found`, `would_fail`, `would_fail_funds`, `disagree`, `too_many`, `not_measured`, `more_leaving`, `more_allowed`: a permission beside an exact card that says "and maybe more", danger), no sentences yet (phase 2 words `nothing_found` as "no coin or token balance change found"). `complete` on the view and on every row (`CompletePreviewView` / `PartialPreviewView`): true only for a complete run. A call whose selector may change something other than a balance (approvals, permits, Permit2, `transferFrom`, ERC-721 and ERC-1155 transfers) is previewed and always partial, never skipped (kept in phase 4, D4 of D1076). Phase 1 applies only where the exact card is absent or is one coin row "and maybe more" leaving; any token leaving, or more coin than that row, is `more_leaving` (danger, first); a partial run adds `not_measured` and is never `nothing_found`, and neither is a run with a permission or a collectible row |
@@ -4195,7 +4487,11 @@ unlimited allowance (`more_allowed`), a contract whose own `allowance` hides the
 review M1 of PR 270; the window's red line stays), and not enough coin with anvil's unnamed error (the balance read: "short of funds"); for phase 4 (D1076), an item leaving by `transferFrom` (complete, no token row for the collection; the real transaction then moves exactly it), a marketplace buy (coin out, item in), a mint and a burn, a single item's `approve` (amber by its selector, D4), ERC-1155 batches out and in, a collection logging a transfer that never happens and one whose `ownerOf` hides a move (no row, partial), one moving two items and logging one (its count a row, partial), an `ownerOf` over the reader's 100,000 gas (left out, partial), an ERC-20 with an indexed amount (its balance row, partial), 21 items (too many) and 20 (every one a row), an honest ERC-1155 drain padded to 21 ids with zero values beside a bait token arriving (too many, no rows; at 20 ids both rows, the real transaction then taking exactly that), a collection calling itself "USDC" with a `tokenURI` (shown as "Collectible", never asked), and the documented gaps (an ERC-1155 logging another id, or nothing).
 Set-up transactions wait for their receipt (`lane.test.ts`).
 `scripts/evm-preview-probe.ts` checks two public endpoints by hand (`operations.md`). Phase 4's own unit tests are
-`packages/core/test/evm-preview/collectibles.test.ts`. Phase 5's unit tests
+`packages/core/test/evm-preview/collectibles.test.ts`. The coin's logs
+(EIP-7708) are `packages/core/test/evm-preview/coin-logs.test.ts`, which also replays real Sepolia answers of two
+different clients (reth and Nethermind, `recordings-sepolia-coin-logs.json`): a send, a send of nothing to oneself, a
+WETH9 deposit and withdraw, a send to a new address, and what too little gas under the new prices gives. The slot number
+(EIP-7843) is `packages/core/test/evm-preview/slot-number.test.ts`, over scripted nodes and the recorded Sepolia answers. Phase 5's unit tests
 are `packages/core/test/evm-preview/double-check.test.ts` (every exact card's promise, an honest run silent, a drain
 beside each card red, every forced no-result, test networks only), and on the anvil lane a plain coin send to a
 contract whose `receive()` pulls approved USDC (the red line, both rows) and its honest twin (silent). D1102's are
@@ -4214,8 +4510,23 @@ at 0x64 (answering with NUMBER and BLOCKHASH) and a transport adding `l1BlockNum
 `prevRandao` of 1 stand in for it; a transfer (the real send then matches), a swap, an allowance and 16 nominated
 tokens run clean, and no ArbSys, a lying one, a 64-byte answer, the wrong `prevRandao` or no `l1BlockNumber` are
 unavailable. What the stand-in can't show (Nitro's L1 data fee, its real ArbSys, PREVRANDAO's constant) the probe
-shows on the real chain. Not built: phase 6's chains beyond the OP Sepolia and Arbitrum Sepolia
-candidate entries (the steps to switch it on are in `operations.md` "Adding a chain to the preview"), and the move to the
+shows on the real chain. Sonic testnet's (a candidate) are `packages/core/test/evm-preview/sonic.test.ts` (the profile,
+its 12 s rule and no Permit2 pin; the unused-gas rule against every number measured; the 31,000,000 room; the Ethereum
+reader; no `time` sent; an honest run on a scripted Sonic node with the fee including the charge; another simulated
+time, a wrong parent hash, NUMBER, COINBASE, PREVRANDAO or blob base fee, the two providers disagreeing on the gas
+charged or a balance, and different base blocks, each failing closed; over 2^24 not tried; out of gas still found) and `room.test.ts` (a test-only profile whose round is over its chain's
+provider cap is refused when the source is made). The mainnet demo's Base mainnet: `mainnet-demo.test.ts` (the table, both
+mainnet Permit2 pins re-derived (off the awaiting list), every source without `mainnetDemo` refusing 8453 and 146 when made, a complete run on a
+scripted Base node with a 40,000,000 block, each header word lied about once, disagreement, a block gap, over 2^24, no room
+in the block). Its Sonic mainnet: `sonic-mainnet.test.ts` (the profile, as Sonic testnet's; `isPreviewChain(146)` false
+and every source without `mainnetDemo` refusing it when made; its pin re-derived (off the awaiting list); the round under 40,000,000; a complete
+run on a scripted Sonic node as 146 with a 50 gwei base fee and no `time` sent; the fee the gas charged, a tenth of the
+unused gas in, at the price; a provider honouring `time` (any simulated time but + 12 s), each header word, a provider
+without the unused-gas charge (and both without it: gas used under a plain call's charge is malformed, `measure.ts`),
+another chain id and a block gap, each failing closed; over 2^24 not tried).
+No anvil lane can act as Sonic (anvil honours `time` and has no unused-gas charge): Sonic's semantics rest on the
+2026-12-21 measurements and the probe's real answers. Not built: phase 6's chains beyond the OP Sepolia, Arbitrum Sepolia
+and Sonic testnet candidate entries (the steps to switch it on are in `operations.md` "Adding a chain to the preview"), and the move to the
 server before mainnet (D976).
 
 ### EVM transaction preview: the approval window (D976 phases 2 to 5; built; on in sandbox-dev's manifest since D1076, off in every other env)
@@ -4361,7 +4672,12 @@ say so, it is worse (the security review of PR 455: a contract honest at the fir
 re-check off by blocking it): no answer; "This changed…" and the amber "Journear couldn’t try this out first. Approve
 only if you expected this from {App}." line (`notTriedView`, on every window), the guard restarted; a later press goes
 through. Slowness only (both providers still out at the 3 s limit: `why: 'timeout'`, D1100 point 3) holds the same
-way without "This changed…"; the second press goes through. Presses during the re-check are ignored; Reject still works. A double-check's silent
+way without "This changed…"; the second press goes through. A fault of ours in the re-check (a fresh result whose view
+couldn't be built, or a throw before the fresh result is kept or shown) holds the press once, with the amber line if the
+fresh result isn't on show (a fresh result never shown is never kept: the next re-check compares with what was on
+show); the next press within 10 s goes through. If not even the amber line can be shown, the next press re-checks. A
+worse result already on show stays on show. In the staff mainnet demo the answer decided from the run stands (see
+below); a window that moved on never goes. Presses during the re-check are ignored; Reject still works. A double-check's silent
 result counts as one to compare (it held the card's rows), so a press more than 10 s later re-checks it the same way.
 
 **Not changed**: the approval digest (the preview is never part of it), the vault, the request, the window's own
@@ -4378,6 +4694,31 @@ recording fetch: only the two providers, no credentials, referrer or cache, noth
 `apps/api/scripts/test/pages-wrangler.test.ts` (both policies, header and meta equal), and the Playwright spec
 `apps/e2e/tests/approval-preview.spec.ts` (the e2e stack's `local-e2e-preview` env, providers answered by the
 browser context's routes with core's scripted node).
+
+**The staff mainnet demo's mainnets (D1212; built, on in sandbox-dev's manifest alone, for Base and Sonic).** A second, separate table in the page's env,
+`evmMainnetPreview` (manifest `evm.mainnet.preview`, `envs/README.md`), per chain the two providers, only on the
+engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Base and Sonic mainnet). `env.evmPreview` and the test networks' path are untouched.
+`approve-page.ts` decides per request with `mainnetDemoPreviewWanted` (`preview/window-preview.ts`): the build has the
+table and is a testnet dev build; the request is an EVM transaction on a chain in the table and in the engine's
+mainnet-demo table; and it is the demo's: the message has `testApp` and `mainnetDemo` (the vault's word that it opened
+it under the demo), its chain is one of the demo's networks (the red banner's own test), and the window's own
+`assessMainnetDemo` of the bytes, at the vault's prices as the banner reads them, is ok; on Sonic (146) also the
+vault's `mainnetDemoSonic` flag with this build's own 146 entry (the Sonic switch, D1213; the window then reads with
+core's `MAINNET_DEMO_WITH_SONIC`), and a target the demo has pinned (`sonicPreviewTarget`: the Intents contract or a
+listed token, never a send with no data, which runs any code at its address). Only then is a
+`windowPreview` made with `mainnetDemo: true`: its source is `windowMainnetPreviewSource` (core's `previewSource` with
+`mainnetDemo: true`; null for a test network or any chain outside the engine's table) and its view looks the chain up
+in the mainnet-demo table only (core `previewKind`/`previewView`'s `mainnetDemo` option, read as an own field). Every
+other request gets the test networks' path, where a mainnet is never tried. The run and its lines are the test networks', except that a run that can't be done (a provider failing or late, a
+fault of ours) shows the amber "Journear couldn’t try this out first." line, and a press never waits for a run still
+out or a re-check that can't be done (the Tech Lead's answer to A4's review, D1213); a press is still asked once more
+when the result got worse, decided from the run before anything is shown, so a fault in showing it can't turn that. `/approve`'s `connect-src` adds the table's origins in a
+testnet dev build only (`pages.ts` `previewOrigins`; the auth Worker's `EVM_PREVIEW_ORIGINS` from `pages-wrangler.ts`).
+Tests: `packages/web/test/auth/evm-mainnet-preview.test.ts` (the gate, part by part, and the CSP over every checked-in
+build), `packages/core/test/evm-preview/view-mainnet-demo.test.ts`, `packages/env/src/evm-mainnet-preview.test.ts`, the
+mainnet blocks in `packages/web/test/gen-envs.test.ts`, `apps/api/scripts/test/pages-wrangler.test.ts` and
+`scripts/test/deploy-env.test.ts`, and the Playwright spec `apps/e2e/tests/approval-preview-mainnet-demo.spec.ts` (the
+`local-e2e-preview` env's `evmMainnetPreview`, Base mainnet's providers answered by core's scripted node).
 
 ### "Reject" first on red windows (simpler approvals piece 3, D1049; built, switched off in every env)
 
@@ -4492,7 +4833,17 @@ read the field, with their switch on ("Reviewed program calls").
 
 - **The field**: `ownAddresses: { evm, stellar }` on `hana:approve-request` (`packages/core/src/protocol.ts`
   `OwnAddresses`), the session's own EVM address (EIP-55) and Stellar account (G…). Not on the consent screen, not in
-  the approval digest, never sent to the partner page or its SDK.
+  the approval digest, never sent to the partner page or its SDK. Since M5f its wide form adds `sui` (canonical) and
+  `solana`: only to a window that posted `hana:approve-takes { own: 2 }` (or, since M6g, `{ own: 3 }`) right before its
+  hello, and only beside a request that needs it (a Sodax swap or bridge signed on Sui, where `sui` must equal the
+  request's address, one signed on Solana, where `solana` must, or one paying out on Sui or Solana;
+  `sodaxOwnAddresses` adds only that key). Any other window gets today's `{evm, stellar}` reading byte for byte, and a
+  Sodax deposit from Sui is never sent to it (`vault/approvals.ts`: `reload`, 4100 `sui_reload`). M6g: a Sodax deposit
+  signed on Solana also carries `sodaxData` (the request's details, the port's hex), only beside the wide form and only
+  to a window that said `own: 3`; any other window never gets it (`reload`, 4100 `solana_reload`). Since M6h the window
+  posts `{ own: 2 }`, then `{ own: 3 }`, before its hello; the vault keeps the last it accepts. The window message's
+  validator takes `sodaxData` only on a Solana transaction with `ownAddresses`; it is no part of the digest (the bytes
+  bind its hash).
 - **When the vault sends it** (`packages/web/src/vault/vault.ts` `sign`, for every app; carried by
   `vault/approvals.ts` `requestApproval` and the message it builds): only beside a request that
   `packages/core/src/sodax-own-addresses.ts` `sodaxOwnAddresses` reads, with the shared Sodax reader's full checks
@@ -4501,7 +4852,7 @@ read the field, with their switch on ("Reviewed program calls").
   vault's server-corrected time), as a Sodax swap or the USDC bridge on Base, Arbitrum or Stellar paying the user's own wallet,
   signed by the session's own address on that chain. A swap may carry one partner fee entry, read whole (`fees:
   'read'`, piece D, D1089). Every other request (a plain deposit with no hub calls, other intent data, a
-  swap to someone else, a deadline over an hour away, anything that isn't Sodax) carries no field, so its message is
+  swap to someone else, a deadline at or before now or over an hour away, anything that isn't Sodax) carries no field, so its message is
   exactly the one older windows take. It never refuses or throws; signing is unchanged. Sponsored EVM actions never
   carry it.
 - **What the window takes** (`isOwnAddresses`, in the message's validator): exactly the two keys, the EVM address in
@@ -4516,11 +4867,131 @@ read the field, with their switch on ("Reviewed program calls").
   `readSodaxHubCalls` and the demo's `checkSodaxHubCalls`, which took hub calls with no contract or network check,
   are gone): every caller goes through `readSodaxDeposit` or a per-chain reader that checks the contract and network
   first.
+- A swap's deadline, in the shared hub-call reading (so on every source network: EVM, Stellar, Sui and Solana), must be
+  after the caller's `nowMs` and at most an hour after it, else `unknown_call` ("a swap with no deadline, a past one,
+  or one more than an hour away"); with the receivers only shown (`'shown'`) neither limit applies. The vault passes its
+  server-corrected clock, before the popup and again after Approve (the demo's whole assessment runs again with the
+  fresh time and prices, on every chain; a Sui deposit's signer gets the same time); the window passes the device's,
+  read once per render for both the card check and the view, and only for the card. No margin: Sodax's SDK sets a deadline
+  5 minutes after the hub's latest block, the sample 10 minutes after the device's clock.
 
 Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vault/sodax-own-addresses.test.ts`,
 `packages/web/test/auth/approve-page.test.ts` ("the user’s own addresses from the vault"),
 `apps/e2e/tests/approval-own-addresses.spec.ts`. `docs/security.md` "The approval window trusts the vault for the
 user's own addresses" has the trust and its limits.
+
+### Sodax on Sonic itself: the data (Sonic swaps piece A1; built, read by the demo behind the Sonic switch)
+
+The data a swap that starts or pays out on Sonic mainnet (146) is read with. It switches nothing on: a build signs on
+146 only behind the Sonic switch ("Sonic mainnet (146)" in `docs/operations.md`). The shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on Sonic itself: paying out there", below).
+- **`packages/core/src/sodax-sonic.ts`.** `SODAX_SONIC`: chain 146, Sodax's intents contract (the shared reader's
+  `SODAX.intents`) and its wallet router `0xC67C…4733` (from `@sodax/sdk` 2.4.0's config, `walletRouter`).
+  `sodaxSonicRouterWallet(user)`: the address the router's `getDeployedAddress(user)` answers, derived offline:
+  salt = keccak256(router ‖ the user's 20 bytes), then the CREATE3 steps of `sodaxHubWallet` with the router as
+  deployer. It is Sodax's contract wallet for a user on Sonic (a Sonic-start intent's creator), never one of
+  Journear's addresses, and never the user's hub wallet for 146 (no relay id in its salt). `SODAX_SONIC_ROUTER_READING`:
+  the router implementation and code hash it was read against. `SODAX_SONIC_TOKENS`: S (18 decimals) and wS (18),
+  USDC (6), USDT (6) and WETH (18) by EIP-55 address, in the shape a listing's new optional `hub` member takes
+  (`SodaxAssetListing.hub`, `SodaxHubListing`); no hub asset (Sonic's own tokens aren't hub assets), so none can
+  match another network's output. Unpriced: S and USDT get prices, and WETH ETH's, in the prices piece.
+- **The token rows.** Each of the four tokens has a row in `known-tokens.ts` `KNOWN_TOKENS.evm[146]`, moved there from
+  `KNOWN_TOKENS_AWAITING_TECH_LEAD` by the Tech Lead's check of 2026-12-22 (wS, USDT and WETH from Sonic Labs' page,
+  accepted as the source for USDT and WETH though it names no issuer, D1220; USDC from Circle's): `knownToken` and the preview's `listedTokens(146)` see all four. While a row awaits, no reader
+  of the list sees it. A row moves into
+  `KNOWN_TOKENS` in the reviewed change that records the Tech Lead's check, or is deleted if it fails; each row and
+  each `SODAX_SONIC_TOKENS` entry stands alone, so dropping USDT or WETH touches nothing else. The demo counts a row as
+  cleared only when it is off the awaiting list AND on `KNOWN_TOKENS` at the same address (exact, as Sodax names it)
+  as a `token` with the same symbol and decimals (`mainnet-demo.ts` `rowCleared`): a deleted row is on neither list,
+  so its token stays out, as while it awaited.
+- **The shared intent check, split.** `sodax-deposit.ts` `checkSwapIntent` is now three parts, in the same order:
+  `checkDepositSwapSource` (the creator is the deposit's own hub wallet, the source chain its relay id, the source
+  address the signer), `checkSwapDestination` (a listed network, the user's own recipient there, a listed output) and
+  `checkSwapTerms` (no solver, the data and fee rule, no partial fill, the deadline). Every reading is unchanged:
+  `packages/core/test/sodax-s6a1-differential.test.ts` runs a frozen copy of the reader before the split
+  (`test/sodax-before-s6a1/`) and the new one over every recorded EVM, Stellar, Sui and Solana fixture, every listing
+  without a `hub` member (with one: the differential of the payout on Sonic, below), every receivers mode, with and without fees, now and later, and over every pair of
+  ten broken intent fields on Base and Stellar swaps (which refusal comes first).
+  After the PR's review it also runs fee-carrying swaps whose approval is one below the intent plus its fee (alone
+  and with each other broken field), and the clock an hour and a second before each deadline, an hour before, a
+  second before and at it. The chain-reads fixture records which tokens are upgradeable proxies: USDC by Circle's
+  older slots (its `implementation()` and admin), USDT's EIP-1967 admin; USDC's row in `known-tokens.ts` says so.
+- **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
+  implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
+  Sonic router wallet" when it differs. A core test holds `SODAX_SONIC_ROUTER_READING` equal to it.
+  Since the router was read (piece D2; `docs/sodax-sdk-integration.md` section 13): two more records, the code every
+  router wallet delegates to (`sodax-sonic-router-wallet`: the router's slot 0, its code hash, no upgrade opcode)
+  and the router's pending owner (`sodax-sonic-wallet-router-settings`); each names the same reading when it
+  differs (`SONIC_ROUTER_RECORDS`). The reading itself is `packages/core/test/fixtures/sodax-sonic-router-read.json`
+  (`packages/core/test/sodax-sonic-router-read.test.ts`).
+- **The bridge from Sonic, read (piece D3; its caller the staff demo's `assessEvm`, piece D4, behind the Sonic switch).** `sodax-sonic-bridge.ts` `readSodaxSonicBridge(tx, signer,
+  { listing, receivers })`: `not_sodax` unless the chain is 146 and `tx.to` the wallet router; then exactly `route`
+  with value 0 and five calls with no value, or `unread` (the deposit reader's reasons): call 1 `transferFrom(signer,
+  the signer's router wallet, amount)` on Sonic's USDC (`SODAX_SONIC_USDC`, 6 decimals, which the listing's `hub`
+  member must list), calls 2 to 5 the bridge's four vault calls from Sonic's USDC, checked by the deposit reader's own
+  `checkBridgeVaultCalls` (split out of `checkBridgeCalls`; every other bridge reads as before). The result is the
+  deposit reader's bridge with `fromChain: 'Sonic'`, the listing's USDC entry, the amount, the router wallet and the
+  network fee. `SODAX_SONIC_BRIDGE_READING` (`reviewed-programs.ts`) pins what it rests on, held equal to the watch's
+  records by `packages/core/test/sodax-sonic-bridge.test.ts`, which also reads the five bridges @sodax/sdk 2.4.0
+  builds (`fixtures/sodax-sonic-bridge-sdk-built.json`, rebuilt byte for byte by
+  `packages/sodax/test/sonic-sodax-bridge.test.ts`), refuses each field one at a time, flips every byte, and holds
+  that only the staff mainnet demo calls it (`mainnet-demo.ts`; its cases in `mainnet-demo-sonic-bridge.test.ts`).
+- **The router wallet as a checked spender in the window (behind the Sonic switch).** On 146 the window names the
+  user's own router wallet "your Sodax wallet on Sonic" in the "Who gets the permission" row (`namedSpender`). An
+  `approve` or `increaseAllowance` to it of a token the demo lets the signer approve there (`sonicRouterWalletTokens`:
+  Sonic's USDC while the Sonic config lists it, and its USDT once cleared, exactly the demo's approval rule) also reads it as a checked spender: "Your Sodax wallet on Sonic
+  ({address}, checked by Journear) can take …", the wording a verified contract gets, with no "(not checked by
+  Journear)". The window builds it with `sonicOwnRouterWalletSpender(address, demo)` (`mainnet-demo.ts`): the address is
+  `sodaxSonicRouterWallet` of the vault's address for the request (the user's own), never a field of the request, and
+  there is none unless `SODAX_SONIC_BRIDGE_READING.routerWallet` pins the `sodax-sonic-router-wallet` record (held to
+  the watch's record by test; a static pin, no chain read: upgrades are caught by the upgrade watch before each Sonic
+  session). The window passes it only when its own `assessMainnetDemo` of the request is ok (the preview's gate), so a
+  refused approval (unlimited, over the cap, `increaseAllowance`, S beside it) keeps the tag. It reaches the summary as
+  `SummaryContext.ownSpender`, passed down as an argument to `summary.ts` `spenderOf` (no module state), read only for
+  a single EVM transaction and named only on its own chain. With a Sonic token listed, the "What changes" card shows
+  "You allow" and the address whole in "Who can spend it", as for a verified contract. Another address (a stranger's router wallet, the router, the intents
+  contract, the user's hub wallet, a lookalike), another call, another token or the same address on Base reads as
+  before. While Sonic's USDC awaits the Tech Lead, the red box on Sonic approvals is the token's (its code unknown, for
+  every spender) and the demo allows no token to the router wallet; since the check of 2026-12-22 it is listed, so the
+  demo allows USDC and USDT to it. Tests: `packages/core/test/sonic-own-router-wallet.test.ts`,
+  `packages/web/test/auth/mainnet-demo-sonic-own-router-wallet-window.test.ts` (the token listed) and
+  `…-today.test.ts` (the row held awaiting, by a module mock).
+- **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
+  (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
+  slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,
+  `decimals` and proxy slot. Sources: Sonic Labs' contract addresses page, Circle's USDC page (row "Sonic"), and
+  `@sodax/types` 2.4.0.
+
+Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the record, the token rows against the chain's
+answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
+and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
+
+### A swap that starts on Sonic: the `createIntent` reader (Sonic swaps piece B1; built, called by the demo behind the Sonic switch)
+
+`packages/core/src/sodax-sonic-intent.ts` `readSodaxSonicIntent(tx, signer, { listing, receivers, nowMs })`: pure, no
+network, never throws. A swap that starts on Sonic is one plain transaction from the user's own address,
+`createIntent(intent)` on Sodax's intents contract (`SODAX_SONIC.intents`), as `@sodax/sdk` 2.4.0 builds it
+(`SonicSpokeService.createSwapIntent`); for a token, an exact `approve` to the intents contract goes before it (not
+this reader's). The reader gives `not_sodax` unless the chain is 146 and `to` is exactly the intents contract; then
+the deposit readers' `unread` (reason and words) or a `swap`: the listing's entry for the input (`asset`), `native`,
+`amount` (the intent's input amount: what leaves the user), `creator`, `maxFee`, and the same `SodaxSwap` the deposit
+readers give (its `approved` is the input amount: what the contract takes from the sender). Checks, in order (the first
+that fails gives the refusal): exactly `createIntent`, canonical, nothing trailing; the caller's listing has its own
+`hub` member (`SODAX_SONIC_TOKENS` is what a caller passes); the input S (`0x0`) or one of its own `tokens`
+(an inherited `tokens` lists none; `unlisted_asset` otherwise), above 0; the value exactly the input for S, exactly 0 for a token; the receivers; the
+source: `creator` the signer's `sodaxSonicRouterWallet`, `srcChain` 146, `srcAddress` the signer's 20 bytes; then
+`sodax-deposit.ts` `checkSwapDestination` and `checkSwapTerms`, shared with the deposit readers (exported from that
+module for this reader only; no package entry exports them, or the reader). No fee is read: any intent data is
+refused. A destination of Sonic itself is read by the shared check (a swap from Sonic to Sonic: "Sodax on Sonic
+itself: paying out there", below), never into the token the intent spends. `reviewed-programs.ts` `SODAX_SONIC_INTENT_READING` records the intents implementation, code hash, source hashes
+and the lines the reading rests on (`AddressLib.sol` among them: how the contract reads a 20-byte address on Sonic); a test holds it equal to the upgrade watch's `sodax-intents` record, whose note
+now also names "the Sonic-start swap reading" (every Sodax record is a trusted partner's since D1215: a change in one
+is a "Note (trusted partner)", never a failure; `docs/operations.md` "Sodax upgrade watch"). Nothing calls the reader: the demo's EVM path doesn't reach it, and
+the demo still refuses every Sonic request.
+
+Fixtures: `packages/core/test/fixtures/sodax-sonic-sdk-built.json`, five swaps built offline by the installed SDK in
+raw mode (`capture-sodax-sonic-sdk.mjs`; rebuilt byte for byte by `packages/sodax/test/sonic-sodax-intent.test.ts`
+when the SDK is installed). Tests: `packages/core/test/sodax-sonic-intent.test.ts` (each fixture read with its amounts,
+one refusal per rule, every one-byte change to each signed transaction, the pin against the watch record).
 
 ### Reviewed program calls (simpler approvals piece 6, piece C, D1078; built, off in every env, every entry unsigned)
 
@@ -4608,6 +5079,175 @@ mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-pro
 `apps/e2e/tests/approval-reviewed-programs.spec.ts` (a test-only fixture re-exported by a copy of the window's list,
 REVIEWED_PROGRAMS_ENV).
 `docs/operations.md` "Reviewed program calls" has signing, removing and the switch; D1080 the choices made while building.
+
+### Sodax on Sonic itself: paying out there (Sonic swaps piece B2; built, in the demo behind the Sonic switch)
+
+The shared reader can read a swap that pays out on Sonic itself, from any source it reads (Base, Arbitrum and the
+other EVM networks, Stellar, Sui, Solana), but only for a caller whose listing has a `hub` member: the staff demo's Sonic config (`MAINNET_DEMO_WITH_SONIC`),
+used behind Sonic's one switch. For every other caller (`MAINNET_DEMO`, the partner cards' listing) a payout on Sonic is
+"a swap to a chain the demo doesn't list".
+- **The destination.** `sodax-networks.ts` `SODAX_HUB_DESTINATION` (`Sonic`, relay id 146: the hub's own id, also
+  its chain id) is no row of the table, and `checkedNetworks` refuses a spoke row with its id or name.
+  `sodax-deposit.ts` `checkSwapDestination` reads `dstChain` 146 as Sonic only when the listing has `hub` as its own
+  property (`sonicDestination`): the recipient by `ownRecipient`'s EVM rule (exactly 20 bytes, the session's EVM
+  address; `'shown'` reads it without binding, as everywhere), and the output S (the zero address) or a token of the
+  member's own `tokens` (an inherited `tokens` lists nothing) by its own address on Sonic, in any letter case. Every other destination is found and read as before, its
+  output by hub asset among that network's own assets; a hub asset named for Sonic, or a Sonic token or S named for
+  another network, matches nothing; nor may the output be the token the intent spends. The intent's terms (`checkSwapTerms`) and the deposit's source checks are the
+  same for every destination.
+- **The reading.** `SodaxSwap` is `SodaxSpokeSwap` (as before, `outputHubAsset`) or `SodaxSonicSwap` (`toChain:
+  'Sonic'`, `outputToken`, EIP-55, the zero address for S; `outputSymbol` and `minimumOutput` from the member's entry);
+  `paysOutOnSonic` tells them apart. `SodaxDestinationName` includes `'Sonic'`. A spoke swap's reading is field for
+  field what it was. The reviewed card (`reviewed-programs.ts` `swapCard`) makes no card of a Sonic payout (no
+  network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
+- **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
+  `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (by its own
+  `tokens` only: the four listed in `known-tokens.ts`; any other is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
+  ETH's), as `liveSwapFloor` does, never at the entry's own price; a refusal while valuing it is the request's.
+- **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
+  fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0
+  builds them). The Intents contract's fill pays the output straight to that address on Sonic (`sendToken` to the hub's
+  own id), so no asset manager or message layer is involved on the way out. Not yet seen in a real fill.
+
+Tests: `packages/core/test/sodax-sonic-payout.test.ts` (the SDK's own payouts on Sonic from Base, Arbitrum, Stellar,
+Sui and Solana into each of the five, with and without fees, and from Sonic itself through the `createIntent` reader
+(S to USDC, USDT to WETH, USDC to S), `fixtures/sodax-sonic-payouts.json` built by
+`capture-sodax-sonic-payouts.mjs`; each wrong recipient, token, chain and term refused; a session without Solana or
+Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` (every recorded and built request
+against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and
+`reviewed-programs.test.ts` (the partner cards: every built payout on Sonic still not read, red W7).
+
+### Sodax on Sonic itself: the USDC bridge there (Sonic swaps piece D1; built, in the demo behind the Sonic switch)
+
+The shared reader can read a USDC bridge to Sonic itself from every source it reads a bridge from (Base, Arbitrum and
+the other EVM networks with a vault member, Stellar, Sui, Solana), but only for a caller whose listing has a `hub`
+member that lists Sonic's USDC: the staff demo's Sonic config, used behind Sonic's one switch. For every other caller
+such a bridge is "a bridge withdrawal that differs from the deposit". For a bridge to Sonic the user signs nothing new and nothing on Sonic: the deposit is today's deposit
+on the source network, and the user's hub wallet runs the hub calls.
+- **The bridge's members.** `sodax-networks.ts` `SODAX_USDC_VAULT_MEMBERS` are the vault's spoke members (one per
+  network, each a network's USDC hub asset and its decimals), as before. `SODAX_USDC_VAULT_HUB_MEMBER` is the vault's
+  member on Sonic itself, kept apart from them: Sonic's own USDC `0x2921…8894` (Circle's), 6 decimals, which the vault
+  holds directly with no hub asset in front of it. `checkSodaxVaultMembers` (run when the module loads) refuses a spoke
+  member with the same address. `SODAX.bridge.usdc` (the spoke members with their networks' facts) is unchanged. The
+  reader of a bridge from Sonic (`sodax-sonic-bridge.ts` `SODAX_SONIC_USDC`) derives its USDC from this member: one pin.
+- **The check.** `sodax-deposit.ts` `checkBridgeCalls` finds the source (the deposit's own network's member) and hands
+  the four hub calls to `checkBridgeVaultCalls` (the same order and words as before; the reader of a bridge that starts
+  on Sonic will share it). The first two calls are today's: `approve(vault, amount)` on the source's hub asset and
+  `deposit(that hub asset, amount)` on the vault. If the withdrawal names Sonic's USDC and the listing's own `hub`
+  member lists it (`deliversOnSonic`; never when the source is Sonic's USDC itself), `sonicBridgeDelivery` reads the
+  rest: `withdraw(Sonic's USDC, w)` on the vault with w exactly `amount × 10^(18 − source decimals)`, then a fourth
+  call on exactly Sonic's USDC, value 0, exactly `transfer(address,uint256)` (canonical, nothing trailing), to the
+  user's one EVM address (`ownRecipient`'s EVM rule; `'shown'` reads it without binding), of exactly `w ÷ 10^12`, so
+  a Stellar amount with dust is refused. Anything else in those calls is refused with the spoke bridge's words. Every
+  other withdrawal is read as before.
+- **The reading.** Today's `SodaxBridge`, with `toChain` "Sonic" (`SODAX_HUB_DESTINATION.name`) and the recipient the
+  user's EVM address (EIP-55).
+- **Why the fourth call.** The vault's `withdraw` pays its caller: a real withdrawal on Sonic (tx `0xd408…fc60`,
+  recorded in the fixture below, both providers) burned the caller's sodaUSDC and sent the USDC from the vault straight
+  to that caller, rounded down to 6 decimals. So the withdrawal leaves the USDC in the user's hub wallet, and only the
+  plain transfer after it delivers it to the user.
+- **The vault, read 2026-12-21** (both Sonic providers, `packages/core/test/fixtures/sodax-sonic-vault-reads.json`):
+  `tokenInfo(Sonic's USDC)` 6 decimals, no deposit or withdrawal fee, supported, and `maxDeposit` 1,000,000 USDC. That
+  is a cap on what the vault holds of Sonic's USDC in total, not on one deposit: it held about 37,042 USDC, so about
+  962,957 USDC of room. Once the vault is full, a deposit of Sonic's USDC (a bridge from Sonic) fails on the hub; a
+  bridge to Sonic deposits the source's hub asset (under that member's own cap) and needs the vault to hold the USDC
+  it withdraws. Its `rateLimits()` is `0xA198…11CC`, an ERC-1967 proxy (implementation `0xda89…e41a`, 11,422 bytes)
+  owned by Sodax's Safe on Sonic, on the upgrade watch since the USDT bridge piece (`sodax-vault-rate-limits`); the vault's own `rateLimits()` word (slot 6 in `VaultToken`'s source; set by `initialize` only) is watched too, so the vault still naming that contract is checked (`sodax-usdc-vault-settings`, a note when it differs, in every USDC bridge reading), and so is the sodaUSDT vault's, the same implementation and slot (`sodax-usdt-vault-settings`, in the Sonic-start and USDT bridge readings, as `sodax-usdt-vault`). Its verified source (read for the USDT bridge
+  piece, `RateLimits` on SonicScan) limits a vault's share supply and a holder's share balance, nothing per token:
+  the USDC vault has a floor of 100,000 sodaUSDC of supply, which a bridge can't trip (it mints and burns the same
+  shares), and any of its admins can pause it, which stops every deposit and withdrawal on both Sodax vaults. A bridge
+  to Sonic that the hub can't complete (the vault full or short of USDC, or paused) fails on the hub after the source
+  deposit, and the USDC waits in the user's hub wallet, as for any bridge today.
+
+Tests: `packages/core/test/sodax-bridge-to-sonic.test.ts` (the SDK's own bridges to Sonic from Base, Arbitrum,
+Stellar, Sui and Solana, `fixtures/sodax-sonic-bridges.json` built by `capture-sodax-sonic-bridges.mjs`, each read
+as the exact amount to the user's EVM address, and Stellar's with dust refused; each wrong recipient, each amount one
+unit off in each call, the fourth call on another token, on the hub asset manager, with another function, value or
+trailing bytes, and a fifth call, refused; without the member nothing changes; the vault's recorded `tokenInfo`; every
+single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differential.test.ts` (every recorded and
+built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
+only the bridges to Sonic differ, and only with it).
+
+### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch, its three USDT rows listed)
+
+The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
+Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault
+`0xbDf1…e876`. Only for a caller whose listing's own `hub` member lists Sonic's USDT `0x6047…eaF9`: the partner cards'
+listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only once its row is cleared (off
+`KNOWN_TOKENS_AWAITING_TECH_LEAD` and on `KNOWN_TOKENS`). In the demo (piece D5b, `mainnet-demo.ts`):
+- **The tokens.** `MAINNET_DEMO_SPOKE_USDT`: Base's USDT `0xfde4…9bb2` and Arbitrum's `0xFd08…Cbb9` (6 decimals,
+  USDT's price asset, $0.95 to $1.05; hub assets the vault's spoke members; Arbitrum's shown "USDT", D1214), marked
+  `bridgeOnly`. `MAINNET_DEMO` never lists them; `mainnetDemoWithSonic(hub, awaiting, listed)` adds both only once all
+  three USDT rows (`known-tokens.ts`: Sonic's, and Base's and Arbitrum's at 8453 and 42161) are cleared: off the
+  awaiting list AND on `KNOWN_TOKENS` as a `token` named USDT with 6 decimals at that exact address (`allUsdtCleared`;
+  a row deleted instead of listed stays held). Since the Tech Lead's check of 2026-12-22 all three are listed (Base's
+  and Arbitrum's from Sodax's package, D1220), so the Sonic config lists Base's and Arbitrum's USDT; without the Sonic
+  switch (every env but sandbox-dev) every USDT request is still refused (`mainnet_not_allowed` on 146, unpriced elsewhere).
+- **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits or is not
+  listed so (deleted included), every call
+  of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the
+  intents contract and the router wallet included), a swap from Sonic spending Sonic's USDT (the spent token found by
+  the address the intent names, which the `createIntent` reader returns as `token`, whether or not 146's own tokens list
+  it, so a config whose 146 tokens are separate copies of its `hub` member's, or leave Sonic's USDT out, is held too), and a payout of it on Sonic.
+- **The rule** (`checkBridgeToken`, after every bridge the demo reads, the asset-manager deposit branch and the
+  wallet-router branch alike): USDC as before; USDT only when both ends' USDT and Sonic's (the vault's own member, the
+  shared reader's gate) are listed in the config the request is read with and all three USDT rows are cleared (off the
+  awaiting list and on `KNOWN_TOKENS`) at the time of the request (`usdtCleared`). Anything else is "a bridge of an asset other than USDC". So a config
+  that lists a USDT still awaiting signs nothing with it, in either direction.
+- **Bridge-only.** A swap that spends Base's or Arbitrum's USDT, or pays it out (by its hub asset, from any network,
+  Sonic's intents contract included), and a plain deposit of it (no hub calls, which would leave it in the hub wallet),
+  are "a Sodax call other than a bridge". Sends and approvals of them on Base and Arbitrum are read as any priced token's (the spoke
+  approval `approve(asset manager, exact amount)` included; unlimited is over the cap).
+- **The approval on Sonic.** The router-wallet spender takes Sonic's USDT too, once all three rows are cleared, on USDC's terms (the
+  amount in full toward the cap; 0 allowed; another token, another wallet or S beside it refused).
+- **The window.** The demo's bridge line names the token ("Moves 1 USDT from Base to Sonic…"); the reviewed card's
+  title (`cardTitle`) takes the bridged symbol ("Move USDT to Sonic"), though no reviewed listing reads USDT.
+- **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
+  hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
+  `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with
+  `SODAX_USDT_VAULT_MEMBERS` (Base's USDT hub asset `0x2388…240F` and Arbitrum's `0x3C0a…5eE9`, 6 decimals each) and
+  `SODAX_USDT_VAULT_HUB_MEMBER` (Sonic's USDT, 6 decimals). The vault has 16 more members on chain; none is listed, so
+  none is a destination. Stellar, Sui and Solana have no USDT member. `checkSodaxBridgeVaults` (run when the module
+  loads) refuses a table where a vault, a symbol or any member's hub asset is in two rows, a vault is a member, or USDC's
+  row isn't first, and runs `checkSodaxVaultMembers` on each row.
+- **The check.** `sodax-deposit.ts` `bridgeVaultsOf(listing)` is USDC's row for every caller, and USDT's too when the
+  listing's own `hub` member's own `tokens` list Sonic's USDT. `checkBridgeCalls` finds the deposited hub asset among
+  those rows' members on the deposit's own network; that row's vault is then the only one the four calls may name (the
+  approval's spender, the `deposit` and `withdraw` targets), and the destination is a member of that row only:
+  another listed spoke network's whose token there the listing lists by its hub asset (delivered by the hub asset
+  manager; USDC's row too), or the row's member on Sonic (`sonicBridgeDelivery`, the plain `transfer` on that very
+  token, listed in the `hub` member's own `tokens`; an inherited `tokens` lists nothing, for USDC too). So nothing crosses vaults: USDT in and USDC out, or
+  the other way, matches no member or names another contract. A deposit of no row's member is "a bridge of an asset
+  other than USDC" (or "USDC or USDT" when the caller reads both). `SodaxBridge.symbol` is the row's, `'USDC' | 'USDT'`.
+- **From Sonic.** `sodax-sonic-bridge.ts` `SODAX_SONIC_BRIDGE_TOKENS` is each row's member on Sonic with its row.
+  Call 1's target picks the token among those the listing reads; `asset` is the listing's own entry for it; calls 2
+  to 5 go to `checkBridgeVaultCalls` bound to that token's row. A listing without Sonic's USDT reads a USDT route as
+  before ("a bridge of an asset other than USDC").
+- **The SDK's crossings.** In raw mode `bridge.createBridgeIntent` builds a bridge between the two vaults' tokens too
+  (USDT to Stellar USDC, Base USDT to Sonic USDC, Sonic USDC to Base USDT, and the rest): it deposits into the source's
+  vault and withdraws from the destination's. Each is refused at the withdrawal ("a bridge call on another contract").
+- **What it rests on.** `reviewed-programs.ts` `SODAX_USDT_BRIDGE_READING`: the vault (the USDC vault's implementation
+  `0xba52…bee8` and code hash at another proxy, the same owner Safe), the rate-limit contract both vaults call, and
+  its `records`: the vault, `sodax-hub-asset-base-usdt`, `sodax-hub-asset-arbitrum-usdt`, `sodax-vault-rate-limits`,
+  the hub's records, the router's, and Base's and Arbitrum's own. `SODAX_SONIC_BRIDGE_READING.records` gains the
+  vault, its two members and the rate-limit contract, and every USDC bridge entry's `code` gains the rate-limit
+  contract (the USDC vault calls it too). The USDT reading lists the hub's records but the hub manager's (it sets only
+  the Solana and Sui payout limits, where no USDT bridge pays out). Sonic's USDT is pinned by address only, as Sonic's USDC is.
+- **The vault, read 2026-12-21** (Sonic block 84,405,578, both providers, the same answers;
+  `packages/core/test/fixtures/sodax-usdt-vault-reads.json`): each member supported with no deposit or withdrawal fee
+  and 6 decimals; `maxDeposit` caps what the vault holds of each in total (Sonic's USDT 500,000, about 493,739 of room;
+  Base's 20,000, about 6,864 of room; Arbitrum's 100,000); the two vaults take neither's Sonic token; the rate-limit
+  contract was not paused. Once Base's room is used up, a USDT bridge from Base fails on the hub after the Base
+  deposit, and the USDT waits in the user's hub wallet, as for any bridge today.
+
+Tests: `packages/core/test/sodax-usdt-bridge.test.ts` (the table and its load-time check; the recorded reads; the SDK's
+own USDT bridges, `fixtures/sodax-usdt-bridges.json` built offline by `capture-sodax-usdt-bridges.mjs` with @sodax/sdk
+2.4.0, each read as the exact amount to the user's address; every crossing refused; one refusal per field; every
+single-byte change; without the member every USDT bridge reads as before), `packages/core/test/sodax-s6d5a-differential.test.ts`
+(every recorded and built request and route against frozen copies of both readers from before, `test/sodax-before-s6d5a/`,
+with and without the member: only the requests that deposit or pull USDT differ, and only with it, plus one real
+Solana deposit of SOL with bridge-shaped hub data, whose refusal now names both tokens), and
+`scripts/test/reviewed-programs-check.test.ts` (the new records fail on an upgrade, other code or a new owner).
 
 ### Instant sign-in: the API's part (D982 piece 3; migration 0040; live on sandbox-dev since 2026-12-09, behind its switch)
 
@@ -4992,9 +5632,27 @@ the result's `sendableAddresses` has them and all of these hold at the moment of
 `{enabled: false}` at once and nothing is read), its SDK is 0.6.0 or later (`UNCONFIRMED_SDK_MIN`), and the
 newest-sent `GET /v1/app` said `instantSignin: true` and `earlyAddresses: true` (`earlySwitches(app).page`) within 10 s on
 the larger of two clocks (the server-corrected clock and the monotonic one, as `consentConfirmed`); only `true` counts.
-Answers apply in the order their reads were sent, so an older `true` never overwrites a newer `false`. An answer older
+Answers apply in the order their reads were sent (by send order, `readApp`'s `seq`, never by clock: two reads sent in
+the same tick are still ordered), so an older `true` never overwrites a newer `false`. An answer older
 than 10 s is read again before the send, at most once per 2 s (`EARLY_REREAD_MS`; a failed read is off until then),
-and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. The
+and a fresh answer, yes or no, is kept for its 10 s, so a page that keeps asking can't make reads back to back. So
+that the send rarely waits for that read (0.4 to 0.8 s on sandbox-dev, paid by almost every passkey sign-in), it is
+started early: when the sign-in's answer (the Google token, or the passkey's answer) reaches the vault and the
+sign-in's own `GET /v1/app` lets the page have early addresses, the display asks the page's side to prime
+(`EarlyDisplay.answerReached` → `EarlyPagePort.prime` → `vault.ts` `primeEarlyAddresses`). The vault then reads
+`GET /v1/app` once, in the background, unless the port never asked (or its SDK is too old), a read is already on its
+way, or the answer in hand stays fresh for `EARLY_PRIME_LEFT_MS` (5 s) more; a read of its own, as the sign-in's start re-read
+(`reReadForSignin`: the saved answer stays what a sign-in runs on while it runs, and it is saved only on the same terms;
+the two never run side by side: a sign-in starting while the early read is on its way takes that read as its fresh
+one; which answer is newest is decided by send order, never by clock). It counts as the release's re-read for
+`EARLY_REREAD_MS`, so a failed early read leaves nothing sent unless 2 s have passed by the release. That read runs beside the token
+check and the lookup, so by the release (about 2 s after the answer) it has landed. The rule at the send is unchanged:
+the answer must be under 10 s old at that moment; a read still on its way is waited for (not sent again), and if what
+it brought is 10 s old or more, or it failed, the send reads again as above (within `EARLY_REREAD_MS`'s limit) and
+fails closed. The answer's arrival, not the
+chain step, was chosen as the start: it is the earliest moment a release can follow, so the read is hidden behind the
+token check and the lookup, and it stays fresh until 10 s after it, which covers the release unless the lookup or the
+chain step takes longer than that. The
 send also needs the key not yet arrived, no outcome yet and the sign-in still open: the read of the setting races
 them and loses. Then exactly one `unconfirmedAddressesEnd {attempt, outcome}`: `confirmed` only at the sign-in's
 success, just before `loginProgress: done` (then `accountsChanged` and the result, as before), only after the early
@@ -5038,7 +5696,8 @@ staff turn it off per environment with `early-close:off` (GET /v1/app's `earlyCl
 in `early-wire.ts` before the `leave` slot is reserved and before its banners read; migration 0043, D990). A page
 already open follows a change: a sign-in whose vault's newest GET /v1/app answer is POLICY_FRESH_MS (10 s) old or more
 re-reads it in the background as it starts (`reReadForSignin` in `vault.ts`, after the sign-in has taken its step-2
-answer; never awaited), and the chain step takes the newest answer (`earlyCloseNow`), the earlier one if the re-read
+answer; never awaited), and the chain step takes the newest-sent answer (`earlyCloseNow`; by send order, never by
+clock), the earlier one if the re-read
 failed or hasn't answered. The re-read is its own read (`readApp`, the same apply path as `appConfig`): the saved
 answer stays in place while it runs, so a sign-in started meanwhile takes it at once, and only a re-read that succeeds
 replaces it, when nothing newer has begun or settled. A failed or timed-out one changes nothing. At most one runs. Everything else the sign-in reads stays on its step-2 answer.
@@ -5220,6 +5879,18 @@ Google token, or the passkey's answer) to the early part letting a returning wal
 Since D1152, a passkey sign-in's `lastLogin.timings.earlyLead` (also only while there is room) is how long before the
 end of `verify` its held lookup was sent: the lookup's overlap with the vault's check. It is there only when the early
 part took the held lookup.
+The lookup itself is measured too (core `LOGIN_TIMING_LOOKUP`, `pk_test_` apps only, and only for a wallet answer: a
+`{known: false}` is never timed, not even its round trip): `lookupRtt`, the
+`POST /v1/wallets/lookup` request's round trip on the vault's clock (not its signing), and, from the API's own
+`timings` on a wallet answer, `lookupServer` (its total) and its phases grouped as `lookupServerGate` (`app`),
+`lookupServerLimits` (`ipLimit`), `lookupServerToken` (`tokenCheck`), `lookupServerBudgets` (the `budgets` lap: 5b's
+chain reads and the budgets), `lookupServerChain` (`standing`: NEAR `get_identity`), `lookupServerReads` (`rowsRead`:
+D1's wallet rows, both reads when there are two) and `lookupServerInsert` (`record`: the `wallet_lookups` row)
+(`login.ts` `LOOKUP_SERVER_GROUPS`). The port's record has no room left for them, so they follow the if-room rule as a
+group: added after `loading`, `early` and `earlyLead`, the entries supplied all or none, only while the record has room for every one
+(`timingGroupIfRoom`); a record that would pass 48 keys gets none. The API adds `timings` only to a `pk_test_` app's
+wallet answer: every "no" stays the same `{known: false}` body, so its phases never tell which step said no. Measuring
+changes nothing in the lookup: its steps, their order, its budgets and its insert are as before.
 
 ### Removed by quiet sign-in piece 3: the card's lines, the saved copy and the copy before the key (D990 step 1b, D992, D997)
 
@@ -5274,7 +5945,7 @@ leg's two names first), never the sign-in. That holds in both places a window bu
 callback page's relay and the email page's (an email sign-in after a Google leg adds five names to what the entry
 carried). And an entry parked for the chooser after Cancel at Google no longer carries the cancelled leg's two names
 (`withoutFirstLeg` in `goBack`). The API's own phases are `apps/api`'s half of cut 16.
-A sign-in in D1057's order (sign-in first on a returning browser; built, switched off) adds no mark and no timing
+A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
 `relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
@@ -5460,7 +6131,7 @@ its chunks. When a network change fails one of those files after the HTML arrive
 waited for a word that couldn't come (up to 15 s for `/login`, the login's 5 minutes for `/login/callback` and
 `/login/email`, the request's 5 minutes for `/approve`).
 
-**The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1 kB of plain ES5) is the pages' one
+**The watcher** (`packages/web/src/auth/load-watch.ts` `LOAD_WATCH_JS`, about 1.6 kB of plain ES5) is the pages' one
 inline script, written by `pageHtml` (`scripts/build-auth-pages.ts`) right after the `<meta>` policy, before the
 title, every link and the module, and allowed by its SHA-256 alone in both policies (`docs/security.md` "Auth
 pages"). Unless `window.__hanaLoad` already exists (then it does nothing), it sets `window.__hanaLoad = { failed,
@@ -5476,11 +6147,11 @@ such error before the page started:
 
 1. `failed` is set. If `sessionStorage['hana:load-retry']` is not this path, it is set to the path, and 1 s later
    (`LOAD_RETRY_WAIT_MS`: a reload at the instant of the change can fail as a navigation, onto the browser's own error
-   page) the window reloads itself (`location.reload()`); while `navigator.onLine` is `false` it waits for `online`
+   page) the window reloads itself (`location.reload()`, after fresh requests for its files: below); while `navigator.onLine` is `false` it waits for `online`
    first, at most 10 s (`LOAD_OFFLINE_WAIT_MS`), and shows the line instead if it doesn't come.
 2. If the mark is already this path (the reloaded page failed too), or storage refuses the read or the write, nothing
    reloads by itself: the watcher writes "Couldn’t load." and a "Try again" button that reloads the window on each
-   click into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
+   click (with the same fresh requests first) into `#load-failed` beside `#app` and shows it (`LOAD_FAILED_HTML`: empty and hidden until then,
    `role="alert"`; a healthy page's document has no extra text or button).
 
 **Once only, and only a page that never ran.** Every entry (`src/auth/entries/*.ts`) runs its page inside
@@ -5515,7 +6186,7 @@ or a limit):
   of the queue (the launcher, if it came up after 3 s, hides again on the hello). The vault holds the guarantee
   anyway: a result counts once, for the request on show, by id and digest; a later hello from the same window shows
   the request again; a repeated result for an answered id is told `rejected` (`approvals.ts` `handleMessage`).
-  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, built, not deployed),
+  A window that ran and had a request on show, then reloaded (Cmd+R, the reload button; D1155, PR 524; live on sandbox-dev since its 2026-12-18 deploy),
   gives up nothing either: the page answers nothing at `pagehide` (a reload and a close look the same there) and only
   stops, its guard cleared, so the request stays on show in the vault and the reloaded page's hello gets it again,
   after the line and "Try again" too. A page shown again from the back/forward cache (`pageshow` with `persisted`)
@@ -5529,7 +6200,7 @@ or a limit):
   partner's handle). `apps/e2e/tests/approve-reload.spec.ts` (both openers, three browsers) and
   `network-change.spec.ts` "the Safari hand check" check it.
 
-**Why a request wasn't approved: the 4001's `data.reason` (D1156; built, not merged, not deployed).** The approval
+**Why a request wasn't approved: the 4001's `data.reason` (D1156, PR 531, SDK 0.9.0; live on sandbox-dev since its 2026-12-18 deploy).** The approval
 queue (`approvals.ts`) ends a request with its own `ApprovalOutcome`: `approved`; `rejected` (Reject, or Don't allow
 on a consent screen, whatever its digest); `window_closed` (the window seen closed with the request on show: the
 0.5 s poll, or a closed window found at a new partner window's hello, `partnerHello`); `timed_out` (its 5 min, the
@@ -5554,17 +6225,38 @@ or the sign request goes on to its own window).
   is `window_closed`; the EIP-1193 provider's 4001 for a sign-in closed by the user (`login_cancelled`
   `popup_closed`) gets `data.reason: 'window_closed'` beside `data.code` (`toProviderRpcErrorOf`). The SWK module's
   errors keep SWK's `{code, message, ext}`. The export window's 4001s carry none (not a signature).
-- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for every signing 4001, whatever
-  the reason. Tests: `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client),
-  the NEAR, Solana, Sui and sponsored-action files, `packages/core/test/protocol.test.ts`, and
-  `apps/e2e/tests/reject-reason.spec.ts` (three browsers).
+- The demo (`apps/demo/src/errors.ts`) shows "Not signed: rejected or window closed." for a signing 4001 with one of
+  the three reasons and "Not signed. Try again." for one with none (or one it doesn't know), as the SDK's
+  `userMessage` does. Tests: `apps/demo/test/errors.test.ts` and `page.test.ts`,
+  `packages/web/test/vault/units.test.ts` "D1156", `reject-reason.test.ts` (vault and client), the NEAR, Solana, Sui
+  and sponsored-action files, `packages/core/test/protocol.test.ts`, and `apps/e2e/tests/reject-reason.spec.ts` (three
+  browsers).
 
-**WebKit (Safari), a follow-up**: in the e2e harness (failed loads by `route.abort` or a 503) a reload does not bring
-back a page whose *preloaded chunks* failed: WebKit keeps a failed `<link rel="modulepreload">` in its memory cache
-while the page that preloaded it is alive, and the reloaded page takes the same failure without asking again. There
-the one reload ends on the line and nothing loops. Against real dropped sockets "Try again" (a third load) did recover
-in WebKit (PR 481's review), so it may recover; a hand check in Safari is pending. A page whose own module or
-stylesheet failed comes back in WebKit too. Chromium and Firefox recover in every case tested.
+**Fresh files on every retry (WebKit, so every iPhone browser; the Tech Lead's call of 2026-12-21: fixed now, not at
+mainnet prep).** WebKit keeps a failed script or `<link rel="modulepreload">` in its memory cache and can hand that
+failure, without asking the network, to the reloaded page's load of the same URL: the window said "Couldn’t load."
+again with the network back (in the e2e harness every time a preloaded chunk had failed; after a healthy first load,
+on Linux WebKit on GitHub CI and about 1 run in 11 on macOS WebKit under load). So before each of its reloads, the one
+reload and every Try again (never on a page's first load), the watcher asks once more for each of the page's own files:
+for each `data-hana` tag (stylesheet, modulepreload chunks, module) whose URL is on the page's own origin, an `Image`
+whose `src` is that URL. A request of another kind for the same URL makes WebKit drop what it kept, so the reloaded
+page's tags go to the network. It waits until every request has answered (a JavaScript file is no image: an `error` is
+the usual answer) or `LOAD_FRESH_WAIT_MS` (3 s), then reloads. Without `Image` or with no such tag it reloads at once.
+
+- **Why an image:** `img-src 'self'` is the one same-origin request every auth page's policy already allows, so
+  neither policy changes. A `fetch(…, { cache: 'reload' })` would need `connect-src` for the page's own origin, which
+  most of these pages don't list (`/login` has no `connect-src` at all). A cache-busting query on the URLs would not
+  reach the chunks: the module's static imports name the plain URLs.
+- **Integrity and the policy are unchanged:** nothing the requests get is used. The reload loads the same HTML, whose
+  tags name the same URLs with the same `integrity` values, under the same policies, so a changed copy of a file is
+  still refused after Try again (the e2e test below serves one and sees the line again, the request still pending).
+- **Tests:** `packages/web/test/auth/load-watch.test.ts` (no request on a first load or before the retry's wait; one
+  per own tag at its own URL, own origin only; the reload once all answered, or at the bound, once; each Try again its
+  own round; tags and URL left as built; no `Image` or no tags reloads at once). `apps/e2e/tests/network-change.spec.ts`
+  now expects WebKit to recover in every case Chromium and Firefox do (the WebKit-only branches and Linux CI's skip of
+  the Safari hand check are gone), plus "Try again asks for the page’s own files once more, and a changed copy of its
+  scripts is still refused". A new window's first load is unchanged, so in WebKit it may still take a closed window's
+  kept failures; its one reload then recovers (that test allows 3 or 4 loads in WebKit).
 
 The vault frame is not a page of this template and is unchanged. Not covered, on purpose: the page's HTML itself
 failing (the navigation lands on the browser's own error page, where no Hana code runs; Chromium reloads it by itself
@@ -5676,7 +6368,7 @@ fails at the path read (`security.md` "Sign-in step 4", residual risks).
 **The staff switch.** `env_settings` name `late_match`, on by default (migration 0045; no row is on, a row with 0 is
 off). GET /v1/app sends `lateMatch: false` on the vault's read only when it is off; the vault takes only an exact
 `false` as off (`lateMatchOn`). A page already open follows a change the way D990's switch does: the sign-in's
-background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest answer read when the token
+background re-read of GET /v1/app (`reReadForSignin`, never awaited), and the newest-sent answer (by send order) read when the token
 arrives and again at the decision (`lateMatchNow`). Off: the sign-in is exactly as before D995 (nothing asked of the
 providers for it, the match awaited with `link: true`, the banners read at the chain step). Commands: `admin <env>
 late-match:off --reason "<why>" [--yes]` and `late-match:on` (`docs/operations.md` "Sign-in step 4: the email match
@@ -5831,7 +6523,11 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
   production network, D904), `rpc`, optional
   `rpcFallback` (https, not `rpc`, another registrable domain outside `local*`, required with `emailIssuer` outside
   `local*`; the vault's and the export window's second NEAR RPC, in their CSP, and the Workers'
-  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `apiRpcFallbacks` (the API's own
+  `NEAR_RPC_FALLBACK`; a member's path is confirmed on both, D263), optional `rpcFallbackSpares` (1–2 more second
+  providers after `rpcFallback`, asked only when it fails a two-provider read; each not `rpc`'s host or, outside
+  `local*`, its registrable domain, no host twice, https, a plain DNS host with no wildcard or punctuation and no
+  user name or password, the host rule `rpc` and `rpcFallback` now share; in the same CSPs and the Workers' `NEAR_RPC_FALLBACK_SPARES`;
+  `rpcFallbackSpareOperators` on a production network, none `rpcOperator`'s; D1209), optional `apiRpcFallbacks` (the API's own
   failover list after `rpc`, 1–3 https URLs, else `rpcFallback` alone; `NEAR_RPC_FALLBACKS`, D435), `apiUrl`,
   `vaultOrigin`/`authOrigin` (both or neither; bare origins; `https`; loopback only in `local*` envs; otherwise a real
   DNS name, never an IP, a bare public suffix, a single label or a trailing dot; different origins, neither

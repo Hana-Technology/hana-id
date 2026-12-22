@@ -1213,13 +1213,14 @@ describe('the safety rules over every fixture × every outcome', () => {
   const OUTCOMES: [string, PreviewRun | 'loading'][] = [['loading', 'loading'], ...Object.entries(RUNS), ['more leaving', ok([['native', -(10n ** 17n)], [USDC, -500_000_000n]])], ['the program’s own token in', ok([[UNLISTED_TOKEN, 7n]])], ['the most rows', MAX_ROWS]];
 
   /** Renders `decoded` with the window's own preview (its slot shown at `outcome`), and without; `notes`: with the page's own notes. */
-  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading', notes = false): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
+  function both(decoded: DecodedApproval, outcome: PreviewRun | 'loading', notes = false, plainToo = true): { plain: HTMLElement; withPreview: HTMLElement; summary: ApprovalSummary | null } {
     const d = dom(document);
     const base = { envNetwork: 'testnet' as const, testApp: notes, ...(notes ? { testAppNoteHere: true } : {}), address: ME, parentOrigin: PARTNER };
     // Journear's own notes (the out-of-policy line, say), built afresh for each render.
     const ctxOf = () => ({ ...base, ...(notes ? { notes: [d.h('div', { class: 'jp-alert jp-alert-warning own-note' }, 'This request is outside the app’s accepted policy.')] } : {}) });
     const ctx = ctxOf();
-    const plain = renderApproval(d, decoded, 'SwapDemo', ctx);
+    // `plainToo` false: a test that reads only the window with its preview skips the plain one (an empty div).
+    const plain = plainToo ? renderApproval(d, decoded, 'SwapDemo', ctx) : d.h('div', {});
     let summary: ApprovalSummary | null = null;
     const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [84532, 11155111], source: () => null, now: () => T0, onAdded: () => undefined });
     let shown: ReturnType<typeof previewSlot> | null = null;
@@ -1239,89 +1240,88 @@ describe('the safety rules over every fixture × every outcome', () => {
     return { plain, withPreview, summary };
   }
 
-  // One test per fixture, here and in the rules below (each renders the window at every outcome): a single test over
-  // all of them took 3 s on an idle machine and outran vitest's 5 s limit under load (2026-12-09).
-  it.each(FIXTURES)('R1 additive only: taking out the slot and its fold gives today’s window exactly; the slot comes after every warning and the exact card: %s', (name, make, previews) => {
-    let slots = 0;
-    for (const [o, run] of OUTCOMES) {
-      const { plain, withPreview } = both(make(), run);
-      const stripped = withPreview.cloneNode(true) as HTMLElement;
-      for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
-      expect(stripped.outerHTML, `${name} × ${o}`).toBe(plain.outerHTML);
-      const s = withPreview.querySelector('.preview-slot');
-      if (!s) continue;
-      slots++;
-      for (const before of withPreview.querySelectorAll(':scope > .risk-box, :scope > section.moves, :scope > h2.summary-headline')) expect(before.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING, `${name} × ${o}`).toBeTruthy();
-      watch(withPreview);
-    }
-    // The preview did show on the fixtures it applies to, at every outcome (and on no other).
-    expect(slots).toBe(previews ? OUTCOMES.length : 0);
+  // One test per fixture × outcome, here and in the rules below, so each test renders one window (two with the plain
+  // one beside it) and stays small. A test per fixture looping over every outcome ran for about 0.5 s on a CI runner
+  // (2 CPUs, the other packages' suites beside it) and outran vitest's 5 s limit when the runner stalled; a single
+  // test over all of them did the same on a loaded machine before that. A rule that reads only the window with its
+  // preview skips the plain one.
+  const PAIRS = FIXTURES.flatMap(([name, make, previews]) => OUTCOMES.map(([o, run]) => [name, o, make, run, previews] as const));
+
+  it.each(PAIRS)('R1 additive only: taking out the slot and its fold gives today’s window exactly; the slot comes after every warning and the exact card: %s × %s', (name, o, make, run, previews) => {
+    const { plain, withPreview } = both(make(), run);
+    const stripped = withPreview.cloneNode(true) as HTMLElement;
+    for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+    expect(stripped.outerHTML, `${name} × ${o}`).toBe(plain.outerHTML);
+    const s = withPreview.querySelector('.preview-slot');
+    // The preview shows on the fixtures it applies to, at every outcome (and on no other).
+    expect(s !== null, `${name} × ${o}`).toBe(previews);
+    if (!s) return;
+    for (const before of withPreview.querySelectorAll(':scope > .risk-box, :scope > section.moves, :scope > h2.summary-headline')) expect(before.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING, `${name} × ${o}`).toBeTruthy();
+    watch(withPreview);
   });
 
   it('the preview applies to at least 6 of the fixtures', () => {
     expect(FIXTURES.filter(([, , previews]) => previews).length).toBeGreaterThanOrEqual(6);
   });
 
-  it.each(FIXTURES)('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details: %s', (name, make) => {
-    for (const [o, run] of OUTCOMES) {
-      const { plain, withPreview, summary } = both(make(), run, true);
-      const stripped = withPreview.cloneNode(true) as HTMLElement;
-      for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
-      expect(stripped.outerHTML, `${name} × ${o} (notes)`).toBe(plain.outerHTML);
-      const s = withPreview.querySelector('.preview-slot');
-      expect(withPreview.querySelector('.own-note'), `${name} × ${o}`).not.toBeNull();
-      if (!s || run === 'loading' || !summary) continue;
-      const view = previewView(summary, make(), run);
-      const outs = view.rows.filter((m) => m.direction === 'out').length;
-      const ins = view.rows.filter((m) => m.direction === 'in').length;
-      expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
-      const split = splitInflows(view.rows);
-      expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(split.inView.filter((m) => m.direction === 'in').length);
-      expect(s.querySelectorAll('.preview-row.in').length).toBeLessThanOrEqual(2);
-      // Contract rows in view: the unlisted outflows' only.
-      const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
-      expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
-      for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(/unlisted|collectible/u.test(r.getAttribute('aria-label') ?? ''));
-      // Phase 4: a collection leaving is named once after its rows, in view.
-      const collectionsOut = new Set(view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'collectible').map((m) => (m.token as { id: string }).id.toLowerCase()));
-      expect(s.querySelectorAll('dl.preview-collection').length, `${name} × ${o}`).toBe(collectionsOut.size);
-      // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
-      const fold = withPreview.querySelector('details .preview-fold')!;
-      const foldIns = fold.querySelectorAll('.preview-row.in').length;
-      expect([0, ins], `${name} × ${o}`).toContain(foldIns);
-      if (ins > 2) expect(foldIns).toBe(ins);
-      expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
-      // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
-      for (const m of view.rows.filter((r) => r.token.kind === 'unlisted' || r.token.kind === 'collectible')) {
-        const id = (m.token as { id: string }).id;
-        const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
+  it.each(PAIRS)('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details: %s × %s', (name, o, make, run) => {
+    const { plain, withPreview, summary } = both(make(), run, true);
+    const stripped = withPreview.cloneNode(true) as HTMLElement;
+    for (const x of [...stripped.querySelectorAll('.preview-slot, .preview-fold')]) x.remove();
+    expect(stripped.outerHTML, `${name} × ${o} (notes)`).toBe(plain.outerHTML);
+    const s = withPreview.querySelector('.preview-slot');
+    expect(withPreview.querySelector('.own-note'), `${name} × ${o}`).not.toBeNull();
+    if (!s || run === 'loading' || !summary) return;
+    const view = previewView(summary, make(), run);
+    const outs = view.rows.filter((m) => m.direction === 'out').length;
+    const ins = view.rows.filter((m) => m.direction === 'in').length;
+    expect(s.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(outs);
+    const split = splitInflows(view.rows);
+    expect(s.querySelectorAll('.preview-row.in').length, `${name} × ${o}`).toBe(split.inView.filter((m) => m.direction === 'in').length);
+    expect(s.querySelectorAll('.preview-row.in').length).toBeLessThanOrEqual(2);
+    // Contract rows in view: the unlisted outflows' only.
+    const unlistedOut = view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'unlisted').length;
+    expect(s.querySelectorAll('dl.preview-token').length, `${name} × ${o}`).toBe(unlistedOut);
+    for (const r of s.querySelectorAll('.preview-row.in')) expect(r.querySelector('.preview-pointer') !== null, `${name} × ${o}`).toBe(/unlisted|collectible/u.test(r.getAttribute('aria-label') ?? ''));
+    // Phase 4: a collection leaving is named once after its rows, in view.
+    const collectionsOut = new Set(view.rows.filter((m) => m.direction === 'out' && m.token.kind === 'collectible').map((m) => (m.token as { id: string }).id.toLowerCase()));
+    expect(s.querySelectorAll('dl.preview-collection').length, `${name} × ${o}`).toBe(collectionsOut.size);
+    // The folded details: every inflow, when any is left out of view or an unlisted one's contract is nowhere else.
+    const fold = withPreview.querySelector('details .preview-fold')!;
+    const foldIns = fold.querySelectorAll('.preview-row.in').length;
+    expect([0, ins], `${name} × ${o}`).toContain(foldIns);
+    if (ins > 2) expect(foldIns).toBe(ins);
+    expect(fold.querySelectorAll('.preview-row.out').length).toBe(0);
+    // Each unlisted token's contract is written out whole on the window (D859): in view, in the fold or elsewhere.
+    for (const m of view.rows.filter((r) => r.token.kind === 'unlisted' || r.token.kind === 'collectible')) {
+      const id = (m.token as { id: string }).id;
+      const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id);
+      expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
+    }
+    // Phase 4 (D6 of D1076): an item number longer than 12 digits is shortened in its rows and whole once, in the
+    // folded details.
+    for (const m of view.rows) {
+      if (m.token.kind !== 'collectible' || m.token.item.length <= 12) continue;
+      const item = m.token.item;
+      expect([...withPreview.querySelectorAll('code.id-full')].filter((c) => c.textContent === item), `${name} × ${o}: ${item}`).toHaveLength(1);
+      expect(fold.querySelector('dl.preview-item-ids')?.textContent, `${name} × ${o}`).toContain(item);
+    }
+    // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
+    // out whole once on the window.
+    const allowed = splitPermissions(view.permissions);
+    expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(allowed.inView.length);
+    expect(fold.querySelectorAll('.preview-row.allow').length).toBe(allowed.folded.length);
+    for (const p of view.permissions)
+      for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
+        const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
         expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
       }
-      // Phase 4 (D6 of D1076): an item number longer than 12 digits is shortened in its rows and whole once, in the
-      // folded details.
-      for (const m of view.rows) {
-        if (m.token.kind !== 'collectible' || m.token.item.length <= 12) continue;
-        const item = m.token.item;
-        expect([...withPreview.querySelectorAll('code.id-full')].filter((c) => c.textContent === item), `${name} × ${o}: ${item}`).toHaveLength(1);
-        expect(fold.querySelector('dl.preview-item-ids')?.textContent, `${name} × ${o}`).toContain(item);
-      }
-      // Phase 3: every permission is a row in view, and each spender, unlisted token and collection it names is written
-      // out whole once on the window.
-      const allowed = splitPermissions(view.permissions);
-      expect(s.querySelectorAll('.preview-row.allow').length, `${name} × ${o}`).toBe(allowed.inView.length);
-      expect(fold.querySelectorAll('.preview-row.allow').length).toBe(allowed.folded.length);
-      for (const p of view.permissions)
-        for (const id of [p.spender, ...(p.token.kind === 'listed' ? [] : [p.token.id])]) {
-          const wholes = [...withPreview.querySelectorAll('code.id-full')].filter((c) => (c.textContent ?? '').toLowerCase() === id.toLowerCase());
-          expect(wholes.length, `${name} × ${o}: ${id}`).toBe(1);
-        }
-      // Past 2 arrivals: the summary row, the whole count beside the title.
-      const summaryIn = s.querySelector('button.preview-summary.in');
-      if (ins > 2) {
-        expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
-        expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens|items)$`, 'u'));
-      } else expect(summaryIn).toBeNull();
-    }
+    // Past 2 arrivals: the summary row, the whole count beside the title.
+    const summaryIn = s.querySelector('button.preview-summary.in');
+    if (ins > 2) {
+      expect(summaryIn?.querySelector('.preview-see-all')?.textContent, `${name} × ${o}`).toBe(`See all ${ins} ›`);
+      expect(s.querySelector('.group.in h4 .preview-count')?.textContent).toMatch(new RegExp(`^${ins} (tokens|coins and tokens|items)$`, 'u'));
+    } else expect(summaryIn).toBeNull();
   });
 
   it('review L2 of PR 265: with Journear’s own notes, the most rows a run can give keeps every outflow (with its contract) and at most 2 inflows (with none) in view; every inflow in the folded details: the case the review named', () => {
@@ -1338,13 +1338,11 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(more?.querySelectorAll('dl.preview-token')).toHaveLength(18);
   });
 
-  it.each(FIXTURES)('R2 never softer: the summary is only read (frozen), and no preview word says safe: %s', (_name, make) => {
-    for (const [, run] of OUTCOMES) {
-      const decoded = make();
-      const before = JSON.stringify(summaryOf(decoded), (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
-      const { summary } = both(decoded, run);
-      if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).toBe(before);
-    }
+  it.each(PAIRS)('R2 never softer: the summary is only read (frozen), and no preview word says safe: %s × %s', (name, o, make, run) => {
+    const decoded = make();
+    const before = JSON.stringify(summaryOf(decoded), (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v));
+    const { summary } = both(decoded, run, false, false);
+    if (summary) expect(JSON.stringify(summary, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v)), `${name} × ${o}`).toBe(before);
   });
 
   it('R2 never softer: the summary is only read (frozen), and no preview word says safe: every word', () => {
@@ -1371,52 +1369,55 @@ describe('the safety rules over every fixture × every outcome', () => {
     expect(words).not.toMatch(/[a-z]'[a-z]/u);
   });
 
-  it.each(FIXTURES)('R3 estimate and exact never mixed: every estimated row sits in the estimate card under its tag and first line, named “Estimate:”; the exact card has none: %s', (name, make) => {
-    for (const [o, run] of OUTCOMES) {
-      const { withPreview } = both(make(), run);
-      for (const r of withPreview.querySelectorAll('.preview-row')) {
-        const card = r.closest('.preview-card');
-        expect(card?.getAttribute('data-basis'), `${name} × ${o}`).toBe('estimate');
-        expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
-        expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
-        expect(r.getAttribute('aria-label')?.startsWith('Estimate: ')).toBe(true);
-      }
-      for (const m of withPreview.querySelectorAll('section.moves')) expect(m.querySelector('.preview-row, .preview-card')).toBeNull();
+  it.each(PAIRS)('R3 estimate and exact never mixed: every estimated row sits in the estimate card under its tag and first line, named “Estimate:”; the exact card has none: %s × %s', (name, o, make, run) => {
+    const { withPreview } = both(make(), run, false, false);
+    for (const r of withPreview.querySelectorAll('.preview-row')) {
+      const card = r.closest('.preview-card');
+      expect(card?.getAttribute('data-basis'), `${name} × ${o}`).toBe('estimate');
+      expect(card?.querySelector('.preview-tag')?.textContent).toBe('Estimate');
+      expect(card?.querySelector('.preview-intro')?.textContent).toBe(PREVIEW_TEXT.intro);
+      expect(r.getAttribute('aria-label')?.startsWith('Estimate: ')).toBe(true);
     }
+    for (const m of withPreview.querySelectorAll('section.moves')) expect(m.querySelector('.preview-row, .preview-card')).toBeNull();
   });
 
-  it.each(FIXTURES)('never a silent drop: every estimated outflow is a row, or the window says too many or couldn’t: %s', (name, make) => {
-    for (const [o, run] of OUTCOMES) {
-      if (run === 'loading' || (run.kind !== 'ok' && run.kind !== 'partial')) continue;
-      const { withPreview, summary } = both(make(), run);
-      if (!withPreview.querySelector('.preview-slot')) continue;
-      const view = previewView(summary as ApprovalSummary, make(), run);
-      expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
-      // Every inflow: in view, or (all of them again) in the folded details.
-      const ins = view.rows.filter((m) => m.direction === 'in').length;
-      expect(withPreview.querySelectorAll('.preview-slot .preview-row.in').length + withPreview.querySelectorAll('.preview-fold .preview-row.in').length, `${name} × ${o}`).toBeGreaterThanOrEqual(ins);
-      if (ins > 2) expect(withPreview.querySelectorAll('.preview-fold .preview-row.in').length).toBe(ins);
-    }
+  // Only the outcomes that estimate anything (a whole or a part run), on the fixtures the preview applies to: the
+  // others have no estimated row to drop.
+  const ESTIMATED = PAIRS.filter(([, , , run, previews]) => previews && run !== 'loading' && (run.kind === 'ok' || run.kind === 'partial'));
+  it.each(ESTIMATED)('never a silent drop: every estimated outflow is a row, or the window says too many or couldn’t: %s × %s', (name, o, make, run) => {
+    const { withPreview, summary } = both(make(), run, false, false);
+    expect(withPreview.querySelector('.preview-slot'), `${name} × ${o}`).not.toBeNull();
+    const view = previewView(summary as ApprovalSummary, make(), run as PreviewRun);
+    expect(withPreview.querySelectorAll('.preview-row.out').length, `${name} × ${o}`).toBe(view.rows.filter((m) => m.direction === 'out').length);
+    // Every inflow: in view, or (all of them again) in the folded details.
+    const ins = view.rows.filter((m) => m.direction === 'in').length;
+    expect(withPreview.querySelectorAll('.preview-slot .preview-row.in').length + withPreview.querySelectorAll('.preview-fold .preview-row.in').length, `${name} × ${o}`).toBeGreaterThanOrEqual(ins);
+    if (ins > 2) expect(withPreview.querySelectorAll('.preview-fold .preview-row.in').length).toBe(ins);
   });
 
-  it.each(FIXTURES)('D1 of D1076: nothing a collection says about itself reaches the window: no picture, link, frame or style in the slot or its fold, only Journear’s words, digits and addresses: %s', (name, make) => {
-    for (const [o, run] of OUTCOMES) {
-      const { withPreview } = both(make(), run);
-      for (const part of withPreview.querySelectorAll('.preview-slot, .preview-fold')) {
-        // Journear's own icons are inline shapes drawn from its own code (svg.ic of paths, no link, no text).
-        const icons = [...part.querySelectorAll('svg')];
-        for (const svg of icons) {
-          expect(svg.getAttribute('class'), `${name} × ${o}`).toBe('ic');
-          for (const el of svg.querySelectorAll('*')) expect(['path', 'circle', 'rect', 'line', 'polyline'], `${name} × ${o}`).toContain(el.tagName.toLowerCase());
-          for (const el of [svg, ...svg.querySelectorAll('*')]) for (const a of el.getAttributeNames()) expect(['class', 'viewBox', 'viewbox', 'aria-hidden', 'focusable', 'd', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'points', 'x1', 'x2', 'y1', 'y2'], `${name} × ${o}: svg ${a}`).toContain(a);
-        }
-        expect([...part.querySelectorAll('img, picture, image, iframe, object, embed, video, audio, source, a, link, use, foreignObject, [src], [srcset], [href], [style], [background]')].map((e) => e.outerHTML.slice(0, 200)), `${name} × ${o}`).toEqual([]);
-        for (const el of part.querySelectorAll('*')) {
-          if (el.closest('svg')) continue;
-          for (const a of el.getAttributeNames()) expect(['class', 'role', 'aria-label', 'aria-hidden', 'aria-expanded', 'aria-controls', 'aria-live', 'tabindex', 'data-basis', 'data-complete', 'type', 'id', 'dir'], `${name} × ${o}: ${el.tagName} ${a}`).toContain(a);
-        }
+  // Its findings are gathered and compared once: an expect per attribute (about 2,000 elements a fixture) is what made
+  // this rule slow.
+  const SVG_TAGS = ['path', 'circle', 'rect', 'line', 'polyline'];
+  const SVG_ATTRS = ['class', 'viewBox', 'viewbox', 'aria-hidden', 'focusable', 'd', 'cx', 'cy', 'r', 'x', 'y', 'width', 'height', 'rx', 'points', 'x1', 'x2', 'y1', 'y2'];
+  const ATTRS = ['class', 'role', 'aria-label', 'aria-hidden', 'aria-expanded', 'aria-controls', 'aria-live', 'tabindex', 'data-basis', 'data-complete', 'type', 'id', 'dir'];
+  const FORBIDDEN = 'img, picture, image, iframe, object, embed, video, audio, source, a, link, use, foreignObject, [src], [srcset], [href], [style], [background]';
+  it.each(PAIRS)('D1 of D1076: nothing a collection says about itself reaches the window: no picture, link, frame or style in the slot or its fold, only Journear’s words, digits and addresses: %s × %s', (name, o, make, run) => {
+    const { withPreview } = both(make(), run, false, false);
+    const found: string[] = [];
+    for (const part of withPreview.querySelectorAll('.preview-slot, .preview-fold')) {
+      // Journear's own icons are inline shapes drawn from its own code (svg.ic of paths, no link, no text).
+      for (const svg of part.querySelectorAll('svg')) {
+        if (svg.getAttribute('class') !== 'ic') found.push(`svg class ${svg.getAttribute('class')}`);
+        for (const el of svg.querySelectorAll('*')) if (!SVG_TAGS.includes(el.tagName.toLowerCase())) found.push(`svg child ${el.tagName}`);
+        for (const el of [svg, ...svg.querySelectorAll('*')]) for (const a of el.getAttributeNames()) if (!SVG_ATTRS.includes(a)) found.push(`svg ${a}`);
+      }
+      for (const e of part.querySelectorAll(FORBIDDEN)) found.push(e.outerHTML.slice(0, 200));
+      for (const el of part.querySelectorAll('*')) {
+        if (el.closest('svg')) continue;
+        for (const a of el.getAttributeNames()) if (!ATTRS.includes(a)) found.push(`${el.tagName} ${a}`);
       }
     }
+    expect(found, `${name} × ${o}`).toEqual([]);
   });
 
   it('D1 of D1076: `/approve`’s `img-src data:` is never fed collection data: the CSP is unchanged, and a run naming the largest ids draws text only', () => {
@@ -1483,6 +1484,11 @@ describe('R12 bounded and private: the build’s providers only, over a recordin
     expect(windowPreviewSource(PREVIEW_ENV, 11155111, f)?.name).toBe(`agree(${RPC_A}, ${RPC_B})`);
     expect(windowPreviewSource(ENV, 84532, f)).toBeNull();
     expect(windowPreviewSource(PREVIEW_ENV, 8453, f)).toBeNull();
+    // A build naming the staff mainnet demo's chains (the build refuses that first) still gives no source: the window
+    // never asks the engine for a mainnet-demo chain.
+    const demo = { evmPreview: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' }, '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } } };
+    expect(windowPreviewSource(demo, 8453, f)).toBeNull();
+    expect(windowPreviewSource(demo, 146, f)).toBeNull();
     // A URL the engine refuses gives no source (the build refuses it first: gen-envs previewProblems).
     expect(windowPreviewSource({ evmPreview: { '84532': { rpc: 'http://example.com', rpcFallback: RPC_B } } }, 84532, f)).toBeNull();
     expect(f).not.toHaveBeenCalled();

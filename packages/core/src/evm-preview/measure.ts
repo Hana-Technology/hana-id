@@ -19,6 +19,7 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
+import { chargedGas } from './limits.ts';
 import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -80,7 +81,9 @@ const malformed = (what: string): never => {
  * Arbitrum chain (limits.ts `ChainFamily`) three checks read otherwise, each as strict: the base block's hash is
  * ArbSys's `arbBlockHash(arbBlockNumber() - 1)`; the simulated block's number is ArbSys's `arbBlockNumber()`, and
  * NUMBER must be the base block's `l1BlockNumber` (both providers reported it); PREVRANDAO must be the constant 1. No
- * BLOBBASEFEE check: it can't be read there (a contract can't read it either).
+ * BLOBBASEFEE check: it can't be read there (a contract can't read it either). On a Sonic chain every check is
+ * Ethereum's; the time it requires is the base block's plus SONIC_SIMULATED_BLOCK_SECONDS (request.ts
+ * `simulatedBlock`), the only time Sonic gives a simulated block.
  */
 function checkReading(r: Reading, plan: RoundPlan): 'chain' | null {
   const b = simulatedBlock(plan);
@@ -176,6 +179,16 @@ export function readRound(
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
   }
+  // SLOTNUM (EIP-7843) can't be overridden, and the reader doesn't read it yet (it would have to be a nested call of
+  // capped gas, which may fail on a chain without the opcode). On a chain marked as having slot numbers (limits.ts),
+  // where the base block has one (either provider's word: source.ts), the simulated block must have the next slot's: a
+  // node that left it out, at zero or at the base block's is refused. This is the block the provider returned, not
+  // proof of what a contract read; the provider probe reads the opcode itself. A base block without one (a chain
+  // without the upgrade, or the last block before it): nothing to compare with.
+  const slot = plan.base.slotNumber;
+  if (plan.slotNumbers === true && slot !== undefined && sim.slotNumber !== slot + 1n) {
+    malformed('simulated slot number');
+  }
   const [first, user, last] = sim.calls;
   if (!first || !user || !last) return malformed('calls');
   // The reads can't fail, log or be refused: they are ours.
@@ -192,6 +205,10 @@ export function readRound(
     const reason = outOfGas ? undefined : revertReason(user.returnData);
     return { kind: 'failed', why: outOfGas ? 'out_of_gas' : 'revert', ...(reason === undefined ? {} : { reason }) };
   }
+  // On Sonic a call that ran is charged at least the intrinsic 21,000 plus a tenth of the rest of its limit. Less: the
+  // provider didn't apply the chain's unused-gas charge, and the fee would be too low; if both providers dropped it they
+  // would agree on that low fee, so one answer alone is malformed.
+  if (plan.family === 'sonic' && (plan.tx.gasLimit < 21_000n || user.gasUsed < chargedGas('sonic', 21_000n, plan.tx.gasLimit))) malformed('gas used under the unused-gas charge');
   // An ERC-1155 log moving the user's items that can't be read item by item: nothing is shown beside it (the security
   // review of PR 419). Malformed: unavailable; more ids than the cap: too many (source.ts, each provider's own).
   const blocked = unreadableItems(user.logs, plan.user);

@@ -189,14 +189,52 @@ export const PREVIEW_RPCS = Object.freeze({
   84532: Object.freeze({ rpc: 'https://base.e2e-preview.test', rpcFallback: 'https://base.e2e-preview-two.test' }),
   11155111: Object.freeze({ rpc: 'https://sepolia.e2e-preview.test', rpcFallback: 'https://sepolia.e2e-preview-two.test' }),
 });
+/**
+ * The staff mainnet demo's preview in the same build (`evmMainnetPreview`, manifest `evm.mainnet.preview`, in no
+ * manifest today): Base mainnet's two providers, `.test` names answered by the spec's routes like the others
+ * (tests/approval-preview-mainnet-demo.spec.ts). The window asks them only for a demo request it accepts itself.
+ */
+export const MAINNET_PREVIEW_RPCS = Object.freeze({
+  8453: Object.freeze({ rpc: 'https://base-mainnet.e2e-preview.test', rpcFallback: 'https://base-mainnet.e2e-preview-two.test' }),
+});
 /** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_ENV, as scripts/pages-wrangler.ts writes it: sorted, each once. */
-export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>(Object.values(PREVIEW_RPCS).flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
+export const PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set<string>([...Object.values(PREVIEW_RPCS), ...Object.values(MAINNET_PREVIEW_RPCS)].flatMap((c) => [c.rpc, c.rpcFallback]))].sort());
+
+/**
+ * Where PREVIEW_ENV's auth pages are also served as if at AUTH_ORIGIN (src/server/main.ts `servedAt`): the live smoke
+ * runner's test routes AUTH_ORIGIN here in its own browser context, so its approval windows have the preview on.
+ */
+export const LIVE_SMOKE_PREVIEW_UPSTREAM = `http://127.0.0.1:${PORTS.liveSmokePreviewAuth}`;
 
 export const PREVIEW_ENV: HanaEnv = Object.freeze({
   ...withoutPasskey(E2E_ENV),
   name: PREVIEW_ENV_NAME,
   authOrigin: PREVIEW_AUTH_ORIGIN,
   evmPreview: Object.freeze({ '84532': PREVIEW_RPCS[84532], '11155111': PREVIEW_RPCS[11155111] }),
+  evmMainnetPreview: Object.freeze({ '8453': MAINNET_PREVIEW_RPCS[8453] }),
+});
+
+// ---- Sonic's one switch, on ----
+//
+// sandbox-dev's manifest names 146 in `evm.mainnet.preview`: the window then reads a request the vault marks as under
+// the Sonic switch (`mainnetDemoSonic`) with the Sonic config, and previews it on Sonic. PREVIEW_SONIC_ENV is
+// PREVIEW_ENV with that block, its auth pages built and served on an origin of their own (PORTS.previewSonicAuth), so
+// PREVIEW_ENV keeps Sonic off. Sonic's two providers are `.test` names answered by the spec's routes like the others.
+
+export const PREVIEW_SONIC_ENV_NAME = 'local-e2e-preview-sonic';
+export const PREVIEW_SONIC_AUTH_ORIGIN = `http://127.0.0.1:${PORTS.previewSonicAuth}`;
+/** Sonic mainnet's two providers in PREVIEW_SONIC_ENV. */
+export const SONIC_PREVIEW_RPCS = Object.freeze({
+  146: Object.freeze({ rpc: 'https://sonic-mainnet.e2e-preview.test', rpcFallback: 'https://sonic-mainnet.e2e-preview-two.test' }),
+});
+/** The auth Worker's EVM_PREVIEW_ORIGINS for PREVIEW_SONIC_ENV: PREVIEW_ORIGINS and Sonic's two, sorted, each once. */
+export const PREVIEW_SONIC_ORIGINS: readonly string[] = Object.freeze([...new Set<string>([...PREVIEW_ORIGINS, SONIC_PREVIEW_RPCS[146].rpc, SONIC_PREVIEW_RPCS[146].rpcFallback])].sort());
+
+export const PREVIEW_SONIC_ENV: HanaEnv = Object.freeze({
+  ...PREVIEW_ENV,
+  name: PREVIEW_SONIC_ENV_NAME,
+  authOrigin: PREVIEW_SONIC_AUTH_ORIGIN,
+  evmMainnetPreview: Object.freeze({ '8453': MAINNET_PREVIEW_RPCS[8453], '146': SONIC_PREVIEW_RPCS[146] }),
 });
 
 // ---- passkeys switched on (piece 6-2) ----
@@ -260,8 +298,10 @@ export function withSecondRequest(googleTs: string): string {
 
 // ---- sign-in first, email permission second, switched on (D1057) ----
 //
-// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING, off as it ships), not an
-// env field, so every other spec's pages run today's token_first. SIGNIN_FIRST_ENV is E2E_ENV under another name: its
+// The switch is a code constant (packages/web auth/signin-first.ts SIGNIN_FIRST_FOR_RETURNING), not an env field; it is
+// on as it ships, so every spec's pages run this order on a browser's second Google sign-in (the specs check
+// `google.kinds` from a fresh browser context, whose first sign-in is token_first). SIGNIN_FIRST_ENV is E2E_ENV under
+// another name, kept so the switch can go off again in one line: its
 // auth pages are built from a copy of @hana-id/web's source with that one constant on (src/build.ts
 // `buildSigninFirstPages`) and served on PORTS.signinFirstAuth as if at AUTH_ORIGIN, as the second_request env's are; a
 // spec routes AUTH_ORIGIN there in its own browser context (`SIGNIN_FIRST_UPSTREAM`, src/browser-routes.ts
@@ -271,7 +311,7 @@ export const SIGNIN_FIRST_ENV_NAME = 'local-e2e-signin-first';
 /** Where the sign-in-first env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const SIGNIN_FIRST_UPSTREAM = `http://127.0.0.1:${PORTS.signinFirstAuth}`;
 export const SIGNIN_FIRST_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: SIGNIN_FIRST_ENV_NAME });
-/** The switch's line in packages/web/src/auth/signin-first.ts, off as it ships (D1057), and switched on. */
+/** The switch's line in packages/web/src/auth/signin-first.ts, off, and switched on (as it ships). */
 export const SIGNIN_FIRST_OFF = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = false;';
 export const SIGNIN_FIRST_ON = 'export const SIGNIN_FIRST_FOR_RETURNING: boolean = true;';
 
@@ -330,6 +370,54 @@ export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
 /** Where the reviewed-programs env's auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
 export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
 export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
+
+// ---- Solana and Sui mainnet sends in the staff mainnet demo, switched on (this test env only) ----
+//
+// No manifest has `solana.mainnet.demoSends` or `sui.mainnet.demoSends`, and E2E_ENV has no Solana or Sui at all, so
+// every other spec is as before. SOLSUI_ENV is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers
+// (Solana's one, as the staff demo runs on one; Sui's pair), the window's mainnet test run and balance on the same
+// providers, and both `demoSends` flags on. Its vault and auth pages are built under its own name and served on
+// PORTS.solsuiVault and PORTS.solsuiAuth as if at VAULT_ORIGIN and AUTH_ORIGIN, and an API Worker with the Solana and
+// Sui wallets on (the API records a chain's mainnet signature only then) on PORTS.solsuiApi as if at API_URL, over the
+// same D1 and chain; a spec routes the three origins there in its own browser context (src/browser-routes.ts
+// `routeSolSui`), so the partner page's SDK runs unchanged. Every provider is an https name under the reserved `.test`
+// domain: nothing resolves them, src/solsui-providers.ts answers them in that context's routes, and no request leaves
+// the machine.
+
+export const SOLSUI_ENV_NAME = 'local-e2e-solsui';
+export const SOLSUI_VAULT_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiVault}`;
+export const SOLSUI_AUTH_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiAuth}`;
+export const SOLSUI_API_UPSTREAM = `http://127.0.0.1:${PORTS.solsuiApi}`;
+/** The env's providers: devnet's and Sui testnet's pairs (never asked about a mainnet send), mainnet's (Solana one, Sui two). */
+export const SOLSUI_PROVIDERS = Object.freeze({
+  solanaDevnet: 'https://solana-devnet.e2e-solsui.test',
+  solanaDevnetFallback: 'https://solana-devnet.e2e-solsui-two.test',
+  solanaMainnet: 'https://solana-mainnet.e2e-solsui.test',
+  suiTestnet: 'https://sui-testnet.e2e-solsui.test/graphql',
+  suiTestnetFallback: 'https://sui-testnet.e2e-solsui-two.test/graphql',
+  suiMainnet: 'https://sui-mainnet.e2e-solsui.test',
+  suiMainnetFallback: 'https://sui-mainnet.e2e-solsui-two.test',
+});
+const P = SOLSUI_PROVIDERS;
+export const SOLSUI_ENV: HanaEnv = Object.freeze({
+  ...E2E_ENV,
+  name: SOLSUI_ENV_NAME,
+  solana: Object.freeze({ network: 'devnet' as const, rpc: P.solanaDevnet, rpcFallback: P.solanaDevnetFallback }),
+  sui: Object.freeze({ network: 'testnet' as const, graphql: P.suiTestnet, graphqlFallback: P.suiTestnetFallback }),
+  solanaMainnet: Object.freeze({ rpc: P.solanaMainnet }),
+  solanaMainnetPreview: Object.freeze({ rpc: P.solanaMainnet }),
+  suiMainnet: Object.freeze({ grpc: P.suiMainnet, grpcFallback: P.suiMainnetFallback }),
+  suiMainnetPreview: Object.freeze({ grpc: P.suiMainnet, grpcFallback: P.suiMainnetFallback }),
+  solanaMainnetSends: true as const,
+  suiMainnetSends: true as const,
+});
+/** The vault page's SOLANA_RPC_ORIGINS and SUI_GRAPHQL_ORIGINS for SOLSUI_ENV, as gen-wrangler writes them. */
+export const SOLSUI_VAULT_ORIGINS = Object.freeze({
+  solana: Object.freeze([P.solanaDevnet, P.solanaDevnetFallback, P.solanaMainnet]),
+  sui: Object.freeze([P.suiTestnet, P.suiTestnetFallback, P.suiMainnet, P.suiMainnetFallback].map((u) => new URL(u).origin)),
+});
+/** `/approve`'s EVM_PREVIEW_ORIGINS for SOLSUI_ENV: the window's mainnet providers, sorted, each once. */
+export const SOLSUI_PREVIEW_ORIGINS: readonly string[] = Object.freeze([...new Set([P.solanaMainnet, P.suiMainnet, P.suiMainnetFallback])].sort());
 /** The window's two lines in packages/web/src/auth/reviewed-list.ts, as built. */
 export const WINDOW_LIST_LINES =
   'export const WINDOW_REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS;\nexport const WINDOW_REVIEW_NOTES: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES;';

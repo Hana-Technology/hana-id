@@ -8,7 +8,7 @@ import { supportIdFromSub } from '../src/support-id.ts';
 import { NEP413_TAG } from '../src/near/codec.ts';
 import { NEAR_DELEGATE_MAX_BLOCKS } from '../src/near/delegate.ts';
 import { readText } from './helpers.ts';
-import { PARTNER_POINTER, integrationPointer } from '../../../scripts/lib/docs-records.mjs';
+import { PARTNER_POINTER, RELEASED_SDK_VERSION, integrationPointer } from '../../../scripts/lib/docs-records.mjs';
 
 const guide = readText('../../../docs/integration.md');
 /** The partner's first page, sent with the SDK files beside the guide. */
@@ -133,9 +133,8 @@ describe('docs/integration.md', () => {
   });
 
   it('starts with the content: one short Last verified line, not a changelog', () => {
-    const version = (JSON.parse(readText('../package.json')) as { version: string }).version;
-    expect(guide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([integrationPointer(version)]);
-    expect(integrationPointer(version).length).toBeLessThan(200);
+    expect(guide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([integrationPointer(RELEASED_SDK_VERSION)]);
+    expect(integrationPointer(RELEASED_SDK_VERSION).length).toBeLessThan(200);
     expect(guide.indexOf('Last verified')).toBeLessThan(guide.indexOf('## How it works'));
   });
 
@@ -157,12 +156,19 @@ describe('docs/integration.md', () => {
 
   it('names the current SDK release: the tarballs, the Last verified line and its release notes', () => {
     const version = (JSON.parse(readText('../package.json')) as { version: string }).version;
-    for (const doc of [guide, ...['../README.md', '../../web/README.md', '../../react/README.md', '../../sodax/README.md'].map(readText)]) {
-      const tarballs = [...doc.matchAll(/hana-id-(?:core|web|react|sodax)-(\d+\.\d+\.\d+(?:-[\w.]+)?)\.tgz/gu)].map((x) => x[1]);
-      expect(tarballs.length).toBeGreaterThan(0);
-      expect(new Set(tarballs)).toEqual(new Set([version]));
+    const tarballs = (doc: string) => [...doc.matchAll(/hana-id-(?:core|web|react|sodax)-(\d+\.\d+\.\d+(?:-[\w.]+)?)\.tgz/gu)].map((x) => x[1]);
+    // The guide names the newest release a partner can get; it is the packages' version unless a bump waits for its release.
+    expect(tarballs(guide).length).toBeGreaterThan(0);
+    expect(new Set(tarballs(guide))).toEqual(new Set([RELEASED_SDK_VERSION]));
+    // The READMEs ship in the packages' own tarball, so their lines name the packages' version; while that version is
+    // unreleased each carries the one-line note saying so (the release step removes it).
+    for (const doc of ['../README.md', '../../web/README.md', '../../react/README.md', '../../sodax/README.md'].map(readText)) {
+      expect(tarballs(doc).length).toBeGreaterThan(0);
+      expect(new Set(tarballs(doc))).toEqual(new Set([version]));
+      const note = `> **${version} isn't released yet.** The current release is ${RELEASED_SDK_VERSION}: use ${RELEASED_SDK_VERSION} in the file names below.`;
+      expect(doc.includes(note)).toBe(version !== RELEASED_SDK_VERSION);
     }
-    expect(guide.split('\n').find((l) => l.startsWith('Last verified'))).toContain(`SDK ${version}.`);
+    expect(guide.split('\n').find((l) => l.startsWith('Last verified'))).toContain(`SDK ${RELEASED_SDK_VERSION}.`);
     const s2 = guide.slice(guide.indexOf('## 2. Install'), guide.indexOf('## 3. Create the client'));
     expect(s2).toContain(`### Release notes\n\n**${version}**`);
   });

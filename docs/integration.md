@@ -27,6 +27,9 @@ your testers, and your first sign-in in four steps. This guide has the detail.
 > from Journear Passport's NEAR accounts.
 
 Last verified against code with every change. Current release: SDK 0.9.0.
+SDK 0.10.0 is coming, not out yet. It adds Solana and Sui mainnet requests (Journear's own demo only; your app's are
+still refused), `sodaxData` for Sodax deposits from Solana, and SOL and SUI demo prices, and it removes six old Sodax
+names ([0.10.0 notes](#release-notes)).
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -285,14 +288,14 @@ origin, removing the policy, turning raw signing off, suspending, revoking a key
 
 ## 2. Install
 
-The packages are not on a registry yet (`@hana-id/*` is the reserved scope). Journear sends you the four tarballs of one
+Only an empty `0.0.0` of each package, with no code, is on npm (`@hana-id/*` is the reserved scope). Journear sends you the four tarballs of one
 release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then install them together with npm, pnpm
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 
 ```sh
-npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz              # always
-npm install ./hana-id-react-0.9.0.tgz                                      # React apps
-npm install ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0                   # Sodax adapters
+npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz            # always
+npm install ./hana-id-react-0.9.0.tgz                                     # React apps
+npm install ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0                  # Sodax adapters
 ```
 
 Commit the tarballs to your repository (or a private artifact store) and depend on them by path
@@ -305,7 +308,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
 | `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, and so is the 32-byte hash message (`personal_sign`) with which Sodax authorises withdrawals and borrows paid out on Monad (a live app needs raw signing on for it: [Raw signing](#raw-signing)). Releases after 0.8.0: `@mysten/sui` `^2.23.2` (2.23.2), optional, for `@hana-id/sodax/sui` only |
 
-They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
+They are ESM with TypeScript declarations; the JavaScript isn't minified, and has no source maps from 0.10.0. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
 `/decode` declarations reference Node's `Buffer` through `@stellar/stellar-base`: if you import those, add
 `@types/node` or keep `skipLibCheck`. Each package carries a README with these steps. Each release is checked by
@@ -319,7 +322,82 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.9.0** (after 0.8.0, **not yet published**: until Journear sends you its tarballs, stay on 0.8.0; same
+**0.10.0** (after 0.9.0, **not yet published**: until Journear sends you its tarballs, stay on 0.9.0; same
+environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
+other code written for 0.9.0 builds and works as it is, unless it lists every network `hana.solana.signTransaction`,
+`hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Replace all
+the tarballs you use together (they depend on each other at `^0.10.0`).
+
+In short: Sonic swaps and bridges, and the approval preview on Sonic and Base, for a test app Journear has switched the
+sandbox mainnet demo on for ([section 12](#12-test-and-live-keys)); Solana and Sui mainnet signatures in Journear's own
+demo only. For any other app a mainnet request is still refused.
+
+**May affect you** (the six removed names below are the one real break):
+
+- `SOLANA_NETWORKS` and `SUI_NETWORKS` now include `'mainnet'`: an exhaustive `switch` over them needs a case for it.
+- A `4001` with no `data.reason` has a new `userMessage` ("Not signed. Try again."); its `code`, `message` and `data`
+  don't change.
+- A Sodax swap whose deadline has already passed is refused (so is one with no deadline, or one more than an hour
+  away).
+- `hana.mainnetDemo.prices.source` is `'live'` only when all eight prices are live.
+
+- Removed from `@hana-id/core/decode`: `SODAX_PAYOUT_NETWORKS`, `SODAX_USDC_VAULT_PAYOUT_MEMBERS` and the types
+  `SodaxPayoutNetwork`, `SodaxPayoutNetworkId`, `SodaxPayoutNetworkName`, `SodaxUsdcVaultPayoutMember`. Use
+  `SODAX_NETWORKS` and `SODAX_USDC_VAULT_MEMBERS` (same entry point) and the types `SodaxNetwork`, `SodaxNetworkId`,
+  `SodaxNetworkName`, `SodaxUsdcVaultMember`.
+
+- New: `hana.solana.signTransaction` and `hana.sui.signTransaction` take `network: 'mainnet'` too, and so do
+  `registerSodaxSolanaWallet`, `createSodaxSolanaProvider`, `registerSodaxSuiWallet` and `createSodaxSuiProvider`
+  (a wallet registered for mainnet is listed on `solana:mainnet` or `sui:mainnet`, and shows the account only in
+  Journear's own demo; outside it, connecting is refused with the line below, without a sign-in window). This is for Journear's own sandbox mainnet demo ([section 12](#12-test-and-live-keys)): **for
+  your app a mainnet request is still refused**, with `4100` and `data.reason: 'mainnet_not_allowed'`, before any
+  approval is shown (the popup opens and closes at once). Its `userMessage` is "Journear doesn’t sign on Solana mainnet
+  yet." or "Journear doesn’t sign on Sui mainnet yet.". Another network's name is `-32602`, "network
+  must be 'devnet' or 'mainnet'" (Solana) or "network must be 'testnet' or 'mainnet'" (Sui).
+- New: `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network`: `'devnet'` / `'testnet'` (the
+  default, so your calls don't change) or `'mainnet'`, for Journear's own demo; your app's mainnet token send is
+  refused as above. On Sui mainnet `gasPayment` must list SUI coins: the fee from the address balance is testnet only
+  (`-32602`). Another network's name is `-32602`, as for `signTransaction`.
+- New, Journear's own demo only: **Sodax deposits from Solana.** `hana.solana.signTransaction` takes an optional
+  `sodaxData` (a deposit's details, `0x` and lowercase hex, at most 8 KiB; `-32602` otherwise), and the Solana
+  provider has `signAndSendSodaxDeposit`, which passes it for you. Journear Passport doesn't sign a Sodax deposit from
+  Solana yet: for now it ends in `4100`. `sodaxData` beside any other transaction is refused (`4100`,
+  `solana_other_program`). New exports: `SODAX_DEPOSIT_NEEDS_RAW_MODE`, `SODAX_DEPOSIT_NOT_ON_DEVNET` and the types
+  `SodaxSolanaRawDeposit`, `SodaxSolanaDepositSent` (`@hana-id/sodax/solana`), `sodaxHubWallet` (`@hana-id/core`).
+- New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
+  (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
+  lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
+- New, sandbox mainnet demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, wS, USDC, USDT or
+  WETH), a swap from Base, Arbitrum or Stellar that pays out on Sonic, and the
+  USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, go through
+  the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
+  USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between
+  Sonic and Solana or Sui are not signed. While either asset's price is on the fixed table (no live price), a swap that starts or
+  ends on Sonic is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an
+  SDK older than 0.10.0 is never told about it. For an app without the demo a Sonic request is refused like any other mainnet
+  (`4100`, `mainnet_not_allowed`).
+- New, sandbox mainnet demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
+  request on Base, or a Sonic swap or bridge, the approval window tries it out on two public providers and shows what
+  would move, as it already does on the test networks. A plain S send on Sonic is not tried out. If the preview can't
+  run, the window says "Journear couldn’t try this out first." and Approve still works.
+- Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL`, `SUI`, `S` (Sonic's coin) and
+  `USDT` once Journear Passport's side of your environment is current, and `hana.mainnetDemo.prices.source` is then
+  `'live'` only when all eight prices are live (before, it covered the four EVM and Stellar ones). A token has no
+  price of its own: wS is valued at `S`, WETH on Sonic at `ETH`. `hana.mainnetDemo.evmChains` may also name Sonic
+  (`146`) once Journear switches Sonic on; an SDK older than 0.10.0 is never told about Sonic. A demo swap whose minimum output is worth under 80% of
+  its deposit is refused with `mainnet_demo_low_minimum` ([section 12](#12-test-and-live-keys)).
+- Changed: a `4001` with no `data.reason` has `userMessage` "Not signed. Try again." (it had "You rejected this in
+  Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`
+  keep). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
+
+**Upgrading from 0.9.0 to 0.10.0:**
+
+1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
+   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
+2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
+3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.
+
+**0.9.0** (after 0.8.0, tagged `sdk-v0.9.0`; Journear sends you its tarballs; same
 environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
 `hana.addresses` or every chain `exportKey()` takes in a type of its own, or builds a type keyed by every chain: add
 `solana` and `sui`. Sodax apps also
@@ -788,7 +866,8 @@ notice for it).
 
 **Sodax has no testnet.** Its hub is Sonic mainnet and every Sodax chain is a mainnet, while a test app signs for test
 networks only. So with a test key you can integrate everything around the swap, but no Sodax swap, deposit or bridge
-completes until Journear Passport's mainnet launch (live keys). What works today:
+completes until Journear Passport's mainnet launch (live keys), unless Journear switches the sandbox **mainnet demo**
+on for your test app (below the table). What works today, with the demo off:
 
 | | With a test key (`pk_test_…`) |
 |---|---|
@@ -796,8 +875,12 @@ completes until Journear Passport's mainnet launch (live keys). What works today
 | The adapters' signing, sending and receipts | yes, with ordinary testnet transactions (Base Sepolia, Stellar testnet, …) |
 | Signing a Sodax transaction (any mainnet chain) | no: `4100` `mainnet_not_allowed` ([section 12](#12-test-and-live-keys)) |
 
-(Journear runs a mainnet demo of its own on sandbox under an internal exception; it is Journear-internal demo only, not
-available to partner apps.)
+**The mainnet demo, for a named test app.** On sandbox, Journear staff can switch a capped real-money exception on
+for one test app at a time: it then signs on Base, Arbitrum and Stellar's public network, at most $9.99 per
+transaction, each request through Journear Passport's window ([section 12](#12-test-and-live-keys), "Journear's sandbox
+mainnet demo"). It is off by default, you can't set it in the portal, and it doesn't exist in production: ask
+Journear. Journear's hosted demo has it on, and Journear switches it on for the Sodax pilot's app. With it on, a Sodax swap, deposit or
+USDC bridge from those three networks completes with your test key.
 
 1. Get a **test app** on `sandbox-dev` ([section 1](#1-your-app-and-the-partner-portal)), with the **shared Google
    client** (nothing to set up in Google Cloud), and add your origins in the portal: each exact origin your app runs on
@@ -1214,8 +1297,8 @@ button.addEventListener('click', async () => {
   await hana.login({ method: 'email', emailHint: 'ada@example.com' }); // or { method: 'google' }; still in the click
   ```
 
-  One person, one wallet: Google and email with the same verified address open the **same** wallet (automatic
-  linking; [Sign-in methods](#sign-in-methods-and-links) below). In React, `useHana().login({ method: 'email' })` takes
+  Google and email with the same verified address open the **same** wallet, once email sign-in is live in your app
+  (automatic linking; [Sign-in methods](#sign-in-methods-and-links) below). In React, `useHana().login({ method: 'email' })` takes
   the same options (SDK releases after 0.2.0, [section 10](#10-react)). A method your app doesn't
   offer rejects with `login_method_unavailable`; bad options reject with `-32602` before any popup opens.
   With SDK 0.8.0, `{ method: 'passkey' }` opens the window on its passkey step, for an app Journear has turned
@@ -1237,7 +1320,11 @@ button.addEventListener('click', async () => {
   | cancels that Google screen | the Journear Passport popup goes back to its chooser: "Google sign-in was cancelled.", with **Continue with Google** and **Continue with email** (only **Continue with Google** when you called `hana.login({ method: 'google' })`; or, if the Google step started from "This email belongs to a wallet you created by signing in with Google", that screen's choices again) | `login()` keeps waiting: Google again or email signs in as usual; closing the popup there rejects with `login_cancelled`, never `google_error` |
   | signs in with Google, has no wallet yet, and Google's answers name two different Google accounts | **Sign in with email instead** or **Try Google again** (Google's "share your email address" for the account they signed in with) | an email wallet, or Google again; Cancel rejects with `login_cancelled` (`data.reason: 'google_account_mismatch'`, or `'email_consent_declined'` after declining that screen) |
 
-  Nobody ever gets a second wallet for the same verified address. While a link is pending, signing in with the
+  When we recognise a user's email, we take them to the wallet they already have. We can't recognise someone who used
+  Google before email sign-in was live in your app, until they sign in with Google again. Signing in with email first
+  gives them a new, empty wallet. So turn email on before your first users.
+
+  While a link is pending, signing in with the
   pending method fails with `link_pending` (`data.effectiveAtMs`: when it opens the wallet). The user can cancel it
   from the Journear Passport popup's banner at their next sign-in. An email that waits to join a Google wallet can
   also cancel it itself: its refused sign-in leaves the popup open on the waiting link, with **Cancel this link** (one
@@ -2501,10 +2588,18 @@ hana.addresses;          // { stellar, evm, near, solana } where Solana is on
 
 | Call | What | Popup | Resolves |
 |---|---|---|---|
-| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet | yes | `{ signature, signedTransaction }` |
-| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash })` | builds a token send for `signTransaction` (sends nothing) | no | the unsigned transaction (`Uint8Array`), synchronously |
+| `hana.solana.signTransaction({ network: 'devnet', transaction })` | signs a plain SOL send or a token send on devnet (`'mainnet'` is refused for your app, below) | yes | `{ signature, signedTransaction }` |
+| `hana.solana.signTransaction({ network, transaction, sodaxData })` | `sodaxData` (optional, from 0.10.0): a Sodax deposit's details, `0x` and lowercase hex, at most 8 KiB; sent only when given. Refused (4100 `solana_other_program`) beside any other transaction; no Sodax deposit from Solana is signed yet | yes | as above |
+| `hana.solana.tokenSend({ mint, to, amount, decimals, recentBlockhash, network? })` | builds a token send for `signTransaction` (sends nothing; `network` `'devnet'` by default) | no | the unsigned transaction (`Uint8Array`), synchronously |
 | `hana.solana.signMessage({ message })` | signs readable text, or an off-chain message for the user alone | yes | `{ signature, signedMessage, publicKey }` (bytes) |
 | `hana.solana.offchainMessage(text)` | builds the version 1 off-chain message of `text` for the user alone | no | bytes for `signMessage` |
+
+**Mainnet (SDK 0.10.0 and later).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
+demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
+and `data.reason: 'mainnet_not_allowed'` before any approval is shown ("Journear doesn’t sign on Solana mainnet yet.").
+`tokenSend` takes the same optional `network` (`'devnet'` by
+default): on `'mainnet'` it checks mainnet's tokens (Circle's mainnet USDC), and a token of the other network is
+`solana_other_network`.
 
 For now Journear signs **two kinds of Solana transaction on devnet: a plain SOL send, and a token send** (below). A
 plain SOL send is one System Program
@@ -2665,9 +2760,17 @@ hana.addresses;          // { stellar, evm, near, sui } where Sui is on
 
 | Call | What | Popup | Resolves |
 |---|---|---|---|
-| `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet | yes | `{ bytes, signature, digest }` |
-| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch })` | builds a token send for `signTransaction` (sends nothing) | no | the transaction's bytes (`Uint8Array`), synchronously |
+| `hana.sui.signTransaction({ network: 'testnet', transaction })` | signs a plain SUI send on Sui testnet (`'mainnet'` is refused for your app, below) | yes | `{ bytes, signature, digest }` |
+| `hana.sui.tokenSend({ coinType, to, amount, coins, gasPrice, gasBudget, gasPayment, epoch, network? })` | builds a token send for `signTransaction` (sends nothing; `network` `'testnet'` by default) | no | the transaction's bytes (`Uint8Array`), synchronously |
 | `hana.sui.signPersonalMessage({ message })` | signs readable text as a Sui personal message | yes | `{ bytes, signature }` (base64) |
+
+**Mainnet (SDK 0.10.0 and later).** `network: 'mainnet'` is accepted by the SDK, for Journear's own sandbox mainnet
+demo only ([section 12](#12-test-and-live-keys)). For your app, test or live, Journear Passport refuses it with `4100`
+and `data.reason: 'mainnet_not_allowed'` before any approval is shown ("Journear doesn’t sign on Sui mainnet yet.").
+`tokenSend` takes the same optional `network` (`'testnet'` by
+default): on `'mainnet'` `gasPayment` must list SUI coins, as a send paying its fee from the address balance
+(`gasPayment: []`) names testnet (`-32602`, "gasPayment must list SUI coins on mainnet: the fee from the address
+balance is for testnet only"); a token of the other network is `sui_other_network`.
 
 For now Journear signs **one kind of Sui transaction: a plain SUI send on Sui testnet.** That is one split of the gas
 coin and one transfer of the new coin to another address (`tx.splitCoins(tx.gas, [amount])` then
@@ -3134,7 +3237,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   popup opens in the click and closes again at once when the refusal comes (the adapter opens it before switching
   chains). You can test Sodax quotes and intent building (`createIntent({ raw: true })`, read-only against mainnet), and
   the adapters with ordinary testnet transactions. Real Sodax swaps through Journear Passport wait for Journear Passport's mainnet launch (live
-  keys); Journear's own sandbox mainnet demo runs under a Journear-internal exception that partner apps can't use. The adapter
+  keys), or run under the sandbox mainnet demo once Journear has switched it on for your test app ([section 12](#12-test-and-live-keys)). The adapter
   is tested against mocks of `@sodax/sdk`'s call patterns, not end to end.
 - **Build before the click.** `sodax.swaps.swap()` awaits allowance checks and a simulation before it signs, which
   costs the click its popup. Build the intent's transaction when the user enters the amount (`createIntent({ raw: true
@@ -3160,8 +3263,10 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   it refuses before the wallet sees the request. Only a plain SOL send or a token send is signed: anything else,
   every Sodax swap, deposit or message among them, is refused before any window with `4100` and the same
   `data.reason` and words as `hana.solana.signTransaction` ([section 8](#8-signing); Sodax's calls are
-  `solana_not_one_instruction`). Sodax itself runs on Solana mainnet, which Journear doesn't sign for yet, so in a
-  live Sodax app the wallet is listed and its sends are refused. After `unregister()` every request to the wallet
+  `solana_not_one_instruction`). Sodax itself runs on Solana mainnet, which Journear doesn't sign for your app yet, so
+  in a live Sodax app the wallet is listed and its sends are refused. From 0.10.0 it also takes
+  `network: 'mainnet'` (listed on `solana:mainnet`, the RPC URL then a mainnet one), for Journear's own demo only:
+  your app's mainnet requests are refused with `mainnet_not_allowed`. After `unregister()` every request to the wallet
   object is refused with `4900`, whoever still holds it; a request whose window is still open then, or when the
   list disconnects or another user signs in, is refused when the window answers.
 - **The Sui wallet list (SDK releases after 0.8.0).** `registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })`
@@ -3179,14 +3284,17 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   Sodax swap, deposit or message among them, is refused before the vault with `4100` and the same `data.reason` and
   words as `hana.sui.signTransaction` ([section 8](#8-signing); Sodax's calls are `sui_move_call`), and another chain
   with `sui_other_network`. Sodax itself runs on Sui mainnet, and dapp-kit lists only wallets on the app's network,
-  so a mainnet Sodax app doesn't list it. `unregister()` and requests in flight behave as for Solana. Needs `@mysten/sui` 2.x in your app
+  so a mainnet Sodax app doesn't list a testnet wallet. From 0.10.0 it also takes
+  `network: 'mainnet'` (listed on `sui:mainnet`, `grpcUrl` then a mainnet node), for Journear's own demo only: your
+  app's mainnet requests are refused with `mainnet_not_allowed`. `unregister()` and requests in flight behave as for Solana. Needs `@mysten/sui` 2.x in your app
   (`-32603` otherwise: "@hana-id/sodax/sui needs @mysten/sui installed", or "… needs @mysten/sui 2.x (^2.23.2)" for
   another major version).
 - **The Solana provider (SDK releases after 0.8.0).** For an app that calls `@sodax/sdk` itself:
   `createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })` from `@hana-id/sodax/solana` is an
-  `ISolanaWalletProvider` to pass as `walletProvider`. `rpcUrl` is your app's Solana devnet RPC: the provider checks
+  `ISolanaWalletProvider` to pass as `walletProvider` (`network: 'mainnet'` from 0.10.0, for
+  Journear's own demo only, as for the wallet list). `rpcUrl` is your app's Solana devnet RPC: the provider checks
   its `getGenesisHash` once, before its first signature, broadcast or read, and refuses another network (`-32603`,
-  "rpcUrl is not a Solana devnet node"); each RPC call has a 20 s limit, and a fault is retried on the next call.
+  "rpcUrl is not a Solana devnet node", or "… mainnet node" for a mainnet provider); each RPC call has a 20 s limit, and a fault is retried on the next call.
   `getWalletAddress()` signs the user in (from a click); `getWalletBase58PublicKey()` gives the address or `4100`.
   `buildV0Txn(instructions)` signs, as Sodax's interface says: it compiles a v0 message (the user pays, no lookup
   table) and runs the vault's rule on it first, so anything Journear doesn't sign is refused with `4100` before any
@@ -3195,7 +3303,9 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   `hana.solana` signs. `signAndSendTransaction({ from, data })` refuses a `from` other than the user's (`4100`), then
   signs the same way and broadcasts. `sendTransaction(bytes)` only broadcasts ("Solana RPC refused the transaction",
   `-32603`, with the node's code and message in `data`); its failures carry the transaction's `data.signature`, so
-  after a timeout you can look it up before signing again. `waitForConfirmation` polls every 2 s for 60 s, then
+  after a timeout you can look it up before signing again. `signAndSendSodaxDeposit(built.value)` (0.10.0, mainnet only, for Journear's own demo) takes a Sodax
+  deposit built in Sodax's raw mode and returns `{ signature, relayData }` for Sodax's relay; Journear Passport doesn't
+  sign one yet, so for now it ends in `4100`. `waitForConfirmation` polls every 2 s for 60 s, then
   rejects with `data.reason: 'receipt_timeout'`. `getAssociatedTokenAddress` needs no network; `getBalance` and
   `getTokenAccountBalance` read `rpcUrl`. `dispose()` ends it: every call then rejects with `4900`, and a request
   still running ends at once, except one waiting on the user in the approval window, which rejects with `4900` once
@@ -3203,7 +3313,8 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
 - **The Sui provider (SDK releases after 0.8.0).** `createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`
   from `@hana-id/sodax/sui` is an `ISuiWalletProvider`. `signAndExecuteTxn(txn)` takes the wallet list's path: the
   approval window opens in the call, your transaction is built with your `@mysten/sui` on `grpcUrl` (checked to be
-  Sui testnet; 20 s per node call), the vault's rule runs (Sodax's own calls: `sui_move_call`, the window then closes
+  the provider's network, Sui testnet, or mainnet from 0.10.0 for Journear's own demo only; 20 s per
+  node call), the vault's rule runs (Sodax's own calls: `sui_move_call`, the window then closes
   at once), `hana.sui` signs, and the provider executes it on `grpcUrl`. It resolves the digest; a transaction that
   fails on chain rejects with `-32603` "Sui transaction … failed on chain: …" and `data.digest`, as does any failure
   after the signature. `viewContract` only simulates (nothing is signed, no window) and `getCoins` lists 10 coins,
@@ -3229,27 +3340,36 @@ chain are refused by the SDK the same way. Raw signing is refused for test apps 
 them to move mainnet funds from a test app either.
 
 EVM chains a test app may use: Sepolia (11155111), Holesky (17000), Hoodi (560048), Base Sepolia (84532), Arbitrum
-Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), Sonic Blaze testnet (57054), BNB Smart Chain testnet
-(97), Polygon Amoy (80002), Avalanche Fuji (43113), and local chains 31337 and 1337 (`TEST_EVM_CHAINS` in
-`@hana-id/core`). Ask Journear to add another testnet.
+Sepolia (421614), OP Sepolia (11155420), Sonic testnet (14601), BNB Smart Chain testnet (97), Polygon Amoy (80002),
+Avalanche Fuji (43113), and local chains 31337 and 1337 (`TEST_EVM_CHAINS` in `@hana-id/core`). Ask Journear to add
+another testnet. The old Sonic Blaze testnet (57054) no longer runs and is not on the list.
 
-**Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
-exception: one Journear Passport test app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
+**Sonic testnet (14601).** The window names it "Sonic (test network)" and its coin S, and the consent screen links
+its contracts to `testnet.sonicscan.org`; Sonic mainnet (146) is refused for a test app like every mainnet. Keyless RPCs that answer
+from a browser: `https://rpc.testnet.soniclabs.com` (Sonic Labs) and `https://sonic-testnet-v2.drpc.org` (dRPC); test
+S from `https://testnet.soniclabs.com/account`. Sonic charges 10% of the gas a transaction leaves unused (seen on
+testnet), so don't
+pad the gas limit: leave `gas` out and the SDK fills it from `eth_estimateGas` as is. Sodax has no contracts on
+Sonic testnet: it tests signing, sending and receipts, not Sodax swaps.
+
+**Journear's sandbox mainnet demo (off unless Journear switches it on for your app).** Journear runs its Sodax demo on sandbox under an
+exception that its staff switch on per test app: off by default, on for Journear's hosted demo and, by arrangement, for a named partner test app (the Sodax pilot's; ask Journear, the portal has no setting for it). Such an app may sign on Base (8453), Arbitrum (42161) and Stellar's public network (Sonic, 146, too from SDK 0.10.0, once Journear switches it on in your environment), at most $9.99 per transaction (fee
 included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
 where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
-the wallet's balance. Partner apps can't get it, and in production it doesn't exist. What the SDK shows of it (SDK
+the wallet's balance. You can't switch it on yourself, and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
-- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains,
+- `hana.mainnetDemo`: `null` when off or not known yet; for an app with the demo on `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
   vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`
   returns `{ demo, known }`.
-- **Prices:** `hana.mainnetDemo.prices` is `{ source, atMs, assets: { ETH, XLM, USDC, EURC } }`, each asset `{ usd:
-  '2251.7985', usdMicros: '2251798500', source }`. `source` (`live` or `fixed`) is per asset, and the top-level one is
-  `live` only when all four are. Live prices are CoinGecko's market price plus 5%, rounded up, within a floor and a
+- **Prices:** `hana.mainnetDemo.prices` is `{ source, atMs, assets: { ETH, XLM, USDC, EURC, SOL, SUI, S, USDT } }`,
+  each asset `{ usd: '2251.7985', usdMicros: '2251798500', source }` (`SOL`, `SUI`, `S` and `USDT` from 0.10.0, and
+  only once Journear Passport's side is current; an older SDK gets the first four). `source` (`live` or `fixed`) is per
+  asset, and the top-level one is `live` only when every asset listed is. Live prices are CoinGecko's market price plus 5%, rounded up, within a floor and a
   ceiling per asset; `fixed` is Journear's reviewed table, used per asset when no live price is available. `atMs` is the
   oldest live price's time, or null when none is live. `prices` is null with a vault older than this SDK. Value what
   you're about to send, plus the transaction's maximum fee in the native asset, at these prices and compare with
@@ -3257,9 +3377,16 @@ the wallet's balance. Partner apps can't get it, and in production it doesn't ex
 - A refusal is `4100` before any window: `mainnet_demo_over_cap`, `mainnet_demo_unknown_call`,
   `mainnet_demo_unpriced`, `mainnet_demo_wrong_destination` (a Sodax deposit, bridge or swap that would send funds
   anywhere but the user's own wallets: another hub wallet, recipient or destination chain),
-  `mainnet_demo_prices_stale` (only once the fixed prices a request depends on are past their date); any other mainnet
+  `mainnet_demo_prices_stale` (only once the fixed prices a request depends on are past their date),
+  `mainnet_demo_low_minimum` (a Sodax swap whose minimum output is worth less than 80% of its deposit, checked only
+  when both assets' prices are `live`; with either on the fixed table there is no such check, and a swap that starts or
+  ends on Sonic is refused, `mainnet_demo_unknown_call`); any other mainnet
   stays `mainnet_not_allowed`. `data.usd` and `data.capUsd` are strings such as `"$12.40"`,
-  always rounded up to the cent; compare numbers with `usdMicros`, not these. If Journear Passport can't confirm the demo is
+  always rounded up to the cent; compare numbers with `usdMicros`, not these. A `mainnet_demo_low_minimum` refusal's
+  `data` has `inputUsd` (the deposit, rounded up) and `minimumUsd` (the minimum, rounded down), exact dollars such as
+  `"1.04895"`, `minimumPercent` (rounded down, such as `"8.99"`) and `floorPercent` (`"80"`); its `userMessage` is
+  "This swap could return much less than it takes." To stay clear of it, set the swap's slippage so the minimum is
+  at least 80% of what goes in at `prices`. If Journear Passport can't confirm the demo is
   still on, the request fails with `api_unavailable` and `data.reason: 'mainnet_demo_unconfirmed'` (try again).
 - What the demo can value (everything else is `mainnet_demo_unknown_call`, or `mainnet_demo_unpriced` for an
   unlisted asset):
@@ -3289,7 +3416,7 @@ time: `open`, `wait`, `app` (`GET /v1/app`), `keygen`, `popup`,
 sign-in step depends on the method: `choose` when the popup showed its method chooser; for Google, `google`
 (the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in asks
 Google for the email permission first, token_first: the window's page that took Google's first answer, its load and
-its work; absent when a returning browser signs in first, D1057, built and switched off) and `callbackRedirect`,
+its work; absent when a returning browser signs in first, D1057, switched on, not yet deployed) and `callbackRedirect`,
 `callbackFetch`, `callbackBoot`, `callbackPrep`; for email, `emailLoad` (the email screen's load), `emailEntry` (typing the address), `emailStart` (the
 code request), `emailCode` (waiting for the mail and typing the code), `emailVerify` (checking the code) and
 `emailRelay` (the relay's network legs), and no `google`; for a passkey (SDK 0.8.0, where the app offers it),
@@ -3413,6 +3540,7 @@ arrives as the window closes is `'rejected'` if Journear Passport took it first,
 window closed first. Reloading the window is no end: the request shows again. Journear Passport closing its own
 window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never makes it `'window_closed'`. The
 `code`, `message` and `userMessage` are the same for all three, so code that checks `code === 4001` works as before.
+From SDK 0.10.0 a `4001` with no reason has `userMessage` "Not signed. Try again.".
 
 ```ts
 hana.stellar.signTransaction(xdr).catch((e: unknown) => {

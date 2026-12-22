@@ -267,6 +267,8 @@ export interface PartnerOptions {
    * only for the approval popup (Safari blocking a window.open after an await), so login still opens its popup.
    */
   blockPopups?: boolean | 'approve';
+  /** The page notes the SDK's port to the vault, for raw port requests (`portRequest`, partner/app.ts `rawPort=1`). */
+  rawPort?: boolean;
   coop?: string;
   /** D982: the page asks for unconfirmed addresses (`createHana({unconfirmedAddresses: 'read-only'})`). */
   unconfirmed?: boolean;
@@ -277,6 +279,7 @@ export interface PartnerOptions {
 export function partnerUrl(app: App, o: PartnerOptions = {}): string {
   const q = new URLSearchParams({ pk: app.pk });
   if (o.blockPopups) q.set('blockPopups', o.blockPopups === 'approve' ? 'approve' : '1');
+  if (o.rawPort) q.set('rawPort', '1');
   if (o.coop) q.set('coop', o.coop);
   if (o.unconfirmed) q.set('unconfirmed', '1');
   if (o.announce === false) q.set('announce', '0');
@@ -680,6 +683,21 @@ export async function animationsDone(page: Page): Promise<void> {
     });
     await Promise.race([Promise.all(moving.map((a) => a.finished.catch(() => undefined))), new Promise((r) => setTimeout(r, 2_000))]);
   });
+}
+
+/**
+ * The Tech Lead's answer A of 2026-12-21: two layout checks that only GitHub's Linux runner fails, because Linux
+ * Chromium lays the same text out taller and wider (Playwright hides scrollbars on both systems), are skipped there
+ * only: on Linux with CI set. A Linux dev machine and the Macs still run them. Revisit at mainnet prep, with the
+ * paused Safari and Firefox checks.
+ */
+export const LINUX_CI = process.platform === 'linux' && Boolean(process.env.CI);
+export const LINUX_TEXT_LAYOUT = 'Linux CI lays the text out taller and wider than macOS (a text-layout difference): revisit at mainnet prep';
+
+/** Runs `check` unless on Linux CI (LINUX_CI), where it is recorded as skipped with LINUX_TEXT_LAYOUT. */
+export async function unlessLinuxCi(what: string, check: () => Promise<void>): Promise<void> {
+  if (!LINUX_CI) return check();
+  test.info().annotations.push({ type: 'skip', description: `${what}: ${LINUX_TEXT_LAYOUT}` });
 }
 
 /**

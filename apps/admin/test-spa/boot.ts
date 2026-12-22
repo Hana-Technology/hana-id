@@ -27,12 +27,24 @@ export type Answer = { status?: number; body?: unknown; network?: true; redirect
 let open: Window | null = null;
 /** The page's intervals (the sign-in countdown): stopped with its window, so none outlives its test. */
 let intervals: ReturnType<typeof setInterval>[] = [];
+/** API calls the open page has made: closeWindow waits until no new one starts. */
+let fetches = 0;
 /** Closes the last window (each test file's afterEach). */
 export async function closeWindow() {
   for (const t of intervals) clearInterval(t);
   intervals = [];
-  await open?.happyDOM.close();
+  // Let the page finish what a test's last step started (a tool's answer, then its re-render, which fetches again)
+  // before the window goes: closed under it, that work hits an emptied document, an unhandled rejection that fails
+  // the file (2026-12-21, GitHub's slower runner). Quiet for 3 turns of the event loop in a row, at most 2 s.
+  // The window is taken at once: a test that doesn't await this and boots the next page keeps that one open.
+  const w = open;
   open = null;
+  for (let quiet = 0, seen = fetches, end = Date.now() + 2_000; w && quiet < 3 && Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, 0));
+    quiet = fetches === seen ? quiet + 1 : 0;
+    seen = fetches;
+  }
+  await w?.happyDOM.close();
 }
 
 /**
@@ -40,7 +52,9 @@ export async function closeWindow() {
  * top-level functions or constants of the script to hand back (`exposed`), for tests of one helper.
  */
 export function boot(path: string, answer: (c: Call) => Answer, opts: { me?: (c: Call) => Answer; expose?: string[] } = {}) {
-  const w = new Window({ url: `https://admin.test${path}` });
+  // A link with target=_blank (Renew) opens no page: happy-dom would load it over the network (no live network in
+  // tests, scripts/vitest-network.mjs).
+  const w = new Window({ url: `https://admin.test${path}`, settings: { navigation: { disableChildPageNavigation: true } } });
   open = w;
   w.document.body.innerHTML = BODY.replace(/<script[^>]*><\/script>/gu, '');
   const dialogs: string[] = [];
@@ -56,6 +70,7 @@ export function boot(path: string, answer: (c: Call) => Answer, opts: { me?: (c:
     // Not enumerable: the tests' `toEqual` on a call compares method, path, headers and body only.
     Object.defineProperties(c, { raw: { value: init.body }, redirect: { value: init.redirect } });
     calls.push(c);
+    fetches += 1;
     const a = p === '/api/me' ? (opts.me ? opts.me(c) : { body: { email: 'staff@hana.example', env: 'sandbox-dev' } }) : answer(c);
     if (a.network) throw new TypeError('Failed to fetch');
     if (a.redirect) return { type: 'opaqueredirect', status: 0, ok: false, headers: new w.Headers(), json: () => Promise.reject(new TypeError('opaque')) };

@@ -722,6 +722,10 @@ and your hand check (docs go with every deploy).
 **Parked (the Tech Lead, 2026-12-04, D963): don't start this phase until the Tech Lead raises it again.** Nothing
 built for it is removed; it stays switched off. The steps below are kept as written for that day.
 
+**Required before any of them:** the
+[gas rules check](operations.md#gas-rules-check-required-before-switching-sponsorship-on).
+The chain may have changed its gas costs since these steps were written.
+
 **Recommendation: wait with this phase** until two things exist: the admin portal's sponsorship page (until then,
 if the relayer stops itself, only an engineer can see why and restart it) and a way to try a sponsored action on a real
 site (the hosted demo has no check-in card yet, so 4.15 can't be done). Phases 1 to 3 and 5 don't depend on it.
@@ -1017,7 +1021,10 @@ still followed up on the chain). To switch back on: 4.11's upload. Never remove 
 ### 5.1 Switch CI on (you)
 
 After phase 1 `develop` carries the new CI file, which has no nightly run, so switching on now avoids `develop`'s old
-nightly (runbook "Enabling CI also starts a nightly run").
+nightly (runbook "No nightly run any more").
+
+Only after 0.7 and 0.8: follow operations.md "Switching CI on for the first time" (a bullet in [CI and git](operations.md#ci-and-git);
+step 1 has read-only commands that confirm the three settings before you enable).
 
 ```sh
 gh workflow enable CI -R Hana-Technology/hana-id

@@ -562,7 +562,7 @@ export function mainnetDemoSql(appId: string): string {
 }
 
 export const MAINNET_DEMO_WARNING =
-  'WARNING: the mainnet demo lets this test app’s users sign real-funds transactions on Base, Arbitrum and Stellar’s public network (up to $9.99 each, every one through the approval popup) with keys from the testnet MPC, which can be lost or stolen. Keep it to the Sodax demo.';
+  'WARNING: the mainnet demo lets this test app’s users sign real-funds transactions on Base, Arbitrum, Sonic (where it’s switched on) and Stellar’s public network (up to $9.99 each, every one through the approval popup) with keys from the testnet MPC, which can be lost or stolen. Keep it to the Sodax demo.';
 
 /**
  * Plans `--mainnet-demo on|off` (D428): refused unless the manifest is a dev env on testnet and the app is a test app;
@@ -893,7 +893,7 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     deps.log(header);
     for (const line of describeSettings(row, now, openChanges)) deps.log(`  ${line}`);
     const demo = readMainnetDemo(deps, row.id);
-    deps.log(`  mainnet demo: ${demo === null ? 'unknown (migration 0013 not applied)' : demo ? 'on (Base, Arbitrum and Stellar, up to $9.99 per transaction)' : 'off'}`);
+    deps.log(`  mainnet demo: ${demo === null ? 'unknown (migration 0013 not applied)' : demo ? 'on (Base, Arbitrum, Sonic where it’s switched on, and Stellar, up to $9.99 per transaction)' : 'off'}`);
     const early = readEarlyAddresses(deps, row.id);
     deps.log(`  early addresses (instant sign-in): ${early === null ? 'unknown (migration 0040 not applied)' : early ? 'on' : 'off'}`);
     const methods = readLoginMethods(deps, row.id);

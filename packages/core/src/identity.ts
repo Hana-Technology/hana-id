@@ -77,7 +77,8 @@ export type ProofChain = IdentityChain | 'near' | 'solana' | 'sui';
  * address is a hash of the key, so the proof carries the key; the verifier checks the address is that key's.
  */
 export const SUI_PROOF_BYTES = 97;
-/** Login providers a path can carry (`scope#provider#sub#key_index`). Email and Apple come with their batches. */
+// Email and Apple come with their batches.
+/** Login providers a path can carry (`scope#provider#sub#key_index`). */
 export type LoginProvider = string;
 
 // ---- session proof ----
@@ -445,8 +446,9 @@ export function normalizeProfileName(v: unknown): string | null | undefined {
 const SUB_RE = /^u1_[A-Za-z0-9_-]{22}$/u;
 const SID_RE = /^s1_[A-Za-z0-9_-]{22}$/u;
 
+// The claims and their order are the spec's.
 /**
- * Exactly the spec's claims, in its order: iss, aud, sub, sid, iat, exp, jti, wallets (stellar then evm), the sorted
+ * Exactly these claims, in this order: iss, aud, sub, sid, iat, exp, jti, wallets (stellar then evm), the sorted
  * distinct login_methods, `email` + `email_verified: true` only together, then `given_name` and `family_name` (each only
  * when set). Throws on anything malformed, so a bug
  * can never put an unexpected value in a signed token.

@@ -5,13 +5,24 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { type Manifest, loadEnv, manifestSchema } from '@hana-id/env';
+import { readdirSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CUSTOM_DOMAIN, customDomainManifest } from '../../../../packages/env/src/custom-domain.fixture.ts';
+import { MAINNET_PREVIEW_ORIGINS, MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../../../packages/env/src/mainnet-preview.fixture.ts';
 import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
-import { PAGES_CONFIG_FILES, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
+import { PAGES_CONFIG_FILES, evmMainnetPreviewGenProblem, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
 
 /** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
 const pins = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD };
+
+/** sandbox-dev's manifest in each state its mainnet-demo block may be in, with its EVM_PREVIEW_ORIGINS: the four test network providers and that state's, sorted. */
+const SANDBOX_STATES = MAINNET_PREVIEW_STATES.map((s) => ({
+  ...s,
+  manifest: manifestSchema.parse(inMainnetPreviewState(loadEnv('sandbox-dev'), s)),
+  previewOrigins: s.sonic
+    ? 'https://base-rpc.publicnode.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://rpc.soniclabs.com https://sepolia.base.org https://sepolia.drpc.org https://sonic-rpc.publicnode.com'
+    : 'https://base-rpc.publicnode.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://sepolia.base.org https://sepolia.drpc.org',
+}));
 
 const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // sandbox-dev without its identity token block: these tests move apiUrl and list exact vars; the identity vars
@@ -85,12 +96,13 @@ describe('page Worker configs', () => {
     // sandbox-dev sets rpcFallback, which joins the export page's connect-src.
     // A dev env on testnet: /approve may read a mainnet demo wallet's balance (D429).
     const demo = { MAINNET_DEMO_BALANCE: '1' };
-    expect(config.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: manifest.rpcFallback, ...demo });
+    // Its spares (rpcFallbackSpares) join it there, as one JSON array.
+    expect(config.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: manifest.rpcFallback, NEAR_RPC_FALLBACK_SPARES: JSON.stringify(['https://api.zan.top/near-testnet']), ...demo });
     expect(config).not.toHaveProperty('services');
-    const { rpcFallback: _, ...noFallback } = manifest;
+    const { rpcFallback: _, rpcFallbackSpares: _spares, ...noFallback } = manifest;
     expect(pagesWranglerConfig(manifestSchema.parse(noFallback), 'auth', COMPATIBILITY_DATE).vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, ...demo });
     // rpcFallback joins the export page's connect-src when the manifest sets it.
-    const fb = pagesWranglerConfig(variant({ rpcFallback: 'https://rpc.fallback.example' }), 'auth', COMPATIBILITY_DATE);
+    const fb = pagesWranglerConfig(variant({ rpcFallback: 'https://rpc.fallback.example', rpcFallbackSpares: undefined }), 'auth', COMPATIBILITY_DATE);
     expect(fb.vars).toEqual({ AUTH_ORIGIN: manifest.authOrigin, API_URL: manifest.apiUrl, NEAR_RPC: manifest.rpc, NEAR_RPC_FALLBACK: 'https://rpc.fallback.example', ...demo });
     // Not on testnet (a future mainnet manifest; a production name can't use workers.dev hosts here): no balance reads.
     expect(pagesWranglerConfig({ ...manifest, network: 'mainnet' } as unknown as Manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('MAINNET_DEMO_BALANCE');
@@ -103,11 +115,12 @@ describe('page Worker configs', () => {
   it('auth: EVM_PREVIEW_ORIGINS, /approve’s connect-src for the preview’s providers, only with an `evm.preview` block (D976 phase 2)', () => {
     // Off (every manifest without the block): no such var, so /approve's policy is as before.
     expect(pagesWranglerConfig(manifest, 'auth', COMPATIBILITY_DATE).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
-    // On in sandbox-dev's manifest (D1076): its four providers, sorted; the vault's page never gets them.
-    expect((pagesWranglerConfig(loadEnv('sandbox-dev'), 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
-      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
-    );
-    expect(pagesWranglerConfig(loadEnv('sandbox-dev'), 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    // On in sandbox-dev's manifest: its four test network providers and its mainnet-demo ones (Base's, and Sonic's while
+    // it is switched on), sorted; the vault's page never gets them.
+    for (const s of SANDBOX_STATES) {
+      expect((pagesWranglerConfig(s.manifest, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS, s.name).toBe(s.previewOrigins);
+      expect(pagesWranglerConfig(s.manifest, 'vault', COMPATIBILITY_DATE, pins).vars, s.name).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
+    }
     const on = variant({
       evm: {
         preview: {
@@ -132,11 +145,15 @@ describe('page Worker configs', () => {
     expect(pagesWranglerConfig(alone, 'vault', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
     // The Solana switch without the test run: no var (the vault's own providers are the API Worker's SOLANA_RPC_ORIGINS).
     expect(pagesWranglerConfig(variant({ solana: { network: 'devnet', rpc: 'https://api.devnet.solana.com' } }), 'auth', COMPATIBILITY_DATE, pins).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
-    // With the EVM preview on too (sandbox-dev's): all six, sorted, each once.
-    const both = { ...loadEnv('sandbox-dev'), solana } as Manifest;
-    expect((pagesWranglerConfig(both, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
-      'https://api.devnet.solana.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org https://solana-devnet.api.onfinality.io',
-    );
+    // With the EVM previews on too (sandbox-dev's, in either state): all of them, sorted, each once.
+    for (const s of SANDBOX_STATES) {
+      const both = { ...s.manifest, solana } as Manifest;
+      expect((pagesWranglerConfig(both, 'auth', COMPATIBILITY_DATE, pins).vars as Record<string, string>).EVM_PREVIEW_ORIGINS, s.name).toBe(
+        s.sonic
+          ? 'https://api.devnet.solana.com https://base-rpc.publicnode.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://rpc.soniclabs.com https://sepolia.base.org https://sepolia.drpc.org https://solana-devnet.api.onfinality.io https://sonic-rpc.publicnode.com'
+          : 'https://api.devnet.solana.com https://base-rpc.publicnode.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://sepolia.base.org https://sepolia.drpc.org https://solana-devnet.api.onfinality.io',
+      );
+    }
     // Outside local*/sandbox* (a renamed copy that skipped the schema): refused.
     expect(() => previewOriginsVar({ ...alone, name: 'staging' } as Manifest)).toThrow(/solana is for local\*\/sandbox\* envs only/u);
     expect(previewOriginsVar(manifest)).toEqual({});
@@ -209,17 +226,14 @@ describe('page Worker configs', () => {
     expect(() => pagesWranglerConfig(staging, 'auth', COMPATIBILITY_DATE, pins)).toThrow(/local\*\/sandbox\* envs only \(D1076\)/u);
   });
 
-  it('D1076: `gen sandbox-dev` (the CLI) passes core’s pins, so its auth config gets the providers; `main` without them writes nothing', async () => {
+  it.each(SANDBOX_STATES)('D1076: `gen sandbox-dev` (the CLI; its mainnet block $name) passes core’s pins, so its auth config gets the providers; `main` without them writes nothing', async ({ manifest: real, previewOrigins }) => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    const real = loadEnv('sandbox-dev');
     const bare = tmp();
     expect(() => main(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir: bare, loadManifest: () => real })).toThrow(/no Permit2 pin table was given/u);
     for (const f of [...Object.values(PAGES_CONFIG_FILES), 'wrangler.jsonc']) expect(existsSync(join(bare, f)), f).toBe(false);
     const dir = tmp();
     await cli(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => real });
-    expect((readConfig(join(dir, PAGES_CONFIG_FILES.auth)).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
-      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
-    );
+    expect((readConfig(join(dir, PAGES_CONFIG_FILES.auth)).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(previewOrigins);
     expect(readConfig(join(dir, PAGES_CONFIG_FILES.vault)).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
     vi.restoreAllMocks();
   });
@@ -379,5 +393,72 @@ describe('page Workers on custom domains in another account (D404)', () => {
     expect(pagesWranglerConfig(manifest, 'vault', COMPATIBILITY_DATE)).toMatchObject({ account_id: manifest.cloudflare.accountId });
     const { accountId: _a, ...cloudflare } = manifest.cloudflare;
     expect(pagesWranglerConfig({ ...manifest, cloudflare }, 'vault', COMPATIBILITY_DATE)).not.toHaveProperty('account_id');
+  });
+});
+
+describe('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`) on /approve', () => {
+  const base = { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } };
+  const checkedIn = loadEnv('sandbox-dev');
+  /** sandbox-dev's own manifest without its `evm.mainnet` block. */
+  const real = manifestSchema.parse({ ...checkedIn, evm: { preview: checkedIn.evm!.preview } });
+  /** That manifest with Base's block alone (a copy in memory; the schema accepts it). */
+  const on = manifestSchema.parse({ ...real, evm: { ...real.evm, mainnet: { preview: base } } });
+  const PIN = `0x${'ab'.repeat(32)}`;
+  const MAINNET_RPC_ORIGINS = MAINNET_PREVIEW_ORIGINS;
+  const originsOf = (m: Manifest, p = pins): string[] => String((pagesWranglerConfig(m, 'auth', COMPATIBILITY_DATE, p).vars as Record<string, string>).EVM_PREVIEW_ORIGINS ?? '').split(' ').filter(Boolean);
+
+  it('sandbox-dev alone has the block (Base alone, or Base and Sonic): its /approve names exactly that block’s origins; no other checked-in manifest names an EVM mainnet provider', () => {
+    const names = readdirSync(resolve(apiDir, '..', '..', 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    expect(names).toContain('sandbox-dev');
+    for (const n of names.filter((x) => x !== 'sandbox-dev')) {
+      const m = loadEnv(n);
+      expect(m.evm?.mainnet, n).toBeUndefined();
+      expect(evmMainnetPreviewGenProblem(m, undefined, undefined), n).toBeNull();
+      const o = previewOriginsVar(m).EVM_PREVIEW_ORIGINS?.split(' ') ?? [];
+      for (const x of MAINNET_RPC_ORIGINS) expect(o, `${n} ${x}`).not.toContain(x);
+    }
+    expect(originsOf(checkedIn)).toEqual([...new Set([...originsOf(real), ...mainnetPreviewStateOf(checkedIn).origins])].sort());
+    for (const st of SANDBOX_STATES) expect(originsOf(st.manifest), st.name).toEqual([...new Set([...originsOf(real), ...st.origins])].sort());
+    for (const x of MAINNET_RPC_ORIGINS) expect(originsOf(real), x).not.toContain(x);
+  });
+
+  it.each(SANDBOX_STATES)('sandbox-dev’s block as $name: taken with the real tables; refused, and nothing written, while a pin it names awaits the Tech Lead or is missing', ({ manifest: dev, ids }) => {
+    expect(evmMainnetPreviewGenProblem(dev, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();
+    for (const id of ids) {
+      const dir = tmp();
+      const held = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [...PERMIT2_PINS_AWAITING_TECH_LEAD, id] };
+      expect(() => writePagesWranglerConfigs(dev, COMPATIBILITY_DATE, dir, held), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`, 'u'));
+      const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
+      expect(() => writePagesWranglerConfigs(dev, COMPATIBILITY_DATE, dir, { ...pins, permit2Pins: rest }), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+      for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
+    }
+  });
+
+  it('while Base mainnet’s pin awaits the Tech Lead the block is refused, so no config is written; with today’s pins (re-derived 2026-12-22) it is taken', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(8453);
+    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();
+    const held = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [...PERMIT2_PINS_AWAITING_TECH_LEAD, 8453] };
+    expect(evmMainnetPreviewGenProblem(on, held.permit2Pins, held.permit2Awaiting)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, held)).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
+    const dir = tmp();
+    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, held)).toThrow(/chain 8453 awaits/u);
+    for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
+  });
+
+  it('no pin table or no awaiting list given, or no pin for the chain: refused', () => {
+    expect(evmMainnetPreviewGenProblem(on, undefined, [])).toMatch(/has evm\.mainnet\.preview, but no Permit2 pin table was given/u);
+    expect(evmMainnetPreviewGenProblem(on, { 8453: PIN }, undefined)).toMatch(/no list of Permit2 pins awaiting the Tech Lead's re-derive was given/u);
+    expect(evmMainnetPreviewGenProblem(on, {}, [])).toMatch(/evm\.mainnet\.preview\.chains\.8453: no Permit2 code hash is pinned for chain 8453/u);
+    expect(evmMainnetPreviewGenProblem({ ...on, name: 'staging' } as Manifest, { 8453: PIN }, [])).toBe(`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one`);
+  });
+
+  it('the pin re-derived (off the awaiting list): /approve names exactly the block’s two origins more', () => {
+    const p = { permit2Pins: { ...PERMIT2_CODE_HASHES, 8453: PIN }, permit2Awaiting: [] };
+    const without = originsOf(real, p);
+    expect(originsOf(on, p)).toEqual([...new Set([...without, 'https://base-rpc.publicnode.com', 'https://mainnet.base.org'])].sort());
+    // The vault's config gets none of it.
+    expect(JSON.stringify(pagesWranglerConfig(on, 'vault', COMPATIBILITY_DATE, p))).not.toContain('base-rpc.publicnode.com');
+    // previewOriginsVar on its own refuses the block outside a testnet dev env.
+    expect(() => previewOriginsVar({ ...on, name: 'staging' } as Manifest)).toThrow(/evm\.mainnet\.preview is the staff mainnet demo's, for local\*\/sandbox\* testnet envs only/u);
   });
 });

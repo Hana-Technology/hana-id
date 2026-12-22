@@ -25,7 +25,6 @@ export const TEST_EVM_CHAINS: Readonly<Record<number, string>> = Object.freeze({
   84532: 'Base Sepolia',
   421614: 'Arbitrum Sepolia',
   11155420: 'OP Sepolia',
-  57054: 'Sonic Blaze testnet',
   14601: 'Sonic testnet',
   560048: 'Hoodi',
   97: 'BNB Smart Chain testnet',
@@ -72,7 +71,6 @@ const EVM_NATIVE_SYMBOLS: Readonly<Record<number, string>> = Object.freeze({
   137: 'POL',
   80002: 'POL',
   146: 'S',
-  57054: 'S',
   14601: 'S',
   43114: 'AVAX',
   43113: 'AVAX',
@@ -83,8 +81,8 @@ const EVM_NATIVE_SYMBOLS: Readonly<Record<number, string>> = Object.freeze({
 });
 
 /**
- * How many decimals a transaction's value and fee count the native coin in, on every EVM chain (Hedera included, see
- * above; an unknown chain too). Every surface that turns a raw native amount into the coin reads this.
+ * How many decimals a transaction's value and fee count the native coin in, on every EVM chain (Hedera included;
+ * an unknown chain too). Every surface that turns a raw native amount into the coin reads this.
  */
 export const EVM_NATIVE_DECIMALS = 18;
 
@@ -171,6 +169,18 @@ export const isTestNearNetwork = (network: string): boolean => network === 'test
 /** The user-facing explanation (vault errors, the partner client's errors, the approval popup). */
 export const TEST_APP_NETWORK_RULE = 'Test apps (pk_test_ keys) can sign only for test networks: Journear Passport refuses Stellar mainnet, NEAR mainnet and EVM chains outside its testnet list';
 
+/**
+ * The refusal of a Solana or Sui mainnet request outside Journear's staff mainnet demo (`mainnet_not_allowed`), for
+ * every app: a live app's request is refused there too, so the test-app line would be wrong for it.
+ */
+export const SOLANA_MAINNET_OFF = 'Journear doesn’t sign on Solana mainnet yet.';
+export const SUI_MAINNET_OFF = 'Journear doesn’t sign on Sui mainnet yet.';
+
+/** The words of a `mainnet_not_allowed` refusal for `chain`: Solana's and Sui's own lines, else the test-app rule. */
+export function mainnetNotAllowedLine(chain: string): string {
+  return chain === 'solana' ? SOLANA_MAINNET_OFF : chain === 'sui' ? SUI_MAINNET_OFF : TEST_APP_NETWORK_RULE;
+}
+
 /** Why a test app's raw request is refused (a raw digest names no network, so it could be a mainnet transaction). */
 export const TEST_APP_RAW_RULE = 'Test apps (pk_test_ keys) can’t use raw signing: a raw digest can be a mainnet transaction';
 
@@ -233,7 +243,12 @@ export function isSuiHashMessage(bytes: Uint8Array): boolean {
 export { isHashMessage, isStellarHashMessage };
 
 /** A mainnet a test app may not sign for, as the request names it. */
-export type MainnetRefusal = { chain: 'stellar'; networkPassphrase: string } | { chain: 'evm'; chainId: number } | { chain: 'near'; network: string };
+export type MainnetRefusal =
+  | { chain: 'stellar'; networkPassphrase: string }
+  | { chain: 'evm'; chainId: number }
+  | { chain: 'near'; network: string }
+  | { chain: 'solana'; network: 'mainnet' }
+  | { chain: 'sui'; network: 'mainnet' };
 
 /**
  * The mainnet this sign request is for, or null when a test app may sign it (a test network, or a request that names
@@ -268,13 +283,15 @@ export function mainnetOfRequest(request: Extract<PortRequest, { method: SignMet
     case 'near_signMessage':
       return null;
     case 'solana_signTransaction':
-      // Phase 1 (D1095): every app's Solana request names devnet, the only network the port takes; the vault checks
-      // the transaction's recent blockhash on the env's devnet providers before any popup.
-      return null;
+      // Phase 1 (D1095): a request naming devnet is a test one; the vault checks the transaction's recent blockhash on
+      // the env's devnet providers before any popup. M3d: one naming mainnet is mainnet's, so a test app signs it only
+      // under the mainnet demo (valued under its cap), after both mainnet providers vouch for the blockhash.
+      return request.params.network === 'mainnet' ? { chain: 'solana', network: 'mainnet' } : null;
     case 'sui_signTransaction':
-      // Phase 1 (D1095): every app's Sui request names testnet, the only network the port takes; the vault checks the
-      // transaction's gas coins on the env's testnet provider before any popup.
-      return null;
+      // Phase 1 (D1095): a request naming testnet is a test one; the vault checks the transaction's coins on the env's
+      // testnet providers before any popup. M3e: one naming mainnet is mainnet's, so a test app signs it only under the
+      // mainnet demo (valued under its cap), after both mainnet providers vouch for its coins.
+      return request.params.network === 'mainnet' ? { chain: 'sui', network: 'mainnet' } : null;
     case 'solana_signMessage':
     case 'sui_signPersonalMessage':
       // A message names no network (as personal_sign and NEP-413).

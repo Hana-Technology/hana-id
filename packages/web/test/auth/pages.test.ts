@@ -50,7 +50,8 @@ const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
 // (sandbox-dev's manifest has one since M4, checked against its build at the end). Without the passkey domain too:
 // sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's). Without the EVM
 // preview's providers too (on in sandbox-dev's manifest since D1076, checked against its build at the end).
-const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, ...sandbox } = sandboxEnv;
+// Without the staff mainnet demo's preview providers too (sandbox-dev's Base and Sonic block, checked at the end).
+const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, evmMainnetPreview: _sandboxMainnetPreview, ...sandbox } = sandboxEnv;
 // D1118: every auth page's script-src also allows the load watcher, by its hash (load-watch.test.ts pins the value).
 const BASE = `default-src 'none'; script-src 'self' ${LOAD_WATCH_HASH}; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`;
 
@@ -66,7 +67,7 @@ describe('auth page policies', () => {
     expect(authPageCsp(sandbox, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev${tokeninfo}; frame-ancestors 'none'`);
     // sandbox-dev is a dev env on testnet: the approval popup may read a mainnet demo wallet's balance (D429) from
     // Hana's pinned endpoints (Base, Arbitrum and Stellar), and nothing else.
-    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org; frame-ancestors 'none'`);
+    expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org; frame-ancestors 'none'`);
     const { rpcFallback: _fallback, ...oneRpc } = sandbox;
     expect(authPageCsp(oneRpc, 'export')).toBe(
       `${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://www.googleapis.com; frame-ancestors 'none'`,
@@ -82,23 +83,55 @@ describe('auth page policies', () => {
     }
   });
 
+  it('Sonic’s two balance providers are in /approve’s policy in a dev testnet build, and in no other build or page', () => {
+    const sonic = ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'];
+    for (const origin of sonic) expect(connectSources(sandbox, 'approve')).toContain(origin);
+    const others = [
+      { ...sandbox, devEnv: false },
+      { ...sandbox, network: 'mainnet' } as unknown as typeof sandbox,
+      { ...sandbox, devEnv: false, network: 'mainnet' } as unknown as typeof sandbox,
+    ];
+    for (const env of others) for (const origin of sonic) expect(authPageCsp(env, 'approve')).not.toContain(origin);
+    for (const p of AUTH_PAGES.filter((x) => x.name !== 'approve')) for (const origin of sonic) expect(authPageCsp(sandbox, p.name), p.name).not.toContain(origin);
+    // Sonic's dRPC endpoint is the spare, never in a policy.
+    for (const p of AUTH_PAGES) expect(authPageCsp(sandbox, p.name)).not.toContain('sonic.drpc.org');
+  });
+
   it('the export window may reach both NEAR providers (D263): its meta policy lists rpcFallback, as the header does', () => {
     // A browser enforces the meta and the header policy together: a fallback missing from the meta one blocks every
     // read of it, and a linked identity's export is refused path_unconfirmed (sandbox-dev, 2026-11-04).
-    const two = { ...sandbox, rpc: 'https://test.rpc.fastnear.com', rpcFallback: 'https://rpc.testnet.near.org/' };
+    const { rpcFallbackSpares: _spares, ...noSpares } = sandbox;
+    const two = { ...noSpares, rpc: 'https://test.rpc.fastnear.com', rpcFallback: 'https://rpc.testnet.near.org/' };
     expect(authPageMetaCsp(two, 'export')).toContain(
       'connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://rpc.testnet.near.org https://www.googleapis.com',
     );
     // sandbox-dev's own pair (D977): fastnear and dRPC, in the export window's and Passport Home's policies.
     for (const page of ['export', 'home'] as const) {
       const csp = authPageCsp(sandbox, page);
-      expect(csp, page).toContain('https://test.rpc.fastnear.com https://near-testnet.drpc.org');
+      expect(csp, page).toContain('https://test.rpc.fastnear.com https://near-testnet.drpc.org https://api.zan.top https://www.googleapis.com');
       expect(csp, page).not.toContain('rpc.testnet.near.org');
     }
     // The same origin twice is listed once.
     expect(authPageMetaCsp({ ...two, rpcFallback: 'https://test.rpc.fastnear.com/other' }, 'export')).toContain(
       'connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://test.rpc.fastnear.com https://www.googleapis.com',
     );
+  });
+
+  it('the export window and Passport Home list every second provider: rpcFallback, then each rpcFallbackSpares origin', () => {
+    // A spare missing from either policy would block the very read that replaces a failing rpcFallback.
+    expect(sandbox.rpcFallbackSpares).toEqual(['https://api.zan.top/near-testnet']);
+    const env = { ...sandbox, rpc: 'https://rpc1.example', rpcFallback: 'https://rpc2.example', rpcFallbackSpares: ['https://rpc3.example/near', 'https://rpc4.example'] };
+    for (const page of ['export', 'home'] as const) {
+      expect(connectSources(env, page).slice(0, 5), page).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://rpc3.example', 'https://rpc4.example']);
+    }
+    // An origin already listed is listed once; spares without rpcFallback are never asked, so never listed.
+    expect(connectSources({ ...env, rpcFallbackSpares: ['https://rpc1.example/x', 'https://rpc2.example/y', 'https://rpc3.example'] }, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://rpc3.example', 'https://www.googleapis.com']);
+    // A wildcard or a `;` (which would widen or split connect-src) is never listed.
+    expect(connectSources({ ...env, rpcFallbackSpares: ['https://*', 'https://*.zan.top/x', 'https://a;b.zan.top', 'not a url'] }, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://www.googleapis.com']);
+    const { rpcFallback: _f, ...noFallback } = env;
+    expect(connectSources(noFallback, 'export')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://www.googleapis.com']);
+    // No other page reads NEAR: none lists a spare.
+    for (const p of AUTH_PAGES.filter((x) => x.name !== 'export' && x.name !== 'home')) expect(authPageCsp(sandbox, p.name), p.name).not.toContain('api.zan.top');
   });
 
   it('the meta policy is the header policy without frame-ancestors (which a <meta> CSP ignores)', () => {
@@ -178,7 +211,8 @@ describe('auth page policies', () => {
     ]);
     // Hana Home: the API, Google's JWKS and the two NEAR providers (opening a wallet reads the chain, a linked identity's
     // path on both, D263): the export window's origins, plus the email issuer in an env with one (its email sign-in, H10).
-    const withBoth = { ...sandbox, rpc: 'https://rpc1.example', rpcFallback: 'https://rpc2.example', emailIssuerUrl: 'https://issuer.example' };
+    const { rpcFallbackSpares: _spares, ...noSpares } = sandbox;
+    const withBoth = { ...noSpares, rpc: 'https://rpc1.example', rpcFallback: 'https://rpc2.example', emailIssuerUrl: 'https://issuer.example' };
     expect(connectSources(withBoth, 'home')).toEqual([new URL(sandbox.apiUrl).origin, 'https://rpc1.example', 'https://rpc2.example', 'https://www.googleapis.com', 'https://issuer.example']);
     expect(connectSources(withBoth, 'home')).toEqual([...connectSources(withBoth, 'export'), 'https://issuer.example']);
     const { rpcFallback: _none, emailIssuerUrl: _noIssuer, ...single } = withBoth;
@@ -497,7 +531,7 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       for (const o of providers) expect(html.includes(o), `${page.name} ${o}`).toBe(page.name === 'approve');
     }
-    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${providers.join(' ')}`);
+    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://base-rpc.publicnode.com ${providers.join(' ')}`);
   });
 
   it('loads no third-party script: bundles import only their own chunks', () => {

@@ -24,8 +24,8 @@ import { KEY_INDEX_LIMIT, MAX_USES_LIMIT, RELAY_ID_PATTERN, SALT_MAX_BYTES, SALT
 import { type FollowProve, isFollowProve } from './relay.ts';
 import { type EvmTxRequest, evmTxSigningPayload, parseEvmTxRequest } from './signers/evm.ts';
 import { isTimings } from './timings.ts';
-import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
-import { type MainnetDemoPagePriceBook, parseMainnetDemoPagePrices } from './mainnet-demo-prices.ts';
+import { MAINNET_DEMO_SDK_EVM_CHAINS, MAINNET_DEMO_STELLAR_PASSPHRASE } from './demo-config.ts';
+import { type MainnetDemoPricesEvent, parseMainnetDemoPricesEvent } from './mainnet-demo-prices.ts';
 
 export const PROTOCOL_VERSION = 1;
 /** Cap for sign requests (port). */
@@ -246,6 +246,15 @@ const isChain = (v: unknown): v is 'stellar' | 'evm' => v === 'stellar' || v ===
 /** Every wallet chain (approval requests, exports): Stellar, EVM, NEAR, Solana and Sui. */
 export type WalletChain = 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
 const isWalletChain = (v: unknown): v is WalletChain => v === 'stellar' || v === 'evm' || v === 'near' || v === 'solana' || v === 'sui';
+/** The most bytes of a Sodax deposit's details (`sodaxData`) a request may carry. */
+export const SODAX_DATA_MAX_BYTES = 8 * 1024;
+/** A Sodax deposit's details as the port takes them: `0x`, then lowercase hex. */
+export type SodaxDataHex = `0x${string}`;
+/**
+ * `0x`, then 0 to SODAX_DATA_MAX_BYTES bytes as lowercase hex: the one spelling the port takes (no uppercase, no
+ * missing prefix, no odd length), so one set of details has exactly one request.
+ */
+export const isSodaxDataHex = (v: unknown): v is SodaxDataHex => typeof v === 'string' && v.length <= 2 + 2 * SODAX_DATA_MAX_BYTES && /^0x(?:[0-9a-f]{2})*$/u.test(v);
 const isHex = (v: unknown): v is `0x${string}` => typeof v === 'string' && /^0x(?:[0-9a-fA-F]{2})*$/u.test(v);
 
 /** `scheme://host[:port]` exactly as URL.origin prints it. */
@@ -367,7 +376,8 @@ export const PORT_METHODS = [
   /**
    * Sui: sent only by an SDK of SUI_SDK_MIN or later, to a vault that reported a Sui address (a build with the
    * manifest's `sui` switch on). Only a plain SUI send (phase 1) or a token send in the one shape (phase 3, and only in
-   * a build with the token-send check) is signed, on testnet only; every other transaction is refused.
+   * a build with the token-send check) is signed, on testnet, or on mainnet only under the staff mainnet demo's rule;
+   * every other transaction is refused.
    * A personal message (phase 2a) is signed only as readable text (sui/message.ts); everything else is refused before
    * any window.
    */
@@ -455,14 +465,23 @@ export interface PortParamsMap {
   near_signDelegateAction: { network: NearNetwork; delegateAction: string };
   /** 1 to EVM_SPONSOR_MAX_CALLS calls on `chainId`, each value `0x0` (sponsored calls carry no value) with a function. */
   evm_sendSponsored: { chainId: number; calls: SponsoredCallRequest[] };
+  // Solana phase 1; mainnet since plan piece M3d.
   /**
    * `transaction`: base64 of a Solana wire transaction (signature slots, then a legacy or v0 message) whose fee payer
-   * and only signer is the user's address. `network`: `devnet`, the only one phase 1 signs for.
+   * and only signer is the user's address. `network`: `devnet`, or `mainnet`,
+   * which is signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
-  solana_signTransaction: { network: SolanaNetwork; transaction: string };
+  /**
+   * `sodaxData` (optional, sent only when the app gives it): the details of a Sodax deposit from Solana (the hub calls
+   * whose keccak256 the deposit signs), as `0x` and lowercase hex of at most SODAX_DATA_MAX_BYTES bytes: one spelling
+   * only. The vault refuses it beside anything that isn't a call to Sodax's asset manager on mainnet.
+   */
+  solana_signTransaction: { network: SolanaNetwork; transaction: string; sodaxData?: SodaxDataHex };
+  // Sui phase 1; mainnet since plan piece M3e.
   /**
    * `transaction`: base64 of BCS `TransactionData` (unsigned, as `@mysten/sui` `tx.build()` makes it) whose sender
-   * and gas owner is the user's address. `network`: `testnet`, the only one phase 1 signs for.
+   * and gas owner is the user's address. `network`: `testnet`, or `mainnet`, which is
+   * signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
   sui_signTransaction: { network: SuiNetwork; transaction: string };
   /**
@@ -624,8 +643,13 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
       ? { chainId: p.chainId, calls: (p.calls as SponsoredCallRequest[]).map((c) => ({ to: c.to, value: c.value, data: c.data })) }
       : null,
   solana_signTransaction: (p) =>
-    isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSolanaNetwork(p.network) && isBase64(p.transaction, SOLANA_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES
-      ? { network: p.network, transaction: p.transaction }
+    isPlainObject(p) &&
+    exactKeys(p, ['network', 'transaction'], ['sodaxData']) &&
+    isSolanaNetwork(p.network) &&
+    isBase64(p.transaction, SOLANA_TX_BASE64_MAX) &&
+    base64Decode(p.transaction).length <= SOLANA_MAX_TRANSACTION_BYTES &&
+    (p.sodaxData === undefined || isSodaxDataHex(p.sodaxData))
+      ? { network: p.network, transaction: p.transaction, ...(p.sodaxData !== undefined ? { sodaxData: p.sodaxData as SodaxDataHex } : {}) }
       : null,
   sui_signTransaction: (p) =>
     isPlainObject(p) && exactKeys(p, ['network', 'transaction']) && isSuiNetwork(p.network) && isBase64(p.transaction, SUI_TX_BASE64_MAX) && base64Decode(p.transaction).length <= SUI_MAX_TRANSACTION_BYTES
@@ -1079,7 +1103,10 @@ function isProtocolError(v: unknown): v is ProtocolError {
 
 /** The mainnet demo's rules as the vault states them (core mainnet-demo.ts `mainnetDemoState`). */
 export interface MainnetDemoState {
-  /** The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_EVM_CHAINS (Base and Arbitrum). */
+  /**
+   * The EVM mainnets the app may sign for: a subset of MAINNET_DEMO_SDK_EVM_CHAINS (Base, Arbitrum and Sonic, 146). The
+   * vault names only chains it signs on, and Sonic only to an SDK at MAINNET_DEMO_SONIC_SDK_MIN or later.
+   */
   evmChains: number[];
   /** Stellar's public network passphrase: the one Stellar mainnet the demo signs for. */
   stellarNetworkPassphrase: string;
@@ -1095,9 +1122,9 @@ function isMainnetDemoState(d: unknown): d is MainnetDemoState {
   const chains = d.evmChains;
   return (
     Array.isArray(chains) &&
-    chains.length <= MAINNET_DEMO_EVM_CHAINS.length &&
+    chains.length <= MAINNET_DEMO_SDK_EVM_CHAINS.length &&
     new Set(chains).size === chains.length &&
-    chains.every((c) => typeof c === 'number' && MAINNET_DEMO_EVM_CHAINS.includes(c)) &&
+    chains.every((c) => typeof c === 'number' && MAINNET_DEMO_SDK_EVM_CHAINS.includes(c)) &&
     d.stellarNetworkPassphrase === MAINNET_DEMO_STELLAR_PASSPHRASE &&
     typeof d.txCapUsdMicros === 'string' &&
     /^\d{1,12}$/u.test(d.txCapUsdMicros) &&
@@ -1150,10 +1177,12 @@ export interface PortEventMap {
   /**
    * The prices the vault values requests with: sent before `mainnetDemo` when the demo turns on, and whenever they
    * change. A separate event so that an SDK that predates it keeps the `mainnetDemo` event it can read, and simply
-   * drops this one. The four-asset view of the vault's book (mainnetDemoPagePrices): a 0.9.0 SDK's check takes exactly
-   * ETH, XLM, USDC and EURC and drops anything else, so SOL and SUI are never sent here (until a later SDK's gate).
+   * drops this one. The whole book (eight assets: SOL, SUI, S and USDT included) to an SDK from
+   * MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN, else its four-asset view (mainnetDemoPagePrices):
+   * a 0.9.0 SDK's check takes exactly ETH, XLM, USDC and EURC and drops anything else (mainnetDemoPricesForSdk). This
+   * SDK's check takes either.
    */
-  mainnetDemoPrices: MainnetDemoPagePriceBook;
+  mainnetDemoPrices: MainnetDemoPricesEvent;
   accountsChanged: { addresses: PortAddresses | null };
   /**
    * The session in this tab ended without a request from this page (4900): its share was found revoked or gone,
@@ -1202,9 +1231,10 @@ export interface PortEventMap {
    * null once the session ended (logout, expiry, revocation, a newer login).
    */
   identityTokenChanged: IdentityTokenState;
+  // The spec's "Notices".
   /**
-   * A sign-in method of the logged-in wallet was added (pending or active), became active, or was removed (spec
-   * "Notices"): partners show pending ones with a way to cancel.
+   * A sign-in method of the logged-in wallet was added (pending or active), became active, or was removed:
+   * partners show pending ones with a way to cancel.
    */
   linkChanged: LinkChange;
   /**
@@ -1240,7 +1270,7 @@ export type PortEvent = { [E in PortEventName]: { v: 1; event: E; data: PortEven
 const EVENTS: { [E in PortEventName]: (d: unknown) => boolean } = {
   connected: (d) => d === null,
   mainnetDemo: (d) => d === null || isMainnetDemoState(d),
-  mainnetDemoPrices: (d) => parseMainnetDemoPagePrices(d, null) !== null,
+  mainnetDemoPrices: (d) => parseMainnetDemoPricesEvent(d, null) !== null,
   ready: (d) =>
     isPlainObject(d) && (d.warning === undefined || d.warning === 'storage_unavailable') && (d.timings === undefined || isTimings(d.timings)) && isStatusResult(d, ['warning', 'timings']),
   accountsChanged: (d) => isPlainObject(d) && exactKeys(d, ['addresses']) && (d.addresses === null || isPortAddresses(d.addresses)),
@@ -1467,6 +1497,14 @@ export interface WindowMessageMap {
    * signal. Carries nothing but the stage; the popup takes it only from vaultOrigin and a window it signalled.
    */
   'hana:auth-progress-ack': { stage: 'google' | 'email_code' | 'passkey' | 'relayed' | 'back' | 'left' };
+  /**
+   * Approval popup → vault, immediately before its hana:approve-hello (messages from one window arrive in order): this
+   * window takes `ownAddresses` with the `sui` and `solana` keys (`own: 2`), and also a Sodax deposit from Solana with
+   * its details, `sodaxData` (`own: 3`). The vault sends the wide form only to a window that said so, and the details
+   * only to one that said 3, each only beside a request that needs it; an older vault ignores the message (a type it
+   * doesn't list), and an older window never sends it, so it gets exactly the older message.
+   */
+  'hana:approve-takes': { own: 2 | 3 };
   'hana:approve-hello': Record<string, never>;
   'hana:approve-request': {
     id: string;
@@ -1498,6 +1536,11 @@ export interface WindowMessageMap {
      * the demo allows. Absent otherwise, so the message is exactly the older one.
      */
     mainnetDemo?: true;
+    /**
+     * With `mainnetDemo`: the vault's one Sonic switch is on (core mainnetDemoSonicOn), so the window reads a Sonic
+     * request with the Sonic config and its lists of networks name Sonic. Absent otherwise.
+     */
+    mainnetDemoSonic?: true;
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1550,6 +1593,23 @@ export interface WindowMessageMap {
      * digest, the bytes and the Approve button are the same with it or without it. Only the reviewed program calls read it (with the window's switch `reviewedPrograms` on).
      */
     ownAddresses?: OwnAddresses;
+    // Plan piece M5g.
+    /**
+     * A Sodax deposit from Sui that hands over whole coins, in the staff mainnet demo: the coins and their total as
+     * both of the vault's mainnet providers gave it (SuiWholeCoinField), so the window can read the deposit with its
+     * amount, show it and value it against the cap. Only beside the wide `ownAddresses` (a window that said it takes
+     * them), on a Sui transaction. The window's reader uses it only when its coins are exactly the deposit's (id,
+     * version and digest); like `ownAddresses` it is no part of what is approved.
+     */
+    suiWholeCoin?: SuiWholeCoinField;
+    /**
+     * A Sodax deposit from Solana in the staff mainnet demo: the details the app handed over with it (the request's
+     * `sodaxData`, as the port took it), so the window can read the deposit. Only beside the wide `ownAddresses` (a
+     * window that said `own: 3`), on a Solana transaction. Only their keccak256 is trusted, against the hash the signed
+     * bytes hold: the window must not show or value anything from them before that check passes. Like `ownAddresses`
+     * it is no part of what is approved (the bytes bind its hash).
+     */
+    sodaxData?: SodaxDataHex;
   };
   'hana:approve-result': { id: string; approved: boolean; digest: Uint8Array };
   'hana:approve-bye': Record<string, never>;
@@ -1632,6 +1692,8 @@ export interface WindowMessageMap {
     testApp?: true;
     /** The mainnet demo is on for it (as in hana:approve-request). */
     mainnetDemo?: true;
+    /** With `mainnetDemo`: the vault's Sonic switch is on (as in hana:approve-request). */
+    mainnetDemoSonic?: true;
     /**
      * The app's logo (logo.ts), shown beside its name; present only when the app has one on the files origin
      * the vault's build pins, so an app without a logo sends exactly the message older pages take.
@@ -1841,16 +1903,20 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isBytes(m.relayKey, 32, 32),
   'hana:auth-progress': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
   'hana:auth-progress-ack': (m) => exactKeys(m, ['v', 't', 'stage']) && isAuthProgressStage(m.stage),
+  'hana:approve-takes': (m) => exactKeys(m, ['v', 't', 'own']) && (m.own === 2 || m.own === 3),
   'hana:approve-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:approve-request': (m) => {
-    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses'])) return false;
+    if (!exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'kind', 'chain', 'address', 'bytes', 'context', 'position', 'queued'], ['autoApprove', 'testApp', 'mainnetDemo', 'mainnetDemoSonic', 'logoUrl', 'supportId', 'emailShared', 'demoPrices', 'partnerLabels', 'partnerLabelFacts', 'otherApps', 'otherAppsUnknown', 'frame', 'autoApprovePaused', 'ownAddresses', 'suiWholeCoin', 'sodaxData'])) return false;
     if (!otherAppsFields(m)) return false;
+    if (m.suiWholeCoin !== undefined && (m.kind !== 'sui_tx' || m.chain !== 'sui' || m.ownAddresses === undefined || !isSuiWholeCoinField(m.suiWholeCoin))) return false;
     if (m.ownAddresses !== undefined && !isOwnAddresses(m.ownAddresses, m.kind, m.chain, m.address)) return false;
+    if (m.sodaxData !== undefined && (m.kind !== 'solana_tx' || m.chain !== 'solana' || m.ownAddresses === undefined || !isSodaxDataHex(m.sodaxData))) return false;
     if (m.frame !== undefined && !isFrameSite(m.frame, m.parentOrigin)) return false;
     if (m.autoApprovePaused !== undefined && (m.autoApprovePaused !== true || m.autoApprove !== undefined)) return false;
     if (m.partnerLabels !== undefined && !isLabelTexts(m.partnerLabels)) return false;
     if (m.partnerLabelFacts !== undefined && (m.partnerLabels === undefined || !isLabelFacts(m.partnerLabelFacts))) return false;
     if (m.mainnetDemo !== undefined && (m.mainnetDemo !== true || m.testApp !== true)) return false;
+    if (m.mainnetDemoSonic !== undefined && (m.mainnetDemoSonic !== true || m.mainnetDemo !== true)) return false;
     if (m.demoPrices !== undefined && !isPlainObject(m.demoPrices)) return false;
     if (m.logoUrl !== undefined && !isLogoUrl(m.logoUrl)) return false;
     if (m.emailShared !== undefined && m.emailShared !== true) return false;
@@ -1893,11 +1959,12 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isWalletChain(m.chain) &&
     isAddressFor(m.chain, m.address),
   'hana:consent-request': (m) =>
-    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'logoUrl', 'otherApps', 'otherAppsUnknown', 'frame']) &&
+    exactKeys(m, ['v', 't', 'id', 'appName', 'parentOrigin', 'policy', 'policyId', 'expiresAtMs', 'position', 'queued'], ['testApp', 'mainnetDemo', 'mainnetDemoSonic', 'logoUrl', 'otherApps', 'otherAppsUnknown', 'frame']) &&
     otherAppsFields(m) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)) &&
     (m.testApp === undefined || m.testApp === true) &&
     (m.mainnetDemo === undefined || (m.mainnetDemo === true && m.testApp === true)) &&
+    (m.mainnetDemoSonic === undefined || (m.mainnetDemoSonic === true && m.mainnetDemo === true)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     isRequestId(m.id) &&
     isAppName(m.appName) &&
@@ -1979,29 +2046,39 @@ function isLabelFacts(v: unknown): boolean {
 }
 
 /**
- * The user's own addresses on the two chains a Sodax deposit can deliver to, as the vault's session holds them: the
- * EVM address in its EIP-55 form and the Stellar account (G…). The vault sends them beside a request it reads as a
- * Sodax deposit with hub calls (sodaxOwnAddresses), so the approval window can prove with its own reading of the bytes
- * that what comes out is delivered to the user (the Sodax rows).
+ * The user's own addresses a Sodax deposit can deliver to, as the vault's session holds them: the EVM address in its
+ * EIP-55 form and the Stellar account (G…) always; the Sui address (0x and 64 lowercase hex) and the Solana address
+ * (base58) only in the wide form. The vault sends them beside a request it reads as a Sodax deposit with hub calls
+ * (sodaxOwnAddresses), so the approval window can prove with its own reading of the bytes that what comes out is
+ * delivered to the user (the Sodax rows). The wide form goes only to a window that said it takes it
+ * (hana:approve-takes), and only beside a request that needs it: one signed on Sui, or one paying out on Sui or Solana.
  */
 export interface OwnAddresses {
   readonly evm: string;
   readonly stellar: string;
+  readonly sui?: string;
+  readonly solana?: string;
 }
 
 /**
- * `ownAddresses` on an approve request: exactly `{evm, stellar}`, the EVM address in its EIP-55 form only (no
- * lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or muxed address), on an EVM
- * or Stellar transaction only, and the signing chain's own equal to the request's `address`, which the digest binds
- * (so the field can't disagree with what is approved). Anything else and the whole message is refused: a window drops
- * a request it can't parse, so nothing is approved from it.
+ * `ownAddresses` on an approve request: `{evm, stellar}` with optional `sui` and `solana`, nothing else; the EVM address
+ * in its EIP-55 form only (no lowercase or uppercase spelling), a Stellar account (G…, canonical StrKey; no contract or
+ * muxed address), a canonical Sui address, a Solana address; on an EVM, Stellar, Sui or Solana transaction only, and the
+ * signing chain's own equal to the request's `address`, which the digest binds (so the field can't disagree with what
+ * is approved): a Sui transaction must carry `sui`, a Solana one `solana`. Anything else and the whole message is refused: a window drops a
+ * request it can't parse, so nothing is approved from it.
  */
 export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, address: unknown): v is OwnAddresses {
-  if (!isPlainObject(v) || !exactKeys(v, ['evm', 'stellar'])) return false;
+  if (!isPlainObject(v) || !exactKeys(v, ['evm', 'stellar'], ['sui', 'solana'])) return false;
   if (typeof v.evm !== 'string' || typeof v.stellar !== 'string' || !isStellarAddress(v.stellar) || !isEvmAddress(v.evm)) return false;
   if (checksumEvmAddress(parseEvmAddress(v.evm)) !== v.evm) return false;
-  if (!((kind === 'evm_tx' && chain === 'evm') || (kind === 'stellar_tx' && chain === 'stellar'))) return false;
-  return (chain === 'evm' ? v.evm : v.stellar) === address;
+  if (v.sui !== undefined && (typeof v.sui !== 'string' || !isSuiAddress(v.sui))) return false;
+  if (v.solana !== undefined && (typeof v.solana !== 'string' || !isSolanaAddress(v.solana))) return false;
+  if (kind === 'evm_tx' && chain === 'evm') return v.evm === address;
+  if (kind === 'stellar_tx' && chain === 'stellar') return v.stellar === address;
+  if (kind === 'sui_tx' && chain === 'sui') return v.sui !== undefined && v.sui === address;
+  if (kind === 'solana_tx' && chain === 'solana') return v.solana !== undefined && v.solana === address;
+  return false;
 }
 
 /**
@@ -2012,8 +2089,62 @@ export function isOwnAddresses(v: unknown, kind: unknown, chain: unknown, addres
 export function ownAddressesOf(msg: Pick<WindowMessage<'hana:approve-request'>, 'kind' | 'chain' | 'address' | 'ownAddresses'>): OwnAddresses | null {
   const own = msg.ownAddresses;
   if (own === undefined || !isOwnAddresses(own, msg.kind, msg.chain, msg.address)) return null;
-  return { evm: own.evm, stellar: own.stellar };
+  return { evm: own.evm, stellar: own.stellar, ...(own.sui !== undefined ? { sui: own.sui } : {}), ...(own.solana !== undefined ? { solana: own.solana } : {}) };
 }
+
+/** `suiWholeCoin` on an approve request: decimal strings for the u64s, so the message stays plain data. */
+export interface SuiWholeCoinField {
+  readonly coins: readonly { readonly objectId: string; readonly version: string; readonly digest: string }[];
+  readonly amount: string;
+}
+
+/** The most coins one whole-coin deposit can name (a merge of every token coin a batch may ask about). */
+const SUI_WHOLE_COIN_MAX_COINS = 64;
+const U64_TEXT = /^(?:0|[1-9]\d{0,19})$/u;
+const isU64Text = (v: unknown): v is string => typeof v === 'string' && U64_TEXT.test(v) && BigInt(v) <= 0xffff_ffff_ffff_ffffn;
+const isSuiDigestText = (v: unknown): boolean => {
+  if (typeof v !== 'string' || v.length > 44) return false;
+  try {
+    return base58.decode(v).length === 32;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * `suiWholeCoin`: exactly `{coins, amount}`; 1 to 64 coins, each exactly `{objectId, version, digest}` with a canonical
+ * Sui object id, a u64 version and a digest of 32 bytes in base58, no id twice; an amount above 0 that fits a u64.
+ */
+export function isSuiWholeCoinField(v: unknown): v is SuiWholeCoinField {
+  if (!isPlainObject(v) || !exactKeys(v, ['coins', 'amount'])) return false;
+  if (!isU64Text(v.amount) || v.amount === '0' || !Array.isArray(v.coins) || v.coins.length === 0 || v.coins.length > SUI_WHOLE_COIN_MAX_COINS) return false;
+  const ids = new Set<string>();
+  for (const c of v.coins as unknown[]) {
+    if (!isPlainObject(c) || !exactKeys(c, ['objectId', 'version', 'digest'])) return false;
+    if (typeof c.objectId !== 'string' || !isSuiAddress(c.objectId) || !isU64Text(c.version) || !isSuiDigestText(c.digest) || ids.has(c.objectId)) return false;
+    ids.add(c.objectId);
+  }
+  return true;
+}
+
+/** A whole coin's amount for the wire (the vault's side of SuiWholeCoinField). */
+export function suiWholeCoinField(w: { readonly coins: readonly { readonly objectId: string; readonly version: bigint; readonly digest: string }[]; readonly amount: bigint }): SuiWholeCoinField {
+  return { coins: w.coins.map((c) => ({ objectId: c.objectId, version: c.version.toString(), digest: c.digest })), amount: w.amount.toString() };
+}
+
+/**
+ * The window's one way to read `suiWholeCoin`: the coins and amount as the deposit reader takes them
+ * (SodaxSuiReadOptions.wholeCoin), only when the message carries a field that passes isSuiWholeCoinField again on a
+ * Sui transaction; null otherwise (the deposit then reads as unread, with no Approve, as before).
+ */
+export function suiWholeCoinOf(msg: Pick<WindowMessage<'hana:approve-request'>, 'kind' | 'chain' | 'suiWholeCoin'>): { coins: { objectId: string; version: bigint; digest: string }[]; amount: bigint } | null {
+  const w = msg.suiWholeCoin;
+  if (w === undefined || msg.kind !== 'sui_tx' || msg.chain !== 'sui' || !isSuiWholeCoinField(w)) return null;
+  return { coins: w.coins.map((c) => ({ objectId: c.objectId, version: BigInt(c.version), digest: c.digest })), amount: BigInt(w.amount) };
+}
+
+/** Whether `own` is the wide form (hana:approve-takes): it carries a Sui or a Solana address. */
+export const isWideOwnAddresses = (own: OwnAddresses): boolean => own.sui !== undefined || own.solana !== undefined;
 
 function isAutoApproveNote(v: unknown): v is AutoApproveNote {
   return (

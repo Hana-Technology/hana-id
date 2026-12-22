@@ -16,7 +16,7 @@ import type { BrowserContext, Page, Route, TestInfo } from '@playwright/test';
 import type { GoogleStub } from '../src/google-stub.ts';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, ISSUER_URL, NEAR_RPC, NEAR_RPC_FALLBACK } from '../src/stack.ts';
 import { type RequestLog, chainView, chooseAccount, clickAction, clickClosing, clickMayClose, clickUntilTaken, closeOf, expect, guardedClick, login, newApp, okValue, openPartner, runAction, test, waitPersisted, walletDirectory } from './fixtures.ts';
-import { HOME_CORS, homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
+import { HOME_CORS, LOCAL_KEYS, MARKER_ONLY, homeRow, homeTab, routeApps, shots, signIn } from './home-steps.ts';
 
 // Never retried (D985): timing-dependent security checks (the guarded key reveal, the key erased on leaving), where a
 // pass on a second try is a regression, not flakiness. `pnpm verify` gives every other spec one retry.
@@ -210,8 +210,10 @@ test('a wallet made by a partner login is opened in Passport Home and its Stella
   await expect(home.locator('#home-export-ended')).toHaveText('Your key was erased from this page.');
   await expect(s.secret).toHaveCount(0);
   await expectNoKey(home, seed);
-  // Nothing was stored, and nothing more was sent.
-  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length }))).toEqual({ session: 0, local: 0 });
+  // Nothing was stored (the auth origin's one entry is the partner sign-in's marker: a version and a time), and nothing
+  // more was sent.
+  expect(await home.evaluate(() => sessionStorage.length)).toBe(0);
+  expect(await home.evaluate(LOCAL_KEYS)).toEqual(MARKER_ONLY);
   expect(homeLogins(requests)).toBe(1);
 });
 
@@ -262,7 +264,8 @@ test('D893, D895: the browser’s Back out of an open wallet’s “Move wallet�
   await expect(home.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
   await expect(home.locator(`.home-row[data-scope="${scopeId}"]`)).toBeFocused();
   await expectNoKey(home, key);
-  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length, url: location.href, state: history.state as unknown }))).toEqual({ session: 0, local: 0, url: `${AUTH_ORIGIN}/home`, state: null });
+  expect(await home.evaluate(() => ({ session: sessionStorage.length, url: location.href, state: history.state as unknown }))).toEqual({ session: 0, url: `${AUTH_ORIGIN}/home`, state: null });
+  expect(await home.evaluate(LOCAL_KEYS)).toEqual(MARKER_ONLY);
 });
 
 test('D895, D901: leaving “Move wallet” by another tab or by “Your wallets” erases the opened key from the page; Forward back to it shows it collapsed', async ({ page, context, google, requests, browserName }) => {
@@ -328,9 +331,10 @@ test('D895, D901: leaving “Move wallet” by another tab or by “Your wallets
   await home.goBack();
   await expect(home.getByRole('heading', { level: 1, name: 'Your wallets' })).toBeVisible();
   await expectNoKey(home, key);
-  // Three opens, three derives; nothing kept anywhere.
+  // Three opens, three derives; nothing kept anywhere (but the partner sign-in's marker: a version and a time).
   expect(homeLogins(requests)).toBe(3);
-  expect(await home.evaluate(() => ({ session: sessionStorage.length, local: localStorage.length }))).toEqual({ session: 0, local: 0 });
+  expect(await home.evaluate(() => sessionStorage.length)).toBe(0);
+  expect(await home.evaluate(LOCAL_KEYS)).toEqual(MARKER_ONLY);
 });
 
 // ---- a linked sign-in method ----

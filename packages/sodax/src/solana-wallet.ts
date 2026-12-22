@@ -13,8 +13,9 @@
 // | solana:signMessage | one message from the connected account: core's message rule, then `hana.solana.signMessage`. Returns `{ signedMessage, signature, signatureType: 'ed25519' }` |
 //
 // Left out on purpose: `solana:signAndSendTransaction` (Journear only signs; the wallet adapter sends through the app's
-// own connection) and `solana:signIn`. Journear signs only a plain SOL send or a token send, so every Sodax action on
-// Solana (a deposit, a message to the hub) is refused by the rule before any window.
+// own connection) and `solana:signIn`. The wallet signs only a plain SOL send or a token send, so every Sodax action on
+// Solana (a deposit, a message to the hub) is refused by the rule before any window; a deposit in words that name the
+// provider's signAndSendSodaxDeposit (a wallet is never handed the details a deposit needs).
 //
 // Registering hands the wallet object to every script on the page, so `unregister` is the boundary: after it, every
 // feature refuses (4900) and `accounts` is empty, whoever still holds the object or registered it elsewhere. A request
@@ -24,11 +25,11 @@
 // The Wallet Standard types below are written out (no Solana or Wallet Standard package at run time or in the published
 // declarations); test/solana-wallet.test.ts checks they fit `@solana/wallet-standard-features` and the wallet adapter's
 // `WalletAdapterCompatibleStandardWallet`.
-import { ErrorCode, base64Decode, bytesEqual, parseSolanaAddress } from '@hana-id/core';
+import { ErrorCode, SOLANA_MAINNET_OFF, base64Decode, bytesEqual, parseSolanaAddress } from '@hana-id/core';
 import type { HanaAddresses } from '@hana-id/web';
 import { HANA_ID_NAME, HanaError, RpcCode } from '@hana-id/web';
 import { SODAX_SOLANA_CHAINS, type SodaxSolanaHana, type SodaxSolanaNetwork, checkSolanaMessage, networkMessage, signSolanaTransaction, solanaAddress, solanaNetwork } from './solana-sign.ts';
-import { STANDARD_WALLET_ICON, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
+import { STANDARD_WALLET_ICON, listsMainnetAccount, type StandardIdentifier, type StandardWallet, type StandardWalletAccount, type StandardWalletIcon, type StandardWalletWindow, registerStandardWallet } from './wallet-standard.ts';
 
 /** `solana:signTransaction`'s and `solana:signMessage`'s input account, as an app passes it back. */
 type InputAccount = Pick<StandardWalletAccount, 'address'>;
@@ -88,7 +89,11 @@ export interface SodaxSolanaStandardWallet extends StandardWallet {
 }
 
 export interface SodaxSolanaWalletConfig {
-  /** The network the wallet signs for: `'devnet'`, the only one Journear signs Solana transactions for, for now. */
+  /**
+   * The network the wallet signs for, and its only chain (`solana:devnet` or `solana:mainnet`): `'devnet'`, or
+   * `'mainnet'` for Journear's staff mainnet demo. Journear Passport's vault refuses a mainnet request from any other
+   * app (4100 `mainnet_not_allowed`) before any window; this entry never decides that.
+   */
   network: SodaxSolanaNetwork;
 }
 
@@ -121,7 +126,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
  *
  * Every signature goes through Journear's approval window, and only a plain SOL send or a token send is signed: any
  * other transaction (every Sodax swap, deposit or message on Solana) is refused before the window opens (4100, with
- * `data.reason`). "Disconnect" in a wallet list forgets the account there; it doesn't sign the user out.
+ * `data.reason`). A Sodax deposit is signed only through createSodaxSolanaProvider's signAndSendSodaxDeposit. "Disconnect" in a wallet list forgets the account there; it doesn't sign the user out.
  */
 export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSolanaWalletConfig): SodaxSolanaWalletRegistration {
   if (!isObject(hana) || !isObject(hana.solana) || typeof hana.login !== 'function' || typeof hana.on !== 'function' || typeof hana.removeListener !== 'function') {
@@ -158,7 +163,7 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
   };
 
   const current = (): StandardWalletAccount | null => {
-    const address = live && connected ? hana.solana.address : null;
+    const address = live && connected && listsMainnetAccount(hana, network) ? hana.solana.address : null;
     return address === null ? null : accountFor(address);
   };
 
@@ -189,6 +194,9 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     report();
   };
   hana.on('accountsChanged', onAccounts);
+  // A mainnet entry lists the account only in the staff demo: it follows the demo's state.
+  const onDemo = (): void => report();
+  if (network === 'mainnet') hana.on('mainnetDemoChanged', onDemo);
 
   const alive = (): void => {
     if (!live) throw new HanaError(ErrorCode.disconnected, UNREGISTERED);
@@ -213,6 +221,11 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     if (isObject(input) && input.silent === true) {
       if (hana.solana.address !== null) connected = true;
     } else {
+      // A mainnet entry for an app known to be outside the staff demo: refused before the sign-in window, in the
+      // vault's own words (advisory: the vault stays the gate). Not known yet: sign-in goes on.
+      if (network === 'mainnet' && hana.mainnetDemoKnown === true && hana.mainnetDemo == null) {
+        throw new HanaError(ErrorCode.unauthorized, SOLANA_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      }
       // In the call, before any await: from a click the sign-in window opens in it.
       await hana.login();
       alive();
@@ -295,6 +308,7 @@ export function registerSodaxSolanaWallet(hana: SodaxSolanaHana, config: SodaxSo
     live = false;
     connected = false;
     hana.removeListener('accountsChanged', onAccounts);
+    if (network === 'mainnet') hana.removeListener('mainnetDemoChanged', onDemo);
     report();
     listeners.clear();
     leave();

@@ -129,6 +129,27 @@ export function portsFrom(base: number) {
      * (tests/approval-reviewed-programs.spec.ts routes that origin here).
      */
     reviewedProgramsAuth: base + 45,
+    /**
+     * The Solana and Sui mainnet demo env (SOLSUI_ENV): E2E_ENV with the `solana` and `sui` blocks, their mainnet
+     * providers and both `demoSends` flags on (this test env only; no manifest sets them). Its vault, its auth pages and an
+     * API Worker with the two chains' wallets on, each served as if at E2E_ENV's own origin; a spec's browser context
+     * routes those origins here (tests/mainnet-demo-solsui.spec.ts), and every other spec keeps E2E_ENV's.
+     */
+    solsuiVault: base + 46,
+    solsuiAuth: base + 47,
+    solsuiApi: base + 48,
+    /**
+     * The preview env's auth pages (PREVIEW_ENV's build, the EVM preview switched on) served behind E2E_ENV's own auth
+     * origin, like the reject-first pages: the live smoke runner's own test (apps/live-smoke runner/e2e) routes that
+     * origin here, so the test calls page's real flow (page → SDK → vault → this window) runs with the preview on.
+     */
+    liveSmokePreviewAuth: base + 49,
+    /**
+     * The auth pages of the Sonic switch-on env (PREVIEW_SONIC_ENV): PREVIEW_ENV with Sonic's one switch on, its
+     * `evmMainnetPreview` naming 146 beside Base, so the window's Sonic swap, its bridge and their preview have a build of
+     * their own (tests/approval-preview-mainnet-demo-sonic.spec.ts), and PREVIEW_ENV keeps Sonic off.
+     */
+    previewSonicAuth: base + 4,
     evm: base + 50,
   });
 }

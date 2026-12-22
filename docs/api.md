@@ -412,18 +412,22 @@ with:
     "USDC": { "usdMicros": "1048950", "source": "live" },
     "EURC": { "usdMicros": "1165500", "source": "live" },
     "SOL": { "usdMicros": "56112000", "source": "live" },
-    "SUI": { "usdMicros": "1617000", "source": "live" } } }
+    "SUI": { "usdMicros": "1617000", "source": "live" },
+    "S": { "usdMicros": "25935", "source": "live" },
+    "USDT": { "usdMicros": "1049790", "source": "live" } } }
 ```
 
-Exactly these six assets (SOL and SUI since M3a, D1167; the vault refuses a book with any other set, so a four-asset
-answer from an older API is the fixed table). CoinGecko is asked for all six in one call; each asset falls back to the
-fixed table on its own. The vault tells the SDK's page only the four-asset view (ETH, XLM, USDC, EURC): a 0.9.0 SDK
-drops any other book.
+Exactly these eight assets (SOL and SUI since M3a, D1167; S, Sonic's coin, and USDT for Sonic mainnet, CoinGecko ids
+`sonic-3` and `tether`; the vault refuses a book with any other set, so a four- or six-asset answer from an older API
+is the fixed table, as an eight-asset answer is to an older vault). CoinGecko is asked for all eight in one call; each
+asset falls back to the fixed table on its own. A token is valued at its price asset's entry (wS at `S`, WETH on Sonic
+at `ETH`); there is no entry per token. The vault tells an SDK from 0.10.0 the whole book, and an older one only the four-asset view (ETH, XLM, USDC, EURC): a
+0.9.0 SDK drops any other book.
 
 `usdMicros` is USD × 10⁶ in decimal. `source` is `live` (`src/mainnet-demo-prices.ts`: CoinGecko's price × 1.05, rounded
 up, clamped per asset to its floor and ceiling) or `fixed` (`@hana-id/core`'s table, per asset, when no live price is
 usable); `atMs` is the oldest live price's own time, or `null` when every asset is fixed. Prices are fetched at most
-once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v2` since the six-asset
+once per isolate per 5 minutes (Cache API too, so per colo where it is available; its key is `…/v3` since the eight-asset
 book, so an entry cached by an older build is never read) and a price older than 15 minutes
 isn't used; a request with nothing cached waits at most 1.2 s for a refresh, then answers the table with the refresh
 continuing in the background. CoinGecko isn't called for any other request, or outside a dev env on testnet. The
@@ -1071,13 +1075,13 @@ page is one (packages/web `vault/frame.ts`).
 
 Headers: `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
 font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors <origins | 'none'>; connect-src <API_URL origin>
-<NEAR_RPC origin> [<NEAR_RPC_FALLBACK origin>] https://www.googleapis.com [<EMAIL_ISSUER_URL origin>]` (the issuer only when it isn't the API's own origin: the vault calls google-match, batch 8b; a malformed `EMAIL_ISSUER_URL` is a `503 misconfigured` page), `cross-origin-resource-policy: cross-origin`, `cache-control: no-store`,
+<NEAR_RPC origin> [<NEAR_RPC_FALLBACK origin> [<each NEAR_RPC_FALLBACK_SPARES origin>]] https://www.googleapis.com [<EMAIL_ISSUER_URL origin>]` (the issuer only when it isn't the API's own origin: the vault calls google-match, batch 8b; a malformed `EMAIL_ISSUER_URL` is a `503 misconfigured` page), `cross-origin-resource-policy: cross-origin`, `cache-control: no-store`,
 `referrer-policy: no-referrer`, `x-content-type-options: nosniff`, `permissions-policy: publickey-credentials-get=(),
 publickey-credentials-create=()` (the vault's frame never asks for a passkey; passkey piece 6-1).
 
 Errors are an empty HTML page with `frame-ancestors 'none'` and no config: `403` (`unknown_app`, `app_suspended`,
 `scope_conflict`, `too_many_origins` > 20), `503` (`config_unavailable`, `misconfigured` when `API_URL` or `NEAR_RPC`
-is missing or not a URL, or `NEAR_RPC_FALLBACK` is set but not a URL). The code is in the log line, not the body.
+is missing or not a URL, `NEAR_RPC_FALLBACK` is set but not a URL, or `NEAR_RPC_FALLBACK_SPARES` is set but not a JSON array of 1 or 2 URLs). The code is in the log line, not the body.
 
 ### Page Workers (`src/pages/`) · B
 
@@ -1094,11 +1098,11 @@ One thin Worker per Hana origin in every env (D66; `workers.dev` in dev envs, a 
 | auth | `/login/callback` | `login/callback.html` with `frame-ancestors 'none'; connect-src <API_URL> [https://oauth2.googleapis.com]` (Google's tokeninfo only when `EMAIL_ISSUER_URL` is set and valid: under `'token_first'` the callback reads the access token's `sub` there, D270; the built page's `<meta>` policy lists the same, `packages/web/src/auth/pages.ts`) |
 | auth | `/login`, `/approve` | `<path>.html` with `frame-ancestors 'none'` (neither fetches anything; the login popup makes no API call, D77) |
 | auth | `/share-email` | `share-email.html` with `frame-ancestors 'none'; connect-src <API_URL>` (D411, D442: the email sharing sheet reads the sealed address from `/v1/identity/email-consent/preview`, nothing else) |
-| auth | `/home` | `home.html` with `Cross-Origin-Opener-Policy: same-origin-allow-popups` (D558; no other auth page sends COOP) and `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com [<EMAIL_ISSUER_URL>]` (Hana Home, H7, H8 and H10, D551, D583, D622: `/v1/home/*`, the login relay's read, Google's JWKS for its own token check, the NEAR RPC origins, read only when the user opens a wallet, and in an env with an email issuer the issuer's Home route, `resend` and `verify` for its email sign-in: `/export`'s list plus the issuer; a malformed `EMAIL_ISSUER_URL` is left out, so only the email sign-in fails, D669) |
+| auth | `/home` | `home.html` with `Cross-Origin-Opener-Policy: same-origin-allow-popups` (D558; no other auth page sends COOP) and `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK> [<NEAR_RPC_FALLBACK_SPARES origins>]] https://www.googleapis.com [<EMAIL_ISSUER_URL>]` (Hana Home, H7, H8 and H10, D551, D583, D622: `/v1/home/*`, the login relay's read, Google's JWKS for its own token check, the NEAR RPC origins, read only when the user opens a wallet, and in an env with an email issuer the issuer's Home route, `resend` and `verify` for its email sign-in: `/export`'s list plus the issuer; a malformed `EMAIL_ISSUER_URL` is left out, so only the email sign-in fails, D669) |
 | auth | `/home/callback` | `home/callback.html` with `frame-ancestors 'none'; connect-src <API_URL>` (H10, D491, D619: Hana Home's exit Google client's only redirect URI; it relays an ID token of that client with the nonce its sign-in child stored, to the login relay, and closes; no COOP, no logo) |
 | auth | logo pages: `/login`, `/login/email`, `/approve`, `/export`, `/share-email`, `/home` | with `FILES_ORIGIN` set (the manifest's `files.origin`, C11, D306), the base policy's `img-src 'self' data:` becomes `img-src 'self' data: <FILES_ORIGIN origin>` (in place, one `img-src`); the build's `<meta>` policy does the same from `HanaEnv.filesOrigin`. `/login/callback` never. A `FILES_ORIGIN` that isn't an origin is left out and logged (`files_origin_misconfigured`), the page still served |
 | auth | `/login/email` | `login/email.html` with `frame-ancestors 'none'; connect-src [<EMAIL_ISSUER_URL origin>] <API_URL>` (the email step, batch 8a: the issuer's `start`, `resend`, `verify` and the relay write; the auth Worker's `EMAIL_ISSUER_URL` is set by `gen` from `emailIssuer`, and a malformed one is a `503` page) |
-| auth | `/export` | `export.html` with `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK>] https://www.googleapis.com` |
+| auth | `/export` | `export.html` with `frame-ancestors 'none'; connect-src <API_URL> <NEAR_RPC> [<NEAR_RPC_FALLBACK> [<NEAR_RPC_FALLBACK_SPARES origins>]] https://www.googleapis.com` |
 | auth | `/email/unlock`, `/email/confirm` | `email/unlock.html`, `email/confirm.html` with `frame-ancestors 'none'; connect-src <EMAIL_ISSUER_URL origin>` (D866: the staff unlock and unsuppress mails' pages; each makes one `POST` to the issuer when its button is pressed, nothing else; no issuer configured or a malformed URL: no `connect-src`, and the page says something went wrong). No logo |
 | both | `/.well-known/hana-build` | `{"build": "<id>" \| null}` (D384): the build id this Worker was deployed with (`HANA_BUILD`, set only by `deploy:pages`; `null` when unset or not an id), `application/json`, `no-store`, the 404's headers (`frame-ancestors 'none'`, `nosniff`); never reaches the assets or the API |
 | both | any other path | a static asset, never HTML (`*.html` and `text/html` → `404`) |
@@ -1307,12 +1311,18 @@ without the route answers `404 not_found` without CORS headers, so a browser see
 
 From the vault page only (`Origin: VAULT_ORIGIN`, `x-hana-key`, `x-hana-parent-origin`, as `/v1/vault/*`; the vault
 limits apply), and proven by the session that signed (as `/v1/identity/token`, after the security review of 2026-11-06). Body, exactly:
-`{chain: "evm" | "stellar", network: "8453" | "42161" | "pubnet", kind: "evm_tx" | "stellar_tx", usdMicros, sessionPublicKey:
-number[32], issuedAtMs, nonce: number[16], signature: number[64], walletProof: {address, signature}}` (`usdMicros` a
-decimal string, at most the cap 9990000; `network` a chain id in its plain decimal form, one of `MAINNET_DEMO_EVM_CHAINS`, else
-`400 bad_request`). Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
+`{chain: "evm" | "stellar" | "solana" | "sui", network: "8453" | "42161" | "pubnet" | "mainnet", kind: "evm_tx" | "stellar_tx" |
+"solana_tx" | "sui_tx", usdMicros, sessionPublicKey: number[32], issuedAtMs, nonce: number[16], signature: number[64],
+walletProof: {address, signature}}` (`usdMicros` a decimal string, at most the cap 9990000; `network` for EVM a chain id
+in its plain decimal form, one of `MAINNET_DEMO_EVM_CHAINS`, for Stellar `pubnet`, for Solana and Sui `mainnet`, each
+with its own chain's kind, else `400 bad_request`; `walletProof.address` at most 66 characters, its `signature` 65 bytes
+for EVM, 64 for Stellar and Solana, 97 for Sui (flag, signature, public key); the body at most 2,048 bytes). Solana and
+Sui since M3b (migration 0061): the API takes them; the vault sends a Solana one since M3d (its proof made with the
+signature) and a Sui one since M3e (the same way), both off until the Tech Lead's switch-on. Checks, in order: the shape; `issuedAtMs` within ±60 s (`400 stale_proof`);
 the session key's Ed25519 signature over `identityMessage` with `mainnetDemoEventPayload` (the event and the wallet
-proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); the wallet proof by the address's own key for
+proof; `401 invalid_signature`); the demo on (`409 mainnet_demo_off`); for Solana or Sui, the env's wallet switch for
+that chain on (`SOLANA_WALLETS` / `SUI_WALLETS` `"on"`, each opening only its own chain; else `409 mainnet_demo_off`);
+the wallet proof by the address's own key for
 this session key and app (`400 bad_wallet_proof`: another user's address can't be named); the session live on chain in
 the app's scope (`410 session_ended`, `403 scope_mismatch`); the proof unused (`409 proof_replayed`, a single-use
 marker per session key); the app's hourly cap. Stores a `mainnet_signature` row with the session's user (its account
@@ -1327,7 +1337,7 @@ still the vault's word (the API never sees it); staff see the rows as "reported 
 | 400 | `bad_wallet_proof` | the wallet proof isn't the address's own for this session key and app |
 | 401 | `invalid_signature` | the session key didn't sign this event |
 | 403 | `origin_not_allowed`, `scope_mismatch` | not the vault page, a parent origin the app doesn't allow, or a session of another scope |
-| 409 | `mainnet_demo_off` | the app doesn't have the demo on (or the env can't have it) |
+| 409 | `mainnet_demo_off` | the app doesn't have the demo on (or the env can't have it), or a Solana or Sui report where the env has that chain's wallets off |
 | 409 | `proof_replayed` | this session proof was already used |
 | 410 | `session_ended` | no live session for the key on chain |
 | 429 | `rate_limited` | more than 120 reports for the app this hour (`mainnet_demo:hour`) |
@@ -3971,7 +3981,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `end_user_apps` (W, D919) | (`user_id` → end_users `ON DELETE CASCADE`, `app_id` → apps `ON DELETE CASCADE`, as `name_shares`) PK, `app_sub` (`u<digit>_…`, 25 characters: the User ID that app gives the person, `u1_` today, a `u2_` re-key allowed; indexed), `support_code` (8 Crockford characters; indexed), `first_seen_at`, `last_seen_at` (MIN and MAX of every write; both IDs rewritten with every write, from the env's key); `app_id` indexed (a soft delete cascades nothing: the rows outlive an app's deletion by 30 days). Which apps of a marked scope a person signed in on, with that app's IDs (the scope-level ones for a `'scope'` app): upserted in the directory's batch after `/v1/login` (`syncAfterLogin`, and the linked login's `syncAccount`) and `/v1/wallets/record`, by an `INSERT … SELECT` that writes only for an app of a marked scope and picks the ID by the stored mode (7 rows read on a marked scope, 3 elsewhere: pinned in `app-user-ids.test.ts`); trigger `end_user_apps_insert` refuses a row for an app not on the person's scope or a scope not marked. Nothing is backfilled. Purged with the person (`purgeDirectory`, the erase script) and 30 days after the app's deletion. Personal data, as the directory; no Google `sub`, email or address | 0030 |
 | `end_user_apps_user_recent` (D925, after PR 153's review) | Index `(user_id, last_seen_at DESC, app_id)` on `end_user_apps`: a person's apps newest first, so the linking view's and the staff lookup's per-person lists stop at their 100-app cap. Additive, no row written; the API works without it (a person on many apps then costs a sort) | 0031 |
 | `apps.mainnet_demo` (D428) | 0/1, default 0: Hana staff's switch for the mainnet demo exception to D39 (`AdminRpc.setMainnetDemo`, `admin app:settings --mainnet-demo`); triggers `apps_mainnet_demo_test_only_insert`/`_update` refuse 1 for an app whose scope isn't `test` | 0013 |
-| `user_events` (D428, D430) | `id` PK, `kind` `key_exported`/`mainnet_signature`, `app_id` (NULL only for a `key_exported` row, a Hana Home derive: D520, 0018), `scope_id`, `user_id` (`hu_…`; required for both kinds), `chain` (`stellar`/`evm`, and `near` for a `key_exported` row only since 0019, D759, `solana` likewise since 0052, D1099, `sui` since 0053, D1103), `network` (EVM chain ID or `pubnet`), `address` (a signature's wallet), `usd_micros`, `request_id`, `at`; indexed by user, by address and by app. No key, token, signature, bytes or path. Personal data (an internal id or an address with times): kept 24 months, and no longer than its scope's wallet directory (the monthly job's `AdminRpc.purgeUserEvents`); an erasure request (`uid-erase`) deletes the user's rows by internal id and by each of their wallet addresses (D433) | 0013, 0019, 0052, 0053 |
+| `user_events` (D428, D430) | `id` PK, `kind` `key_exported`/`mainnet_signature`, `app_id` (NULL only for a `key_exported` row, a Hana Home derive: D520, 0018), `scope_id`, `user_id` (`hu_…`; required for both kinds), `chain` (`stellar`/`evm`, and `near` for a `key_exported` row only since 0019, D759, `solana` and `sui` for a `key_exported` row since 0052 (D1099) and 0053 (D1103), and on a `mainnet_signature` row too since 0061 (M3b); never `near` on a signature, D726), `network` (EVM chain ID, `pubnet`, or `mainnet` for Solana and Sui), `address` (a signature's wallet: Solana 32 to 44 characters, Sui exactly 66, the others 42 to 56, since 0061), `usd_micros`, `request_id`, `at`; indexed by user, by address and by app. No key, token, signature, bytes or path. Personal data (an internal id or an address with times): kept 24 months, and no longer than its scope's wallet directory (the monthly job's `AdminRpc.purgeUserEvents`); an erasure request (`uid-erase`) deletes the user's rows by internal id and by each of their wallet addresses (D433) | 0013, 0019, 0052, 0053, 0061 |
 | `home_usage` (D523, D540, 0018) | `day` PK (`YYYY-MM-DD`, UTC), `unrecorded` (those held to the 20% share, D540), `derives` (Home derives of that day): incremented atomically by `POST /v1/home/login` right before it relays, refused at `HOME_DERIVES_PER_DAY`. A count only, one row a day: nothing personal |
 | `apps` (added, I) | `identity_email` `'off'` (default) / `'on_request'` / `'at_login'` (CHECK): when Hana asks a user to share their address with the app (D411). Read beside the gate (`GET /v1/app`, the mint, the consent endpoints; an API before 0014 reads `'off'`), written by `updateSettings` and `app:settings --identity-email` | 0014 |
 | `home_profiles` (D714, 0021) | (`provider`, `sub`) PK (a sign-in identity, as `end_user_identities` keys it), `given_name`, `family_name` (each NULL or 1–50 characters, at least one set; `normalizeProfileName`'s values), `updated_at`. Written only by `POST /v1/home/profile`; deleted by "Remove my name" and by `uid-erase` once the identity is seen in no other scope |
@@ -4186,6 +4196,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 |---|---|---|---|
 | `NEAR_RPC` | var | `rpc` | |
 | `NEAR_RPC_FALLBACK` | var, optional | `rpcFallback` | only written when set; the vault page's and the export page's `connect-src` (the API's own fallbacks are `NEAR_RPC_FALLBACKS`) |
+| `NEAR_RPC_FALLBACK_SPARES` | var, optional | `rpcFallbackSpares` (JSON array) | only written when set; the second providers the pages ask after `rpcFallback` fails a two-provider read, in the vault page's and the export and home pages' `connect-src` beside it (D1209); the API never calls them |
 | `SHARED_GOOGLE_CLIENTS` | var, optional | `sharedGoogleClientIds` | a JSON array of client ids, written only when non-empty (D1040). Read by the wallet lookup only, to decide whether the identity budget may be asked beside the audience's chain reads; it admits no token (the chain decides which clients are shared and which scopes allow them); anything but a JSON array of non-empty strings counts as none |
 | `NEAR_RPC_FALLBACKS` | var, optional | `apiRpcFallbacks`, else `[rpcFallback]` | a JSON array of URLs, written only when non-empty: the endpoints the API asks after `NEAR_RPC`, in order ("RPC view timeout and failover", D435); entries that aren't http(s) URLs or repeat one are dropped, at most 3 kept |
 | `SIGNER_ACCOUNT` | var | `signer` | only receiver ever called |
@@ -4243,8 +4254,8 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
 Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
-`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's two
-balance endpoints, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's
+balance endpoints, `https://rpc.soniclabs.com`, `https://sonic-rpc.publicnode.com`, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and
@@ -4269,7 +4280,10 @@ parts of a lap, each wait's own time, which are **not** added to them: `ipLimit`
 `limits` (D78's separate `shareLimit` stage is not back: this one is inside `limits`), `shareRow` and `settingsRow`
 inside `share`. `/v1/login` has parts too ("Logs" below). `GET /v1/app`'s are `app`, `limits`
 (the gate), `settings` and `chain` (from the gate's end to each read's answer; they overlap, D261), which the vault
-reports inside the login's `app` stage (`appServer*`):
+reports inside the login's `app` stage (`appServer*`). `POST /v1/wallets/lookup` answers with them too, but only on a
+wallet answer (`{known: true, …}`): every "no" stays exactly `{known: false}`, so its phases never tell which step
+refused. Its phases are those in "Logs" below; the vault reports them as `lookupRtt` and `lookupServer*` (core
+`LOGIN_TIMING_LOOKUP`, one group added only while the login's record has room for all of it):
 
 ```json
 "timings": { "totalMs": 0, "phases": { "app": 0, "limits": 0, "…": 0 } }

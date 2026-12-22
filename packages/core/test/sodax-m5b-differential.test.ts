@@ -12,6 +12,7 @@ import { MAINNET_DEMO } from '../src/mainnet-demo.ts';
 import { type SodaxAssetListing, type SodaxReceivers, SODAX, readSodaxDeposit } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
 import { SODAX as SODAX_BEFORE, readSodaxDeposit as readBefore } from './sodax-before-m5b/sodax-deposit.ts';
+import { expiredSwap, flooredReading } from './deadline-floor.ts';
 import { type Captured, NOW, SAMPLE_FIXTURES, SDK_FIXTURES, WALLETS, subjectOf } from './sodax-subjects.ts';
 
 const OTHER_SUI = `0x${'ab'.repeat(32)}`;
@@ -46,7 +47,8 @@ describe('every recorded EVM and Stellar request reads the same before and after
         for (const fees of [undefined, 'read'] as const) {
           for (const nowMs of [NOW, LATER]) {
             const o = { listing, nowMs, ...(receivers ? { receivers } : {}), ...(fees ? { fees } : {}) };
-            expect(readSodaxDeposit(decoded, s.address, o)).toStrictEqual(readBefore(decoded, s.address, o));
+            // Two hours later every recorded swap's deadline has passed: today's reader refuses it where the frozen one read it.
+            expect(readSodaxDeposit(decoded, s.address, o)).toStrictEqual(flooredReading(readBefore(decoded, s.address, o), expiredSwap(decoded, s.address, nowMs), receivers));
           }
         }
       }
@@ -54,14 +56,14 @@ describe('every recorded EVM and Stellar request reads the same before and after
   });
 
   it('moves Sui’s USDC member from the payout members to the spoke members, unchanged, and nothing else', () => {
-    expect([...SODAX.bridge.usdc, ...SODAX.bridge.payoutUsdc]).toEqual(expect.arrayContaining([...SODAX_BEFORE.bridge.usdc, ...SODAX_BEFORE.bridge.payoutUsdc]));
-    expect(SODAX.bridge.usdc.length + SODAX.bridge.payoutUsdc.length).toBe(SODAX_BEFORE.bridge.usdc.length + SODAX_BEFORE.bridge.payoutUsdc.length);
-    expect(SODAX.bridge.usdc.slice(0, -1)).toEqual(SODAX_BEFORE.bridge.usdc);
-    expect(SODAX.bridge.usdc.at(-1)).toEqual(SODAX_BEFORE.bridge.payoutUsdc.find((m) => m.chain === 'sui'));
+    // Piece M6b moved Solana's member too, and added Solana's row last: sodax-m6b-differential.test.ts pins that step.
+    expect(SODAX.bridge.usdc.slice(0, -2)).toEqual(SODAX_BEFORE.bridge.usdc);
+    expect(SODAX.bridge.usdc.at(-2)).toEqual(SODAX_BEFORE.bridge.payoutUsdc.find((m) => m.chain === 'sui'));
+    expect(SODAX.bridge.usdc.at(-1)).toEqual(SODAX_BEFORE.bridge.payoutUsdc.find((m) => m.chain === 'solana'));
     const { networks, bridge, ...rest } = SODAX;
     const { networks: networksBefore, bridge: bridgeBefore, ...restBefore } = SODAX_BEFORE;
     expect(rest).toEqual(restBefore);
-    expect(networks.slice(0, -1)).toEqual(networksBefore);
+    expect(networks.slice(0, -2)).toEqual(networksBefore);
     expect([bridge.vault, bridge.hubAssetManager]).toEqual([bridgeBefore.vault, bridgeBefore.hubAssetManager]);
   });
 });

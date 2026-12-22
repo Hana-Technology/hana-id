@@ -16,12 +16,12 @@ import { type Page } from '@playwright/test';
 import type { ApprovalSubject } from '@hana-id/core';
 import { routeReviewedPrograms } from '../src/browser-routes.ts';
 import { EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, runAction, test } from './fixtures.ts';
+import { clickLauncher, expect, fontsLoaded, login, newApp, openPartner, pinClock, runAction, test } from './fixtures.ts';
 
 /** A relay id no chain in Sodax's config uses: W7's "a chain Journear has no reading for". */
 const NO_SODAX_RELAY = 999;
 import { SODAX_NETWORKS } from '../../../packages/core/src/sodax-networks.ts';
-import { EVM_USER, FIXTURE_FEE_RECEIVER, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
+import { EVM_USER, FIXTURE_FEE_RECEIVER, NOW, SAMPLE_FIXTURES, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../packages/core/test/sodax-subjects.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = { popup: { width: 420, height: 680 }, narrow: { width: 320, height: 680 } } as const;
@@ -57,10 +57,14 @@ async function save(popup: Page, name: string): Promise<void> {
   }
 }
 
-test('reviewed program calls: the Sodax cards and their red lines in the real window', async ({ page, browserName }) => {
+test('reviewed program calls: the Sodax cards and their red lines in the real window', async ({ page, google, browserName }) => {
   test.skip(browserName !== 'chromium', 'Chromium only: the window’s own logic is browser-independent and unit-tested');
   test.setTimeout(240_000);
   await routeReviewedPrograms(page.context());
+  // The fixtures' swaps were built with a deadline 10 minutes after their clock (NOW), and a swap's deadline must be
+  // still ahead on the window's clock for a card: the test runs at NOW (well within the 10 minutes, as its timeout is
+  // 4), so the cards don't depend on the date it runs on. After the route above, so its requests carry the clock too.
+  await pinClock(page, google, NOW);
   await openPartner(page, await newApp());
   await login(page);
   // A first request opens the window; each Sodax request then replaces what it shows.

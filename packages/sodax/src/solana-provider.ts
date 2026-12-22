@@ -11,6 +11,7 @@
 // | buildV0Txn(instructions) | in Sodax's interface this one **signs**: a v0 message of the instructions, the user paying, no lookup table. Core's rule runs on it first, with a placeholder blockhash, so a refusal needs no network call and no window. Then the approval window opens, `rpcUrl`'s check, a fresh blockhash, the message compiled again, `hana.solana.signTransaction`. Returns the signed transaction |
 // | sendTransaction(bytes) | broadcast only (`sendTransaction` on `rpcUrl`); the signature, which must be the transaction's first. Nothing is signed. A failure names the transaction's signature (`data.signature`) |
 // | signAndSendTransaction({ from, data }) | `from` must be the user's (4100 otherwise); the rule on `data` (base64 of the transaction), then as buildV0Txn from the window on, then broadcast |
+// | signAndSendSodaxDeposit({ tx, relayData }) | Sodax's raw-mode result for a deposit from Solana (mainnet only, -32602 otherwise): `tx.from` must be the user's (4100 otherwise) and `relayData.address` that user's Sodax hub wallet (-32602 otherwise); `relayData.payload`, the details, must be `0x` hex of at most 8 KiB (-32602) and is passed lowercased as `sodaxData`; details beside anything but a call to Sodax's asset manager are refused (4100 `solana_other_program`). Then as signAndSendTransaction from the window on; Journear Passport reads the deposit whole against the details before signing. Returns `{ signature, relayData }`; the app hands the relay data to Sodax's relay |
 // | waitForConfirmation(signature, commitment) | polls `getSignatureStatuses` every 2 s for 60 s; `{ context, value: { err } }` once the commitment is reached; `receipt_timeout` after |
 // | getAssociatedTokenAddress(mint) | the user's token account for the mint under the classic Token program (core's solanaTokenAccount): no network |
 // | getBalance(address), getTokenAccountBalance(account) | read from `rpcUrl` (commitment `confirmed`), passed through |
@@ -21,20 +22,22 @@
 // RPC call has its own 20 s limit. HTTP goes through http.ts; there is no Solana library: messages are compiled by
 // core's compileSolanaMessage and checked by core's rule (solana-sign.ts), which the vault runs again.
 //
-// Only a plain SOL send or a token send is signed: every Sodax action on Solana (a deposit, a message to the hub) is
-// several instructions and is refused by the rule before any window (`solana_not_one_instruction`).
+// buildV0Txn and signAndSendTransaction sign only a plain SOL send or a token send: every Sodax action on Solana (a
+// deposit, a message to the hub) is several instructions and is refused by the rule before any window
+// (`solana_not_one_instruction`). A deposit is refused there in words that name signAndSendSodaxDeposit: Sodax's kit
+// path (`buildV0Txn`) never sees the details a deposit needs, which only Sodax's raw mode hands over.
 //
 // After every await the request is checked again: not disposed, and the same user as when it started. So a signature
 // never reaches the caller after dispose, a sign-out or another user's sign-in; and every signed transaction is
 // checked to be exactly the message asked for, signed by the user's key (core's solanaSignedBy). A request that fails
 // at any step lets the approval window prepared for it go. A failure after the signature names it (`data.signature`),
 // since the transaction may still land.
-import { ErrorCode, base64Decode, base64Encode, compileSolanaMessage, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, parseSolanaAddress, solanaSignedBy, solanaTokenAccount, solanaTransactionId, type SolanaCompileInstruction } from '@hana-id/core';
+import { ErrorCode, SODAX_DATA_MAX_BYTES, base64Decode, sodaxHubWallet, base64Encode, compileSolanaMessage, decodeSolanaMessage, decodeSolanaTransaction, encodeSolanaTransaction, parseSolanaAddress, solanaSignedBy, solanaTokenAccount, solanaTransactionId, type SolanaCompileInstruction } from '@hana-id/core';
 import type { ApprovalTicket, HanaClient } from '@hana-id/web';
 import { HanaError, RpcCode } from '@hana-id/web';
 import type { Commitment, ISolanaWalletProvider, SolanaRawTransaction, SolanaRawTransactionInstruction, SolanaRpcResponseAndContext, SolanaSignatureResult } from '@sodax/types';
 import { httpUrl, invalid, isObject, jsonRpc, sleep, unlessAborted } from './http.ts';
-import { SOLANA_GENESIS_HASHES, type SodaxSolanaNetwork, checkSolanaTransaction, signSolanaTransaction, solanaAddress, solanaNetwork } from './solana-sign.ts';
+import { SOLANA_GENESIS_HASHES, type SodaxSolanaNetwork, checkSodaxSolanaDeposit, checkSolanaTransaction, signSolanaTransaction, solanaAddress, solanaNetwork } from './solana-sign.ts';
 
 export const SOLANA_CONFIRM_POLL_MS = 2_000;
 export const SOLANA_CONFIRM_TIMEOUT_MS = 60_000;
@@ -42,7 +45,10 @@ export const SOLANA_CONFIRM_TIMEOUT_MS = 60_000;
 export const SOLANA_RPC_TIMEOUT_MS = 20_000;
 
 export interface SodaxSolanaProviderConfig {
-  /** The network the provider signs for: `'devnet'`, the only one Journear signs Solana transactions for, for now. */
+  /**
+   * The network the provider signs for: `'devnet'`, or `'mainnet'` for Journear's staff mainnet demo (Journear Passport's
+   * vault refuses a mainnet request from any other app, 4100 `mainnet_not_allowed`).
+   */
   network: SodaxSolanaNetwork;
   /** A Solana JSON-RPC node of that network (blockhashes, broadcasts, confirmations, balances). Checked to be that network. */
   rpcUrl: string;
@@ -51,16 +57,40 @@ export interface SodaxSolanaProviderConfig {
 /** What the provider needs from the client (createHana). */
 export type SodaxSolanaProviderHana = Pick<HanaClient, 'solana' | 'login'> & Partial<Pick<HanaClient, 'prepareApproval' | 'testApp'>>;
 
-/** `ISolanaWalletProvider` with its optional `signAndSendTransaction`, and `dispose`. */
+/**
+ * What Sodax's SDK returns for a deposit from Solana in raw mode (`createIntent` or `createBridgeIntent` with
+ * `raw: true`): the unsigned transaction, and the relay data (the hub wallet and the details whose keccak256 the
+ * deposit carries). Passed to signAndSendSodaxDeposit as it is.
+ */
+export interface SodaxSolanaRawDeposit {
+  readonly tx: { readonly from: string; readonly to?: string; readonly value?: bigint; readonly data: string };
+  readonly relayData: { readonly address: string; readonly payload: string };
+}
+
+/** A deposit signed and broadcast: its signature, and the relay data to hand to Sodax's relay, as given. */
+export interface SodaxSolanaDepositSent {
+  readonly signature: string;
+  readonly relayData: { readonly address: string; readonly payload: string };
+}
+
+/** `ISolanaWalletProvider` with its optional `signAndSendTransaction`, signAndSendSodaxDeposit, and `dispose`. */
 export type SodaxSolanaProvider = ISolanaWalletProvider &
   Required<Pick<ISolanaWalletProvider, 'signAndSendTransaction'>> & {
+    /**
+     * Signs and broadcasts a Sodax deposit from Solana built in Sodax's raw mode (mainnet only): the deposit's own
+     * checks, then the approval window with the details passed to Journear Passport, which reads the deposit whole
+     * against them before signing; then the broadcast. Returns the signature and the relay data; handing them to
+     * Sodax's relay is the app's (this never calls it).
+     */
+    signAndSendSodaxDeposit(deposit: SodaxSolanaRawDeposit): Promise<SodaxSolanaDepositSent>;
     /** Ends the provider: from then on every member refuses (4900). A request still running ends at once, but one waiting on the approval window gets the user's answer first, then refuses (4900) without returning or sending anything signed. Calling it again does nothing. */
     dispose(): void;
   };
 
 type TokenBalance = Awaited<ReturnType<ISolanaWalletProvider['getTokenAccountBalance']>>;
 
-/** Developer-facing (the plan's list): a node of another network than `network`. */
+// On the plan's list of developer-facing texts.
+/** Developer-facing: a node of another network than `network`. */
 export const rpcWrongNetwork = (network: SodaxSolanaNetwork): string => `rpcUrl is not a Solana ${network} node`;
 /** Developer-facing: the provider was disposed. */
 const DISPOSED = 'This Journear Passport provider was disposed';
@@ -72,6 +102,17 @@ const BUILD_SHAPE = 'buildV0Txn takes Solana instructions ({ programId, keys: [{
 const SIGN_AND_SEND_SHAPE = 'signAndSendTransaction takes { from, to, value, data } (data: the transaction, base64)';
 const SEND_SHAPE = 'sendTransaction takes a signed transaction (bytes)';
 const SIGNATURE_SHAPE = 'waitForConfirmation takes a transaction signature (base58)';
+const DEPOSIT_SHAPE = "signAndSendSodaxDeposit takes Sodax's raw-mode result: { tx: { from, data }, relayData: { address, payload } } (data: the transaction, base64)";
+/** Developer-facing: the details aren't hex the port can carry. */
+export const SODAX_PAYLOAD_SHAPE = `relayData.payload must be 0x and hex of at most ${SODAX_DATA_MAX_BYTES} bytes`;
+/** Developer-facing: a deposit asked of a provider for another network than Sodax's. */
+export const sodaxDepositNetwork = (network: SodaxSolanaNetwork): string => `signAndSendSodaxDeposit is for Solana mainnet, where Sodax is; this provider is for ${network}`;
+/** Developer-facing: relay data whose hub wallet isn't the user's own (Sodax's relay id 1 is Solana's). */
+export const SODAX_RELAY_NOT_OURS = "relayData.address is not this account's Sodax hub wallet";
+/** Sodax's relay id for Solana: the hub wallet a Solana user's deposits are credited to is derived under it. */
+const SOLANA_RELAY_ID = 1;
+/** Sodax's details as the SDK gives them: `0x`, then whole bytes of hex in either case (checksummed addresses inside). */
+const PAYLOAD = /^0x(?:[0-9a-fA-F]{2})*$/u;
 
 /** A transaction signature: 64 bytes in base58. */
 const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/u;
@@ -134,6 +175,12 @@ function messageOf(transaction: Uint8Array): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+/** Sodax's details in the port's one spelling (`0x`, lowercase hex, at most SODAX_DATA_MAX_BYTES bytes), or -32602. */
+function sodaxDataOf(payload: string): `0x${string}` {
+  if (payload.length > 2 + 2 * SODAX_DATA_MAX_BYTES || !PAYLOAD.test(payload)) throw invalid(SODAX_PAYLOAD_SHAPE);
+  return payload.toLowerCase() as `0x${string}`;
 }
 
 /** Bytes as Sodax passes a transaction (a Uint8Array, or an array of byte values), 1 to 1232 of them. */
@@ -217,8 +264,8 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
    * `hana.solana.signTransaction`, then the checks after the await. The signed transaction must be exactly `message`,
    * signed by `address`'s key.
    */
-  const signChecked = async (address: string, transaction: Uint8Array, message: Uint8Array | null): Promise<{ bytes: Uint8Array; signature: string }> => {
-    const signed = await signSolanaTransaction(hana, network, address, transaction);
+  const signChecked = async (address: string, transaction: Uint8Array, message: Uint8Array | null, sodaxData?: `0x${string}`): Promise<{ bytes: Uint8Array; signature: string }> => {
+    const signed = await (sodaxData === undefined ? signSolanaTransaction(hana, network, address, transaction) : hana.solana.signTransaction({ network, transaction, sodaxData }));
     still(address);
     const bytes = base64Decode(signed.signedTransaction);
     const signature = message === null ? null : solanaSignedBy(bytes, message, address);
@@ -254,6 +301,17 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
     return run;
   };
 
+  /** Broadcasts what signChecked returned; a failure names the signature, since the transaction may still land. */
+  const sendSigned = async (address: string, bytes: Uint8Array, signature: string): Promise<void> => {
+    try {
+      const sent = await call(broadcast(bytes));
+      still(address);
+      if (sent !== signature) throw new HanaError(RpcCode.internal, 'Solana RPC returned another signature');
+    } catch (e) {
+      throw naming(e, 'signature', signature);
+    }
+  };
+
   const signAndSendTransaction = (params: SolanaRawTransaction): Promise<string> => {
     let address: string;
     let transaction: Uint8Array;
@@ -277,14 +335,50 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
       await call(checkRpc());
       still(address);
       const { bytes, signature } = await signChecked(address, transaction, messageOf(transaction));
-      try {
-        const sent = await call(broadcast(bytes));
-        still(address);
-        if (sent !== signature) throw new HanaError(RpcCode.internal, 'Solana RPC returned another signature');
-      } catch (e) {
-        throw naming(e, 'signature', signature);
-      }
+      await sendSigned(address, bytes, signature);
       return signature;
+    })();
+    run.catch(() => ticket?.cancel());
+    return run;
+  };
+
+  const signAndSendSodaxDeposit = (deposit: SodaxSolanaRawDeposit): Promise<SodaxSolanaDepositSent> => {
+    let address: string;
+    let transaction: Uint8Array;
+    let sodaxData: `0x${string}`;
+    let relayData: SodaxSolanaDepositSent['relayData'];
+    try {
+      alive();
+      const tx: unknown = isObject(deposit) ? deposit.tx : undefined;
+      const relay: unknown = isObject(deposit) ? deposit.relayData : undefined;
+      if (!isObject(tx) || typeof tx.from !== 'string' || typeof tx.data !== 'string' || tx.data.length === 0) throw invalid(DEPOSIT_SHAPE);
+      if (!isObject(relay) || typeof relay.address !== 'string' || typeof relay.payload !== 'string') throw invalid(DEPOSIT_SHAPE);
+      if (network !== 'mainnet') throw invalid(sodaxDepositNetwork(network));
+      sodaxData = sodaxDataOf(relay.payload);
+      relayData = Object.freeze({ address: relay.address, payload: relay.payload });
+      address = solanaAddress(hana);
+      // The account Sodax built the deposit for: its hub wallet is that account's, so another is refused before any window.
+      if (tx.from !== address) throw new HanaError(ErrorCode.unauthorized, NOT_OURS);
+      // The relay data must name the user's own hub wallet (an early check for the app; the vault checks the deposit's
+      // own `to` against the same wallet before it reads the details).
+      if (relay.address.toLowerCase() !== sodaxHubWallet(SOLANA_RELAY_ID, parseSolanaAddress(address)).toLowerCase()) throw invalid(SODAX_RELAY_NOT_OURS);
+      try {
+        transaction = base64Decode(tx.data);
+      } catch {
+        throw invalid(DEPOSIT_SHAPE);
+      }
+      if (transaction.length > 1232) throw invalid(DEPOSIT_SHAPE);
+      checkSodaxSolanaDeposit(transaction, network);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    const ticket = prepare();
+    const run = (async () => {
+      await call(checkRpc());
+      still(address);
+      const { bytes, signature } = await signChecked(address, transaction, messageOf(transaction), sodaxData);
+      await sendSigned(address, bytes, signature);
+      return Object.freeze({ signature, relayData });
     })();
     run.catch(() => ticket?.cancel());
     return run;
@@ -406,6 +500,7 @@ export function createSodaxSolanaProvider(hana: SodaxSolanaProviderHana, config:
     buildV0Txn,
     sendTransaction,
     signAndSendTransaction,
+    signAndSendSodaxDeposit,
     waitForConfirmation,
     getAssociatedTokenAddress,
     getBalance,

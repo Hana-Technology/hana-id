@@ -177,7 +177,9 @@ storage; after the sign-in ends Back and Forward still move between what is on s
 signed-out page only. `tests/home-export.spec.ts` "D893: the browser’s Back out of an open wallet" shows a derived key,
 goes Back (the key is erased from the page), then Forward (the page with the move flow collapsed, no key, no new derive).
 `tests/home-devices.spec.ts` opens Devices from its row under "Your account" (one read) and at `/home?view=devices`
-(one read, then Back to the list and Forward without a read). The rows' locator is `homeRow(page, appName)`
+(one read, then Back to the list and Forward without a read). The front page is drawn whole again when the wallets
+arrive, so a test waits for the list (`#home-mine-list`'s rows) before it holds on to anything in the page: the
+"Your account" rows are there from the loading draw. The rows' locator is `homeRow(page, appName)`
 (`tests/home-steps.ts`) or `.home-row[data-scope="…"]`. With reduced motion (D905 as amended by D906) its rows test
 also checks the brand's own rule as Home ships it, in all three browsers: the loading spinners (`.jp-btn .spin`,
 `.jp-provider .spin`, `.jp-iconfield .spin`) run `jp-spin-pulse` for ever (2 s, ease-in-out, keyframes of opacity
@@ -232,7 +234,10 @@ as a private window would have them, Remove from that line, and one line in Home
 then only the second: Home needs both to agree) and Try again. Every page on the sign-in origin (Home and the sign-in
 windows) fails on a CSP violation, an uncaught error or a console error other than the two browser lines the spec names
 exactly (`ALLOWED_BROWSER_LINES`: the D347 signal refused when its opener isn't a vault frame, and Firefox's aborted
-font download of the origin's own IBM Plex files). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens at 390 px, light (D875's `home-sign-ins-member-older` and
+font download of the origin's own IBM Plex files), and one uncaught "error" that is the browser's own notice, matched as
+the whole message (`RESIZE_OBSERVER_DEFERRED`, "ResizeObserver loop completed with undelivered notifications.": a size
+change the browser delivers one frame later; seen once in CI on Linux WebKit, in a frame where Home's observers wrote
+nothing). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the screens at 390 px, light (D875's `home-sign-ins-member-older` and
 `sign-in-older-line` among them).
 D902 (D898 option B): a waiting email in a wallet on the shared Google client shows Home's own **Cancel this link**
 (44 px on a phone; no "sign out of it first"); the confirmation and Go back; another tab and back keeps the step, the
@@ -343,6 +348,24 @@ table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock
 CoinGecko down for them: a day before the table's end the fixed table values and signs, a day after it every request is
 refused (`mainnet_demo_prices_stale`).
 
+Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts` (and, on the same stack, a
+Sodax deposit from Solana: `tests/mainnet-demo-solana-deposit.spec.ts`, refused as built and held in the real window
+when its test run would fail). Its env, `SOLSUI_ENV`
+(`src/stack.ts`), is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers (Solana's one, Sui's pair), the
+window's mainnet test run and balance on the same providers, and both `demoSends` flags on: this test env only. Its
+vault and auth pages, and an API Worker with the Solana and Sui wallets on (the API records a chain's mainnet signature
+only then; with the default Worker's identity, user-id, vault and salt keys, so one Google user is one directory row),
+run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, over the same D1 and chain;
+`routeSolSui` (`src/browser-routes.ts`) sends those origins there in the test's browser context. The providers are
+`https://*.e2e-solsui*.test` names answered by `SolSuiWorld` (`src/solsui-providers.ts`): Solana JSON-RPC (genesis,
+blockhash, accounts, a plain send's simulation) and Sui gRPC-web (service info, coins, balance; the test run's
+simulation answers UNAVAILABLE). The SDK's Solana and Sui clients send devnet and testnet only, so the partner page posts
+these requests on its port to the vault as raw requests (`portRequest`, `partner/app.ts`; only on a page opened with `rawPort=1`, `openPartner`'s `rawPort`). `test/no-stack-hooks.test.ts` fails if `apps/api/src` or `packages/web/src` names `/__e2e/` or `HANA_E2E` or imports apps/e2e. Covered: one send per chain
+approved through the popup ("Solana mainnet" / "Sui mainnet", the red banner, the balance line), signed once, one
+`mainnet_signature` row (`GET /__e2e/user-events`); over the $9.99 cap refused before any popup; the staff switch
+(`POST /__e2e/mainnet-demo`) turned off while the popup is open refused after Approve, nothing signed, no row. That case
+waits out the vault's 10 s freshness in real time (the vault's clock follows the API's answers).
+
 Clocks (`src/clock-offset.ts`): `HANA_E2E_FAKE_DATE=<ISO date>` runs the whole suite as if on that date, the stack
 (`src/server/stack-clock.ts`), the Google stub and the browsers alike (with `HANA_E2E_NO_REUSE=1`, or after stopping a
 running stack: global setup refuses a stack on another clock). `pinClock(page, google, atMs)` moves one test's clock
@@ -368,6 +391,13 @@ wait with `closeOf(popup)`, never a bare `popup.waitForEvent('close')` (`tests/f
 while Playwright still performs the click makes the click reject with "Target page, context or browser has been
 closed"; the helpers drop that error only when the window is in fact closed. `waitForEvent('close')` on a window that
 has already closed waits for its whole timeout.
+
+A window the test closes itself (`popup.close()`) is closed only once it shows the screen the test expects of it. After
+a sign-in that stops, the partner page has its error while the window is still moving from the callback to the page
+that shows "Sign-in stopped"; a close sent to Chromium in the instant the new page takes over is lost, `close()` never
+returns, and the test runs into its time limit at whatever it does next (CI run 50864059661,
+`signin-first.spec.ts`). So such a test first expects the window's last screen (`h1` "Sign-in stopped" and its code
+line), then closes it; never `if (!popup.isClosed()) await popup.close()` straight after the partner page's result.
 
 The machine's own network changing during a run (a Wi-Fi drop, a new DHCP address, a VPN) reaches the stack though it
 is all loopback: Chromium fails every request still waiting for a connection with `net::ERR_NETWORK_CHANGED`, the
@@ -628,7 +658,10 @@ names and `performance.now()` only), and the vault's `hana-early:start` to `:loo
 window, D1009), on the vault's. **Report only**: it prints the numbers, attaches `instant-signin-timing.json` and adds a `timing`
 annotation, and never compares them with a limit (the local chain answers at once, so they are the vault's own cost;
 sandbox-dev's are taken by hand, `docs/operations.md` "Instant sign-in: timing the early display"). It fails only if
-the early display never comes.
+the early display never comes. It runs only with `HANA_E2E_TIMING=1` (as the screenshot specs need `HANA_SHOTS_DIR`):
+`HANA_E2E_TIMING=1 pnpm --filter @hana-id/e2e e2e tests/instant-signin-timing.spec.ts`. `pnpm verify` skips it: its
+checks (the card, the early display, the sign-in stages, the wallet) are all in `instant-signin.spec.ts` too, so only the
+report is lost.
 
 `tests/quiet-signin-card.spec.ts` (quiet sign-in piece 3, D1009; Chromium, never retried) runs Journear's card (the
 vault frame's button, 320 × 72 px) after the sign-in window closed. The quiet page is the stack's own SDK once the packages
@@ -918,7 +951,10 @@ the sponsorship's events with their playbooks on Feed and notices and Security &
 status; the
 staff unlock and unsuppress (the issuer's routes, no admin page) in the audit log. Every page is watched: a console
 error, an uncaught error, a CSP violation or a cookie set by the Worker fails it, except WebKit's own `<select>` CSP
-report (D873 item 8). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
+report (D873 item 8) and, in Firefox, the line it logs when it cancels a font download itself because the partner
+console page was left for the next one while the font was arriving (`downloadable font: download failed`, with
+`status=2152398850`, `NS_BINDING_ABORTED`, for the console lane's own IBM Plex files only: any other status still
+fails; `tests/admin-fixtures.ts`). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
 
 ## Live mode: `pk_live_` apps
 
@@ -945,6 +981,13 @@ front would). The vault and auth bundles are built for `LIVE_ENV` by the same pe
 accepts each env's callback, and live apps get their own scope (`e2elive`: a test app on a live app's scope is
 refused, D51). No origin rule is relaxed and no production env or manifest changes: a live app goes through the rules
 production applies. Mainnet chains are still not browser-tested.
+
+**Idle connections** (2026-12-22). The stack's servers (`serve` in `src/server/http.ts`) never close an idle
+connection themselves (`keepAliveTimeout = 0`); the client closes it. Node's default closes one after 5 s idle, and
+a Worker's `fetch` reuses an idle connection, so when the process was busy past those 5 s (a test's setup holding the
+event loop) the next request could go out on a connection the server closed the moment it ran again: the fetch
+failed with ECONNRESET and apps/api answered 502 `near_unavailable` (CI run 50935261778, `test/stack.test.ts` "serves
+live mode from a second Worker…").
 
 One thing routing changes: Playwright answers the CORS preflight of a routed request itself (allowing it), so in live
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
@@ -1047,8 +1090,13 @@ first leg), the callback page's two runs each mark `callback`, `relay`, `relayed
 
 ## Sign-in first, email permission second switched on: `local-e2e-signin-first` (D1057)
 
-The switch is a code constant (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, off as it
-ships), not an env field, so every other spec's pages run today's token_first. Another env, `local-e2e-signin-first`
+The switch is a code constant (`SIGNIN_FIRST_FOR_RETURNING` in `packages/web/src/auth/signin-first.ts`, on as it ships
+since the switch-on branch of 2026-12-18), not an env field, so every spec's pages run this order on a browser's second
+Google sign-in. Each test has a fresh browser context, so its first Google sign-in is token_first; a spec that checks
+`google.kinds` after a second sign-in in the same context checks this order's `['login', 'access']`. After a partner's
+Google sign-in the auth origin's `localStorage` holds one entry, the marker for the shared client
+(`hana.signin-first.<client id>`, a version and a time only): the Home specs that check nothing of a Home sign-in is
+stored check that it is the only entry (`MARKER_ONLY`, `LOCAL_KEYS` in `tests/home-steps.ts`). Another env, `local-e2e-signin-first`
 (`SIGNIN_FIRST_ENV` in `src/stack.ts`), is the e2e env under another name, built as the second_request env is: `src/build.ts`
 copies `@hana-id/web`'s `src` and `scripts` into `.build/base-<n>/web-signin-first/` (its `node_modules` a link to the
 package's own), sets that one constant to `true` there (`withSigninFirst` needs the switch's line exactly once, off or
@@ -1056,7 +1104,8 @@ already on, so the go-live's one-line change keeps the env building; `test/stack
 changes) and runs the copy's own `build-auth-pages.ts`, so the pages
 are built as a deploy builds them. The checkout's source is never touched. Only the auth pages are built
 (`pages/local-e2e-signin-first/auth`), served on `PORTS.signinFirstAuth` (base + 26) as if at the e2e auth origin; a
-spec calls `routeSigninFirst(context)` (`src/browser-routes.ts`). The vault is the e2e env's.
+spec calls `routeSigninFirst(context)` (`src/browser-routes.ts`). The vault is the e2e env's. It is kept with the switch
+on in the source, so `tests/signin-first.spec.ts` keeps it on if the switch is ever turned off again.
 
 `tests/signin-first.spec.ts`: a new browser signs in with token_first (`['token_first', 'id']`) and is marked (the
 auth origin's `localStorage`, a version and a time, no `sub` or address); its next sign-in is `['login', 'access']`
@@ -1065,7 +1114,10 @@ google-match with slot 1's token. A returning user whose email permission Google
 no screen and the window closes by itself, the marker is cleared, and the next sign-in is token_first again. On a
 marked browser another account with no wallet and no grant gets the vault's "Your Google email address is needed"
 (D264; "Try Google again" signs in, Cancel gives `login_cancelled` with `email_consent_declined`). A token with the
-email in it is refused before anything is relayed (`token_has_pii`, no email request). A cancel on the chooser goes
+email in it is refused before anything is relayed (`token_has_pii`, no email request) and the marker is cleared. A
+lasting Google error on the silent email request (`server_error`) fails an identity with no wallet once
+(`email_match_unavailable`) and puts the browser on today's order for a day (a one-day "not before"); its next try
+is token_first and signs in. A cancel on the chooser goes
 back to Hana's choices and Google again is token_first. An app without email login takes the same order and records
 the address with google-record. A pk_test_ app's timings for a swapped sign-in have the callback's stages and no
 `firstLoad` or `firstPrep`.

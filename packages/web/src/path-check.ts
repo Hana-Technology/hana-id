@@ -6,10 +6,15 @@
 // and whoever knows S for R (R's owner) can forge `{big_y = y·G1, big_c = S + y·A}` for the vault's public `A`; the CKD
 // outcome comes from the same RPC (the API's NEAR_RPC is the same provider). The user would then deposit into a wallet
 // the attacker holds. So whenever the path is another identity's, the view that named it must be read again on each of
-// two providers separately (the manifest's `rpc` and `rpcFallback`, never one through the other), each must agree on
+// two providers separately (the manifest's `rpc` and a second provider, never one through the other), each must agree on
 // status, root and key (and, for a member, the link's start time `effective_at_ms`, D962), and the root's own
 // `get_identity` must show it is an account root (own, its computed key) on both. A provider that can't be reached, or
 // no second provider at all, refuses: the vault never falls back to the own path when a member view can't be confirmed.
+//
+// The second provider is the first of a short pinned list (`rpcFallback`, then `rpcFallbackSpares`) that answers: the
+// next one is asked only when the one before FAILED (`firstAnswerInTurn`), never because of what an answer says. So a
+// disagreeing or malformed answer from the second provider is final, and `rpc` is never replaced: still `rpc` and one
+// second provider, agreeing, or nothing.
 //
 // SECURITY: views are public; nothing secret passes here. The answer is a refusal or nothing.
 import { type IdentityRef, type IdentityView, identityKeyHex, parseIdentityView } from '@hana-id/core';
@@ -23,7 +28,10 @@ export interface ViewReadOptions {
 /** One provider's view call: a view of the signer at optimistic finality, as parsed JSON, from that provider only. */
 export type ViewRead = (method: string, args: unknown, o?: ViewReadOptions) => Promise<unknown>;
 
-/** The two providers a path is confirmed on, each read alone (no fallback from one to the other). */
+/**
+ * The two providers a path is confirmed on, each read alone (no fallback from one to the other). `second` may try
+ * the env's second providers in turn (`firstAnswerInTurn`); `primary` is `rpc` alone.
+ */
 export interface IndependentViews {
   primary: ViewRead;
   second: ViewRead;
@@ -117,6 +125,45 @@ export const VIEW_RETRY_PAUSE_MS = 300;
 export const VIEW_RETRY_JITTER_MS = 1_200;
 /** A retry is made only when at least this much of the read's time is left after the pause. */
 export const VIEW_RETRY_MIN_MS = 1_000;
+/** The next second provider is asked only when at least this much of the read's time is left (`firstAnswerInTurn`). */
+export const NEXT_PROVIDER_MIN_MS = VIEW_RETRY_MIN_MS;
+
+export interface InTurnOptions {
+  /** The read's whole time, every provider's try together: the reader's own per-request limit. */
+  boundMs: number;
+  /** A monotonic clock (ms). Default performance.now. */
+  now?: () => number;
+  /** The caller's (a sign-in's): once aborted, no further provider is asked. */
+  signal?: AbortSignal;
+}
+
+/**
+ * The first answer of `tries` (one per second provider, in the manifest's order), each asked alone and only after the
+ * one before FAILED: a network error, an HTTP error (429, 5xx), an error answer, the request's own time limit, as
+ * `retryAfterPause` counts failures. An answer ends it, whatever it says: a disagreeing answer is returned for the
+ * caller to judge, and a malformed one (`NearMalformedAnswer`) is thrown as it is, so neither can be skipped past by
+ * asking another provider. An aborted sign-in asks no further provider.
+ *
+ * One time bound for the list (`boundMs`, the reader's own per-request limit): the first gets all of it, each next
+ * one only what is left, and none is asked with less than NEXT_PROVIDER_MIN_MS left. So a read with a list takes no
+ * longer than the same read with one second provider did. Each try is given its share as `timeoutMs`.
+ */
+export async function firstAnswerInTurn<T>(tries: readonly ((timeoutMs: number) => Promise<T>)[], o: InTurnOptions): Promise<T> {
+  const now = o.now ?? (() => performance.now());
+  const began = now();
+  let last: unknown = new Error('NEAR RPC: no second provider');
+  for (const [i, ask] of tries.entries()) {
+    const left = o.boundMs - (now() - began);
+    if (i > 0 && left < NEXT_PROVIDER_MIN_MS) break;
+    try {
+      return await ask(i === 0 ? o.boundMs : left);
+    } catch (e) {
+      if (e instanceof NearMalformedAnswer || o.signal?.aborted) throw e;
+      last = e;
+    }
+  }
+  throw last;
+}
 
 export interface RetryAfterPauseOptions {
   /** Timers for the pause and the retry's own limit (the vault's, or a test's). Default the global ones. */
@@ -142,7 +189,8 @@ export interface RetryAfterPauseOptions {
  * by the caller, after both answers are in), a malformed answer (`NearMalformedAnswer`, or a shape the caller's parser
  * refuses: parsing happens after this), an aborted sign-in. The second try goes to the SAME provider (each is still
  * read alone, never one through the other), so the two-provider rule is exactly as strong: both providers' answers,
- * agreeing, or nothing.
+ * agreeing, or nothing. A `second` that tries a list (`firstAnswerInTurn`) is made again as a whole: its list once
+ * more, from the first entry, in what is left of the same bound.
  *
  * All within one read's existing time bound (`boundMs`: the reader's own per-request limit): the retry is made only
  * when the pause and VIEW_RETRY_MIN_MS still fit, and the time left is measured again AFTER the pause (a hidden tab's

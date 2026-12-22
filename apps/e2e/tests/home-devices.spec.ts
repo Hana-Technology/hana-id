@@ -490,6 +490,9 @@ test('every screen: devices with their auto-approve and email sharing, each conf
   await signIn(page);
   // D893: on the front page, "Devices and auto-approve" is a row under "Your account"; its view is its own page.
   await expect(page.locator('#home-open-devices')).toContainText('Devices and auto-approve');
+  // The row is there while the wallets still load, and their arrival redraws the whole front page (renderContent in
+  // home-page.ts): the group found before it is not the one in the page after. So the list first, then the scroll.
+  await expect(page.locator('#home-mine-list .home-row[data-scope]')).toHaveCount(LIST.scopes.length);
   await page.locator('#home-your-account').scrollIntoViewIfNeeded();
   await shots(page, 'h9-01-front-closed', browserName);
 

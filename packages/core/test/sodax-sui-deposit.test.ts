@@ -1,4 +1,4 @@
-// The Sodax Sui deposit reader (piece M5b, readSodaxSuiDeposit; nothing calls it yet). Two fixture sets:
+// The Sodax Sui deposit reader (piece M5b, readSodaxSuiDeposit). Two fixture sets:
 // - sodax-sui-deposits.json: real Sui mainnet deposits (capture-sodax-sui-deposits.mjs, two providers, public chain
 //   data): three SUI, one bnUSD with a merge, all to the reviewed package (version 11), and one to version 9. They pay
 //   out where the demo doesn't list, or carry a partner fee: they pin the shape and the binding, and read as refusals;
@@ -143,7 +143,7 @@ describe('real deposits on Sui mainnet', () => {
     }
   });
 
-  it('readSodaxDeposit (the whole request) still reads nothing signed on Sui', () => {
+  it('readSodaxDeposit ignores a Sui request without the explicit deposit variant', () => {
     const tx = real('5AUmRHrQ');
     expect(readSodaxDeposit({ kind: 'sui_tx', tx } as never, tx.sender, OPTIONS)).toEqual({ kind: 'not_sodax' });
   });
@@ -302,13 +302,20 @@ describe('hostile: the binding', () => {
     ['a Sui-to-Sui payout to another Sui address', (i: HubIntent) => ({ ...i, dstChain: 21n, dstAddress: OTHER_SUI as Hex, outputToken: SUI_USDC_HUB }), wrong('a recipient that isn’t yours')],
     ['a named solver', (i: HubIntent) => ({ ...i, solver: `0x${'cc'.repeat(20)}` as Hex }), unknown('a swap only a named solver can fill')],
     ['partly fillable', (i: HubIntent) => ({ ...i, allowPartialFill: true }), unknown('a swap that can be partly filled')],
-    ['no deadline', (i: HubIntent) => ({ ...i, deadline: 0n }), unknown('a swap with no deadline, or one more than an hour away')],
-    ['a deadline 61 minutes away', (i: HubIntent) => ({ ...i, deadline: deadline + 3_660n }), unknown('a swap with no deadline, or one more than an hour away')],
+    ['no deadline', (i: HubIntent) => ({ ...i, deadline: 0n }), unknown('a swap with no deadline, a past one, or one more than an hour away')],
+    ['a deadline 61 minutes away', (i: HubIntent) => ({ ...i, deadline: deadline + 3_660n }), unknown('a swap with no deadline, a past one, or one more than an hour away')],
+    ['a deadline a minute past', (i: HubIntent) => ({ ...i, deadline: deadline - 60n }), unknown('a swap with no deadline, a past one, or one more than an hour away')],
+    ['a deadline exactly now', (i: HubIntent) => ({ ...i, deadline }), unknown('a swap with no deadline, a past one, or one more than an hour away')],
     ['a fee entry (fees not read)', (i: HubIntent) => ({ ...i, data: feeEntry(1n, BUILT.evmUser) }), unknown('a swap carrying a fee or delivery data')],
     ['an intent above its approval', (i: HubIntent) => ({ ...i, inputAmount: i.inputAmount + 1n }), unknown('an intent above its approval')],
     ['the hub asset of another network’s USDC as the input', (i: HubIntent) => ({ ...i, inputToken: BASE_USDC_HUB }), unknown('an intent spending another asset')],
   ] as const)('a swap’s intent with %s', (_n, f, r) => {
     expect(read(withIntent(SWAP, f))).toEqual(r);
+  });
+
+  it('a deadline one second after now or exactly an hour away reads; one past now reads with the receivers only shown', () => {
+    for (const d of [deadline + 1n, deadline + 3_600n]) expect(read(withIntent(SWAP, (i) => ({ ...i, deadline: d })))).toMatchObject({ kind: 'swap', swap: { deadline: d } });
+    expect(read(withIntent(SWAP, (i) => ({ ...i, deadline: deadline - 60n })), { receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline: deadline - 60n } });
   });
 
   it('a Sui-to-Sui payout to the user’s own Sui address reads; two fee entries with fees read do not', () => {
@@ -368,7 +375,7 @@ describe('one-byte changes of every byte of any built deposit (a seeded sample o
   // then the split's own, the coins named, a minimum, a deadline, the gas). What may never change: the asset, the hub
   // wallet, where the swap or bridge delivers and to whom.
   const bound = (r: ReturnType<typeof read>) =>
-    'asset' in r ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient, r.bridge.fromChain] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, r.swap.outputHubAsset] : null } : r;
+    'asset' in r ? { kind: r.kind, asset: r.asset, hubWallet: r.hubWallet, route: r.kind === 'bridge' ? [r.bridge.toChain, r.bridge.recipient, r.bridge.fromChain] : r.kind === 'swap' ? [r.swap.toChain, r.swap.recipient, 'outputHubAsset' in r.swap ? r.swap.outputHubAsset : r.swap.outputToken] : null } : r;
   const splitAmount = (tx: SuiTransactionData): bigint | null => {
     const split = tx.commands.find((c) => c.kind === 'SplitCoins');
     if (!split || split.kind !== 'SplitCoins') return null;

@@ -14,7 +14,7 @@
 import type { ApprovalSummary, DecodedApproval } from '@hana-id/core/decode';
 import type { SolanaCheckNetwork } from '@hana-id/core';
 import { NO_PREVIEW, type PreviewView } from '@hana-id/core/evm-preview';
-import { type SolanaTestRun, type SolanaTestRunRequest, type SolanaTestRunSource, fetchTransport, solanaTestRunSource, solanaTestRunView } from '@hana-id/core/solana-preview';
+import { type SolanaTestRun, type SolanaTestRunRequest, type SolanaTestRunSource, type SolanaDepositCheckSource, fetchTransport, solanaTestRunSource, solanaTestRunView } from '@hana-id/core/solana-preview';
 import type { HanaEnv } from '../../hana-env.ts';
 import type { Dom } from '../dom.ts';
 import { type PreviewSlot, previewSlot } from './render-preview.ts';
@@ -45,7 +45,7 @@ export const solanaWindowDemoBuild = (env: Partial<Pick<HanaEnv, 'devEnv' | 'net
  * (solanaWindowDemoBuild, `o.testApp`); one provider anywhere else is null, as is a devnet pair missing its second (the
  * manifest refuses both).
  */
-export function solanaWindowSource(env: SolanaWindowEnv, fetchImpl: PreviewFetch, network: SolanaCheckNetwork = 'devnet', o: { readonly testApp?: boolean } = {}): SolanaTestRunSource | null {
+export function solanaWindowSource(env: SolanaWindowEnv, fetchImpl: PreviewFetch, network: SolanaCheckNetwork = 'devnet', o: { readonly testApp?: boolean } = {}): (SolanaTestRunSource & SolanaDepositCheckSource) | null {
   const p = network === 'devnet' ? env.solanaPreview : network === 'mainnet' ? env.solanaMainnetPreview : undefined;
   if (!p) return null;
   const second: unknown = (p as { rpcFallback?: unknown }).rpcFallback;

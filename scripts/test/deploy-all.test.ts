@@ -423,7 +423,7 @@ describe('deploy:all --confirm <code>: only that plan goes ahead', () => {
     expect(r.out).not.toContain('Next: add any secret');
     expect(deploys(r.envRan).length).toBeGreaterThan(5);
     expect(r.out).toContain(`OK: every piece of ${ENV} runs 6576104a9541`);
-    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', 'origin', `refs/tags/sandbox-dev-${TODAY}:refs/tags/sandbox-dev-${TODAY}`]]);
+    expect(r.writes.map((a) => a.slice(0, 3))).toEqual([['ls-remote', '--tags', 'origin'], ['tag', '-a', `sandbox-dev-${TODAY}`], ['push', '--no-follow-tags', 'origin']]);
     expect(r.out.indexOf('migrations apply')).toBeLessThan(r.out.indexOf('the Workers (deploy:env'));
   });
 
@@ -1053,7 +1053,8 @@ describe("deploy:all's contract reads: the network checked, a timeout, and cargo
     try {
       await expect(new NearRpc('https://rpc.example/', 20).chainId()).rejects.toThrow('aborted by the timeout');
       expect(seen[0]).toBeInstanceOf(AbortSignal);
-      await new NearRpc('https://rpc.example/').chainId().catch(() => undefined);
+      // No timeout of its own: a send gets no signal (a read gets the client's 20 s retry limit, near.test.ts).
+      await new NearRpc('https://rpc.example/').call('send_tx', {}).catch(() => undefined);
       expect(seen[1]).toBeUndefined();
     } finally {
       globalThis.fetch = real;
@@ -1340,6 +1341,12 @@ describe('deploy:all: the run as events, for the run record (D1086)', () => {
     const steps = r.events.flatMap((e) => (e.type === 'step-started' ? [e.step] : []));
     expect(steps.filter((x) => /^(?:waiting|apply|restore)-|^(?:ledger-snapshot|ledger-compare|app-names|secrets)$/u.test(x))).toEqual([]);
     expect(r.events.some((e) => e.type === 'step-started' && (e.kind === 'read' || e.kind === 'apply'))).toBe(false);
+    // Only deploy:migrate's restore points come in, inside the migrate leg: a crashed run can name its exact restore.
+    const points = r.events.filter((e) => e.type === 'restore-point');
+    expect(points.length).toBeGreaterThan(0);
+    const migrate = r.events.findIndex((e) => e.type === 'leg-started' && e.leg === 'migrate');
+    for (const p of points) expect(r.events.indexOf(p)).toBeGreaterThan(migrate);
+    expect(r.events.indexOf(points.at(-1)!)).toBeLessThan(workers);
   });
 
   it('a refused code: run-ended refused with why, no leg changes anything', async () => {

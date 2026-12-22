@@ -1,5 +1,7 @@
 // The checks `pnpm run pack:check` (scripts/pack-check.ts) runs on each SDK tarball before installing it: what may be
-// in it, its packed package.json, and its source maps. docs/operations.md "Releasing the SDK packages".
+// in it, its packed package.json, and no internal wording. docs/operations.md "Releasing the SDK packages".
+import { builtinModules } from 'node:module';
+import { declarationComments, publishedJs } from './sdk-build.ts';
 
 /**
  * The published packages, in dependency order (each one's @hana-id deps come before it): directory, build outDir and
@@ -21,15 +23,16 @@ const FORBIDDEN: readonly [RegExp, string][] = [
   [/(^|\/)envs\/[^/]+\.json$/u, 'a raw envs/*.json manifest'],
   [/(^|\/)(test|tests|__tests__|fixtures?)\//u, 'a test or fixture file'],
   [/\.(test|spec)\.[cm]?[jt]sx?(\.map)?$/u, 'a test file'],
-  [/(^|\/)src\//u, 'a source file (maps inline their sources)'],
+  [/(^|\/)src\//u, 'a source file'],
   [/(^|\/)dist\/pages\//u, 'a Hana page bundle (served by Hana, never packed)'],
   [/(^|\/)node_modules\//u, 'node_modules'],
+  [/\.map$/u, 'a source map (it carries the sources, with their internal notes)'],
 ];
 
 /** Problems with a tarball's file list (paths relative to `package/`): the build, package.json, README.md and LICENSE. */
 export function fileListProblems(pkg: SdkPackage, files: readonly string[]): string[] {
   const problems: string[] = [];
-  const allowed = new RegExp(`^${pkg.out.replaceAll('/', '\\/')}\\/.+\\.(js|d\\.ts|js\\.map)$`, 'u');
+  const allowed = new RegExp(`^${pkg.out.replaceAll('/', '\\/')}\\/.+\\.(js|d\\.ts)$`, 'u');
   for (const f of files) {
     const bad = FORBIDDEN.find(([re]) => re.test(f));
     if (bad) problems.push(`${pkg.name}: ${f} is ${bad[1]}`);
@@ -92,44 +95,191 @@ export function manifestProblems(pkg: SdkPackage, manifest: Record<string, Json>
   return problems;
 }
 
-/** Absolute filesystem paths, `file:` URLs and Windows drive paths: never valid in a published source map. */
-const ABSOLUTE = /^(\/|file:|[A-Za-z]:[\\/]|\\\\)/u;
+/**
+ * Internal references a partner can't follow, in the comments of a shipped type declaration (partners read them as
+ * editor tooltips): a decision number, a repo doc, a batch or build plan, a build piece, a contract layout version, or a pointer to a source comment that isn't published.
+ */
+const INTERNAL_REFERENCE = /\bSECURITY (?:above|below)\b|\b(?:module|file) comment\b|\btop of this file\b|\bfile's head\b|\bin the header\)|\bD\d{2,4}\b|\bdocs\/[a-zA-Z]|[Bb]atch [A-C]\d{0,2}\b|batch-[a-c]|[Bb]uild plan|\b[a-z0-9-]+\.md\b|\bapps\/[a-z]|\bpackages\/[a-z]|\b[Pp]iece \d|\blayout v\d/u;
 
-/** Problems with one source map: absolute or out-of-package sources, or sources not inlined. */
-export function sourceMapProblems(pkgName: string, file: string, map: unknown): string[] {
-  const problems: string[] = [];
-  const p = (m: string) => problems.push(`${pkgName}: ${file} ${m}`);
-  if (!isRecord(map)) return [`${pkgName}: ${file} is not a source map`];
-  const sources = Array.isArray(map.sources) ? map.sources : [];
-  if (sources.length === 0) p('names no sources');
-  if (typeof map.sourceRoot === 'string' && map.sourceRoot !== '') p(`has sourceRoot ${JSON.stringify(map.sourceRoot)}`);
-  for (const s of sources) {
-    if (typeof s !== 'string' || ABSOLUTE.test(s)) p(`has an absolute source ${JSON.stringify(s)}`);
-    else if (!/^(\.\.\/)+src\//u.test(s)) p(`has a source outside the package's src/: ${JSON.stringify(s)}`);
-  }
-  const contents = Array.isArray(map.sourcesContent) ? map.sourcesContent : [];
-  if (contents.length !== sources.length || contents.some((c) => typeof c !== 'string')) p('does not inline its sources');
-  return problems;
+/** Problems in a `.d.ts`: a comment, on lines of its own or after code, that carries an internal reference (each line is named). */
+export function typeCommentProblems(pkgName: string, file: string, text: string): string[] {
+  if (!file.endsWith('.d.ts')) return [];
+  const own = text.split('\n').filter((line) => /^\s*(\*|\/\*\*|\/\/)/u.test(line));
+  // A comment after code, on the code's line: its first line (the rest start with `*` and are above).
+  const trailing = declarationComments(text)
+    .filter((c) => text.slice(text.lastIndexOf('\n', c.pos - 1) + 1, c.pos).trim() !== '')
+    .map((c) => c.text.split('\n')[0] ?? '');
+  return [...own, ...trailing]
+    .filter((line) => INTERNAL_REFERENCE.test(line))
+    .map((line) => `${pkgName}: ${file} has an internal reference in a comment: ${line.trim().slice(0, 100)}`);
 }
 
 /**
- * Internal references a partner can't follow, in the comments of a shipped type declaration (partners read them as
- * editor tooltips): a decision number, a repo doc, a batch or build plan, a build piece, a contract layout version.
+ * Internal process wording that must be in no file of a tarball: who checked what, decision numbers, and references to
+ * our plans. The sources and docs keep it. `coded`: also matched in encoded data by chance, so looked for with
+ * ENCODED_DATA blanked. `split`: also looked for with each line joined straight to the next, since a hyphen or a number
+ * can be broken over two lines.
  */
-const INTERNAL_REFERENCE = /\bD\d{2,4}\b|\bdocs\/[a-zA-Z]|[Bb]atch [A-C]\d{0,2}\b|batch-[a-c]|[Bb]uild plan|\b[a-z0-9-]+\.md\b|\bapps\/[a-z]|\bpackages\/[a-z]|\b[Pp]iece \d|\blayout v\d/u;
+const INTERNAL_WORDING: readonly { readonly re: RegExp; readonly what: string; readonly coded?: true; readonly split?: true }[] = [
+  { re: /tech[\s_-]*lead/iu, what: 'the Tech Lead', split: true },
+  { re: /\b(?:Mark Jones|Ting Tze Chuen)\b/iu, what: 'a staff name' },
+  { re: /\bby a person\b/iu, what: 'who checked it' },
+  { re: /\b(?:TODO|FIXME)\b/u, what: 'a to-do' },
+  { re: /\bPRs? #?\d+\b/u, what: 'a pull request' },
+  { re: /\bdecisions? #?\d+\b/iu, what: 'a decision number' },
+  // Not "signed off-chain", "sign offline" or "raw signing off" (a setting).
+  { re: /(?<![a-z])sign(?:ed|s)?[\s-]*offs?(?![a-z]|[\s-]*(?:chain|line)\b)/iu, what: 'a sign-off', split: true },
+  { re: /\bD-?\d{2,4}\b/u, what: 'a decision number', coded: true, split: true },
+  // A plan's milestones and pieces: "M5 plan", "M3c", "piece D", "piece F4"; not Apple's chips ("Apple M1", "M2 Pro").
+  { re: /(?<!\bApple )\bM\d[a-z]?\b(?! (?:chips?|Macs?|Pro|Max|Ultra)\b)/u, what: 'a plan reference', coded: true },
+  { re: /\bpieces? (?:[A-Z]\d{0,2}|\d+)\b|\bphases? \d|\bquestions? \d|\bplan section\b|\bbuild plan\b|\bplan['’]s (?:section|question|list|reading|wording)|\bthe plan['’]s\b/iu, what: 'a plan reference' },
+];
 
-/** Problems in a `.d.ts`: a comment line that carries an internal reference (the lines themselves are named). */
-export function typeCommentProblems(pkgName: string, file: string, text: string): string[] {
-  if (!file.endsWith('.d.ts')) return [];
+/**
+ * Exact text INTERNAL_WORDING would refuse that is part of the packages' code, blanked first. Not a place for notes: an
+ * entry is a name or value that partners' code or a signed review can hold, and changing it would change behaviour.
+ */
+const ALLOWED_WORDING: readonly RegExp[] = [
+  // An export of @hana-id/core.
+  /\bKNOWN_TOKENS_AWAITING_TECH_LEAD\b/gu,
+  // A value of core's ReviewedCallWait (reviewed-programs.ts `waitsOn`), as a whole string literal.
+  /(['"])M5f\1/gu,
+  // core's PROGRAM_SIGNER, the name a signed program review carries: this export's value only.
+  /(?<=\bPROGRAM_SIGNER(?:: | = ))(['"])Ting Tze Chuen\1/gu,
+];
+
+/** Long unbroken base64, base58 or hex, and UUIDs: random text that can hold "D123" between two of its signs. */
+const ENCODED_DATA = /[A-Za-z0-9+/=]{32,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu;
+
+/**
+ * Internal wording in a packed file, whatever its kind (a source map's text included), each with the text around it.
+ * Lines are joined first, their comment markers dropped, so a note broken over two lines is found.
+ */
+export function internalWordingProblems(pkgName: string, file: string, text: string): string[] {
+  const joined = (by: string): { readonly flat: string; readonly plain: string } => {
+    let flat = text.replace(/\s*(?:\r?\n|\\r|\\n)\s*(?:\*(?!\/)|\/\/)?\s*/gu, by);
+    for (const re of ALLOWED_WORDING) flat = flat.replace(re, "''");
+    return { flat, plain: flat.replace(ENCODED_DATA, '…') };
+  };
+  const [spaced, straight] = [joined(' '), joined('')];
+  return INTERNAL_WORDING.flatMap(({ re, what, coded, split }) => {
+    const texts = (split ? [spaced, straight] : [spaced]).map((t) => (coded ? t.plain : t.flat));
+    const where = texts.find((t) => re.test(t));
+    const m = where === undefined ? null : re.exec(where);
+    return where !== undefined && m ? [`${pkgName}: ${file} names ${what}: ${where.slice(Math.max(0, m.index - 50), m.index + m[0].length + 50).trim()}`] : [];
+  });
+}
+
+/** Problems in a packed `.js`: a comment the build should have taken out (sdk-build.ts publishedJs). */
+export function scriptCommentProblems(pkgName: string, file: string, text: string): string[] {
+  return file.endsWith('.js') && publishedJs(text) !== text ? [`${pkgName}: ${file} has a comment that is neither a licence notice nor a bundler annotation`] : [];
+}
+
+/** Problems in a packed README or package.json: a path in this repository's docs/, which isn't in the package. */
+export function docPathProblems(pkgName: string, file: string, text: string): string[] {
+  if (file !== 'README.md' && file !== 'package.json') return [];
   return text
     .split('\n')
-    .filter((line) => /^\s*(\*|\/\*\*|\/\/)/u.test(line) && INTERNAL_REFERENCE.test(line))
-    .map((line) => `${pkgName}: ${file} has an internal reference in a comment: ${line.trim().slice(0, 100)}`);
+    .filter((line) => /(?:^|[\s"'`([<])(?:\.{0,2}\/)*docs\/[a-zA-Z]/u.test(line))
+    .map((line) => `${pkgName}: ${file} names a path in our docs: ${line.trim().slice(0, 100)}`);
 }
 
 /** Problems in a text file's contents: a local absolute path (the checkout, the home directory) baked in. */
 export function localPathProblems(pkgName: string, file: string, text: string, localPaths: readonly string[]): string[] {
   return localPaths.filter((lp) => lp.length > 1 && text.includes(lp)).map((lp) => `${pkgName}: ${file} contains the local path ${lp}`);
+}
+
+/**
+ * Secret-shaped text that must never be in a tarball: private keys (PEM, a NEAR ed25519 secret key, a Stellar secret
+ * seed), registry, GitHub, Google, Slack and AWS credentials, and a signed JWT (a Google ID token).
+ */
+const SECRET_PATTERNS: readonly [RegExp, string][] = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/u, 'a PEM private key'],
+  [/\bed25519:[1-9A-HJ-NP-Za-km-z]{80,}/u, 'a NEAR secret key'],
+  [/\bS[A-Z2-7]{55}\b/u, 'a Stellar secret seed'],
+  [/\bnpm_[A-Za-z0-9]{36}\b/u, 'an npm token'],
+  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b/u, 'a GitHub token'],
+  [/\bAIza[0-9A-Za-z_-]{35}\b/u, 'a Google API key'],
+  [/\bxox[abprs]-[0-9A-Za-z-]{10,}/u, 'a Slack token'],
+  [/\bAKIA[0-9A-Z]{16}\b/u, 'an AWS access key'],
+  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{20,}/u, 'a signed JWT'],
+];
+
+/** Problems in a text file's contents: anything shaped like a secret (named by kind; the match itself is never shown). */
+export function secretProblems(pkgName: string, file: string, text: string): string[] {
+  return SECRET_PATTERNS.filter(([re]) => re.test(text)).map(([, what]) => `${pkgName}: ${file} contains what looks like ${what}`);
+}
+
+/** Import and export statements (a multi-line one ends on a `} from '…'` line), side-effect imports, `import()`, `require()`. */
+const SPECIFIERS = [/^\s*(?:import|export|\})[^'"]*?\bfrom\s*['"]([^'"]+)['"]/gu, /^\s*import\s*['"]([^'"]+)['"]/gu, /\bimport\(\s*['"]([^'"]+)['"]\s*\)/gu, /\brequire\(\s*['"]([^'"]+)['"]\s*\)/gu];
+const PACKAGE_SPECIFIER = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(\/[\w.@/-]*)?$/u;
+
+/** The package a bare specifier names (`@scope/name` or `name`), or null for a relative, absolute or `node:` one. */
+export function bareImportPackage(specifier: string): string | null {
+  if (!PACKAGE_SPECIFIER.test(specifier) || specifier.startsWith('node:')) return null;
+  const parts = specifier.split('/');
+  const name = specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+  return name && !builtinModules.includes(name) ? name : null;
+}
+
+/**
+ * Problems in a packed `.js` or `.d.ts`: a bare import of a package the packed manifest doesn't list in `dependencies`
+ * or `peerDependencies` (it would resolve only where something else installed it). Comment lines are skipped.
+ */
+export function bareImportProblems(pkgName: string, file: string, text: string, manifest: Record<string, Json>): string[] {
+  if (!/\.(js|d\.ts)$/u.test(file)) return [];
+  const listed = new Set([pkgName, ...['dependencies', 'peerDependencies'].flatMap((f) => (isRecord(manifest[f]) ? Object.keys(manifest[f]) : []))]);
+  const missing = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (/^\s*(\*|\/\*|\/\/)/u.test(line)) continue;
+    for (const re of SPECIFIERS) {
+      for (const m of line.matchAll(re)) {
+        const name = bareImportPackage(m[1] ?? '');
+        if (name && !listed.has(name)) missing.add(name);
+      }
+    }
+  }
+  return [...missing].map((name) => `${pkgName}: ${file} imports ${name}, which is not in its dependencies or peerDependencies`);
+}
+
+/** The repository every package names; npm provenance checks the package's `repository` against it. */
+export const REPOSITORY_URL = 'git+https://github.com/Hana-Technology/hana-id.git';
+
+/** Dependency protocols that only mean something inside this workspace; a published manifest must have none. */
+const LOCAL_PROTOCOL = /^(workspace|catalog|link|file|portal):/u;
+
+/**
+ * Problems that stop a package from being published to public npm as intended, in its source or packed package.json:
+ * `"private": true`, a `publishConfig.access` other than `public`, a `repository` other than this one at the package's
+ * directory (npm provenance refuses a mismatch), no licence, or (`packed`) a workspace-only dependency protocol left in
+ * or dependency keys out of order.
+ */
+export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Json>, { packed = false } = {}): string[] {
+  const problems: string[] = [];
+  const p = (m: string) => problems.push(`${pkg.name}: ${m}`);
+  if (manifest.name !== pkg.name) p(`name is ${JSON.stringify(manifest.name)}`);
+  if (manifest.private !== undefined && manifest.private !== false) p('is private (npm refuses to publish it)');
+  const publishConfig = manifest.publishConfig;
+  if (!isRecord(publishConfig) || publishConfig.access !== 'public') p('publishConfig.access is not "public"');
+  const repo = manifest.repository;
+  if (!isRecord(repo) || repo.type !== 'git' || repo.url !== REPOSITORY_URL) p(`repository is not { type: "git", url: "${REPOSITORY_URL}" }`);
+  else if (repo.directory !== pkg.dir) p(`repository.directory is ${JSON.stringify(repo.directory)}, not ${pkg.dir}`);
+  if (typeof manifest.license !== 'string' || manifest.license === '' || manifest.license === 'UNLICENSED') p('has no licence');
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) p('has no files list');
+  if (packed) {
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies'] as const) {
+      const deps = manifest[field];
+      for (const [dep, range] of isRecord(deps) ? Object.entries(deps) : []) {
+        if (typeof range === 'string' && LOCAL_PROTOCOL.test(range)) p(`${field}.${dep} is ${JSON.stringify(range)}, which only resolves inside this workspace`);
+      }
+    }
+    // .pnpmfile.mjs sorts them at pack time, so the same tree always packs to the same bytes.
+    for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'] as const) {
+      const keys = isRecord(manifest[field]) ? Object.keys(manifest[field]) : [];
+      if (keys.join('\n') !== [...keys].sort().join('\n')) p(`${field} keys are not sorted (the tarball would not be reproducible)`);
+    }
+  }
+  return problems;
 }
 
 // ---- the partner guide's code samples ----

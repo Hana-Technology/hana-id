@@ -102,28 +102,163 @@ export function formatNear(yocto: bigint): string {
   return `${whole}.${frac} NEAR`;
 }
 
-const isTimeout = (err: unknown) => /TIMEOUT|UNKNOWN_TRANSACTION/u.test((err as Error).message);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A read that used up the retries' time limit with no answer (never retried; `sendTx`'s wait treats it as a timeout). */
+export class ReadTimeLimit extends Error {}
+
+const isTimeout = (err: unknown) => err instanceof ReadTimeLimit || /TIMEOUT|UNKNOWN_TRANSACTION/u.test((err as Error).message);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export interface TxSigner {
   accountId: string;
   keyPair: KeyPair;
 }
 
+/** What a caller of `sendTx` may learn as it happens (public values only). */
+export interface SendTxOptions {
+  /**
+   * Called once the transaction is signed and before it is sent, with its hash, nonce and public key: from then on
+   * it may reach the chain. An error before this call means nothing was signed or sent.
+   */
+  onSigned?: (t: { hash: string; nonce: string; publicKey: string }) => void;
+}
+
+/**
+ * The JSON-RPC methods that only read, and so are retried when the node gives no answer (an allow-list: any method not
+ * here, `send_tx` and `broadcast_tx_*` first, is sent exactly once). The Tech Lead's 2026-12-18 choice: reads retry
+ * for about 20 s, in the terminal commands too; sends never retry automatically.
+ */
+export const READ_METHODS: ReadonlySet<string> = new Set(['status', 'block', 'query', 'tx']);
+
+/** A read to retry: a READ_METHODS method, and `tx` only as a status read by hash (never with a signed transaction). */
+export function isRetriedRead(method: string, params: unknown): boolean {
+  if (!READ_METHODS.has(method)) return false;
+  if (method !== 'tx') return true;
+  const p = params as Record<string, unknown> | null;
+  return !!p && typeof p === 'object' && !Array.isArray(p) && typeof p.tx_hash === 'string' && !('signed_tx_base64' in p);
+}
+/** HTTP statuses that mean "no answer, try again later": too many requests, timeout, the gateway's 502/503/504. */
+const RETRY_STATUSES: ReadonlySet<number> = new Set([408, 429, 502, 503, 504]);
+export const READ_MAX_TRIES = 4;
+/** No wait would end past this since the first try: about 20 s in all. */
+export const READ_RETRY_BUDGET_MS = 20_000;
+/** A `Retry-After` above this is waited for this long only. */
+export const RETRY_AFTER_CAP_MS = 10_000;
+const BACKOFF_MS = [1_000, 2_000, 4_000];
+
+export interface RetryDeps {
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  /** In [0, 1): the jitter. */
+  random?: () => number;
+  /** One line per retry (default: stderr, so a command's own output is unchanged). */
+  log?: (line: string) => void;
+  /** A signal that aborts after `ms` (default `AbortSignal.timeout`): the rest of the time limit for one try. */
+  timeoutSignal?: (ms: number) => AbortSignal;
+}
+
+/** No answer from the node: a status in RETRY_STATUSES or a network failure (not a JSON-RPC error, which is an answer). */
+class NoAnswer extends Error {
+  constructor(
+    /** What the caller gets when no retry follows: the error as it was before retries. */
+    readonly original: Error,
+    readonly reason: string,
+    readonly retryAfterMs?: number,
+    /** The HTTP status; undefined for a network failure. */
+    readonly status?: number,
+  ) {
+    super(original.message);
+  }
+}
+
+const unwrap = (err: unknown) => (err instanceof NoAnswer ? err.original : err);
+
+/** `Retry-After` as seconds or an HTTP date, in ms from `now`; undefined when absent or unreadable. */
+export function retryAfterMs(header: string | null, now: number): number | undefined {
+  if (!header) return undefined;
+  if (/^\d+$/u.test(header.trim())) return Number(header.trim()) * 1000;
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
+}
+
+/**
+ * A fetch rejection that is a network failure: fetch's own `TypeError: fetch failed` only. Not a bad URL, not a
+ * caller's timeout abort.
+ */
+export const isNetworkError = (err: unknown) => err instanceof TypeError && err.message === 'fetch failed';
+
+/**
+ * True for an error NearRpc already retried as "no answer" (HTTP 408/429/502/503/504, a network failure, the time limit):
+ * a caller's own retry loop should not retry it again. A JSON-RPC answer (`UNKNOWN_BLOCK`, …) is false.
+ */
+export function isNoAnswerError(err: unknown): boolean {
+  if (err instanceof ReadTimeLimit || isNetworkError(err)) return true;
+  return err instanceof Error && /^NEAR RPC HTTP (408|429|502|503|504)$/u.test(err.message);
+}
+
 export class NearRpc {
-  /** `timeoutMs`: each request is aborted after it (none by default). */
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly random: () => number;
+  private readonly log: (line: string) => void;
+  private readonly timeoutSignal: (ms: number) => AbortSignal;
+
+  /** `timeoutMs`: each request is aborted after it (none by default; an aborted read is not retried). */
   constructor(
     readonly url: string,
     readonly timeoutMs?: number,
-  ) {}
+    deps: RetryDeps = {},
+  ) {
+    this.sleep = deps.sleep ?? sleep;
+    this.now = deps.now ?? Date.now;
+    this.random = deps.random ?? Math.random;
+    this.log = deps.log ?? ((line) => console.error(line));
+    this.timeoutSignal = deps.timeoutSignal ?? ((ms) => AbortSignal.timeout(ms));
+  }
 
+  /**
+   * Reads (`isRetriedRead`) are retried on no answer, each try limited to what is left of the 20 s (a try stopped by
+   * that limit throws ReadTimeLimit, not retried); anything else is sent once.
+   */
   async call<T>(method: string, params: unknown): Promise<T> {
-    const res = await fetch(this.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 'hana-id-scripts', method, params }),
-      ...(this.timeoutMs ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}),
-    });
+    if (!isRetriedRead(method, params)) return this.once<T>(method, params).catch((err: unknown) => Promise.reject(unwrap(err)));
+    const start = this.now();
+    for (let attempt = 1; ; attempt++) {
+      const limit = this.timeoutSignal(Math.max(1, READ_RETRY_BUDGET_MS - (this.now() - start)));
+      try {
+        return await this.once<T>(method, params, limit);
+      } catch (err) {
+        // A JSON-RPC answer that lands as the limit runs out keeps its meaning (an unknown account is still null).
+        if (limit.aborted && !(err instanceof RpcError)) throw new ReadTimeLimit(`NEAR RPC gave no answer to ${method} within ${READ_RETRY_BUDGET_MS / 1000} s`);
+        if (!(err instanceof NoAnswer) || attempt >= READ_MAX_TRIES) throw unwrap(err);
+        const base = BACKOFF_MS[attempt - 1]!;
+        const jittered = Math.round(base * (0.8 + 0.4 * this.random()));
+        const wait = err.retryAfterMs === undefined ? jittered : Math.min(Math.max(err.retryAfterMs, jittered), RETRY_AFTER_CAP_MS);
+        if (this.now() - start + wait > READ_RETRY_BUDGET_MS) throw err.original;
+        this.log(`NEAR node busy (${err.reason}): trying again in ${Math.max(1, Math.round(wait / 1000))} s (${attempt + 1} of ${READ_MAX_TRIES})`);
+        await this.sleep(wait);
+      }
+    }
+  }
+
+  /** One request. `limit`: the retries' time limit, joined with the caller's own `timeoutMs`. */
+  private async once<T>(method: string, params: unknown, limit?: AbortSignal): Promise<T> {
+    const signals = [...(this.timeoutMs ? [AbortSignal.timeout(this.timeoutMs)] : []), ...(limit ? [limit] : [])];
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    let res: Response;
+    try {
+      res = await fetch(this.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'hana-id-scripts', method, params }),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (err) {
+      if (isNetworkError(err)) throw new NoAnswer(err as Error, (err as Error).message);
+      throw err;
+    }
+    if (RETRY_STATUSES.has(res.status)) {
+      throw new NoAnswer(new Error(`NEAR RPC HTTP ${res.status}`), `HTTP ${res.status}`, retryAfterMs(res.headers.get('retry-after'), this.now()), res.status);
+    }
     if (!res.ok && res.status !== 400 && res.status !== 500) throw new Error(`NEAR RPC HTTP ${res.status}`);
     const body = (await res.json()) as { result?: T & { error?: string }; error?: RpcErrorBody };
     if (body.error) throw new RpcError(rpcErrorText(body.error), body.error);
@@ -205,35 +340,47 @@ export class NearRpc {
    * `receiptLogs`: each receipt's executor and logs, in the order the RPC lists them (a DAO vote's executed call logs
    * its events there; a reader trusts an event only from the contract it expects, never any receipt's).
    */
-  async sendTx(signer: TxSigner, receiverId: string, actions: Action[], timeoutMs = 120_000): Promise<{ hash: string; value: unknown; receiptLogs?: ReceiptLogs[] }> {
+  async sendTx(signer: TxSigner, receiverId: string, actions: Action[], timeoutMs = 120_000, o: SendTxOptions = {}): Promise<{ hash: string; value: unknown; receiptLogs?: ReceiptLogs[] }> {
     const publicKey: PublicKey = signer.keyPair.getPublicKey();
     const key = await this.accessKey(signer.accountId, publicKey.toString());
     if (!key) throw new Error(`Key ${publicKey.toString()} is not an access key of ${signer.accountId}`);
-    const tx = createTransaction(signer.accountId, publicKey, receiverId, BigInt(key.nonce) + 1n, actions, baseDecode(key.block_hash));
+    const nonce = BigInt(key.nonce) + 1n;
+    const tx = createTransaction(signer.accountId, publicKey, receiverId, nonce, actions, baseDecode(key.block_hash));
     const digest = new Uint8Array(createHash('sha256').update(encodeTransaction(tx)).digest());
     const signed = new SignedTransaction({ transaction: tx, signature: new Signature({ keyType: publicKey.keyType, data: signer.keyPair.sign(digest).signature }) });
     const hash = baseEncode(digest);
-
-    let outcome: FinalOutcome | null = null;
+    // Signed: from here on the transaction may reach the chain, and every error names it.
+    o.onSigned?.({ hash, nonce: nonce.toString(), publicKey: publicKey.toString() });
     try {
-      outcome = await this.call<FinalOutcome>('send_tx', { signed_tx_base64: Buffer.from(signed.encode()).toString('base64'), wait_until: 'FINAL' });
-    } catch (err) {
-      if (!isTimeout(err)) throw new Error(`NEAR rejected transaction ${hash}: ${(err as Error).message}`);
-    }
-    const deadline = Date.now() + timeoutMs;
-    const settled = (o: FinalOutcome | null): o is FinalOutcome => !!o && ('SuccessValue' in o.status || 'Failure' in o.status);
-    while (!settled(outcome)) {
-      if (Date.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}`);
-      await sleep(1000);
+      let outcome: FinalOutcome | null = null;
       try {
-        outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
+        // Sent exactly once, never again (not through `call`'s retries).
+        outcome = await this.once<FinalOutcome>('send_tx', { signed_tx_base64: Buffer.from(signed.encode()).toString('base64'), wait_until: 'FINAL' });
       } catch (err) {
-        if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
+        // No answer but a 429 (a refusal before it was taken): it may have landed, so wait for it by hash below.
+        const unknown = err instanceof NoAnswer && err.status !== 429;
+        if (!unknown && !isTimeout(err)) throw new Error(`NEAR rejected transaction ${hash}: ${(unwrap(err) as Error).message}`);
       }
+      const deadline = this.now() + timeoutMs;
+      const settled = (out: FinalOutcome | null): out is FinalOutcome => !!out && ('SuccessValue' in out.status || 'Failure' in out.status);
+      while (!settled(outcome)) {
+        if (this.now() > deadline) throw new Error(`Timed out waiting for transaction ${hash}: it may or may not have landed: read the chain before sending again`);
+        await this.sleep(1000);
+        try {
+          outcome = await this.call<FinalOutcome>('tx', { tx_hash: hash, sender_account_id: signer.accountId, wait_until: 'FINAL' });
+        } catch (err) {
+          if (!isTimeout(err)) throw new Error(`While waiting for transaction ${hash}: ${(err as Error).message}`);
+        }
+      }
+      const failure = failureText(outcome);
+      if (failure) throw new Error(`Transaction ${hash} failed: ${failure}`);
+      return { hash, value: successValue(outcome), receiptLogs: outcome.receipts_outcome.map((r) => ({ executor: r.outcome.executor_id ?? '', logs: r.outcome.logs ?? [] })) };
+    } catch (err) {
+      // An answer that can't be read (a malformed outcome) still names the transaction: it may have landed.
+      const text = err instanceof Error ? err.message : String(err);
+      if (text.includes(hash)) throw err;
+      throw new Error(`The answer about transaction ${hash} could not be read (it may have landed: read the chain before sending again): ${text.slice(0, 300)}`);
     }
-    const failure = failureText(outcome);
-    if (failure) throw new Error(`Transaction ${hash} failed: ${failure}`);
-    return { hash, value: successValue(outcome), receiptLogs: outcome.receipts_outcome.map((r) => ({ executor: r.outcome.executor_id ?? '', logs: r.outcome.logs ?? [] })) };
   }
 }
 

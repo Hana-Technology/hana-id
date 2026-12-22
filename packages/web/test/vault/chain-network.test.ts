@@ -4,9 +4,9 @@
 import { ErrorCode, SOLANA_DEVNET_GENESIS_HASH, SOLANA_MAINNET_GENESIS_HASH, SUI_MAINNET_CHAIN_IDENTIFIER, SUI_REFUSALS, SUI_TESTNET_CHAIN_IDENTIFIER, sha256, utf8 } from '@hana-id/core';
 import { base58 } from '@scure/base';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SUI_MAINNET_COIN_UNKNOWN, checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
+import { SUI_MAINNET_COIN_UNKNOWN, checkSodaxSolanaUpgrade, checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet, type SolanaNetworkName, type SuiNetworkName, withMainnetCheck } from '../../src/vault/chain-network.ts';
 import { REQUEST_NOT_SIGNED, VaultError } from '../../src/vault/errors.ts';
-import { SOLANA_MAINNET_CHECK_BUDGET_MS, SolanaView } from '../../src/vault/solana.ts';
+import { SOLANA_MAINNET_CHECK_BUDGET_MS, SolanaRpcUnavailable, SolanaView } from '../../src/vault/solana.ts';
 import { SUI_COIN_UNKNOWN, SuiRpcUnavailable, SuiView } from '../../src/vault/sui.ts';
 import { SuiGrpcView } from '../../src/vault/sui-grpc.ts';
 import { coin, reservation, suiSend, suiTokenSend } from '../sui-bytes.ts';
@@ -74,7 +74,7 @@ function views(per: Record<string, Provider>, which: { devnet?: boolean; mainnet
 }
 const honest = { [DEV]: { genesis: SOLANA_DEVNET_GENESIS_HASH, valid: [true] }, [MA]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] }, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [true] } };
 
-async function refusal(p: Promise<void>): Promise<VaultError> {
+async function refusal(p: Promise<unknown>): Promise<VaultError> {
   try {
     await p;
   } catch (e) {
@@ -294,9 +294,11 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
       expect(e.data).toEqual({ reason: 'solana_blockhash_unknown', chain: 'solana', blockhash: HASH });
     });
 
-    it('a mainnet request still gets 4200, nothing fetched', async () => {
+    it('M3d: a mainnet request fails closed too (api_unavailable, solana_mainnet_check_unavailable), nothing fetched', async () => {
       const { views: v, calls } = refused();
-      expect((await refusal(checkSolanaNetwork(v, MESSAGE, 'mainnet'))).code).toBe(ErrorCode.unsupportedMethod);
+      const e = await refusal(checkSolanaNetwork(v, MESSAGE, 'mainnet'));
+      expect(e.code).toBe('api_unavailable');
+      expect(e.data).toMatchObject({ reason: 'solana_mainnet_check_unavailable', chain: 'solana', network: 'mainnet' });
       expect(calls).toEqual([]);
     });
   });
@@ -323,12 +325,23 @@ describe('checkSolanaNetwork: devnet with a mainnet view, the test-send check (M
       for (const url of [MA, MB]) expect(calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid', 'getSlot', 'getBlockTime']);
     });
 
-    it('no mainnet view, or a mainnet request: nothing asked', async () => {
+    it('no mainnet view: nothing asked for a devnet request', async () => {
       const a = views(devnetTx, DEVNET_ONLY);
       await recheckSolanaMainnet(a.views, MESSAGE, 'devnet');
+      expect(a.calls).toEqual([]);
+    });
+
+    it('M3d: a mainnet request is asked again of mainnet’s pair only (its blockhash still current), never devnet; no test-send check', async () => {
       const b = views(honest);
       await recheckSolanaMainnet(b.views, MESSAGE, 'mainnet');
-      expect([...a.calls, ...b.calls]).toEqual([]);
+      for (const url of [MA, MB]) expect(b.calls.filter((c) => c.url === url).map((c) => c.method)).toEqual(['getGenesisHash', 'isBlockhashValid']);
+      expect(b.calls.filter((c) => c.url === DEV)).toEqual([]);
+    });
+
+    it('M3d: H a mainnet request whose blockhash a mainnet provider no longer vouches for: refused (solana_blockhash_unknown)', async () => {
+      const per = { ...honest, [MB]: { genesis: SOLANA_MAINNET_GENESIS_HASH, valid: [false] as Provider['valid'] } };
+      const e = await refusal(recheckSolanaMainnet(views(per).views, MESSAGE, 'mainnet'));
+      expect(e.data).toMatchObject({ reason: 'solana_blockhash_unknown', network: 'mainnet' });
     });
   });
 
@@ -757,5 +770,52 @@ describe('withMainnetCheck (shared by the Sui and Solana halves)', () => {
   it('the SuiRpcUnavailable class is the Sui half’s "can’t answer"', async () => {
     const sui = { chain: 'sui' as const, unavailable: SuiRpcUnavailable, ask: async () => Promise.reject(new SuiRpcUnavailable('down')) };
     expect((await refusal(withMainnetCheck(async () => undefined, sui))).data).toEqual({ reason: 'sui_mainnet_check_unavailable', chain: 'sui' });
+  });
+});
+
+describe('checkSodaxSolanaUpgrade (gate 1’s answers as the vault’s errors)', () => {
+  /** A mainnet view whose sodaxUpgradeCheck does `answer` (counted). */
+  function viewDoing(answer: () => Promise<'unchanged' | 'changed'>) {
+    const v = new SolanaView(['https://mainnet.invalid'], undefined, undefined, { network: 'mainnet', demoBuild: true });
+    const asked = vi.spyOn(v, 'sodaxUpgradeCheck').mockImplementation(answer);
+    return { v, asked };
+  }
+  const errorOf = async (p: Promise<void>) => {
+    const e = await p.then(() => null, (x: unknown) => x);
+    if (!(e instanceof VaultError)) throw new Error(`not a VaultError: ${String(e)}`);
+    return { code: e.code, message: e.message, data: e.data };
+  };
+
+  it('H no mainnet view in a build whose view was refused at start-up: unavailable, nothing asked', async () => {
+    const { v, asked } = viewDoing(async () => 'unchanged');
+    expect(await errorOf(checkSodaxSolanaUpgrade({ devnet: v, mainnet: null, mainnetRefused: true }))).toEqual({
+      code: 'api_unavailable',
+      message: REQUEST_NOT_SIGNED,
+      data: { reason: 'solana_mainnet_check_unavailable', chain: 'solana', network: 'mainnet' },
+    });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('H no mainnet view at all (not refused): mainnet is off here, nothing asked', async () => {
+    const { v, asked } = viewDoing(async () => 'unchanged');
+    expect(await errorOf(checkSodaxSolanaUpgrade({ devnet: v, mainnet: null, mainnetRefused: false }))).toEqual({
+      code: ErrorCode.unsupportedMethod,
+      message: 'Solana mainnet is off in this Journear Passport environment',
+      data: undefined,
+    });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('a refused flag beside a mainnet view is ignored: the view is asked', async () => {
+    const { v, asked } = viewDoing(async () => 'unchanged');
+    await expect(checkSodaxSolanaUpgrade({ devnet: null, mainnet: v, mainnetRefused: true })).resolves.toBeUndefined();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it('H changed: 4100 solana_sodax_changed; unavailable: the mainnet check’s words; any other failure thrown as it is', async () => {
+    expect((await errorOf(checkSodaxSolanaUpgrade({ devnet: null, mainnet: viewDoing(async () => 'changed').v, mainnetRefused: false }))).data).toEqual({ reason: 'solana_sodax_changed', chain: 'solana', network: 'mainnet' });
+    expect((await errorOf(checkSodaxSolanaUpgrade({ devnet: null, mainnet: viewDoing(async () => { throw new SolanaRpcUnavailable('x'); }).v, mainnetRefused: false }))).data).toEqual({ reason: 'solana_rpc_unavailable', network: 'mainnet' });
+    const bug = new TypeError('a bug');
+    await expect(checkSodaxSolanaUpgrade({ devnet: null, mainnet: viewDoing(async () => { throw bug; }).v, mainnetRefused: false })).rejects.toBe(bug);
   });
 });

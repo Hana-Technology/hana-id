@@ -1,16 +1,18 @@
+import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_EVM_CHAINS } from '@hana-id/core';
-import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
-import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS } from '@hana-id/core/evm-preview';
+import { type Manifest, evmPreviewOrigins, evmPreviewPageChains, LOCAL_EVM_CHAIN_IDS, loadEnv, manifestSchema, OP_STACK_TEST_CHAIN_IDS, PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, SPONSOR_TEST_EVM_CHAIN_IDS, solanaPreviewOrigins, suiPreviewOrigins } from '@hana-id/env';
+import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, isPreviewChain, isPreviewMainnetDemoChain } from '@hana-id/core/evm-preview';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ckdKeyProblem } from '../scripts/ckd-key.ts';
-import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
+import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, mainnetPreviewProblems, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
-import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
+import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../env/src/mainnet-preview.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
 import { connectSources, previewOrigins } from '../src/auth/pages.ts';
 
@@ -53,8 +55,8 @@ async function generated(manifests: Manifest[]): Promise<Readonly<Record<string,
 describe('hanaEnv', () => {
   it('takes exactly the page constants from the manifest', () => {
     // D1070: two of sandbox-dev's approval-window switches are on; "Reject" first stays off until piece 6 (D1049).
-    // D1076: its EVM preview is on (both chains, the design's two providers each).
-    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), simplerConsent: true, queueLine: true, evmPreview: evmPreviewPageChains(checkedInSandbox.evm!.preview!) });
+    // D1076: its EVM preview is on (both chains, the design's two providers each), and the staff mainnet demo's (Base, Sonic).
+    expect(hanaEnv(checkedInSandbox)).toEqual({ ...hanaEnv(sandbox), simplerConsent: true, queueLine: true, evmPreview: evmPreviewPageChains(checkedInSandbox.evm!.preview!), evmMainnetPreview: checkedInSandbox.evm!.mainnet!.preview!.chains });
     expect(hanaEnv(sandbox)).toEqual({
       name: 'sandbox-dev',
       network: 'testnet',
@@ -65,6 +67,7 @@ describe('hanaEnv', () => {
       relayer: sandbox.relayer,
       rpc: sandbox.rpc,
       rpcFallback: sandbox.rpcFallback,
+      rpcFallbackSpares: sandbox.rpcFallbackSpares,
       ckdNetworkKey: sandbox.ckdNetworkKey,
       devEnv: true,
       // Present exactly when the manifest has an emailIssuer block.
@@ -89,10 +92,18 @@ describe('hanaEnv', () => {
     expect(sandbox.rpcFallback).toBe('https://near-testnet.drpc.org');
     // With an emailIssuer block rpcFallback is required (D263), so the no-fallback case drops the block too (and the
     // passkey block, which needs both).
-    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, emailIssuer: undefined, passkey: undefined }))).not.toHaveProperty('rpcFallback');
+    expect(hanaEnv(manifest({ name: 'sandbox-nofb', rpcFallback: undefined, rpcFallbackSpares: undefined, emailIssuer: undefined, passkey: undefined }))).not.toHaveProperty('rpcFallback');
     const withFallback = manifest({ name: 'sandbox-fb', rpcFallback: 'https://rpc.fallback.example' });
     expect(hanaEnv(withFallback)?.rpcFallback).toBe('https://rpc.fallback.example');
     expect((await generated([withFallback]))['sandbox-fb']?.rpcFallback).toBe('https://rpc.fallback.example');
+  });
+
+  it('passes rpcFallbackSpares through in order when the manifest sets them, and leaves them out otherwise', async () => {
+    expect(sandbox.rpcFallbackSpares).toEqual(['https://api.zan.top/near-testnet']);
+    const two = manifest({ name: 'sandbox-sp', rpcFallbackSpares: ['https://rpc.b.example', 'https://rpc.a.example'] });
+    expect(hanaEnv(two)?.rpcFallbackSpares).toEqual(['https://rpc.b.example', 'https://rpc.a.example']);
+    expect((await generated([two]))['sandbox-sp']?.rpcFallbackSpares).toEqual(['https://rpc.b.example', 'https://rpc.a.example']);
+    expect(hanaEnv(manifest({ name: 'sandbox-nosp', rpcFallbackSpares: undefined }))).not.toHaveProperty('rpcFallbackSpares');
   });
 
   it('mirrors isDevEnv as devEnv', () => {
@@ -234,6 +245,20 @@ describe('EVM gas sponsorship in the vault build (D834)', () => {
     expect(() => main({ manifests: [sandbox], out: join(dir, 'envs.generated.ts') })).not.toThrow();
   });
 
+  it('Sonic testnet (14601): built into the env with a fixture pin; main refuses it with core’s real table, so it stays off', async () => {
+    const sonic = manifest({ name: 'sandbox-sonic', evm: { sponsor: sonicSponsorFixture() } });
+    const page = { '14601': { delegate: FIXTURE_DELEGATE, relayer: FIXTURE_RELAYER, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } };
+    expect(hanaEnv(sonic)?.evmSponsor).toEqual(page);
+    expect(() => envsModule([sonic], { sponsorDelegates: FIXTURE_PINNED_DELEGATES })).toThrow(/no pinned delegate for chain 14601/u);
+    const dir = mkdtempSync(join(tmpdir(), 'hana-gen-envs-evm-'));
+    dirs.push(dir);
+    const out = join(dir, 'envs.generated.ts');
+    expect(() => main({ manifests: [sandbox, sonic], out })).toThrow(/no pinned delegate for chain 14601/u);
+    main({ manifests: [sandbox, sonic], out, sponsorDelegates: FIXTURE_PINNED_DELEGATES_SONIC });
+    const envs = ((await import(pathToFileURL(out).href)) as { HANA_ENVS: Readonly<Record<string, HanaEnv>> }).HANA_ENVS;
+    expect(envs['sandbox-sonic']?.evmSponsor).toEqual(page);
+  });
+
   it('skips the check for an env the pages aren’t built for', () => {
     const noPages = manifest({ name: 'sandbox-nopages', vaultOrigin: undefined, authOrigin: undefined, evm: { sponsor: sponsorFixture() } });
     expect(sponsorProblems(noPages, undefined)).toEqual([]);
@@ -275,10 +300,11 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
 
   it('D1076: refused when a chain it names has no Permit2 pin, so the build and the deploy (which builds the pages) stop', () => {
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
-    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and a candidate's (Arbitrum Sepolia,
-    // probe only: the manifest's list refuses it, so no build can switch it on).
+    // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and candidates' (Arbitrum Sepolia and
+    // Sonic testnet, probe only: the manifest's list refuses them, so no build can switch them on).
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
-    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['421614']);
+    // And the staff mainnet demo's Base and Sonic mainnet (never in a manifest's `evm.preview`).
+    expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['146', '8453', '14601', '421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;
     expect(previewProblems(both, {})).toEqual([missing(84532), missing(11155111)]);
@@ -290,8 +316,35 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     expect(() => envsModule([sandbox], { permit2Pins: {} })).not.toThrow();
   });
 
+  it('the staff mainnet demo’s chains (Base and Sonic mainnet) can’t be switched on by any manifest, in any env, with their real providers and core’s real pins', () => {
+    expect(Object.keys(PREVIEW_MAINNET_DEMO_CHAINS)).toEqual(['146', '8453']);
+    const demo = {
+      '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' },
+      '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' },
+    };
+    for (const [id, c] of Object.entries(demo)) {
+      expect(isPreviewChain(Number(id)), id).toBe(false);
+      // The schema refuses it in every env, sandbox-dev's name included.
+      for (const name of ['sandbox-dev', 'local-dev']) expect(manifestSchema.safeParse({ ...checkedInSandbox, name, evm: { preview: { chains: { [id]: c } } } }).success, `${name} ${id}`).toBe(false);
+      // A manifest that skipped the schema: the build refuses it (not a chain the engine runs on), though its pin is
+      // re-derived (off the awaiting list since 2026-12-22).
+      const m = { ...on, evm: { preview: { chains: { [id]: c } } } } as Manifest;
+      expect(PERMIT2_PINS_AWAITING_TECH_LEAD, id).not.toContain(Number(id));
+      expect(previewProblems(m)).toEqual([`envs/sandbox-preview.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`]);
+      // With its pin awaiting, that refusal is added beside the engine's.
+      expect(previewProblems(m, PERMIT2_CODE_HASHES, [Number(id)])).toEqual([
+        `envs/sandbox-preview.json evm.preview.chains.${id}: the preview's engine doesn't run on chain ${id}.`,
+        `envs/sandbox-preview.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`,
+      ]);
+      expect(() => envsModule([m])).toThrow(new RegExp(`the preview's engine doesn't run on chain ${id}`, 'u'));
+    }
+    // The checked-in manifests name none of them.
+    for (const m of loadManifests()) for (const id of Object.keys(demo)) expect(Object.hasOwn(m.evm?.preview?.chains ?? {}, id), `${m.name} ${id}`).toBe(false);
+  });
+
   it('a Permit2 pin awaiting the Tech Lead’s re-derive: refused for any chain the engine covers (every build), and for any env naming it', () => {
-    // Today only Arbitrum Sepolia, a candidate: nothing the engine covers, so every build goes ahead.
+    // Today Arbitrum Sepolia alone, a candidate: nothing the engine covers, so every build goes ahead. (Sonic testnet's
+    // pin left the list once the Tech Lead re-derived it, 2026-12-21; Base and Sonic mainnet's on 2026-12-22.)
     expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toEqual([421614]);
     expect(Object.isFrozen(PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(true);
     expect(awaitingPinProblems()).toEqual([]);
@@ -299,10 +352,20 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     const refused = 'chain 421614 is in the preview\'s PREVIEW_CHAINS, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").';
     expect(awaitingPinProblems([11155111, 84532, 421614])).toEqual([refused]);
     expect(awaitingPinProblems([11155111, 84532], [84532])).toEqual([refused.replace('421614', '84532')]);
+    expect(awaitingPinProblems([11155111, 84532, 14601])).toEqual([]);
     // An env naming a chain whose pin awaits: refused, as the build and deploy:env's pre-flight both check.
     const both = { ...on, evm: { preview: checkedInSandbox.evm!.preview! } } as Manifest;
     expect(previewProblems(both, PERMIT2_CODE_HASHES, [84532])).toEqual([`envs/sandbox-preview.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`]);
     expect(previewProblems(both)).toEqual([]);
+  });
+
+  it('Sonic testnet (14601): its pin is re-derived, yet a manifest naming it (one that skipped the schema) is still refused, so the build stops', () => {
+    expect(PERMIT2_CODE_HASHES[14601]).toBe('0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7');
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(14601);
+    expect(Object.hasOwn(PREVIEW_CHAINS, '14601')).toBe(false);
+    const sonic = { ...on, evm: { preview: { chains: { '14601': { rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } } } } } as unknown as Manifest;
+    expect(previewProblems(sonic)).toEqual(['envs/sandbox-preview.json evm.preview.chains.14601: the preview\'s engine doesn\'t run on chain 14601.']);
+    expect(() => envsModule([sonic])).toThrow(/Can't build the Hana pages:\n.*engine doesn't run on chain 14601/u);
   });
 
   it('on: the two providers per chain, as written', async () => {
@@ -318,8 +381,11 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     expect(previewProblems(bad)).toEqual([
       "envs/sandbox-preview.json evm.preview.chains.8453: the preview's engine doesn't run on chain 8453.",
       "envs/sandbox-preview.json evm.preview.chains.8453.rpcFallback is not an endpoint the preview's engine accepts.",
-      'envs/sandbox-preview.json evm.preview.chains.8453: no Permit2 code hash is pinned for chain 8453 (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.',
     ]);
+    // Were its Permit2 pin awaiting the Tech Lead, refused for that too.
+    expect(previewProblems(bad, PERMIT2_CODE_HASHES, [8453])).toContain(
+      'envs/sandbox-preview.json evm.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can\'t be switched on for that chain until then.',
+    );
     expect(() => envsModule([bad])).toThrow(/the preview's engine doesn't run on chain 8453/u);
     // No pages, nothing to check.
     expect(previewProblems({ ...bad, vaultOrigin: undefined, authOrigin: undefined } as unknown as Manifest)).toEqual([]);
@@ -677,6 +743,25 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     expect(env).not.toHaveProperty('suiMainnetPreview');
   });
 
+  it('M3d: `demoSends` becomes solanaMainnetSends / suiMainnetSends, only when the manifest says true; no manifest in envs/ has it', async () => {
+    const sends = manifest({ solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: true } }, sui: { ...sui, mainnet: { ...sui.mainnet, demoSends: true } } });
+    const env = hanaEnv(sends)!;
+    expect(env.solanaMainnetSends).toBe(true);
+    expect(env.suiMainnetSends).toBe(true);
+    const { solanaMainnetSends: _s, suiMainnetSends: _u, ...rest } = env;
+    expect(rest).toEqual(hanaEnv(on));
+    expect(hanaEnv(on)).not.toHaveProperty('solanaMainnetSends');
+    expect(hanaEnv(on)).not.toHaveProperty('suiMainnetSends');
+    const all = JSON.stringify(await generated(loadManifests()));
+    expect(all).not.toMatch(/MainnetSends|demoSends/u);
+    for (const m of loadManifests()) expect(JSON.stringify(m)).not.toContain('demoSends');
+    // Only `true`, only inside the mainnet block (which is itself dev-env only).
+    expect(() => manifest({ solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: false } } } as never)).toThrow();
+    expect(() => manifest({ solana: { ...solana, demoSends: true } } as never)).toThrow();
+    expect(() => manifest({ sui: { ...sui, mainnet: { ...sui.mainnet, demoSends: 'yes' } } } as never)).toThrow();
+    expect(() => manifest({ name: 'staging', solana: { ...solana, mainnet: { ...solana.mainnet, demoSends: true } } } as never)).toThrow();
+  });
+
   it('refused outside local*/sandbox* even if a manifest skipped the schema', () => {
     expect(() => envsModule([{ ...on, name: 'staging' } as Manifest])).toThrow(/solana is for local\*\/sandbox\* envs only/u);
     expect(() => envsModule([{ ...on, name: 'staging', solana: undefined } as Manifest])).toThrow(/sui is for local\*\/sandbox\* envs only/u);
@@ -686,7 +771,7 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
   });
 
   it('/approve’s meta list from the page constants equals the auth Worker’s from the manifest (packages/env), with and without the sub-blocks', () => {
-    const header = (m: Manifest) => [...new Set([...evmPreviewOrigins(m.evm?.preview), ...solanaPreviewOrigins(m.solana), ...suiPreviewOrigins(m.sui)])].sort();
+    const header = (m: Manifest) => [...new Set([...evmPreviewOrigins(m.evm?.preview), ...evmPreviewOrigins(m.evm?.mainnet?.preview), ...solanaPreviewOrigins(m.solana), ...suiPreviewOrigins(m.sui)])].sort();
     const testRuns = manifest({
       solana: { ...solana, preview: { rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.api.onfinality.io/public' } },
       sui: { ...sui, preview: { grpc: 'https://fullnode.testnet.sui.io', grpcFallback: 'https://testnet.sui.rpcpool.com' } },
@@ -698,7 +783,9 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     // In /approve's connect-src only, and only with the sub-blocks.
     expect(connectSources(hanaEnv(on)!, 'approve')).toEqual(expect.arrayContaining(previewOrigins(hanaEnv(on)!)));
     for (const page of ['login', 'email', 'export', 'home', 'share'] as const) expect(connectSources(hanaEnv(on)!, page).join(' '), page).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
-    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/publicnode|tatum|suiscan|mainnet\.sui/u);
+    // Sonic's PublicNode endpoint is a demo balance origin, there in every dev testnet build; Solana's is not.
+    expect(connectSources(hanaEnv(plain)!, 'approve').join(' ')).not.toMatch(/solana-rpc\.publicnode|tatum|suiscan|mainnet\.sui/u);
+    expect(connectSources(hanaEnv(plain)!, 'approve')).toEqual([...MAINNET_DEMO_BALANCE_ORIGINS]);
   });
 
   it('an endpoint the vault’s or the test run’s transport refuses never builds, even if a manifest skipped the schema', () => {
@@ -740,5 +827,114 @@ describe('the Solana and Sui mainnet providers in the build (M2b, D1164: `solana
     const bad = { ...m, solana: { ...m.solana, mainnet: { rpc: 'https://solana-mainnet.example.org/?api-key=x', preview: { rpc: 'http://solana-mainnet.example.org/public' } } } } as Manifest;
     expect(mainnetCheckProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.rpc is not an endpoint the vault accepts (https, no path or query).']);
     expect(solanaPreviewProblems(bad)).toEqual(['envs/sandbox-dev.json solana.mainnet.preview.rpc is not an endpoint the test run accepts.']);
+  });
+});
+
+describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.preview`)', () => {
+  const base = { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } };
+  const on = manifest({ evm: { mainnet: { preview: base } } });
+  const PIN = `0x${'ab'.repeat(32)}`;
+  const awaiting = (id: number) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then.`;
+
+  it('the schema’s mainnet-demo chains are all in the engine’s table (core PREVIEW_MAINNET_DEMO_CHAINS), none a test network', () => {
+    // A subset: the engine may run on a chain before the schema lets a manifest name it. Sonic mainnet (146) is in both
+    // since the step that makes the block Sonic's one switch.
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toEqual([8453, 146]);
+    for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(Object.hasOwn(PREVIEW_MAINNET_DEMO_CHAINS, id), String(id)).toBe(true);
+    for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(isPreviewChain(id), String(id)).toBe(false);
+  });
+
+  it('sandbox-dev alone names it, in one of its two reviewed states (Base alone, or Base and Sonic); the real build takes it and only its page has it', async () => {
+    const { chains } = mainnetPreviewStateOf(checkedInSandbox);
+    for (const m of loadManifests()) {
+      if (m.name !== 'sandbox-dev') expect(m.evm?.mainnet, m.name).toBeUndefined();
+      expect(mainnetPreviewProblems(m), m.name).toEqual([]);
+    }
+    expect(awaitingPinProblems(undefined, undefined, loadManifests())).toEqual([]);
+    const all = await generated(loadManifests());
+    expect(all['sandbox-dev']?.evmMainnetPreview).toEqual(chains);
+    expect(Object.entries(all).filter(([, e]) => e.evmMainnetPreview !== undefined).map(([n]) => n)).toEqual(['sandbox-dev']);
+  });
+
+  it.each(MAINNET_PREVIEW_STATES)('the real manifests with sandbox-dev’s block as $name: built, exactly that block in its page alone; refused while a pin it names awaits the Tech Lead, or is missing', async (s) => {
+    const manifests = loadManifests().map((m) => (m.name === 'sandbox-dev' ? manifestSchema.parse(inMainnetPreviewState(m, s)) : m));
+    const all = await generated(manifests);
+    expect(all['sandbox-dev']?.evmMainnetPreview).toEqual(s.chains);
+    expect(Object.entries(all).filter(([, e]) => e.evmMainnetPreview !== undefined).map(([n]) => n)).toEqual(['sandbox-dev']);
+    for (const id of s.ids) {
+      expect(() => envsModule(manifests, { permit2Awaiting: [id] }), String(id)).toThrow(new RegExp(`envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`, 'u'));
+      const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
+      expect(() => envsModule(manifests, { permit2Pins: rest }), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+    }
+  });
+
+  it('the page has `evmMainnetPreview` only with the block, exactly as written', () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('evmMainnetPreview');
+    expect(hanaEnv(on)?.evmMainnetPreview).toEqual(base.chains);
+    // The test networks' table is untouched by it.
+    expect(hanaEnv(on)).not.toHaveProperty('evmPreview');
+  });
+
+  it('while Base mainnet’s pin awaits the Tech Lead, the block is refused (page build and the whole-build check)', () => {
+    const held = [8453];
+    expect(mainnetPreviewProblems(on, PERMIT2_CODE_HASHES, held)).toEqual([awaiting(8453)]);
+    expect(() => envsModule([on], { permit2Awaiting: held })).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
+    // The whole-build check: an awaiting mainnet-demo chain any manifest names, with pages or not.
+    const named = 'chain 8453 is in the preview\'s PREVIEW_MAINNET_DEMO_CHAINS and a manifest\'s evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").';
+    expect(awaitingPinProblems(undefined, held, [on])).toEqual([named]);
+    const noPages = { ...on, name: 'sandbox-old', vaultOrigin: undefined, authOrigin: undefined } as unknown as Manifest;
+    expect(hanaEnv(noPages)).toBeNull();
+    expect(mainnetPreviewProblems(noPages, PERMIT2_CODE_HASHES, held)).toEqual([]);
+    expect(awaitingPinProblems(undefined, held, [noPages])).toEqual([named]);
+    expect(() => envsModule([sandbox, noPages], { permit2Awaiting: held })).toThrow(/PREVIEW_MAINNET_DEMO_CHAINS and a manifest's evm\.mainnet\.preview names it/u);
+    // Not named by any manifest: no refusal, though the pin awaits.
+    expect(awaitingPinProblems(undefined, held, [sandbox])).toEqual([]);
+    // Off the awaiting list: that check passes.
+    expect(awaitingPinProblems(undefined, [], [on])).toEqual([]);
+  });
+
+  it('Sonic (146): while its pin awaits the Tech Lead, its block is refused by the page build and the whole-build check, alone or beside Base', () => {
+    const sonicChains = { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } };
+    const sonic = { ...on, evm: { mainnet: { preview: { chains: sonicChains } } } } as unknown as Manifest;
+    const held = [8453, 146];
+    expect(mainnetPreviewProblems(sonic, PERMIT2_CODE_HASHES, held)).toEqual([awaiting(146)]);
+    expect(() => envsModule([sonic], { permit2Awaiting: held })).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits/u);
+    expect(awaitingPinProblems(undefined, held, [sonic])).toEqual(['chain 146 is in the preview\'s PREVIEW_MAINNET_DEMO_CHAINS and a manifest\'s evm.mainnet.preview names it, but its Permit2 pin awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins").']);
+    const both = { ...on, evm: { mainnet: { preview: { chains: { ...base.chains, ...sonicChains } } } } } as unknown as Manifest;
+    expect(mainnetPreviewProblems(both, PERMIT2_CODE_HASHES, held)).toEqual([awaiting(146), awaiting(8453)]);
+    // Base's pin re-derived alone: Sonic's still refuses the build.
+    expect(mainnetPreviewProblems(both, { ...PERMIT2_CODE_HASHES }, [146])).toEqual([awaiting(146)]);
+  });
+
+  it('with today’s pins (both re-derived by the Tech Lead on 2026-12-22) a block naming Base, Sonic or both builds', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(8453);
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(146);
+    const sonicChains = { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } };
+    for (const chains of [base.chains, sonicChains, { ...base.chains, ...sonicChains }]) {
+      const m = { ...on, evm: { mainnet: { preview: { chains } } } } as unknown as Manifest;
+      expect(mainnetPreviewProblems(m)).toEqual([]);
+      expect(awaitingPinProblems(undefined, undefined, [m])).toEqual([]);
+    }
+  });
+
+  it('with the pin off the awaiting list (the Tech Lead’s later step), the block builds', () => {
+    expect(mainnetPreviewProblems(on, { 8453: PIN }, [])).toEqual([]);
+    expect(mainnetPreviewProblems(on, {}, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453 (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.']);
+  });
+
+  it('a manifest that skipped the schema: a chain off the engine’s mainnet-demo table, a test network, a URL the engine refuses, a non-dev env', () => {
+    const chains = (c: Record<string, unknown>) => ({ ...on, evm: { mainnet: { preview: { chains: c } } } }) as unknown as Manifest;
+    const pins = { 8453: PIN, 42161: PIN, 84532: PIN, 146: PIN };
+    expect(mainnetPreviewProblems(chains({ '42161': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.42161: chain 42161 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    // Sonic mainnet: the schema takes a block for it (the one Sonic switch), and with a pin off the awaiting list the
+    // build would too; with today's awaiting list it is refused (below).
+    expect(PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS).toContain(146);
+    const sonicChains = { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' } };
+    expect(manifestSchema.safeParse({ ...on, evm: { mainnet: { preview: { chains: sonicChains } } } }).success).toBe(true);
+    expect(isPreviewMainnetDemoChain(146)).toBe(true);
+    expect(mainnetPreviewProblems(chains(sonicChains), pins, [])).toEqual([]);
+    expect(mainnetPreviewProblems(chains({ '84532': base.chains['8453'] }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.84532: chain 84532 is not in the preview\'s mainnet-demo table (PREVIEW_MAINNET_DEMO_CHAINS).']);
+    expect(mainnetPreviewProblems(chains({ '8453': { rpc: 'http://mainnet.base.org', rpcFallback: base.chains['8453'].rpcFallback } }), pins, [])).toEqual(['envs/sandbox-dev.json evm.mainnet.preview.chains.8453.rpc is not an endpoint the preview\'s engine accepts.']);
+    expect(mainnetPreviewProblems({ ...on, name: 'staging' } as Manifest, pins, [])).toEqual([`envs/staging.json: evm.mainnet.preview is the staff mainnet demo's, for local*/sandbox* envs only: staging is not one.`]);
   });
 });

@@ -45,8 +45,46 @@ A Sui network (piece M5b, stage A2 of D1137) is a row of its own kind: Sui's cha
 manager package with its module and function, and the `Config` and connection `State` by id and initial shared
 version (read from two providers; Sodax's SDK config names the objects with version 1's package id, which no deposit
 calls, so the package is read from the Config's `latest_package_id`). Sui's row, its USDC vault member and its hub
-assets went in with the reader in piece M5b; its entries, its records and its place in other entries' destinations
-come in pieces M5c (the upgrade record) and M5d (the entries), so until then no entry's `code` names a Sui record.
+assets went in with the reader in piece M5b, its upgrade records in piece M5c, and its two entries (`sodax-sui-swap`,
+`sodax-sui-bridge`, unsigned) in piece M5d. A Sui entry's chain is `{ kind: 'sui', chainIdentifier }`, its program the
+package id (on the verified list as "Sodax Asset Manager" on Sui mainnet, compared exactly), its function
+`asset_manager::transfer<T>(&mut Config, &mut connectionv3::State, Coin<T>, vector<u8>, vector<u8>)`, and its own
+records every Sui record of the upgrade watch (the package, the caps, the Config and its executor, the State, the rate
+limits and the multisig). Since then Sui is a destination of every entry, so every entry's `code` names Sui's records
+and its two hub assets, and the reviewed listing has Sui as a source and a destination, and Solana too (its entries
+since piece M6d, below: unsigned, so nothing signed on Solana matches one yet). Since M5e the reviewed reading rechecks an explicitly decoded Sui
+swap or bridge from its transaction. A card needs the signing address, a checked receiver and live entries at
+both ends. The staff demo and signer independently require the live source entry for the exact route (D1169).
+Both Sui entries wait on M5f (the vault and window part) in the build. M5f is built: the Tech Lead removes that wait in the same release that signs an entry; the swap
+waits on S1 too. Both reviews are null. The drafts of the two notes are in `docs/program-review-drafts/sodax/`.
+
+A Solana network (piece M6b, stage A3 of D1137) is a row of its own kind (`SodaxSolanaNetwork`): Solana mainnet's
+genesis hash, relay id 1, the asset manager and the connection programs with their program-data accounts, and every
+account a deposit's `transfer` names in its eleven seats: the asset manager's config (seed `config-seed`), the SOL vault
+(`vault_native`), the authority (`dapp_authority`), each listed mint's token vault (`vault_seed` and the mint), the
+connection's config (`config`), and the hub chain and hub asset manager the asset manager hands deposits to. Each was
+read from two providers and is derived again offline by `packages/core/test/sodax-solana-deposit.test.ts`; a token is
+listed on Solana only with its pinned vault (a test holds the reviewed listing and the demo's to that). Solana's row,
+its USDC vault member and its hub assets (SOL and Circle's USDC) went in with the reader in piece M6b; its upgrade
+records came in piece M6c (the network keyed `solana`: its genesis hash, two providers of different operators,
+PublicNode and the Solana Foundation, which must both answer and agree, and a 300-slot gap limit; the three programs,
+the configs, the rate-limit state and each token's limit, the two vaults, the USDC account-creation fee, the Squads multisig, and on Sonic the hub's words for relay id 1 and
+Solana's two hub assets; the record check holds the row and gate 1's pins, `SODAX_SOLANA_UPGRADE_PINS`, to the record
+and fails when they differ) and its two entries (`sodax-solana-swap`, `sodax-solana-bridge`, unsigned) in piece M6d.
+A Solana entry's chain is `{ kind: 'solana', genesisHash }`, its program the asset manager's program id (on the
+verified list as "Sodax Asset Manager" on Solana mainnet, compared exactly), its function `transfer(amount: u64, to:
+bytes, data: bytes)` with its eleven seats named, and its own records every Solana record of the upgrade watch. The swap
+waits on S1; until piece M6h both also waited on `M6h`. Since M6h a deposit signed on Solana is read only in the staff
+demo, with its details, the vault's upgrade check before the popup and before the key, and the window's held test run
+(Approve on only when the run is exactly the deposit); the demo and the signer each require both ends' entries live, so
+signing a Solana entry is what would let the demo sign one. Since then Solana is a destination of every entry, so every entry's `code` names Solana's records (a
+swap's, Solana's two hub assets; every bridge's, Solana's USDC vault member's): an entry signed before M6d merged drops
+back to unsigned (none was signed). Whether Solana takes payouts at all is one switch, `REVIEWED_SODAX_SOLANA_PAYOUTS`
+in `packages/core/src/sodax-hub-assets.ts` (on; off, no entry but Solana's own delivers there or names its records,
+though every bridge still names `sodax-hub-asset-solana-usdc`, the vault member, and no card pays out on Solana): flipping it changes every other entry's `code` the same way. The drafts of the two
+notes are in `docs/program-review-drafts/sodax/`. Recording real deposits: `node
+packages/core/test/fixtures/capture-sodax-solana-deposits.mjs <signature>=<label> … >
+packages/core/test/fixtures/sodax-solana-deposits.json` (read-only; the built-in set plus the signatures given).
 
 - **The network row** (`packages/core/src/sodax-networks.ts` `SODAX_NETWORKS`): id, name (what the card says: "On
   {name}", "Move USDC to {name}"), chain id, relay id and asset manager. The relay id is what the user's hub wallet
@@ -188,7 +226,9 @@ An upgrade in place behind the same address is the one change a pinned list cann
 (piece E), with a group of the same name in deploy-check, reads each recorded program's implementation,
 code hash and owner from two providers that must agree, or the Stellar contract's Wasm hash, and compares them with
 the `code` record. A difference fails the check and names what the program carries (`affected:` the entries whose
-`code` names it, and the partner fee row for the intents contract): re-review it or remove it.
+`code` names it, and the partner fee row for the intents contract): re-review it or remove it. A trusted partner's
+program is the exception (D1215: every Sodax record): a difference there is a "Note (trusted partner)" naming the
+same entries, never a failure, and needs no re-review of Sodax's code (`docs/operations.md` "Sodax upgrade watch").
 
 An entry's `code` names **every contract the entry relies on**, not only the program the user's transaction goes to:
 the asset manager that delivers on the other chain, the hub programs, the hub wallet's own code, each hub asset token
@@ -196,7 +236,10 @@ it can spend or pay out, the sodaUSDC vault for a bridge, and the owner Safes (a
 The record watches each of them:
 
 - an upgradeable proxy: its EIP-1967 implementation and both code hashes, its admin and beacon slots, its owner (the
-  Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through);
+  Safe, or for a hub asset token the hub asset manager, which the Safe upgrades it through; for the hub manager on
+  Sonic, which the Solana and Sui rate limits take their admin messages from, one plain key, `hubAdmin`, a known risk
+  and the record check's one exception), and where recorded its pending owner (the hub manager's: none; its slot 0, the message layer it sends
+  through, is pinned as a raw storage word, its code being unverified);
 - a program's settings that change what it does with no upgrade: each recorded storage word (`evm-storage`), its
   slot derived from the storage layout and confirmed against the getter;
 - the hub wallet's code, which has no upgrade path of its own: the address the wallet factory's slot 0 names (every
@@ -209,6 +252,39 @@ The record watches each of them:
   one-line edit (docs/operations.md "Sodax upgrade watch", "A notice"). Not a re-review: the Tech Lead's re-review is needed
   only if what the person reads changed a reviewed program. The Stellar asset manager's other instance values
   (`Connection`, `Executor`, `HubAssetManager`, `HubChainId`, `RateLimit`) are compared like any setting: a change fails.
+
+- Sui (piece M5c): Sodax's asset manager package is immutable, so its code can't change under the same id; an
+  upgrade publishes a new id, which the deposit reader refuses (D1169). The record holds the package itself (version,
+  object digest, each module's sha256, its linkage table: `sui-package`), its `UpgradeCap` (owner, `package`,
+  `version`, `policy`: `sui-upgrade-cap`, whose new `version` fails the check before Sodax switches the Config), the
+  shared Config, the connection's State and the rate limits' state (type, owner, the recorded fields of the Move
+  value: `sui-object`; fields that move with every message are named and left out, any other field fails), the three
+  admin caps' owners, the Config's executor and every token's rate limit (all of the table; dynamic fields, their ids derived
+  offline from parent and key), the linked packages' UpgradeCaps, and the 2-of-4 multisig (`sui-multisig`, its address
+  recomputed offline from its keys; in effect 2 of 3: the fourth key, "maven" and zero bytes, is not a valid Ed25519
+  point). Since Sui's entries (piece M5d) the record also holds the hub's words for relay id 21 on Sonic
+  (`relayMode[21]`, `spokeAssetManager[21]`, `assets[21][…]` for SUI and USDC, `perChain[21]`) and Sui's two hub
+  assets, which a guard requires once any entry is on Sui or names a Sui record. Any use of the asset manager's AdminCap fails (it can add an executor a read by id can't see). Each
+  cap's object version is watched like the Safe's counter: higher is a notice, lower fails (a stale or replayed
+  answer). When the check fails on a new Sui version, `scripts/sui-package-diff.ts` compares the two packages and
+  prints the disassembly commands; docs/operations.md "When Sodax upgrades its Sui package" says which size of
+  re-review follows.
+- Solana (piece M6c): each upgradeable program (`solana-program`): the program account must name its program-data
+  account, whose last-deploy slot, upgrade authority, size and code sha256 (every byte after the 45-byte head) are
+  compared; the asset manager's and the connection's heads and sizes are gate 1's pins too. The accounts the deposit
+  runs through (`solana-account`): the asset manager's config (whose hash is gate 1's pin, and which names the
+  rate-limit program and state, so those are taken from the config, never from Sodax's SDK), the connection's config,
+  the rate-limit state and each token's limit under it, the SOL and USDC vaults, the USDC account-creation fee; each at the address its seeds give, its owner, size and every field
+  decoded; fields that move with every deposit (a counter, a balance) are named and left out. The Squads v4 multisig
+  (`solana-squads`): threshold, members and permissions, time lock, config authority, rent collector; its vault 0, every
+  program's upgrade authority, is derived again offline from the multisig, and every recorded authority of Sodax's
+  programs must be a recorded vault. The Squads v4 program the multisig runs on is a `solana-program` of the record
+  too (it must be recorded frozen, with no authority: its slot, size and code hash compared), and the connection's
+  validator keys must each be a hub validator for relay id 1 in the message layer's own record (below its recorded
+  length, at its real slot). Its transaction index is a notice, never a failure, as are the published interfaces (Anchor IDL
+  accounts), the only accounts the record check lets be notice-only. After an upgrade the old code is gone from the chain, so keep the reviewed code at each review:
+  `scripts/solana-program-keep.ts <program> --out <file>` writes it and prints its sha256; docs/operations.md "When
+  Sodax upgrades a Solana program".
 
 A new contract a reading relies on goes into the record and the entry's `code` in the same PR, read from the chain
 from two providers; for one that claims no upgrade path, say how that was proven. The fee row's pin
@@ -226,7 +302,7 @@ changes both, and a signed `fees` naming the old pin no longer counts.
   every hub wallet), its token-to-hub-asset map, spoke asset managers, message layer and wallet factory, and the
   message layer's validator sets (each slot derived from the program's storage layout and checked against its getter).
   Not watched (docs/operations.md "Sodax upgrade watch" lists it): the MPC caller itself, the vault's fees and caps,
-  the message layer's executors, and Stellar's message layer. The Tech Lead weighs these in question 7.
+  the message layer's executors and Stellar's message layer. The Tech Lead weighs these in question 7.
 
 ## Removal
 
@@ -237,7 +313,8 @@ decision 5); like piece 3's switch it is built into the auth pages, so turning i
 
 Remove an entry when:
 
-- `scripts/check-reviewed-programs.ts` finds a code identity or owner that differs from the record;
+- `scripts/check-reviewed-programs.ts` finds a code identity or owner that differs from the record (a program that
+  isn't a trusted partner's: a Sodax one is a note, D1215);
 - either of its two sources drops or changes the address;
 - a Sodax SDK version bump changes the call's shape, or its re-review is not done before the bump merges;
 - the partner reports an incident or leaves.

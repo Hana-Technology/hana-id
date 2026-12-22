@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type OwnSpender, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -45,6 +45,7 @@ import {
 } from '@hana-id/core/decode';
 import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
+import { base58 } from '@scure/base';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
 import { type Child, type Dom, dom, row, rows, withoutEmptyLists } from './dom.ts';
@@ -1310,6 +1311,9 @@ class IdBook {
   private readonly mentioned = new Set<string>();
   private readonly numbers = new Map<string, string>();
 
+  /** The page's one named spender (ApprovalRenderContext.namedSpender): its row leads with the name. */
+  namedSpender: ApprovalRenderContext['namedSpender'];
+
   constructor(texts: readonly SummaryText[], me: string) {
     const order: string[] = [];
     const role = new Map<string, IdRole>();
@@ -1390,7 +1394,10 @@ class IdBook {
       d,
       fresh.map((r) => {
         const n = this.number(r.full);
-        return row(d, n ? `${ID_LABELS[r.role]} (${n})` : ID_LABELS[r.role], fullId(d, r.full, COUNTERPARTY_GROUPS));
+        const label = n ? `${ID_LABELS[r.role]} (${n})` : ID_LABELS[r.role];
+        const named = this.namedSpender;
+        if (r.role === 'spender' && named !== undefined && idKey(r.full) === idKey(named.id)) return row(d, label, d.h('span', { class: 'program-named spender-named' }, d.h('strong', {}, named.name), fullId(d, r.full, COUNTERPARTY_GROUPS)));
+        return row(d, label, fullId(d, r.full, COUNTERPARTY_GROUPS));
       }),
       'jp-kv id-rows',
     );
@@ -1794,6 +1801,23 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * as before.
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[]; readonly notes: Readonly<Record<string, string>> };
+  /**
+   * A spender the page names in its "Who gets the permission" row (the staff mainnet demo on Sonic: the user's own Sodax
+   * wallet there, derived from the user's address by the page itself, never taken from the request). With a Sonic
+   * token listed, an approval of it on Sonic gets a "What changes" card, whose "Who can spend it" row shows the address only, as
+   * it does for a verified contract.
+   * Display only: the summary, its warnings and the preview read the request as before (`ownSpender` is what the
+   * summary reads).
+   */
+  readonly namedSpender?: { readonly id: string; readonly name: string };
+  /**
+   * The same wallet as a spender the summary names as checked (core's OwnSpender, from mainnet-demo.ts
+   * sonicOwnRouterWalletSpender: derived by the page from the user's address, never from the request, and only while
+   * the code every router wallet runs is pinned, and only for a request the window's own demo assessment accepts): an
+   * approval of a token the demo allows to it reads "{name} ({address},
+   * checked by Journear)", as a verified contract's does. Absent: as before.
+   */
+  readonly ownSpender?: OwnSpender;
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -1906,6 +1930,17 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
     case 'sui_message':
       return suiMessage(d, decoded, near, appName);
     case 'solana_tx':
+      // A Sodax deposit (read only in the staff demo): what it does is the summary's (or the reviewed card's); the fold
+      // has the fee it may cost and the block hash, as a plain send's.
+      if (decoded.send === 'sodax') {
+        const fee = decoded.deposit.maxFee;
+        return {
+          alerts: NO_ALERTS,
+          network: null,
+          visible: [],
+          details: [d.h('h3', {}, 'Solana transaction'), facts(d, [row(d, 'Max fee', mono(d, `${formatUnits(fee, 9)} SOL (${fee} lamports)`)), row(d, 'Block hash', mono(d, base58.encode(decoded.message.recentBlockhash)))])],
+        };
+      }
       return {
         alerts: NO_ALERTS,
         network: null,
@@ -1913,6 +1948,14 @@ function kindParts(d: Dom, decoded: DecodedApproval, appName: string, near: Appr
         details: [d.h('h3', {}, 'Solana transaction'), facts(d, decoded.send === 'sol' ? solanaSendRows(d, decoded.transfer) : solanaTokenSendRows(d, decoded.tokenSend, decoded.network))],
       };
     case 'sui_tx':
+      if (decoded.send === 'sodax') {
+        return {
+          alerts: NO_ALERTS,
+          network: null,
+          visible: [],
+          details: [d.h('h3', {}, 'Sui transaction'), facts(d, [row(d, 'Max fee', suiMaxFee(d, decoded.tx.gas.budget)), row(d, 'Transaction ID', mono(d, decoded.digest))])],
+        };
+      }
       return {
         alerts: NO_ALERTS,
         network: null,
@@ -2049,6 +2092,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     ...(ctx.reviewedNear ? { reviewedNear: ctx.reviewedNear } : {}),
     ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}),
     ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list, notes: ctx.reviewedPrograms.notes } } : {}),
+    ...(ctx.ownSpender ? { ownSpender: ctx.ownSpender } : {}),
   });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its
@@ -2081,6 +2125,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // D1011: the program of "Use an unknown program" is one of them, though no sentence names it (its row is the title's).
   const unnamed: SummaryText[] = summary.programRow === undefined ? [] : [[idp(summary.programRow, 'program')]];
   const book = new IdBook([title, ...unnamed, ...summary.lines, ...[...red, ...amber].flatMap((it) => [it.full, it.short])], ctx.address ?? '');
+  book.namedSpender = ctx.namedSpender;
   // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
   const moves = summary.movements ?? [];
   for (const m of moves) book.reserve(m.counterparty);

@@ -612,43 +612,42 @@ describe('never on the API’s word alone: the result is shown only where both p
     expect(outcomeOf()).toBe('unknown');
   });
 
-  it('refused before anything ran: “Removal not started” with the reason, only while nothing waits on chain', async () => {
-    const cases: [ApiError, string[]][] = [
-      [apiError(403, 'home_account_mismatch'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'invalid_token'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'not_shared_client'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'backup_only'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(422, 'link_refused', { reason: 'stale_epoch' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(422, 'link_refused', { reason: 'not_in_account' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(422, 'contract_rejected', { reason: 'last_sign_in' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(409, 'link_pending'), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(429, 'rate_limited'), [CANCEL_TEXT.notNow]],
-      [apiError(503, 'paused'), [CANCEL_TEXT.notNow]],
-      [apiError(502, 'near_unavailable'), [CANCEL_TEXT.notNow]],
-      [apiError(404, 'not_found'), [CANCEL_TEXT.notNow]],
-      [apiError(401, 'some_other_401'), [CANCEL_TEXT.notNow]],
-    ];
-    for (const [err, lines] of cases) {
-      resetDom();
-      const h = await harness();
-      await h.start();
-      h.hello();
-      h.reply = async () => {
-        throw err;
-      };
-      await h.google();
-      expect(outcomeOf(), err.code).toBe('not_started');
-      expect(titleOf()).toBe('Removal not started');
-      expect(panelLines(), err.code).toEqual([...lines, `Error code (for support): ${err.code}`]);
-      expect(h.signedOut).toBe(0);
-      // Close: the row is as it was, with its button; the list is not read again.
-      const reads = h.section.reads;
-      h.click('home-passkey-remove-close');
-      expect(openButton()).not.toBeNull();
-      expect(h.section.reads).toBe(reads);
-    }
-    // The same refusal while a removal does wait on chain: what the chain shows is said instead.
-    resetDom();
+  // One test per refusal: each opens its own page.
+  const REFUSED: [ApiError, string[]][] = [
+    [apiError(403, 'home_account_mismatch'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'invalid_token'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'not_shared_client'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'backup_only'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(422, 'link_refused', { reason: 'stale_epoch' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(422, 'link_refused', { reason: 'not_in_account' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(422, 'contract_rejected', { reason: 'last_sign_in' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(409, 'link_pending'), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(429, 'rate_limited'), [CANCEL_TEXT.notNow]],
+    [apiError(503, 'paused'), [CANCEL_TEXT.notNow]],
+    [apiError(502, 'near_unavailable'), [CANCEL_TEXT.notNow]],
+    [apiError(404, 'not_found'), [CANCEL_TEXT.notNow]],
+    [apiError(401, 'some_other_401'), [CANCEL_TEXT.notNow]],
+  ];
+  it.each(REFUSED.map(([err, lines]) => [`${err.status} ${err.code}${typeof err.details.reason === 'string' ? ` (${err.details.reason})` : ''}`, err, lines] as const))('refused before anything ran: “Removal not started” with the reason: %s', async (_name, err, lines) => {
+    const h = await harness();
+    await h.start();
+    h.hello();
+    h.reply = async () => {
+      throw err;
+    };
+    await h.google();
+    expect(outcomeOf(), err.code).toBe('not_started');
+    expect(titleOf()).toBe('Removal not started');
+    expect(panelLines(), err.code).toEqual([...lines, `Error code (for support): ${err.code}`]);
+    expect(h.signedOut).toBe(0);
+    // Close: the row is as it was, with its button; the list is not read again.
+    const reads = h.section.reads;
+    h.click('home-passkey-remove-close');
+    expect(openButton()).not.toBeNull();
+    expect(h.section.reads).toBe(reads);
+  });
+
+  it('refused before anything ran, while a removal does wait on chain: what the chain shows is said instead', async () => {
     const h = await harness();
     await h.start();
     h.hello();
@@ -749,34 +748,31 @@ describe('nothing is sent unless every check before it passes', () => {
     expect(stageOf()).toBeNull();
   });
 
-  it('the fresh read decides: a removal now waiting or in force is said as the chain has it; a sign-in that no longer opens the wallet, a wallet no longer on the shared client, a failed read: nothing posted to the child', async () => {
-    const cases: [(h: H) => void, Opts, string, string][] = [
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(E) })), {}, 'waiting', `Another sign-in asked to remove the passkey. It stops working on ${DATE}.`],
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(G) })), {}, 'waiting', `You asked to remove this passkey. It stops working on ${DATE}.`],
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(E, { inForce: true, effectiveAtMs: T0 - 86_400_000, requestedAtMs: T0 - 86_400_000 - WEEK }) })), {}, 'too_late', 'Too late. Passkey removed on 14 January'],
-      [(h) => void (h.chain = wallet(5, { members: [{ who: G, effectiveAtMs: T0 + 1, active: false }, { who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
-      [(h) => void (h.chain = wallet(5, { members: [{ who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
-      [(h) => void (h.chain2 = wallet(6)), {}, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { allowShared: false } }, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { shared: ['another.apps.googleusercontent.com'] } }, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { fail: true } }, 'not_started', 'Removal not started'],
-    ];
-    for (const [change, o, outcome, title] of cases) {
-      resetDom();
-      const h = await harness(o);
-      await h.show();
-      change(h);
-      h.click(openId());
-      h.child = remoteWindow({ location: { pathname: '/login', search: '?mode=home' } as never });
-      h.win.openResult = h.child;
-      h.click('home-passkey-remove-go');
-      await h.idle();
-      expect([outcomeOf(), titleOf()], title).toEqual([outcome, title]);
-      expect(h.child.closed).toBe(true);
-      h.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.authOrigin, h.child);
-      expect(h.child.received).toEqual([]);
-      expect(h.sent).toEqual([]);
-    }
+  const freshReads: [string, (h: H) => void, Opts, string, string][] = [
+    ['a removal another sign-in asked for is waiting', (h) => void (h.chain = wallet(5, { removal: waitingBy(E) })), {}, 'waiting', `Another sign-in asked to remove the passkey. It stops working on ${DATE}.`],
+    ['a removal this sign-in asked for is waiting', (h) => void (h.chain = wallet(5, { removal: waitingBy(G) })), {}, 'waiting', `You asked to remove this passkey. It stops working on ${DATE}.`],
+    ['a removal is in force', (h) => void (h.chain = wallet(5, { removal: waitingBy(E, { inForce: true, effectiveAtMs: T0 - 86_400_000, requestedAtMs: T0 - 86_400_000 - WEEK }) })), {}, 'too_late', 'Too late. Passkey removed on 14 January'],
+    ['this sign-in’s link is not active yet', (h) => void (h.chain = wallet(5, { members: [{ who: G, effectiveAtMs: T0 + 1, active: false }, { who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
+    ['this sign-in no longer opens the wallet', (h) => void (h.chain = wallet(5, { members: [{ who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
+    ['the second provider has another epoch', (h) => void (h.chain2 = wallet(6)), {}, 'not_started', 'Removal not started'],
+    ['the shared client is not allowed', () => undefined, { registry: { allowShared: false } }, 'not_started', 'Removal not started'],
+    ['the shared client is another one', () => undefined, { registry: { shared: ['another.apps.googleusercontent.com'] } }, 'not_started', 'Removal not started'],
+    ['the registry read failed', () => undefined, { registry: { fail: true } }, 'not_started', 'Removal not started'],
+  ];
+  it.each(freshReads)('the fresh read decides, said as the chain has it, nothing posted to the child: %s', async (_name, change, o, outcome, title) => {
+    const h = await harness(o);
+    await h.show();
+    change(h);
+    h.click(openId());
+    h.child = remoteWindow({ location: { pathname: '/login', search: '?mode=home' } as never });
+    h.win.openResult = h.child;
+    h.click('home-passkey-remove-go');
+    await h.idle();
+    expect([outcomeOf(), titleOf()]).toEqual([outcome, title]);
+    expect(h.child.closed).toBe(true);
+    h.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.authOrigin, h.child);
+    expect(h.child.received).toEqual([]);
+    expect(h.sent).toEqual([]);
   });
 
   it('Home’s own sign-in under way, or ended: nothing opens', async () => {

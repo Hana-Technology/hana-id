@@ -43,7 +43,9 @@
 //                                     under the recorded owner, both providers agreeing (Sonic and Base: the EIP-1967
 //                                     implementation, code hashes, the owning Safe; Stellar: the Wasm hash and Admin).
 //                                     The Safe's nonce and the Stellar instance's last-change ledger print a NOTICE
-//                                     when they move (D1140), never a failure. Mainnet reads, the same for every env;
+//                                     when they move (D1140), never a failure; so does a change in a trusted
+//                                     partner's record (every Sodax record): a "Note (trusted partner)" and a
+//                                     warning, never a failure. Mainnet reads, the same for every env;
 //                                     only with `--only reviewed-programs`
 //
 // The admin's origin is behind Cloudflare Access, which this script can't (and mustn't) pass, and the watchdog serves
@@ -82,8 +84,8 @@ import { mainAccountEnv, watchdogAccountEnv } from './cloudflare-account.ts';
 import { type PinnedDelegatesWithHash, checkEvmSponsor } from './deploy-check-evm.ts';
 import { type IntegrityResult, checkPageIntegrity, checkVaultIntegrity } from './deploy-check-integrity.ts';
 import { checkReviewedNear } from './reviewed-near-check.ts';
-import { checkReviewedPrograms, noticeLines } from './reviewed-programs-check.ts';
-import type { ReviewedProgramRecord } from './reviewed-programs-record.ts';
+import { type LastPassStore, checkReviewedPrograms, fileLastPassStore, noticeLines, outageLimit, trustedNoteLines, unavailableSummary } from './reviewed-programs-check.ts';
+import { REVIEWED_PROGRAM_RECORD, type ReviewedProgramRecord } from './reviewed-programs-record.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { wranglerChildEnv } from '@hana-id/env/wrangler-env';
 
@@ -526,6 +528,10 @@ export interface DeployCheckDeps {
   vaultIntegrity?: (vaultOrigin: string, fetchFn: typeof fetch, opts: { pagePk?: string }) => Promise<IntegrityResult>;
   /** The `reviewed-programs` group's record (default lib/reviewed-programs-record.ts). */
   programRecord?: ReviewedProgramRecord;
+  /** The `reviewed-programs` group's pause before asking a provider again (default 2 s; tests make it instant). */
+  programPause?: (ms: number) => Promise<void>;
+  /** The `reviewed-programs` group's record of each network's last full pass (default the file, LAST_PASS_FILE). */
+  programLastPass?: LastPassStore;
   /** The `reviewed-programs` group's clock, for the providers' head-age rule (default the real time; tests pin it). */
   now?: () => Date;
 }
@@ -816,13 +822,21 @@ export async function deployCheck(argv: readonly string[], deps: DeployCheckDeps
   // Sodax's programs (piece E): only with --only reviewed-programs; mainnet reads, nothing sent.
   const programsRead = selection.groups.includes('reviewed-programs');
   if (programsRead) {
-    const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.programRecord ? { record: deps.programRecord } : {}) });
+    const r = await checkReviewedPrograms({ fetch: deps.fetch ?? fetch, ...(deps.now ? { now: deps.now } : {}), ...(deps.programRecord ? { record: deps.programRecord } : {}), ...(deps.programPause ? { pause: deps.programPause } : {}) });
     for (const l of r.lines) log(l);
     for (const a of r.affects) log(`  reviewed-programs  affected: ${a}`);
+    // A trusted partner's change (Sodax's): for a person to read, never a failure, so it never blocks the deploy.
+    for (const l of trustedNoteLines(r, '  reviewed-programs  ')) log(l);
+    if (r.trustedNotes.length > 0) warnings.push(`reviewed-programs: ${r.trustedNotes.length} trusted-partner note${r.trustedNotes.length === 1 ? '' : 's'} above (Sodax's; not failures: docs/operations.md "Sodax upgrade watch", "A trusted partner's note")`);
     // A watched counter that moved (D1140): for a person to read, never a failure.
     for (const n of r.notices) for (const l of noticeLines(n, '  reviewed-programs  ')) log(l);
     if (r.notices.length > 0) warnings.push(`reviewed-programs: ${r.notices.length} notice${r.notices.length === 1 ? '' : 's'} above for a person to read (not failures; docs/operations.md "Sodax upgrade watch", "A notice")`);
+    // Providers not answering still fail the group (the check couldn't run); the line says so, not "switch off".
+    if (r.verdict === 'unavailable') log(`  reviewed-programs  ${unavailableSummary(r.down, r.trustedNotes.length)}`);
+    // The failures first: nothing after them (the record below) can hide them.
     failures.push(...r.failures);
+    // The 2-day limit: the same record of each network's last full pass as check-reviewed-programs (never throws).
+    for (const l of outageLimit(r, deps.programRecord ?? REVIEWED_PROGRAM_RECORD, deps.programLastPass ?? fileLastPassStore(), (deps.now ?? (() => new Date()))())) log(`  reviewed-programs  ${l}`);
   }
 
   if (args.flag('d1')) {

@@ -8,7 +8,7 @@ import { evmPreviewRules, evmSchema } from './evm-preview.ts';
 import { solanaRules, solanaSchema } from './solana.ts';
 import { suiRules, suiSchema } from './sui.ts';
 import { identityTokenRules, identityTokenSchema } from './identity.ts';
-import { hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
+import { dnsNameProblem, hanaOriginProblem, isDevEnv, isLocalEnv, isLoopbackHost, siteOf } from './origins.ts';
 import { REMOVAL_ALARM_MAX_LEVEL, removalAlarmProblems } from './removal-alarm.ts';
 
 /** Independent RPC providers the pinned CKD network key must be read from, all agreeing (OPER-1, D100). */
@@ -21,6 +21,12 @@ export const MAX_CKD_SOURCE_OPERATORS = 20;
 
 /** At most this many `apiRpcFallbacks`: each can add a per-endpoint timeout to an API call (D435). */
 export const MAX_API_RPC_FALLBACKS = 3;
+/**
+ * At most this many `rpcFallbackSpares`, so the pages' list of second NEAR providers (`rpcFallback`, then the spares)
+ * is at most 3 long. Every entry is trusted as `rpcFallback` is (one of them, agreeing with `rpc`, confirms a path), so
+ * the list stays short; and all of them share one read's time limit.
+ */
+export const MAX_RPC_FALLBACK_SPARES = 2;
 
 const nearAccount = z.string().regex(/^(?=.{2,64}$)(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/u, 'Invalid NEAR account id');
 
@@ -437,7 +443,7 @@ export function passkeyEmailIssuerProblem(m: { passkey?: { rpId: string } | unde
   return 'passkey needs emailIssuer: a backup of a passkey wallet is refused without a channel for its notice, and the email issuer is that channel (D1062)';
 }
 
-/** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `apiRpcFallbackOperators`). */
+/** The longest operator name (`rpcOperator`, `rpcFallbackOperator`, `rpcFallbackSpareOperators`, `apiRpcFallbackOperators`). */
 export const MAX_OPERATOR_NAME = 64;
 /**
  * An operator name as compared (D903): NFKC, lower case, letters and digits only, so "FastNear", "FASTNEAR",
@@ -469,14 +475,22 @@ const operatorName = z
 export function nearOperatorProblems(m: {
   network: string;
   rpcFallback?: string | undefined;
+  rpcFallbackSpares?: readonly string[] | undefined;
   apiRpcFallbacks?: readonly string[] | undefined;
   rpcOperator?: string | undefined;
   rpcFallbackOperator?: string | undefined;
+  rpcFallbackSpareOperators?: readonly string[] | undefined;
   apiRpcFallbackOperators?: readonly string[] | undefined;
 }): { path: (string | number)[]; message: string }[] {
   const out: { path: (string | number)[]; message: string }[] = [];
   const at = (path: (string | number)[], message: string) => out.push({ path, message });
   if (m.rpcFallbackOperator !== undefined && m.rpcFallback === undefined) at(['rpcFallbackOperator'], 'rpcFallbackOperator names the operator of rpcFallback, which the manifest doesn’t have');
+  if (m.rpcFallbackSpareOperators !== undefined) {
+    if (m.rpcFallbackSpares === undefined) at(['rpcFallbackSpareOperators'], 'rpcFallbackSpareOperators names the operators of rpcFallbackSpares, which the manifest doesn’t have');
+    else if (m.rpcFallbackSpareOperators.length !== m.rpcFallbackSpares.length) {
+      at(['rpcFallbackSpareOperators'], `rpcFallbackSpareOperators must name one operator per rpcFallbackSpares URL, in order (${m.rpcFallbackSpares.length}, got ${m.rpcFallbackSpareOperators.length})`);
+    }
+  }
   if (m.apiRpcFallbackOperators !== undefined) {
     if (m.apiRpcFallbacks === undefined) at(['apiRpcFallbackOperators'], 'apiRpcFallbackOperators names the operators of apiRpcFallbacks, which the manifest doesn’t have');
     else if (m.apiRpcFallbackOperators.length !== m.apiRpcFallbacks.length) {
@@ -492,6 +506,15 @@ export function nearOperatorProblems(m: {
     at(['rpcFallbackOperator'], `rpc and rpcFallback must be run by different operators ${where} (both are ${m.rpcOperator.trim()}): one operator behind both makes the two-provider checks one provider’s word (D903)`);
   }
   if (m.apiRpcFallbacks !== undefined && m.apiRpcFallbackOperators === undefined) at(['apiRpcFallbackOperators'], `apiRpcFallbackOperators is required ${where}: name who runs each apiRpcFallbacks URL, in order (D903)`);
+  // The spares stand in for rpcFallback when it fails, so each is held to rpcFallback's rule: named, and not rpc's operator.
+  if (m.rpcFallbackSpares !== undefined && m.rpcFallbackSpareOperators === undefined) at(['rpcFallbackSpareOperators'], `rpcFallbackSpareOperators is required ${where}: name who runs each rpcFallbackSpares URL, in order`);
+  if (m.rpcOperator !== undefined && m.rpcFallbackSpareOperators !== undefined) {
+    for (const [i, op] of m.rpcFallbackSpareOperators.entries()) {
+      if (operatorKey(op) === operatorKey(m.rpcOperator)) {
+        at(['rpcFallbackSpareOperators', i], `rpc and rpcFallbackSpares[${i}] must be run by different operators ${where} (both are ${m.rpcOperator.trim()}): a spare stands in for rpcFallback, and one operator behind it and rpc makes the two-provider checks one provider’s word`);
+      }
+    }
+  }
   return out;
 }
 
@@ -542,7 +565,7 @@ export function ckdSourceOperatorProblems(m: {
 /**
  * One host, one operator (D904, after PR 133's review): every field that names who runs a host must agree when two of
  * them name the same host, on every network. The hosts: `rpc`'s (`rpcOperator`), `rpcFallback`'s
- * (`rpcFallbackOperator`), each `apiRpcFallbacks` URL's (`apiRpcFallbackOperators`, in order, when the counts match) and
+ * (`rpcFallbackOperator`), each `rpcFallbackSpares` URL's (`rpcFallbackSpareOperators`, in order, when the counts match), each `apiRpcFallbacks` URL's (`apiRpcFallbackOperators`, in order, when the counts match) and
  * each `ckdSourceOperators` key; compared by `operatorKey`. Without it a host named "FastNear" as an API fallback and
  * "Pagoda" as a CKD source would count as two operators where there is one. Only declared names are compared: a host
  * named in one field alone, or in none, is not a contradiction.
@@ -550,9 +573,11 @@ export function ckdSourceOperatorProblems(m: {
 export function operatorConflictProblems(m: {
   rpc: string;
   rpcFallback?: string | undefined;
+  rpcFallbackSpares?: readonly string[] | undefined;
   apiRpcFallbacks?: readonly string[] | undefined;
   rpcOperator?: string | undefined;
   rpcFallbackOperator?: string | undefined;
+  rpcFallbackSpareOperators?: readonly string[] | undefined;
   apiRpcFallbackOperators?: readonly string[] | undefined;
   ckdSourceOperators?: Readonly<Record<string, string>> | undefined;
 }): { path: (string | number)[]; message: string }[] {
@@ -570,6 +595,9 @@ export function operatorConflictProblems(m: {
   };
   add(m.rpc, m.rpcOperator, ['rpcOperator']);
   add(m.rpcFallback, m.rpcFallbackOperator, ['rpcFallbackOperator']);
+  if (m.rpcFallbackSpares !== undefined && m.rpcFallbackSpareOperators?.length === m.rpcFallbackSpares.length) {
+    m.rpcFallbackSpares.forEach((url, i) => add(url, m.rpcFallbackSpareOperators![i], ['rpcFallbackSpareOperators', i]));
+  }
   if (m.apiRpcFallbacks !== undefined && m.apiRpcFallbackOperators?.length === m.apiRpcFallbacks.length) {
     m.apiRpcFallbacks.forEach((url, i) => add(url, m.apiRpcFallbackOperators![i], ['apiRpcFallbackOperators', i]));
   }
@@ -646,6 +674,17 @@ export const manifestSchema = z
      */
     rpcFallback: urlString().optional(),
     /**
+     * More second NEAR providers for the pages, after `rpcFallback`: 1–MAX_RPC_FALLBACK_SPARES URLs (https; http only
+     * for a loopback host in `local*` envs), asked in this order only when the one before FAILED a read that must come
+     * from two providers (a network error, HTTP 429 or 5xx, an error answer, no answer in time). Never for an answer:
+     * a disagreeing or malformed one is final. A path is still confirmed only by `rpc` and one second provider
+     * agreeing, each read alone, so every spare is held to `rpcFallback`'s rules: not `rpc`'s host or (outside
+     * `local*` envs) registrable domain, no host twice in the list, `rpcFallback` required. Needs `rpcFallback`.
+     * Joins `rpc` and `rpcFallback` in the vault's and the export and home pages' CSP `connect-src`. Not read by the
+     * API's own failover (`apiRpcFallbacks`), the warm-up (it opens `rpcFallback` alone) or the operators' scripts.
+     */
+    rpcFallbackSpares: z.array(urlString()).min(1).max(MAX_RPC_FALLBACK_SPARES).optional(),
+    /**
      * Who runs `rpc` and `rpcFallback` (D903): the company or project operating each endpoint, as its own terms name
      * it ("FastNear"), not the domain. Required on a production network, where the two must differ
      * (`nearOperatorProblems`); optional on testnet, where one operator behind both is accepted. Never read by code
@@ -653,6 +692,8 @@ export const manifestSchema = z
      */
     rpcOperator: operatorName.optional(),
     rpcFallbackOperator: operatorName.optional(),
+    /** Who runs each `rpcFallbackSpares` URL, in order: required with it on a production network, where none may be `rpcOperator`. */
+    rpcFallbackSpareOperators: z.array(operatorName).min(1).max(MAX_RPC_FALLBACK_SPARES).optional(),
     /**
      * The API's own NEAR RPC fallbacks (D435), asked in this order after `rpc` when an endpoint gives no JSON-RPC
      * answer (a network error, a timeout, HTTP 5xx or 429, a body that isn't JSON-RPC, a node with no synced block);
@@ -900,6 +941,9 @@ export const manifestSchema = z
      * `evm-preview.ts`: `evmPreviewSchema`, `evmPreviewProblems`), two public providers per chain; absent, the window
      * has no preview and its CSP no provider. Testnet `local*`/`sandbox*` envs only (D1076; on in sandbox-dev's manifest),
      * each chain with a pinned Permit2 code hash (checked at build and deploy, `evmPreviewPinProblems`).
+     * `mainnet.preview`: the same preview on the staff mainnet demo's mainnets (`evmMainnetPreviewProblems`), in the same
+     * shape; testnet `local*`/`sandbox*` envs only, each chain with a pinned Permit2 code hash not awaiting the Tech Lead
+     * (`evmMainnetPreviewPinProblems`); absent (every manifest but sandbox-dev's), no mainnet preview and no mainnet provider.
      */
     evm: evmSchema.optional(),
     /**
@@ -929,7 +973,7 @@ export const manifestSchema = z
     suiRules(m, ctx);
     for (const field of ['rpc', 'rpcFallback', 'apiUrl'] as const) {
       const value = m[field];
-      const problem = value === undefined ? null : endpointUrlProblem(value, m.name);
+      const problem = value === undefined ? null : endpointUrlProblem(value, m.name) ?? (field === 'apiUrl' ? null : nearHostProblem(value));
       if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} ${problem}` });
     }
     if (m.ckdNetworkKeySource) ckdSourceRules(m.ckdNetworkKeySource, ctx);
@@ -956,6 +1000,7 @@ export const manifestSchema = z
     } else if (m.rpcFallback !== undefined && !isLocalEnv(m.name) && safeSite(m.rpcFallback) !== null && safeSite(m.rpcFallback) === safeSite(m.rpc)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rpcFallback'], message: `rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are ${safeSite(m.rpc)})` });
     }
+    for (const p of rpcFallbackSpareProblems(m)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: p.path, message: p.message });
     for (const [i, url] of (m.apiRpcFallbacks ?? []).entries()) {
       const problem = endpointUrlProblem(url, m.name);
       if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['apiRpcFallbacks', i], message: `apiRpcFallbacks[${i}] ${problem}` });
@@ -1026,6 +1071,67 @@ export function endpointUrlProblem(value: string, envName: string): string | nul
 export function apiRpcFallbacksOf(m: Pick<Manifest, 'apiRpcFallbacks' | 'rpcFallback'>): string[] {
   if (m.apiRpcFallbacks) return [...m.apiRpcFallbacks];
   return m.rpcFallback ? [m.rpcFallback] : [];
+}
+
+/** A host as a CSP source may name it: lowercase DNS labels (no `*`, `;`, spaces or other punctuation). */
+const NEAR_HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/u;
+
+/**
+ * Why a NEAR RPC URL's host can't be one (`rpc`, `rpcFallback`, `rpcFallbackSpares`), or null; after
+ * endpointUrlProblem, which has checked the scheme. Its origin goes into the pages' CSP `connect-src`, so the host
+ * must be a plain DNS name (a real one under a registrable domain: dnsNameProblem) or a loopback host: never a
+ * wildcard such as `*.zan.top`, a `;` that would end the directive, or an IP; and the URL carries no user name or
+ * password.
+ */
+export function nearHostProblem(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'is not a URL';
+  }
+  if (url.username !== '' || url.password !== '') return 'must not carry a user name or password';
+  if (isLoopbackHost(url.hostname)) return null;
+  if (!NEAR_HOST_RE.test(url.hostname)) return 'must name a plain DNS host (letters, digits, hyphens and dots; no wildcard or punctuation)';
+  const dns = dnsNameProblem(url.hostname);
+  return dns === null ? null : `host ${dns}`;
+}
+
+/**
+ * `rpcFallbackSpares`' own rules, as a list (empty = fine): each is a second provider in `rpcFallback`'s place, so
+ * each must be independent of `rpc` as `rpcFallback` must: a usable URL (endpointUrlProblem, nearHostProblem), not `rpc`'s host, and
+ * outside `local*` envs not `rpc`'s registrable domain; no host twice in the list (`rpcFallback`'s included: a repeat
+ * is the same provider asked again, not another one); and only with `rpcFallback`, the list's first entry.
+ */
+export function rpcFallbackSpareProblems(m: { name: string; rpc: string; rpcFallback?: string | undefined; rpcFallbackSpares?: readonly string[] | undefined }): { path: (string | number)[]; message: string }[] {
+  const out: { path: (string | number)[]; message: string }[] = [];
+  if (m.rpcFallbackSpares === undefined) return out;
+  if (m.rpcFallback === undefined) out.push({ path: ['rpcFallbackSpares'], message: 'rpcFallbackSpares needs rpcFallback: the spares are asked only after it' });
+  const hostOf = (url: string): string | null => {
+    try {
+      return new URL(url).host.toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+  const rpcHost = hostOf(m.rpc);
+  const seen = new Set<string>();
+  const firstHost = m.rpcFallback === undefined ? null : hostOf(m.rpcFallback);
+  if (firstHost !== null) seen.add(firstHost);
+  for (const [i, url] of m.rpcFallbackSpares.entries()) {
+    const at = (message: string) => out.push({ path: ['rpcFallbackSpares', i], message: `rpcFallbackSpares[${i}] ${message}` });
+    const problem = endpointUrlProblem(url, m.name) ?? nearHostProblem(url);
+    if (problem) {
+      at(problem);
+      continue;
+    }
+    const host = hostOf(url)!;
+    if (host === rpcHost) at('must be another endpoint (host) than rpc: it stands in for rpcFallback, read beside rpc');
+    else if (!isLocalEnv(m.name) && safeSite(url) !== null && safeSite(url) === safeSite(m.rpc)) at(`must be another provider (registrable domain) than rpc outside local* envs (both are ${safeSite(m.rpc)})`);
+    else if (seen.has(host)) at(`repeats the host ${host}, already in the list (rpcFallback, then the spares): each entry must be another provider`);
+    seen.add(host);
+  }
+  return out;
 }
 
 /** The registrable domain of a URL, or null when it doesn't parse (endpointUrlProblem reports that). */

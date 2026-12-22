@@ -28,9 +28,9 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | One wallet across partner sites | **Works** (one scope); the sign-in and approval windows say the wallet is also used on other apps (D912) |
 | A switch in Sodax's portal | **Built, on sandbox-dev since 2026-12-01, switched on for no organisation**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
 | A per-partner-app usage report for Sodax's backend | **Built, deployed nowhere yet** (D1132 phases 1 and 2): counts per app and UTC day or month (sign-ins, wallet opens, new and active users, failures), read with the platform key, `GET /v1/platform/usage` (`platform-guide.md` "The usage report"); never billed on; approvals and pilot signatures are phases 3 and 4, not built |
-| Our SDK on npm | **No** (tarballs, D706) |
+| Our SDK on npm | **No**: only an empty `0.0.0` (tarballs, D706) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum and Stellar, $9.99 a transaction); real launch needs live keys |
-| Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet only, plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
+| Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet, and on mainnet for Journear's staff mainnet demo only (the vault refuses every other app), plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
 
 **Disconnect, chain by chain (D949; read in source of `@sodax/wallet-sdk-react` 2.3.0 as the sample patches it, not
 run against Sodax's kit).** `useXDisconnect({ xChainType })` disconnects one chain type at a time.
@@ -189,10 +189,13 @@ minified, 31 kB gzipped, loaded only when on. Tested: bundling Sodax's kit with 
 for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a partner already using Sodax's kit has
 its bundler set up for that.
 
-**npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answer "not found" on the public npm
-registry (checked 2026-11-24). Partners get tarballs (D706). An SDK that depends on us needs a registry: the choice of
-public npm (or a private registry), the licence of `@hana-id/core` (BUSL today, D747), provenance, a publish token in
-a protected environment, and removing `"private": true` (`operations.md`, "Publishing: what is left to enable it").
+**npm.** Only an empty `0.0.0` is on npm: `@hana-id/core`, `web`, `react` and `sodax` hold no code there
+(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, from npm: there is no GitHub pre-release (D1225, the Tech Lead
+2026-12-22; it amends D1195 and D1202). 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then.
+0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
+eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. 0.10.0 is called released, tagged and published only after Sonic's
+hand tests pass (D1225). Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
+The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
 
@@ -333,6 +336,49 @@ Arbitrum and Stellar, and an unknown token or call on a named chain is still unk
 (Hedera's relay takes weibars), which is how the window shows it, its folded details and the auto-approve consent
 screen writing the raw number as weibars (D922); Sodax's own token list gives HBAR 8 (tinybars, as programs see it). Hedera's own account and fee rules through its relay: not checked.
 
+**Sonic testnet (14601):** a test app signs there ("Sonic (test network)", coin S, links to `testnet.sonicscan.org`),
+but none of Sodax's contracts are on it: it tests signing and sending, not swaps. Sonic charges 10% of a
+transaction's unused gas (seen on testnet), so a padded gas limit costs the user more; the SDK fills `gas` from
+`eth_estimateGas` unpadded.
+
+**Sonic mainnet (146) as a swap's start or end (the Sonic swaps plan; in the staff demo behind the Sonic switch).** A swap that
+starts on Sonic is an `approve` to Sodax's intents contract and a `createIntent` sent straight to it, created by the
+user's own Sodax wallet on Sonic, which Sodax's wallet router (`0xC67C…4733`) deploys. Journear reads such a swap with: that wallet derived offline (`packages/core/src/sodax-sonic.ts` `sodaxSonicRouterWallet`, equal to the
+router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
+6, USDT 6, WETH 18; S 18). All four are on Journear's token list since the Tech Lead's check of 2026-12-22: USDC from
+Circle's page; wS (with a look at its code), USDT and WETH from Sonic Labs' contract addresses page, which names no
+issuer for USDT or WETH and is accepted as their source. The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
+read against the five swaps the SDK builds in raw mode), and the staff
+demo calls it behind the Sonic switch (sandbox-dev's manifest alone); a partner's app without the demo signs nothing on
+Sonic mainnet.
+
+**A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
+with only the intent's destination different: `dstChain` 146, `outputToken` the Sonic token itself (the zero address
+for S), `dstAddress` the user's own 20-byte address. Journear's shared reader reads it, from every source it reads,
+only for a caller whose listing has the Sonic tokens as its `hub` member: the recipient must be the user's own EVM
+address and the token S or one of the four, by its address on Sonic (a hub asset is refused there). Only the staff
+demo's Sonic config has the member, so a partner window, and the demo without the Sonic switch, treat a payout on Sonic
+as a swap to a chain they don't list.
+
+**A USDC bridge to Sonic itself (piece D1).** The SDK (`bridge.createBridgeIntent`, Sonic's USDC as `dstToken`)
+builds today's deposit on the source network with four hub calls: the first three as for any bridge (`approve` and
+`deposit` on the vault, then `withdraw` of Sonic's USDC itself), and a fourth that is a plain `transfer(recipient,
+delivered)` on Sonic's USDC token (not the hub asset manager's `transfer`). Journear's shared reader reads it only
+for a caller whose listing's `hub` member lists Sonic's USDC: every amount exact, the recipient the user's own EVM
+address. Only the staff demo's Sonic config has the member, so a partner window, and the demo
+without the Sonic switch, refuse it.
+
+**USDT bridges (the USDT bridge piece).** Sodax's USDT bridges go through its sodaUSDT vault `0xbDf1…e876` (the sodaUSDC vault's
+code at another address, the same owner): `bridge.createBridgeIntent` builds the USDC bridge's calls with the vault and
+the tokens changed. The vault holds at most a set amount of each member in total (`maxDeposit`; Base's USDT had about
+6,864 USDT of room on 2026-12-21), not a set amount per deposit. In raw mode the SDK also builds a bridge between a
+USDT token and a USDC token (it deposits into one vault and withdraws from the other); on chain that withdrawal spends
+shares the wallet doesn't hold, and Journear refuses it. Journear's shared reader reads a USDT bridge (Base or
+Arbitrum to Sonic, Sonic to Base or Arbitrum, Base to Arbitrum and back) only for a caller whose listing's `hub`
+member lists Sonic's USDT. The partner cards' listing never has it; the staff demo signs a USDT bridge only once
+Sonic's, Base's and Arbitrum's USDT rows are all cleared by the Tech Lead (all three since 2026-12-22) and only with
+the Sonic switch on (sandbox-dev's manifest alone); without it every USDT bridge is refused.
+
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
 shown for them:
@@ -397,7 +443,8 @@ D910); Solana; Sui;
 Bitcoin; Injective; ICON; Stacks. Real use needs live keys: Sodax has no testnet, so on testnet only the signing can
 be tried, on each chain's own test network.
 
-**Solana and Sui in the add-on (D1130, D1133): built, on Solana devnet and Sui testnet only.** `@hana-id/sodax` has
+**Solana and Sui in the add-on (D1130, D1133): built, on Solana devnet and Sui testnet; mainnet for the staff demo
+only (M4 of the Solana and Sui mainnet plan).** `@hana-id/sodax` has
 two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui` (SDK releases after 0.8.0), each with a
 wallet-list entry and a direct provider. Nothing goes in Sodax's kit: it fills its Solana and Sui wallet lists from
 the Wallet Standard, and the entries register there with two window events (`src/wallet-standard.ts`, no library).
@@ -405,9 +452,9 @@ Solana and Sui stay off in every env until their own switch-on; where a chain is
 
 | | Solana (`@hana-id/sodax/solana`) | Sui (`@hana-id/sodax/sui`) |
 |---|---|---|
-| Wallet-list entry | `registerSodaxSolanaWallet(hana, { network: 'devnet' })`: `standard:connect` (signs in from a click; silent connect opens nothing), `standard:disconnect`, `standard:events`, `solana:signTransaction` (legacy and v0) and `solana:signMessage`, on `solana:devnet` | `registerSodaxSuiWallet(hana, { network: 'testnet', grpcUrl })`: the same standard features, `sui:signTransaction` 2.0.0 and `sui:signPersonalMessage` 1.1.0, on `sui:testnet`; the account carries `hana.sui.publicKey` |
+| Wallet-list entry | `registerSodaxSolanaWallet(hana, { network: 'devnet' \| 'mainnet' })`: `standard:connect` (signs in from a click; silent connect opens nothing), `standard:disconnect`, `standard:events`, `solana:signTransaction` (legacy and v0) and `solana:signMessage`, on `solana:devnet` or `solana:mainnet` (one chain per entry, the network asked) | `registerSodaxSuiWallet(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`: the same standard features, `sui:signTransaction` 2.0.0 and `sui:signPersonalMessage` 1.1.0, on `sui:testnet` or `sui:mainnet`; the account carries `hana.sui.publicKey` |
 | Not offered | `solana:signAndSendTransaction`, `solana:signIn`: the wallet adapter signs, then sends through the app's own connection | `sui:signAndExecuteTransaction`: an app signs with dapp-kit's `signTransaction` and executes through its own client (dapp-kit's `signAndExecuteTransaction` needs that feature and has no fallback) |
-| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be devnet (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be Sui testnet |
+| Direct provider (`@sodax/sdk`'s `walletProvider`) | `createSodaxSolanaProvider(hana, { network: 'devnet' \| 'mainnet', rpcUrl })`, an `ISolanaWalletProvider`: `buildV0Txn` signs (the rule runs before any RPC call or window), `signAndSendTransaction`, on mainnet `signAndSendSodaxDeposit` (a Sodax deposit built in Sodax's raw mode, with its details; below), `sendTransaction` (broadcast only), `waitForConfirmation` (2 s for 60 s), the address, balance and token-account reads; `rpcUrl` checked to be that network (`getGenesisHash`) | `createSodaxSuiProvider(hana, { network: 'testnet' \| 'mainnet', grpcUrl })`, an `ISuiWalletProvider`: `signAndExecuteTxn` (build, rule, sign, execute; resolves the digest), `viewContract` (simulate only), `getCoins`; `grpcUrl` checked to be that network (its chain identifier) |
 | Libraries | none: core's own Solana codec and plain JSON-RPC | the app's own `@mysten/sui` 2.x (an optional peer, `^2.23.2`), loaded on first use; the entry imports and builds without it |
 | Tested against | the real `@solana/wallet-standard-wallet-adapter-base` that Sodax's kit uses (`test/solana-wallet.dom.test.ts`) | the real `@mysten/dapp-kit-core` that Sodax's `SuiProvider` wraps (`test/sui-wallet.dom.test.ts`) |
 
@@ -416,30 +463,84 @@ a provider's `dispose()`) the wallet object refuses everything (`4900`), also a 
 signature is never returned or sent after it, a sign-out or another user's sign-in.
 
 **What is signed, and what is refused.** Each request runs core's own rule (the vault's: `solanaTransaction`,
-`suiTransaction`, `classifySolanaMessage`, `classifySuiMessage`) before it reaches `hana.solana` / `hana.sui`, where
+`suiSendTransaction`, `classifySolanaMessage`, `classifySuiMessage`). The Sui check is the default branch of
+`suiTransaction`, so the testnet add-on leaves the demo deposit reader out of its bundle. A passing request goes to `hana.solana` / `hana.sui`, where
 the vault decides again; the add-on holds no key. Signed: a plain SOL or SUI send to another address, and a token send
 (`hana.solana.tokenSend`, `hana.sui.tokenSend` build one) once Journear's token check is on for the env (until then
 `solana_token_check_off`, `sui_token_check_off`); readable messages. Refused with `4100` and the same `data.reason`
 and words as `hana.solana` / `hana.sui`, nothing new in our windows:
 
-- every Sodax action on these chains (a swap, bridge, deposit, loan or hub message): on Solana Sodax's two
-  compute-budget steps plus its asset-manager or connection call give `solana_not_one_instruction`, before any window;
+- every Sodax action on these chains (a swap, bridge, deposit, loan or hub message), except a Solana deposit through
+  `signAndSendSodaxDeposit` (below): on Solana Sodax's two compute-budget steps plus its asset-manager or connection
+  call give `solana_not_one_instruction`, before any window; a deposit (a call to Sodax's asset manager) in words that
+  name the raw-mode path, "A Sodax deposit on Solana needs its details (relayData.payload), which this path can't
+  carry: build it with Sodax's raw mode (raw: true) and sign it with createSodaxSolanaProvider(hana, { network:
+  'mainnet', rpcUrl }).signAndSendSodaxDeposit({ tx, relayData })" (developer-facing; the same reason), since Sodax's
+  kit path (`buildV0Txn`, a wallet's `signTransaction`) never hands the wallet the details; on a devnet entry or
+  provider instead "Sodax deposits aren't signed on Solana devnet: Sodax isn't on devnet, and Journear signs its
+  deposits only on Solana mainnet, through Sodax's raw mode";
   on Sui its Move calls (`asset_manager::transfer`, `connection::send_message_ua`) give `sui_move_call`, before the
   vault, and the window opened in the click closes at once;
 - any other program or Move call, lookup tables, another fee payer, signer or sender, a sponsored Sui fee, a send to
   the user's own address, a token send in another shape (Token-2022, wrapped SOL, Sui's default `coinWithBalance`);
-- another network: a Solana chain other than `solana:devnet` or a mainnet blockhash (`solana_blockhash_unknown`), a
-  Sui chain other than `sui:testnet` (`sui_other_network`) or mainnet gas (`sui_gas_unknown`);
+- another network: a Solana chain other than the entry's (`network must be 'devnet'` or `'mainnet'`) or a blockhash of
+  another network (`solana_blockhash_unknown`), a Sui chain other than the entry's (`sui_other_network`) or gas of
+  another network (`sui_gas_unknown`); a network that is neither (`network must be 'devnet' or 'mainnet'`,
+  `network must be 'testnet' or 'mainnet'`);
+- mainnet from any app outside Journear's staff mainnet demo (`mainnet_not_allowed`, from the vault, before any
+  window);
 - a message that isn't readable text; a request from an account or `from` that isn't the user's; more than one
   transaction in one call.
 
-**Network limits.** Journear signs Solana devnet and Sui testnet only; Sodax runs on mainnet only. So in a live Sodax
-app the Solana wallet is listed and every send is refused, and the Sui wallet isn't listed at all (dapp-kit lists only
-wallets on the app's network). On devnet and testnet a partner's app gets the address, balances, messages and its own
+**A Sodax deposit from Solana: raw mode only (M6i of the Solana and Sui mainnet plan).** A Solana deposit carries
+only the keccak256 of its details (the hub calls); Journear signs one only with the details, which it reads whole
+against that hash. Sodax's kit path can't pass them, so an app builds the deposit with Sodax's SDK in raw mode and
+hands the result to the provider:
+
+```ts
+const solana = createSodaxSolanaProvider(hana, { network: 'mainnet', rpcUrl });
+const built = await sodax.swaps.createIntent({ params, raw: true }); // or sodax.bridge.createBridgeIntent
+if (!built.ok) throw built.error;
+const { signature, relayData } = await solana.signAndSendSodaxDeposit(built.value); // { tx, relayData }
+// then hand `signature` and `relayData` to Sodax's relay, as Sodax's own non-raw path does; the add-on never calls it
+```
+
+Before any window: mainnet only (`-32602` on a devnet provider); `tx.from` must be the user's (`4100`);
+`relayData.address` must be that user's Sodax hub wallet (relay id 1, any letter case; `-32602` "relayData.address is
+not this account's Sodax hub wallet"; the vault's own check of the deposit's `to` stays the real one);
+`relayData.payload` must be `0x` and whole bytes of hex, at most 8 KiB (`-32602`), and is passed lowercased as
+`sodaxData` (the SDK's details carry checksummed EVM addresses; the port takes one spelling); details beside anything
+but a call to Sodax's asset manager are refused (`4100` `solana_other_program`, as the vault). Then, as
+`signAndSendTransaction`: the window, `hana.solana.signTransaction({ network: 'mainnet', transaction, sodaxData })`,
+the signed bytes checked to be the user's over the transaction as built, the broadcast; it returns
+`{ signature, relayData }` (the relay data as given). Whether the deposit is signed is the vault's alone. **Today the
+vault refuses every Solana deposit** (`4100` `solana_not_one_instruction`), so the path ends there until the vault
+piece (M6g) reads deposits; the add-on needs no change then. Tested against the deposits `@sodax/sdk` 2.4.0 builds in
+raw mode (`packages/core/test/fixtures/sodax-solana-sdk-built.json`, built offline by
+`capture-sodax-solana-sdk.mjs`; `packages/sodax/test/solana-sodax-deposit.test.ts` builds them again, byte for byte,
+when the SDK is installed in the sample partner checkout or `SODAX_SDK_DIR`; skipped otherwise, failed instead with
+`REQUIRE_SODAX_SDK=1`), with stand-ins for the vault's answers
+today and after M6g. Sui deposits through the add-on stay refused (`sui_move_call`, the send-only rule) before the
+vault.
+
+**Network limits.** Journear signs Solana devnet and Sui testnet for every app; Sodax runs on mainnet only. Since M4
+the SDK (`hana.solana`, `hana.sui`) and both entries take `network: 'mainnet'` too, and an entry registered for it lists
+`solana:mainnet` or `sui:mainnet`, so a mainnet Sodax app lists the wallet; it shows the account only when
+`hana.mainnetDemo` is on (D1185 point 1, advisory only), and once the demo is known off, `connect()` refuses before
+the sign-in window with the chain's line below. The add-on is never the gate: it passes
+mainnet on, and the vault signs it only for Journear's staff mainnet demo (a test app with the staff switch on, in a
+dev testnet build with that chain's demo rule; D1170, D1177, D1179). Every other app, a live app included, gets
+`4100` `mainnet_not_allowed` before any approval is shown (the popup opens in the click, then closes), with the chain's
+own line, "Journear doesn’t sign on Solana mainnet yet." or "… on Sui mainnet yet." (D1185 point 2), so in a partner's
+mainnet Sodax app the wallet is listed with no account and every send is refused. `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network` (D1184): devnet and testnet by default,
+or `'mainnet'`, which checks mainnet's listed tokens (Circle's mainnet USDC) and rule; on Sui mainnet only the
+gas-coin form is built (the fee from the address balance names testnet, so it is refused, `-32602`). As for
+`signTransaction`, the vault alone decides who may sign it. On devnet and testnet a partner's app gets the address, balances, messages and its own
 plain and token sends; Sodax's kit on Solana takes its RPC from the one mainnet key (`chains[ChainKeys.SOLANA_MAINNET]
 .rpcUrl`, a devnet URL there), and the wallet adapter's `sendTransaction` picks the chain from that URL (`devnet` must appear in it); on
 Sui from `SUI: { network: 'testnet' }`.
-Mainnet for both chains is studied, not built (D1133 point 2).
+Mainnet for both chains is built only for the staff demo (the Solana and Sui mainnet plan, M2 to M4); not for partner
+apps.
 
 **Size (measured 2026-12-17, esbuild 0.28.2, minified, ES2022; `packages/sodax/test/bundle-size.test.ts`).** An app
 pays only for the entries it imports. "Own code" is the add-on's, with `@hana-id/web` and `@hana-id/core` left out (an
@@ -525,7 +626,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK (registry, licence of `@hana-id/core`), needed before Sodax can depend on it: parked (D913).
+- Publishing the SDK, needed before Sodax can depend on it: public npm under `@hana-id` from SDK 0.10.0 (held for Sonic, D1202), with no GitHub pre-release (D1225, 2026-12-22); 0.9.0 has its tag only; `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and
@@ -676,3 +777,135 @@ there as before; in Firefox without `location.ancestorOrigins` any script on the
 with one inner frame), and the windows keep the widget's address as the site asking and add "Shown inside a page at
 {partner page}." where the browser names the page around the frame, and "Shown inside another page. Check your
 browser's address bar shows a site you trust." where it doesn't.
+
+## 13. Sodax's wallet router on Sonic, read (for the Tech Lead's sign-off)
+
+Read 2026-12-21 at Sonic block 84,401,945 (Sonic Labs and PublicNode, agreeing). Piece D2 of the Sonic swaps plan: no
+product behaviour, nothing signed or sent on Sonic. The reading is recorded in
+`packages/core/test/fixtures/sodax-sonic-router-read.json`; `packages/core/test/sodax-sonic-router-read.test.ts` and
+`scripts/test/reviewed-programs-check.test.ts` hold it.
+
+**In short.** `route` is "run these calls from my own Sodax wallet on Sonic", and it is all or nothing. Only two
+parties can make a user's wallet run calls they choose: the user (through `route`) and the router's owner, Sodax's
+Safe (3 of 4). The Safe's power is complete: it can move a wallet's tokens today and change every wallet's code in one
+transaction. No relayer and no other caller can. One function is open to anyone, and it is fixed: see 13.3.
+
+### 13.1 How it was read
+
+- **The source.** SonicScan answered this time. It shows both contracts as an exact match: `SonicRouterWalletFactory`
+  (the router's implementation `0x6325cdcb…d435fa`) and `SonicWallet` (the wallet code `0x213de7fa…513071fa`), both
+  solc 0.8.28, 200 optimiser runs. Sourcify has neither. No public Sodax repository on GitHub was found holding them.
+- **Matched against the chain, not trusted.** The compiler input from those pages was compiled again here. The wallet
+  code is byte for byte the deployed 1,304 bytes, apart from its `factory` value (the router). The router's is the
+  deployed 7,595 bytes apart from its own address (three copies, fixed at deployment) and two 32-byte metadata hashes
+  that never run. The 379-byte proxy a wallet really is (`MinimalWalletProxy`) matches the same way. What that
+  proves: the executable code is the published source's. What it does not: the metadata hashes differ, so the
+  published text and settings are not shown byte for byte the ones Sodax compiled (a comment or a path could
+  differ); nothing that runs could.
+- **The dispatch tables** were read from the deployed code as well: 20 functions on the router, 3 in the wallet code,
+  and one the wallet's proxy answers itself (`beacon()`, a view naming the router), every one accounted for in the
+  fixture.
+- **Calls** were run on a local copy of that block (anvil), from throwaway senders and, to see its powers, as the Safe.
+
+### 13.2 What `route(calls)` does (question 1)
+
+Anyone the owner has not blocked may call it. It takes the wallet from the sender's address alone
+(`salt = keccak256(router ‖ msg.sender)`), makes the wallet if it has no code yet, and hands it the calls and any S
+sent. Nothing in the calls or the calldata can name another wallet. Run from two senders with a helper that records
+its caller: each saw that sender's own wallet, the address derived offline; a second `route` from the first sender
+used the same wallet.
+
+### 13.3 Who can drive a wallet (question 3)
+
+| Who | What they can make a user's wallet do |
+|---|---|
+| The user | anything, through `route` |
+| Sodax's Safe (the owner) | anything: `sweepTokens` (send a wallet's whole balance of any token to the Safe), `repayAndWithdraw` (approve and call addresses it names), `updateWalletImplementation` and `upgradeToAndCall` (new code) |
+| Anyone else | **one fixed call**: `registerMe()` on a wallet makes it call Sonic's fee registry (`0xDC2B…0830`, `selfRegister(158)`, no value). The target, the data and the value are fixed in the code; the caller chooses nothing. It moves no token and gives no allowance. It signs the wallet up to Sodax's fee-sharing project on Sonic. |
+| Anyone else | pay S into a wallet (a plain payment is accepted) |
+
+Everything else failed when tried: a stranger, the user and the Safe each calling a wallet's `executeCalls` directly
+("Only the factory contract can execute calls": only the router may); one user's `route` aimed at another user's
+wallet; `deploy` (only the router itself); every owner function from a stranger; `initialize` through the proxy. The
+wallet's code has no delegatecall, no self-destruct and writes no storage. A wallet's proxy answers `beacon()` itself
+(a view: the router) and delegates every other call with data only to the code the router names, which only the
+owner sets.
+
+**`registerMe()`: accepted as harmless by the Tech Lead on 2026-12-21.** It is a public function on every wallet, so
+it is named here rather than passed over. The reading is that it does not let anyone drive a wallet: it cannot be aimed, it carries no value,
+and the fee registry gains nothing over the wallet's tokens from being called by it. The registry is itself an
+upgradeable contract run by Sonic.
+
+One more thing seen: the router's bare implementation contract was never initialised, so anyone can make themselves
+its owner. That gives nothing: its upgrade function only works through the proxy, and its storage and the wallets it
+would derive are not the real router's.
+
+### 13.4 How a wallet's address is derived (question 2)
+
+`salt = keccak256(router ‖ user)`, then CREATE3 with the router as deployer: the same steps as
+`sodaxSonicRouterWallet` (`packages/core/src/sodax-sonic.ts`). The source says so, and the offline derivation equals
+the router's own `getDeployedAddress` for the three addresses simulated here (on top of the six pinned earlier). The
+wallet deployed in the simulation landed at the derived address.
+
+### 13.5 A failed call undoes the whole route (question 4)
+
+Yes. The wallet requires every call to succeed ("External call failed") and the router does not catch it, so the
+transaction reverts whole. Simulated: a `route` of two calls whose second fails left no trace of the first.
+
+**"Fails" means reverts, and only that.** A call to an address with no code succeeds and does nothing. A token whose
+`transfer` or `approve` answers `false` without reverting is not caught: the wallet never reads what a call returns.
+**For the `route` reader (piece D3):** every call's target must be a pinned contract whose calls revert on failure
+(Sonic's USDC, the vault, the hub asset manager), so that "all or nothing" holds for the calls it lets through. The
+reader holds this (`packages/core/src/sodax-sonic-bridge.ts`, no caller yet): exactly five calls, each on one of those
+three, with the targets, functions, amounts and recipient exact.
+
+### 13.6 What the owner can do (question 5)
+
+| Function | What it changes | Do wallets already made follow? |
+|---|---|---|
+| `updateWalletImplementation(address)` | the router's slot 0: the code every wallet runs | **yes, all at once**: each wallet asks the router for its code on every call (a beacon). Simulated: a wallet made before the change ran the new code on its next call |
+| `upgradeToAndCall` | the router's own code (UUPS) | yes: new router code can do anything with every wallet |
+| `sweepTokens(user, tokens)` | sends that user's wallet's whole balance of each token to the owner | acts on existing wallets directly, no code change |
+| `repayAndWithdraw(user, pool, asset, …, recipient)` | the wallet approves `pool` on `asset`, then calls `repay` and `withdraw` on `pool`, to a recipient the owner names | the same |
+| `setBlocked(user, bool)` | bars a user from `route` | the user's wallet and what it holds stay, out of the user's reach until unblocked |
+| `transferOwnership` then `acceptOwnership` | a new owner, in two steps | |
+| `renounceOwnership` | no owner: no more upgrades, sweeps or blocks | |
+
+**What this means for a user.** Whatever sits in a user's router wallet, and any allowance the user has given it, is
+in the Safe's hands as well as the user's. The bridge from Sonic is built to leave nothing there: the user approves
+the exact amount, and the same `route` pulls exactly that and sends it on. So what the Safe could reach is the
+approved USDC, between the approval and the `route` that follows it, at most $9.99 in the demo. Being blocked in that
+gap would leave the allowance standing, which the user can set back to 0.
+
+### 13.7 The owner (question 6)
+
+`0x36bb43be…4fdbfd6f`: Sodax's Safe on Sonic, the one the watch already records (`sodax-owner-safe-sonic`). Read
+again with the router: 3 signatures of 4 owners (`0x0a3b…8bb2`, `0x749b…f030`, `0x7e9b…e5d8`, `0x9920…18ce`), no
+module, no guard, Safe v1.4.1 (L2), transaction counter 449. No pending owner on the router. No time lock: three
+signers can do any of 13.6 in one transaction.
+
+### 13.8 What the watch now sees
+
+| Record | What a change means |
+|---|---|
+| `sodax-sonic-wallet-router` (since piece A1) | the router's code or owner changed |
+| `sodax-sonic-router-wallet` (new) | the code every wallet runs changed (the router's slot 0, or the code at that address), or gained a delegatecall or self-destruct |
+| `sodax-sonic-wallet-router-settings` (new) | a pending owner was named |
+| `sodax-owner-safe-sonic` | the Safe's signers, threshold, modules or guard changed; its counter moving is a notice to read what it did |
+
+Not seen by the watch: `sweepTokens`, `repayAndWithdraw` and `setBlocked` change no recorded value. Each is a Safe
+transaction, so the Safe's counter moves and the watch prints its notice, which names these calls to look for
+(`docs/operations.md` "Sodax upgrade watch", "A notice"). Anything the Safe does and undoes between two runs (new
+wallet code set and set back, a user blocked and unblocked) also shows only as the counter. The watch runs when a
+person runs it: a sweep is seen after the fact, never prevented.
+
+### 13.9 To sign off
+
+- [x] `registerMe()` on a wallet, open to anyone, is accepted as harmless: it does not drive the wallet (13.3). **The
+  Tech Lead's decision of 2026-12-21**, which also places the owner Safe's sweep within "owner allowed, written down
+  and watched".
+- [ ] The Safe's powers over a user's router wallet (13.6) are accepted for the demo, with the records of 13.8.
+- [ ] `sweepTokens`, `repayAndWithdraw` and `setBlocked` being visible only as the Safe's counter notice is accepted,
+  as is anything the Safe does and undoes between two runs; a sweep is seen after the fact, never prevented.
+
+Signed: (the Tech Lead, date)

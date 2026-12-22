@@ -12,6 +12,7 @@ import {
   signSuiTransfer,
   suiAddress,
   suiTransaction,
+  SUI_MAINNET_OFF,
 } from '@hana-id/core';
 import { HanaError, HanaSui, type HanaAddresses } from '@hana-id/web';
 import { bcs } from '@mysten/sui/bcs';
@@ -59,6 +60,8 @@ export class FakeSuiVault {
   tokenSends = true;
   /** Set to make the user reject in the window. */
   reject = false;
+  /** Whether this app may sign on mainnet (the staff demo, everything on); otherwise 4100 mainnet_not_allowed, as the vault. */
+  mainnetAllowed = false;
   /** The session's key (another user's after a switch). */
   seed: Uint8Array = SEED;
   /** Set to hold each answer until `release()` (the window open). */
@@ -70,18 +73,20 @@ export class FakeSuiVault {
     if (this.hold) await new Promise<void>((resolve) => this.#held.push(resolve));
     const me = suiAddress(keyOf(this.seed));
     if (method === 'sui_signTransaction') {
-      const bytes = base64Decode((params as { transaction: string }).transaction);
+      const { network, transaction } = params as { network: 'testnet' | 'mainnet'; transaction: string };
+      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, SUI_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'sui', network: 'mainnet' });
+      const bytes = base64Decode(transaction);
       let data;
       try {
         data = decodeSuiTransactionData(bytes);
       } catch (e) {
         throw new HanaError(-32602, e instanceof Error ? e.message : 'malformed');
       }
-      const checked = suiTransaction(data, me, 'testnet');
+      const checked = suiTransaction(data, me, network);
       if (!checked.ok) throw new HanaError(4100, checked.message, { reason: checked.reason, chain: 'sui' });
       if (checked.send === 'token' && !this.tokenSends) throw new HanaError(4100, SUI_TOKEN_REFUSALS.sui_token_check_off, { reason: 'sui_token_check_off', chain: 'sui' });
       if (this.reject) throw new HanaError(4001, 'User rejected');
-      return signSuiTransfer(this.seed, bytes, 'testnet');
+      return signSuiTransfer(this.seed, bytes, network);
     }
     if (method === 'sui_signPersonalMessage') {
       if (this.reject) throw new HanaError(4001, 'User rejected');
@@ -142,13 +147,26 @@ export class FakeHana {
     return addresses;
   }
 
+  /** `hana.mainnetDemo` (null: off) and `hana.mainnetDemoKnown`, as the client holds them. */
+  mainnetDemo: object | null = null;
+  mainnetDemoKnown = true;
+  readonly demoListeners = new Set<() => void>();
+  /** The staff demo turns on or off, as the client emits mainnetDemoChanged. */
+  setDemo(on: boolean, known = true): void {
+    this.mainnetDemo = on ? { evmChains: [8453] } : null;
+    this.mainnetDemoKnown = known;
+    for (const l of [...this.demoListeners]) l();
+  }
+
   on(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.add(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.add(listener as unknown as () => void);
     return this;
   }
 
   removeListener(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.delete(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.delete(listener as unknown as () => void);
     return this;
   }
 

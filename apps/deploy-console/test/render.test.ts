@@ -1,6 +1,6 @@
 // The page's views (D1086): a verdict first, details on demand, every value escaped.
 import { describe, expect, it } from 'vitest';
-import { answerFits, duration, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
+import { answerFits, buildUnderWay, clock, duration, esc, memberShort, renderContract, renderDeploy, renderHistory, renderLanded, renderRun, runSectionTitle, short, upgradeLegs } from '../public/render.js';
 
 const EVIL = '<img src=x onerror=alert(1)>"\'&';
 const C = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
@@ -127,6 +127,43 @@ describe('renderContract', () => {
   it('escapes chain values', () => {
     noInjection(renderContract(contract({ dao: EVIL, members: [EVIL], findings: [EVIL], next: [EVIL, `  corepack ${EVIL}`], proposals: [{ ...prop([EVIL]), what: EVIL, proposer: EVIL, rejections: [EVIL] }], live: { codeHash: EVIL, layout: EVIL, codeBytes: 1 }, source: { line: EVIL, blocked: true, why: `${EVIL}\n${EVIL}`, needsCargo: true, at: EVIL } }), BLOCK));
     expect(renderContract({ error: EVIL }, BLOCK)).toContain('&lt;img');
+  });
+  it('Build and Check: offered with the console\'s buttons only, off while anything runs; Check first after an Execute', () => {
+    expect(renderContract(contract(), BLOCK)).not.toContain('data-act="contract"');
+    expect(renderContract(contract(), BLOCK, { actions: null })).not.toContain('data-act="contract"');
+    const on = renderContract(contract(), BLOCK, { actions: { off: false } });
+    expect(on).toContain('<button type="button" class="jp-btn jp-btn-primary" data-act="contract" data-step="build">Build</button>');
+    expect(on).toContain('<button type="button" class="jp-btn jp-btn-secondary" data-act="contract" data-step="check">Check</button>');
+    expect(on).toContain('No keys');
+    const off = renderContract(contract(), BLOCK, { actions: { off: true } });
+    expect(off).toContain('data-step="build" disabled>Build');
+    expect(off).toContain('data-step="check" disabled>Check');
+    const executed = renderContract(contract({ build: { codeHash: 'x', from: 'executed' } }), BLOCK, { actions: { off: false } });
+    expect(executed).toContain('jp-btn-primary" data-act="contract" data-step="check"');
+    expect(executed).toContain('jp-btn-secondary" data-act="contract" data-step="build"');
+    expect(renderContract(contract(), BLOCK, { actions: { off: true, elsewhere: true } })).toContain('A contract step is running in a terminal.');
+    expect(on).toContain("Don't switch branches while it builds.");
+    // Not offered when the env has no contract to read.
+    expect(renderContract(contract({ problem: 'not a council env' }), BLOCK, { actions: { off: false } })).not.toContain('data-act="contract"');
+  });
+  it('Build while an upgrade is under way asks first, the env name typed (review, L7)', () => {
+    for (const from of ['proposal', 'pending']) {
+      const c = contract({ build: { codeHash: NEW, from } });
+      expect(buildUnderWay(c), from).toBe(true);
+      expect(renderContract(c, BLOCK, { actions: { off: false } })).toContain('data-step="build"');
+      const ask = renderContract(c, BLOCK, { actions: { off: false, confirming: true } });
+      expect(ask).toContain('An upgrade is under way. Build again? It replaces the build the council is voting on. Type <code>sandbox-dev</code> to build.');
+      expect(ask).toContain('data-act="build-confirm" disabled>Build');
+      expect(ask).toContain('data-act="build-cancel"');
+      expect(ask).toContain('data-env="sandbox-dev"');
+      expect(ask).not.toContain('data-step="build"');
+    }
+    for (const build of [null, { codeHash: NEW, from: 'prepared' }, { codeHash: NEW, from: 'executed' }]) {
+      const c = contract({ build });
+      expect(buildUnderWay(c)).toBe(false);
+      expect(renderContract(c, BLOCK, { actions: { off: false, confirming: true } })).not.toContain('build-confirm');
+    }
+    noInjection(renderContract(contract({ env: EVIL, build: { codeHash: NEW, from: 'pending' }, pending: { codeHash: NEW, proposedAtMs: BLOCK, executableAtMs: BLOCK, readyAtMs: BLOCK } }), BLOCK, { actions: { off: false, confirming: true } }));
   });
 });
 
@@ -275,7 +312,7 @@ describe('renderDeploy', () => {
   it('busy here or in a terminal: the buttons are off and it says why', () => {
     expect(renderDeploy(state({ elsewhere: true }))).toContain('A deploy is running in a terminal.');
     expect(renderDeploy(state({ elsewhere: true }))).toContain('data-kind="deploy" disabled>');
-    expect(renderDeploy(state({ busy: 'sandbox-x' }))).toContain('The console is deploying sandbox-x.');
+    expect(renderDeploy(state({ busy: 'sandbox-x' }))).toContain('The console is busy on sandbox-x.');
   });
 
   it("a run's question: the code and the env name, the button off until the answer fits, and Stop", () => {
@@ -308,5 +345,90 @@ describe('renderDeploy', () => {
     noInjection(renderDeploy(state({ busy: EVIL, next: { resume: EVIL, checks: true }, run: crun({ done: true, exit: 1, error: EVIL, lines: [EVIL] }) }), { env: EVIL, error: EVIL }));
     noInjection(renderDeploy(state({ run: crun({ from: EVIL, kind: 'resume', lines: [EVIL], question: { id: EVIL, code: EVIL, env: EVIL } }) }), { error: EVIL }));
     expect(renderDeploy({ error: EVIL })).toContain('&lt;img');
+  });
+});
+
+describe('Propose, Approve and Execute on the page', () => {
+  const A = 'hana-id-council-a-dev1.testnet';
+  const B = 'hana-id-council-b-dev1.testnet';
+  const Cm = 'hana-id-council-c-dev1.testnet';
+  const council = (over: object = {}) => contract({ members: [A, B, Cm], ...over });
+  const on = { off: false, sign: true, unsure: false };
+  const p = (approvals: string[]) => ({ ...prop(approvals), proposer: A });
+
+  it('the short member name', () => {
+    expect(memberShort(A)).toBe('council-a');
+    expect(memberShort('someone.testnet')).toBe('someone.testnet');
+  });
+
+  it('a build not proposed yet: Propose, one button per council member', () => {
+    const html = renderContract(council({ build: { codeHash: NEW, from: 'prepared' } }), BLOCK, { actions: on });
+    for (const [m, short] of [[A, 'council-a'], [B, 'council-b'], [Cm, 'council-c']]) expect(html).toContain(`data-act="sign" data-step="propose" data-member="${m}">Propose as ${short}</button>`);
+  });
+
+  it('a proposal: Approve as each member who has not voted, the proposal number from the chain; one more needed is said', () => {
+    const html = renderContract(council({ build: { codeHash: NEW, from: 'proposal' }, proposals: [p([B])] }), BLOCK, { actions: on });
+    expect(html).toContain(`data-act="sign" data-step="approve" data-member="${A}" data-proposal="5">Approve as council-a</button>`);
+    expect(html).toContain(`data-member="${Cm}" data-proposal="5">Approve as council-c</button>`);
+    expect(html).not.toContain('Approve as council-b');
+    expect(html).toContain('Needs one more approval.');
+    expect(renderContract(council({ build: { codeHash: NEW, from: 'proposal' }, proposals: [p([])] }), BLOCK, { actions: on })).not.toContain('Needs one more approval.');
+  });
+
+  it('approved: Execute off until the chain\'s clock passes the wait, then on; never pressed for you', () => {
+    const c = council({ build: { codeHash: NEW, from: 'pending' }, pending: { codeHash: NEW, proposedAtMs: BLOCK - 5_000, executableAtMs: BLOCK + 55_000, readyAtMs: BLOCK + 60_000 } });
+    const waiting = renderContract(c, BLOCK, { actions: on });
+    expect(waiting).toContain(`Execute from ${clock(BLOCK + 60_000)} (chain time).`);
+    expect(waiting).toContain('data-act="sign" data-step="execute" disabled>Execute</button>');
+    const ready = renderContract(c, BLOCK + 60_000, { actions: on });
+    expect(ready).toContain('Ready to execute.');
+    expect(ready).toContain('data-act="sign" data-step="execute">Execute</button>');
+  });
+
+  it('without --sign: no signing button, the line that says how to turn it on', () => {
+    const html = renderContract(council({ build: { codeHash: NEW, from: 'prepared' } }), BLOCK, { actions: { off: false, sign: false } });
+    expect(html).not.toContain('data-act="sign"');
+    expect(html).toContain('Signing is off. Start with <code>--sign</code>.');
+  });
+
+  it('while an unclear send is checked, or anything runs: every signing button is off', () => {
+    const html = renderContract(council({ build: { codeHash: NEW, from: 'proposal' }, proposals: [p([])] }), BLOCK, { actions: { ...on, unsure: true } });
+    expect(html).toContain('Not sure yet. Checking…');
+    expect(html.match(/data-act="sign"[^>]*disabled/gu)).toHaveLength(3);
+    expect(renderContract(council({ build: { codeHash: NEW, from: 'prepared' } }), BLOCK, { actions: { ...on, off: true } }).match(/data-act="sign"[^>]*disabled/gu)).toHaveLength(3);
+  });
+
+  const run = (over: object = {}) => ({ id: 'r1', token: 't1', env: 'sandbox-dev', kind: 'contract-approve', from: null, startedAt: '2026-12-17T06:00:00Z', lines: [], question: null, done: false, exit: null, error: null, recordId: null, input: { member: B, proposal: 5 }, send: null, ...over });
+  const dstate = (over: object = {}) => ({ token: 'a', run: null, busy: null, elsewhere: false, sign: true, unsure: false, next: { resume: null, checks: false }, ...over });
+  const sign = { code: 'sandbox-dev-3fa9c1', signedBy: B, key: 'ed25519:6E8sCci9badyRkXb3JoRpBj5p8C6Tw41ELDZoiihKEtp', keyFile: `.secrets/sandbox-dev/council/${B}.json`, to: 'dao', call: 'act_proposal', args: '{"id":5,"action":"VoteApprove","memo":null}', deposit: '0.0000 NEAR', gas: '200 Tgas' };
+
+  it('the question: What is signed, then the code to type, Send off until the code fits; the env name is not an answer', () => {
+    const html = renderDeploy(dstate({ run: run({ question: { id: 'q1', code: sign.code, env: 'sandbox-dev', sign } }) }));
+    expect(html).toContain('<strong>What is signed</strong>');
+    for (const k of ['Signed by', 'Key', 'To', 'Call', 'Arguments', 'Deposit', 'Gas']) expect(html).toContain(`<dt>${k}</dt>`);
+    expect(html).toContain(sign.keyFile);
+    expect(html).toContain('Signs one transaction. Type <code>sandbox-dev-3fa9c1</code> to send.');
+    expect(html).toContain('data-code="sandbox-dev-3fa9c1" data-env="">');
+    expect(html).toContain('data-act="confirm" disabled>Send</button>');
+    expect(html).toContain('Approve as council-b');
+    expect(answerFits('sandbox-dev', sign.code, '')).toBe(false);
+    expect(answerFits(sign.code, sign.code, '')).toBe(true);
+    noInjection(renderDeploy(dstate({ run: run({ input: { member: EVIL, proposal: 1 }, question: { id: EVIL, code: EVIL, env: EVIL, sign: Object.fromEntries(Object.keys(sign).map((k) => [k, EVIL])) } }) })));
+  });
+
+  it('after a send: Sent. / Not sent. / Not sure yet; Try again only when the env is not waiting on a check', () => {
+    const done = (over: object, st: object = {}) => renderDeploy(dstate({ run: run({ done: true, token: null, ...over }), ...st }));
+    expect(done({ exit: 0, send: 'sent' })).toContain('Approve as council-b: Sent.');
+    expect(done({ exit: 0, send: 'sent' })).not.toContain('Try again');
+    const failed = done({ exit: 1, send: 'not-sent', lines: ['REFUSED: proposal #5 has expired'] });
+    expect(failed).toContain('Approve as council-b: Not sent. proposal #5 has expired');
+    expect(failed).toContain(`data-act="sign" data-step="approve" data-member="${B}" data-proposal="5">Try again</button>`);
+    const unsure = done({ exit: 1, send: 'unsure' }, { unsure: true });
+    expect(unsure).toContain('Not sure yet. Checking…');
+    expect(unsure).not.toContain('Try again');
+    expect(done({ exit: 1, send: 'not-sent' }, { sign: false })).not.toContain('Try again');
+    // Sent, though the step then failed (a proposal that read back wrong): the transaction is on chain, no Try again.
+    expect(done({ exit: 1, send: 'sent', lines: ['REFUSED: x'] })).not.toContain('Try again');
+    expect(done({ kind: 'contract-execute', input: {}, exit: 1, send: 'not-sent' })).toContain('data-act="sign" data-step="execute">Try again</button>');
   });
 });

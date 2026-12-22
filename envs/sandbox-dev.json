@@ -29,6 +29,7 @@
   "ckdNetworkKeySource": { "blockHeight": 275289946, "blockHash": "4AxqjyDe8oE7QEapoe8jmjdXHKDS7utPzCJgkfoFvWmk", "rpcs": ["test.rpc.fastnear.com", "rpc.testnet.near.org", "near-testnet.drpc.org"] },
   "rpc": "https://test.rpc.fastnear.com",
   "rpcFallback": "https://near-testnet.drpc.org",
+  "rpcFallbackSpares": ["https://api.zan.top/near-testnet"],
   "apiRpcFallbacks": ["https://near-testnet.drpc.org", "https://api.zan.top/near-testnet", "https://testnet-rpc.intea.rs"],
   "apiUrl": "https://hana-id-api-sandbox-dev.tingtc.workers.dev",
   "emailIssuer": {
@@ -146,6 +147,14 @@
       "chains": {
         "84532": { "rpc": "https://sepolia.base.org", "rpcFallback": "https://base-sepolia-rpc.publicnode.com" },
         "11155111": { "rpc": "https://ethereum-sepolia-rpc.publicnode.com", "rpcFallback": "https://sepolia.drpc.org" }
+      }
+    },
+    "mainnet": {
+      "preview": {
+        "chains": {
+          "146": { "rpc": "https://rpc.soniclabs.com", "rpcFallback": "https://sonic-rpc.publicnode.com" },
+          "8453": { "rpc": "https://mainnet.base.org", "rpcFallback": "https://base-rpc.publicnode.com" }
+        }
       }
     }
   },

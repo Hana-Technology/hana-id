@@ -1,8 +1,7 @@
 {
   "name": "@hana-id/sodax",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Optional Sodax wallet-provider adapters (IStellarWalletProvider, IEvmWalletProvider, ISolanaWalletProvider, ISuiWalletProvider) over @hana-id/web, with Solana and Sui entry points.",
-  "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -24,6 +23,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
@@ -45,6 +45,7 @@
   "scripts": {
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
+    "prepublishOnly": "node -e \"console.error('Publish the .tgz from pack (docs/operations.md), not from this folder.'); process.exit(1)\"",
     "test": "tsx ../web/scripts/gen-envs.ts && vitest run",
     "typecheck": "tsx ../web/scripts/gen-envs.ts && tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },

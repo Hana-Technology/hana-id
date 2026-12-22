@@ -251,6 +251,24 @@ requests a second by its own page. `rpc.testnet.near.org` is run by FastNear, as
 proof of a different operator. That dRPC is another operator than FastNear is assumed, not verified: dRPC routes each
 request to one of several node providers.
 
+`rpcFallbackSpares` (optional, D1209): 1 or 2 more second providers after `rpcFallback`, `https` only (http only for
+a loopback host in `local*` envs). A read that must come from two providers (a linked identity's path, the passkey
+check, a partner label's code hash, a test app's block and key reads) asks `rpc` and `rpcFallback`, each alone; only
+when `rpcFallback`'s read FAILS (a network error, HTTP 429 or 5xx, an error answer, no answer in time) is the next
+spare asked, alone, and so on. An answer ends the list whatever it says: a disagreeing or malformed one is never
+skipped past, and `rpc` is never replaced. The whole list shares that read's one limit (8 s), so a sign-in waits no
+longer than with `rpcFallback` alone. Each spare stands in for `rpcFallback`, so the schema holds it to the same
+rules: not `rpc`'s host and, outside `local*` envs, not `rpc`'s registrable domain; no host twice in the list
+(`rpcFallback` included); refused without `rpcFallback`. Its host must be a plain DNS name under a registrable domain
+(or loopback): no wildcard (`*.zan.top`), no `;` or other punctuation that would widen or split the pages'
+`connect-src`, no IP, and no user name or password in the URL; `rpc` and `rpcFallback` get the same host rule
+(`nearHostProblem`). The plain fallback, the warm-up, the API's own list and the
+operators' scripts don't read it. It is built into the pages and their CSP (`NEAR_RPC_FALLBACK_SPARES`), so a change
+needs a page build and a redeploy of the API and both page Workers (`pnpm deploy:env`). sandbox-dev:
+`https://api.zan.top/near-testnet` (ZAN, Ant Group's node service, another operator than FastNear), after dRPC.
+`rpcFallbackSpareOperators` names who runs each spare, in order: optional on testnet; on a production network
+required, and none may be `rpcOperator`'s (`nearOperatorProblems`, `deploy-check`).
+
 `rpcOperator`, `rpcFallbackOperator` (optional on testnet, required on a production network; D903): who runs `rpc` and
 `rpcFallback`, the company or project operating each endpoint as its own terms name it ("FastNear"), not the domain;
 trimmed, 1 to 64 characters with a letter or digit and no control, bidi, zero-width or other invisible character. The pages' "both providers agree" checks (a member's path, D263; a
@@ -328,7 +346,8 @@ it may sit here; a `pk_test_` key only, and only with `near.demoStamps`. sandbox
 (`docs/operations.md` "Hosted stamps demo").
 
 `evm.sponsor` (optional, D834–D836; **not live**: no env sets it, and the API has no sponsored route yet). Core's
-pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) yet**, only the local
+pinned delegate table (`@hana-id/core/evm-sponsor`) has **no entry for Base Sepolia (84532) or Sonic testnet (14601)
+yet**, only the local
 chain 31337 (the delegate's deterministic deployment, which only `local*` envs may use), so today the API's `gen` and
 the page build refuse any non-local env that carries the block (until the delegate is deployed and pinned): don't add
 it to a manifest yet. EVM gas sponsorship, where Journear's own
@@ -383,7 +402,8 @@ with the same bounds (`apps/api/src/evm/sponsor-config.ts`) and treats anything 
   and `maxCallsPerBatch` × the largest target `maxDataBytes` on the chain at most 30 720 bytes, the relayer's calldata
   limit for a batch's calls), `deadlineMaxS` (60 to 300: a user's action is cancelled at its deadline, so a short one
   frees the relayer sooner); `dailyBudgetEth` and `appDailyBudgetEth` (above 0, at most 1, to 1 gwei; the app's below the env's) and
-  `lowBalanceEth` (at most 10); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
+  `lowBalanceEth` (at most 10), all three in the chain's own coin whatever their names say (ETH; S on Sonic testnet,
+14601, where `opStack` is `false`); `perUserPerDay` (1 to 10 000), `perAppPerDay` (1 to 1 000 000, below `sendsPerDay`),
   `sendsPerDay` (to 10 000 000), `sendsPerMinute` (to 100 000). One transaction's worst case, `maxGasPerTx` ×
   `maxFeePerGasGwei`, must fit in `appDailyBudgetEth`. `requireKnownAccount` (default true): sponsor only accounts the
   wallet directory holds for the app's users; `false` only in `local*` envs (the relayer would otherwise pay for
@@ -432,6 +452,34 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
   Workers. Without the block: no preview, no var, the CSP as before. A `__proto__`, `constructor` or `prototype` key
   anywhere in the block is refused.
 
+`evm.mainnet.preview` (optional, D1212; testnet `local*`/`sandbox*` envs only; **in sandbox-dev's manifest alone**, for
+Base and Sonic: Sonic's switch-on, `docs/operations.md` "Sonic switch-on on sandbox-dev"). The same preview in the staff mainnet demo's window, on the demo's
+mainnets: the twin of `solana.mainnet.preview`, in `evm.preview`'s shape (`docs/architecture.md` "EVM transaction
+preview: the approval window", "The staff mainnet demo's mainnets"; switching it on: `docs/operations.md` "The preview
+in the staff mainnet demo's window").
+
+```json
+"evm": { "mainnet": { "preview": { "chains": {
+  "8453": { "rpc": "https://mainnet.base.org", "rpcFallback": "https://base-rpc.publicnode.com" }
+} } } }
+```
+
+- Testnet only, and there a `local*` or `sandbox*` env only (the schema, the page build, `gen` and deploy:env refuse it
+  anywhere else). Base mainnet (8453) and Sonic mainnet (146), the engine's `PREVIEW_MAINNET_DEMO_CHAINS`; never a test
+  network, and no other mainnet. A `"146"` entry is also Sonic's one switch in the staff mainnet demo (with the page's
+  SDK at 0.10.0 or later, D1213): the vault then signs on 146 and `gen api` writes `MAINNET_DEMO_SONIC=on`. Both chains'
+  Permit2 pins were re-derived by the Tech Lead on 2026-12-22, so no code gate remains: an entry is taken by the build,
+  `gen` and deploy:env. Add one only after a person's probe run on both providers of that chain, in a reviewed change,
+  then deploy. The endpoint rules are `evm.preview`'s
+  (public, keyless, two companies), and outside `local*` envs neither endpoint may be an origin `evm.preview` uses.
+- Each chain needs its Permit2 pin in `PERMIT2_CODE_HASHES` and **not** on `PERMIT2_PINS_AWAITING_TECH_LEAD`: the page
+  build, `gen` and deploy:env refuse the block otherwise, and the page build also refuses to run at all while any
+  manifest names a mainnet-demo chain whose pin awaits. Base and Sonic mainnet's pins are off it (re-derived
+  2026-12-22).
+- `gen` and the page build put `{ chainId: { rpc, rpcFallback } }` into the auth pages' envs (`HanaEnv.evmMainnetPreview`),
+  and `pages-wrangler.ts` adds its origins to the auth Worker's `EVM_PREVIEW_ORIGINS` for `/approve`'s CSP. Without the
+  block: no mainnet preview, no fetch, no origin.
+
 `solana` (optional, Solana phase 1, D1095, D1098; testnet `local*`/`sandbox*` envs only; **off in every env**: no
 checked-in manifest has it until the Tech Lead approves phase 1's wording). The switch for Solana: the address in
 `hana.addresses`, the key export and a plain SOL send on devnet (`docs/architecture.md` "Solana requests").
@@ -469,8 +517,8 @@ checked-in manifest has it until the Tech Lead approves phase 1's wording). The 
 "solana": { "network": "devnet", "rpc": "https://api.devnet.solana.com", "preview": { "rpc": "https://api.devnet.solana.com", "rpcFallback": "https://solana-devnet.api.onfinality.io/public" } }
 ```
 
-`solana.mainnet` (optional, M2b, D1164, D1137, D1173; **off in every env**; nothing signs for mainnet yet: the port still
-takes only `devnet`, M3 opens mainnet). The mainnet providers. Nested in `solana`, so it can exist only where the
+`solana.mainnet` (optional, M2b, D1164, D1137, D1173; **off in every env**; nothing signs for mainnet without
+`demoSends`, below). The mainnet providers. Nested in `solana`, so it can exist only where the
 block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is refused.
 
 - `rpc` (required) and `rpcFallback`: the public, key-free mainnet endpoints the vault will ask whether a transaction
@@ -497,6 +545,10 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
   `/approve`'s CSP names those. Without the sub-block every field, var and policy is exactly as before. `gen-wrangler`
   refuses more than 4 origins in either var (the most the vault page reads).
 - A top-level `mainnet` key is refused, with a message pointing here and to `sui.mainnet`.
+- `demoSends` (optional, M3d, only `true`): lets the staff mainnet demo sign Solana mainnet sends in this env (a demo
+  build; each app still needs the staff switch). Absent, every Solana mainnet request is refused before any popup.
+  **Not set anywhere.** Set it only at the Tech Lead's switch-on, after the test-send check (D1165) is deployed to the
+  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`) (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui (M3e).
 
 The staff demo's shape (D1173, sandbox-dev; not in any manifest yet):
 

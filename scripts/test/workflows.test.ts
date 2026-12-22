@@ -9,8 +9,8 @@ import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-type Step = { uses?: string; with?: Record<string, unknown>; if?: string; run?: string; env?: Record<string, unknown> };
-type Job = { 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
+type Step = { id?: string; uses?: string; with?: Record<string, unknown>; if?: string; run?: string; env?: Record<string, unknown> };
+type Job = { strategy?: { 'fail-fast'?: unknown; matrix?: Record<string, unknown> }; needs?: unknown; if?: string; 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
 type Workflow = { on?: unknown; permissions?: unknown; jobs?: Record<string, Job> };
 
 const DIR = join(repoRoot, '.github', 'workflows');
@@ -93,13 +93,16 @@ describe('every workflow', () => {
         }
       });
 
-      it('keeps every artifact at most 3 days', () => {
+      it('keeps every artifact at most 3 days (the SDK tarballs of a publish run: 7)', () => {
         for (const { id, s } of steps(w)) {
           if (!s.uses?.startsWith('actions/upload-artifact@')) continue;
           const days = s.with?.['retention-days'];
           expect(typeof days, `${f} ${id}: retention-days`).toBe('number');
           expect(days as number, `${f} ${id}`).toBeGreaterThan(0);
-          expect(days as number, `${f} ${id}`).toBeLessThanOrEqual(3);
+          // About 1.7 MB, only on a hand-started publish: kept a week so "Re-run failed jobs" can finish a
+          // half-finished publish with the same tarballs.
+          const max = f === 'publish-sdk.yml' && s.with?.name === 'sdk-tarballs' ? 7 : 3;
+          expect(days as number, `${f} ${id}`).toBeLessThanOrEqual(max);
         }
       });
     });
@@ -143,7 +146,49 @@ describe('ci.yml', () => {
     for (const { id, s } of uploads) expect(s.if, id).toMatch(/^failure\(\)/u);
   });
 
-  it('cancels a superseded run of the same PR or branch', () => {
-    expect((parse(read('ci.yml')) as { concurrency?: unknown }).concurrency).toEqual({ group: 'ci-${{ github.event_name }}-${{ github.ref }}', 'cancel-in-progress': true });
+  it('runs Playwright as one job per browser, side by side, none cancelling the others (2026-12-21)', () => {
+    const pw = w.jobs?.playwright;
+    expect(pw?.needs).toBe('changes');
+    expect(pw?.if).toBe("needs.changes.outputs.e2e == 'true'");
+    expect(pw?.strategy?.['fail-fast']).toBe(false);
+    expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}' });
+    // Each browser alone, with time for the install, the build and a retry on a 4-vCPU runner, under the hour cap.
+    expect(pw?.['timeout-minutes']).toBe(55);
+    const runs = (pw?.steps ?? []).map((s) => s.run ?? '');
+    expect(runs).toContain('pnpm exec playwright install --with-deps "$BROWSER"');
+    expect(runs).toContain('pnpm run e2e --forbid-only --project "$BROWSER"');
+    for (const s of pw?.steps ?? []) if (s.run?.includes('$BROWSER')) expect(s.env?.BROWSER, s.run).toBe('${{ matrix.browser }}');
+    // upload-artifact refuses a name another job of the run already used: one per browser and attempt.
+    const upload = (pw?.steps ?? []).find((s) => s.uses?.startsWith('actions/upload-artifact@'));
+    expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}');
+  });
+
+  it('runs every package’s tests and both anvil lanes whatever fails, and still fails the job (2026-12-22)', () => {
+    const ts = w.jobs?.typescript;
+    const all = ts?.steps ?? [];
+    const runs = all.map((s) => s.run ?? '');
+    // `--no-bail`: pnpm goes on to the other packages after one fails, and exits non-zero at the end.
+    expect(runs).toContain('pnpm -r --no-bail test');
+    expect(runs).not.toContain('pnpm -r test');
+    expect(all.find((s) => s.run === 'pnpm install --frozen-lockfile')?.id).toBe('install');
+    // After a failed step too, never after a failed install or in a cancelled run. No `continue-on-error` and no
+    // `|| true`: a failed step fails the job.
+    const lanes = all.filter((s) => /^pnpm (-r --no-bail test|--filter @hana-id\/(api|core) run test:anvil)$/u.test(s.run ?? ''));
+    expect(lanes).toHaveLength(3);
+    for (const s of lanes) expect(s.if, s.run).toBe("${{ !cancelled() && steps.install.outcome == 'success' }}");
+    for (const s of all) {
+      expect((s as Record<string, unknown>)['continue-on-error'], s.run).toBeUndefined();
+      expect(s.run ?? '', s.run).not.toMatch(/\|\|\s*(true|:)/u);
+    }
+    // The order: install, typecheck, the tests, then the anvil lanes.
+    const at = (run: string) => runs.indexOf(run);
+    expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('pnpm -r typecheck'));
+    expect(at('pnpm -r typecheck')).toBeLessThan(at('pnpm -r --no-bail test'));
+    expect(at('pnpm -r --no-bail test')).toBeLessThan(at('pnpm --filter @hana-id/api run test:anvil'));
+    expect(ts?.['timeout-minutes']).toBe(45);
+  });
+
+  it('cancels a superseded run of the same PR, never a run on a pushed branch', () => {
+    expect((parse(read('ci.yml')) as { concurrency?: unknown }).concurrency).toEqual({ group: 'ci-${{ github.event_name }}-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
   });
 });

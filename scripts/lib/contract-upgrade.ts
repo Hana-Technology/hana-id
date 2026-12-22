@@ -26,21 +26,21 @@
 // path only; the key is read by the same code paths the other scripts sign with (council.ts loadMemberKey, keys.ts
 // loadLegacyCredential), at signing time. Dev envs on testnet only (sandbox*): elsewhere new code is only a published
 // reproducible build (D86, D457), which deploy-contract --wasm takes.
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDevEnv, type Manifest, parseManifest, repoRoot } from '@hana-id/env';
-import { actionCreators } from '@near-js/transactions';
 import { gitIn, type Stamp } from '../verify-stamp.mjs';
 import { CliError, parseCli } from './cli.ts';
 import { type ContractConfig, type GovernanceView, sameSet } from './contract.ts';
-import { councilKeyFile, loadMemberKey } from './council.ts';
+import { councilKeyFile, councilPublicKey, isNearAccount, loadMemberKey } from './council.ts';
 import { NO_DOTENV_SCAN, askOnTerminal, defaultManifestText, defaultReadStamp, type GitRun, preflight, verifyLines } from './deploy-env.ts';
 import { POOL_METHODS } from './deploy-plan.ts';
-import { cargoBuildWasm, executeUpgradeAction } from './deploy-run.ts';
-import { credentialsDir, KEY_POOLS, type KeyPool, loadLegacyCredential } from './keys.ts';
+import { cargoBuildWasm, GAS_EXECUTE_UPGRADE } from './deploy-run.ts';
+import { credentialsDir, KEY_POOLS, type KeyPool, legacyCredentialPublicKey, loadLegacyCredential } from './keys.ts';
 import { type AccessKeyListEntry, type AccountView, codeHashOf, explorerTx, formatNear, NearRpc, STORAGE_YOCTO_PER_BYTE } from './near.ts';
-import { castVoteTx, descriptionPrefix } from './owner-tx.ts';
+import { castVoteTx, descriptionPrefix, votePlan } from './owner-tx.ts';
 import { type OnEvent, type RunEvents, runEvents } from './run-record.ts';
 import { readSecretJson, secretsDir, writeSecretJson } from './secrets.ts';
 import {
@@ -61,6 +61,7 @@ import {
   type SputnikPolicy,
   votesNeeded,
 } from './sputnik.ts';
+import { canonicalTx, frozenPlan, jsonCall, loadPlanKey, NothingSent, PlanChanged, type TxPlan, txActions, txCode } from './tx-plan.ts';
 import { signerWasmProblem } from './wasm-imports.ts';
 
 export const CONTRACT_UPGRADE_USAGE = `Usage (testnet dev envs only; docs/operations.md "Upgrading the contract"):
@@ -168,8 +169,11 @@ export interface UpgradeDeps {
   log?: (line: string) => void;
   now?: () => number;
   rpc?: (url: string) => UpgradeRpc;
-  /** Builds the wasm and returns its path (default: deploy-contract's cargo-near build). */
-  build?: (log: (line: string) => void) => string;
+  /**
+   * Builds the wasm and returns its path (default: deploy-contract's cargo-near build). The deploy console's resolves
+   * later (cargoBuildWasmAsync), so its page keeps answering during the build.
+   */
+  build?: (log: (line: string) => void) => string | Promise<string>;
   readWasm?: (path: string) => Buffer;
   /** contracts/hana-signer/src/governance.rs's text (for STATE_VERSION). */
   readStateVersionSource?: () => string;
@@ -194,6 +198,29 @@ export interface UpgradeDeps {
    * contents, a signature or a transaction. A --dry-run writes none.
    */
   onEvent?: OnEvent;
+  /**
+   * What the question asks to type (deploy console phase 3, the Tech Lead's 2026-12-18 choice): `env` (default, the CLI)
+   * the env name; `code` the code of the transaction (txCode: `<env>-<6 hex>` of its signer, public key, receiver and
+   * actions, and a random value of the run, so a code from an earlier run is refused). Either way, after the answer the chain is read and judged again and the transaction's code worked out
+   * again: a different code is refused ("The plan changed. Read it again.") before any key is loaded.
+   */
+  confirmWith?: 'env' | 'code';
+  /**
+   * Called once the first reading passes, before the question (and on --dry-run), with exactly what would be signed:
+   * a deep-frozen copy of the plan, its code and the key file's path. Public values only. It can't change what is
+   * signed (the send uses its own frozen copy, compared in full after the answer); a hook that throws, or tries to change its
+   * frozen argument, stops the step before the question (nothing is sent).
+   */
+  onPlan?: (p: ShownTx) => void;
+}
+
+/** What a signing step shows of its transaction (UpgradeDeps.onPlan). */
+export interface ShownTx {
+  step: 'propose' | 'approve' | 'execute';
+  tx: TxPlan;
+  code: string;
+  /** The key file the send loads, by its path (never its contents). */
+  keyFile: string;
 }
 
 /**
@@ -584,9 +611,19 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
   log('── build (contracts/hana-signer)');
   let wasmPath: string;
   try {
-    wasmPath = (deps.build ?? cargoBuildWasm)(log);
+    wasmPath = await (deps.build ?? cargoBuildWasm)(log);
   } catch (e) {
-    return fail([`the build failed: ${(e as Error).message}`]);
+    const why = (e as Error).message;
+    // cargoBuildWasm's own "Wasm build failed (exit n)" already says it.
+    return fail([/^wasm build failed/iu.test(why) ? why : `the build failed: ${why}`]);
+  }
+  // The commit and tree again (PR 568's review, M1): a checkout switched while it built (another terminal, an editor)
+  // would make the record name one commit and the wasm another's. A switch and a switch back within one build (A to B
+  // to A) leaves the same commit and tree and is not caught.
+  const headAfter = git(['rev-parse', '--verify', 'HEAD']);
+  const treeAfter = git(['rev-parse', '--verify', 'HEAD^{tree}']);
+  if (headAfter.status !== 0 || headAfter.stdout.trim() !== pre.head || treeAfter.status !== 0 || treeAfter.stdout.trim() !== pre.tree) {
+    return fail([`the checkout changed while it built (HEAD was ${pre.head.slice(0, 12)} before the build, ${headAfter.status === 0 ? headAfter.stdout.trim().slice(0, 12) : 'unreadable'} after): the wasm may be another commit's. Don't switch branches while it builds`]);
   }
   const status = git(['status', '--porcelain=v1', '--untracked-files=normal']);
   if (status.status !== 0 || status.stdout.trim() !== '') return fail(['the build changed files in this checkout (git status is not clean): the code hash would not be this commit\'s']);
@@ -689,11 +726,14 @@ async function runContractPrepare(argv: readonly string[], deps: UpgradeDeps, ev
 // ---- the steps that sign ----
 
 interface Started {
+  step: 'propose' | 'approve' | 'execute';
   m: Manifest;
   env: string;
   record: UpgradeRecord;
   code: Buffer;
   rpc: UpgradeRpc;
+  /** The manifest's rpcFallback, a second provider (approve reads the proposal on both), or null when it has none. */
+  fallback: UpgradeRpc | null;
   log: (l: string) => void;
   dryRun: boolean;
   args: ReturnType<typeof parseCli>;
@@ -725,7 +765,7 @@ function start(step: 'propose' | 'approve' | 'execute', argv: readonly string[],
   if (!dryRun) ev.start({ type: 'run-started', command: `contract:${step}`, env, head: null, flags: [] });
   // Up front, before anything is read: the step can only go on after the env name is typed.
   if (!dryRun && !(deps.interactive ?? (() => process.stdin.isTTY === true))()) {
-    return refuse(`there is no terminal to ask on, and this step asks you to type ${env} before it sends anything: run it in your own terminal (or add --dry-run to see the plan)`);
+    return refuse(`there is no terminal to ask on, and this step asks you to type ${deps.confirmWith === 'code' ? 'the code it shows' : env} before it sends anything: run it in your own terminal (or add --dry-run to see the plan)`);
   }
   const git = deps.git ?? gitIn(repoRoot);
   const head = git(['rev-parse', '--verify', 'HEAD']);
@@ -749,7 +789,8 @@ function start(step: 'propose' | 'approve' | 'execute', argv: readonly string[],
   const wasmWhy = signerWasmProblem(code);
   if (wasmWhy) return refuse(`${rel(record.wasm.path)}: ${wasmWhy}`);
   ev.emit({ type: 'upgrade', codeHash: record.wasm.codeHash, layout: record.stateVersionAfter });
-  return { m: mt.m, env, record, code, rpc: (deps.rpc ?? ((u) => new NearRpc(u)))(mt.m.rpc), log, dryRun, args, ev };
+  const rpcAt = deps.rpc ?? ((u) => new NearRpc(u));
+  return { step, m: mt.m, env, record, code, rpc: rpcAt(mt.m.rpc), fallback: mt.m.rpcFallback ? rpcAt(mt.m.rpcFallback) : null, log, dryRun, args, ev };
 }
 
 /** --member: required (a key is never chosen for the person), and a member of the manifest's council. */
@@ -762,6 +803,16 @@ function memberArg(m: Manifest, args: ReturnType<typeof parseCli>): string {
 
 /** The member's key file, by path only (dev envs: .secrets/<env>/council/<member>.json, as council.ts loadMemberKey reads it). */
 const memberKeyPath = (m: Manifest, member: string, secretsRoot?: string): string => councilKeyFile(m.name, member, secretsRoot);
+
+/** The public key of the member's key file, for the plan (its `public_key` field: the secret key is not read here). */
+function memberKey(m: Manifest, member: string, secretsRoot?: string): { publicKey: string } | { refusal: string } {
+  const keyPath = memberKeyPath(m, member, secretsRoot);
+  const k = councilPublicKey(m.name, member, secretsRoot);
+  if (!k) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}` };
+  if (k.accountId !== member) return { refusal: `the key file ${rel(keyPath)} is for ${k.accountId === undefined ? 'no account' : isNearAccount(k.accountId) ? k.accountId : 'another account'} (its account_id), not ${member}` };
+  if (!k.publicKey) return { refusal: `the key file ${rel(keyPath)} names no public_key for ${member}: the step shows the key it signs with before it asks` };
+  return { publicKey: k.publicKey };
+}
 
 /** The relayer's key in the legacy keychain, by path only (keys.ts findLegacyCredential reads it; it also takes a folder). */
 function relayerKeyPath(m: Manifest, home?: string): { path: string; shown: string; exists: boolean } {
@@ -781,11 +832,20 @@ interface Judged {
   after?: string[];
   /** What it will send, for the plan. */
   plan: string[];
+  /** Exactly what it will send (with no refusal): the send builds its transaction from this. */
+  tx?: TxPlan;
+  /** The key file the send loads, by its path. */
+  keyFile?: string;
 }
 
-/** Shows the plan, asks for the env name, checks the chain again, then `send`. */
-async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promise<Judged>, send: () => Promise<number>): Promise<number> {
-  const { log, env, ev } = st;
+/**
+ * Shows the plan, asks for the env name (or, with confirmWith 'code', the transaction's code), reads and judges the
+ * chain again, refuses when the transaction's code is not the one shown before the question, then sends with the plan
+ * it shown: `send` builds its transaction from that TxPlan.
+ */
+async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promise<Judged>, send: (tx: TxPlan) => Promise<number>): Promise<number> {
+  const { log, env, ev, m } = st;
+  const byCode = deps.confirmWith === 'code';
   const checked = ev.step('check', 'read', 'the chain, read and judged');
   const first = await judge();
   checked(first.refusal ? 'fail' : 'pass', first.refusal ?? undefined);
@@ -796,38 +856,65 @@ async function confirmAndSend(st: Started, deps: UpgradeDeps, judge: () => Promi
     log('\nNothing was sent.');
     return 1;
   }
+  if (!first.tx || first.keyFile === undefined) throw new Error(`contract:${st.step}: the reading passed with no transaction plan`);
+  // The transaction as the question shows it, in full: what is compared after the answer.
+  const shown = frozenPlan(first.tx);
+  const canonicalAtQuestion = canonicalTx(env, m.network, shown);
+  // A random value of this run goes into the code only: a code typed for an earlier run of this step is refused here.
+  const code = txCode(env, m.network, shown, randomBytes(16).toString('hex'));
+  // The hook gets its own frozen copy: it can't change what is signed.
+  deps.onPlan?.(Object.freeze({ step: st.step, tx: frozenPlan(shown), code, keyFile: first.keyFile }));
   log('');
   for (const l of first.plan) log(l);
   if (st.dryRun) {
-    log(`\nDry run: nothing was sent. Without --dry-run it asks you to type ${env}, checks the chain again, then sends it.`);
+    log(`\nDry run: nothing was sent. Without --dry-run it asks you to type ${byCode ? 'its code' : env}, checks the chain again, then sends it.`);
     return 0;
   }
-  ev.emit({ type: 'waiting', for: 'env-name' });
-  const answer = (await (deps.ask ?? askOnTerminal)(`\nThis sends one transaction on ${env}. Type the env name (${env}) to send it: `)).trim();
-  if (answer !== env) {
-    ev.end({ verdict: 'stopped', exit: 1, why: answer === '' ? 'no answer was read' : 'the answer was not the env name' });
+  ev.emit({ type: 'waiting', for: byCode ? 'confirm' : 'env-name' });
+  const question = byCode ? `\nThis sends one transaction on ${env}. Type the code (${code}) to send it: ` : `\nThis sends one transaction on ${env}. Type the env name (${env}) to send it: `;
+  const answer = (await (deps.ask ?? askOnTerminal)(question)).trim();
+  if (answer !== (byCode ? code : env)) {
+    ev.end({ verdict: 'stopped', exit: 1, why: answer === '' ? 'no answer was read' : byCode ? 'the answer was not the code' : 'the answer was not the env name' });
     log(`Stopped: nothing was sent.${answer === '' ? ' No answer was read: run it in your own terminal.' : ''}`);
     return 1;
   }
   // The question may have waited: the chain is read and judged again.
   const checkedAgain = ev.step('check-again', 'read', 'the chain, read and judged again after the answer');
   const again = await judge();
-  checkedAgain(again.refusal ? 'fail' : 'pass', again.refusal ?? undefined);
-  if (again.refusal) {
-    ev.end({ verdict: 'refused', exit: 1, why: `after the question: ${again.refusal}` });
-    log(`\nREFUSED after the question: ${again.refusal}`);
+  // The transaction it would send now must be the one shown before the question, by its code.
+  const changed = !again.refusal && (!again.tx || canonicalTx(env, m.network, again.tx) !== canonicalAtQuestion);
+  const refusal = again.refusal ?? (changed ? 'The plan changed. Read it again.' : null);
+  checkedAgain(refusal ? 'fail' : 'pass', refusal ?? undefined);
+  if (refusal) {
+    ev.end({ verdict: 'refused', exit: 1, why: `after the question: ${refusal}` });
+    log(`\nREFUSED after the question: ${refusal}`);
     for (const l of again.after ?? []) log(l);
     log('\nNothing was sent.');
     return 1;
   }
   const sending = ev.step('send', 'send', 'one transaction');
   try {
-    const code = await send();
-    const o = st.outcome ?? (code === 0 ? { verdict: 'pass' as const, why: '' } : { verdict: 'fail' as const, why: 'see the terminal' });
-    sending(code === 0 ? 'pass' : 'fail', o.why || undefined);
-    ev.end({ verdict: o.verdict, exit: code, ...(o.why ? { why: o.why } : {}) });
-    return code;
+    // `shown` is frozen: the plan compared after the answer is the one sent.
+    const exit = await send(shown);
+    const o = st.outcome ?? (exit === 0 ? { verdict: 'pass' as const, why: '' } : { verdict: 'fail' as const, why: 'see the terminal' });
+    sending(exit === 0 ? 'pass' : 'fail', o.why || undefined);
+    ev.end({ verdict: o.verdict, exit, ...(o.why ? { why: o.why } : {}) });
+    return exit;
   } catch (e) {
+    if (e instanceof PlanChanged) {
+      // Thrown before the transaction was built or sent (the key file or the wasm is not the plan's).
+      sending('fail', 'The plan changed. Read it again.');
+      ev.end({ verdict: 'refused', exit: 1, why: 'The plan changed. Read it again.' });
+      log(`\nREFUSED: The plan changed. Read it again. (${e.message.slice(0, 300)})\n\nNothing was sent.`);
+      return 1;
+    }
+    if (e instanceof NothingSent) {
+      // Thrown before the transaction was built or sent (its key could not be loaded).
+      sending('fail', 'stopped before sending: nothing was sent');
+      ev.end({ verdict: 'refused', exit: 1, why: 'stopped before sending: the key could not be loaded; nothing was sent' });
+      log(`\nREFUSED: ${e.message.slice(0, 400)}\n\nNothing was sent.`);
+      return 1;
+    }
     // A fixed sentence: the error names the transaction (its hash), which the record never holds (D1093).
     sending('fail', 'stopped after the answer: see the terminal');
     ev.end({ verdict: 'fail', exit: 1, why: 'stopped after the answer; a transaction may have been sent: see the terminal' });
@@ -866,6 +953,24 @@ function settledProblem(st: Started, s: ChainState): Judged | null {
   return null;
 }
 
+/**
+ * Why the plan's key can't sign for `account`, or null: the public key must be a full-access key of that account on
+ * chain (the key file's `public_key` field is what the plan shows; this checks the chain agrees before the question).
+ */
+async function keyOnChainProblem(rpc: UpgradeRpc, account: string, publicKey: string, keyFile: string, keys?: readonly AccessKeyListEntry[]): Promise<string | null> {
+  let list: readonly AccessKeyListEntry[];
+  try {
+    list = keys ?? (await rpc.accessKeys(account));
+  } catch (e) {
+    return `could not read ${account}'s access keys: ${(e as Error).message.slice(0, 200)}`;
+  }
+  if (list.some((k) => k.public_key === publicKey && k.access_key.permission === 'FullAccess')) return null;
+  return `the key file ${rel(keyFile)} names ${publicKey}, which is not a full-access key of ${account} on chain`;
+}
+
+/** The council's proposal bond in contracts/sputnik/policy.json (what the console accepts to send). */
+const pinnedBond = (deps: UpgradeDeps): string => (deps.sputnikPolicy ?? readPolicyTemplate()).proposal_bond;
+
 // ---- contract:propose ----
 
 export async function contractPropose(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
@@ -881,20 +986,28 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
   const keyPath = memberKeyPath(m, member, deps.secretsRoot);
   const hash = record.wasm.codeHash;
   const dao = m.council!.dao;
-  let bond = '';
+  const description = `${descriptionPrefix(m)}propose_upgrade(${JSON.stringify({ code_hash: hash })}) on ${m.signer}`;
   let need = 2;
   const judge = () =>
-    judged(st, deps, (s) => {
+    judged(st, deps, async (s) => {
       const settled = settledProblem(st, s);
       if (settled) return settled;
       const { ours, others } = openUpgradeProposals(m, s, hash);
       if (ours.length) return { refusal: `this build is already proposed: ${ours.map(proposalText).join('; ')}`, after: nextStep(m, s, hash), plan: [] };
       if (others.length) return { refusal: otherUpgradeRefusal(env, others), plan: [] };
-      if (!existsSync(keyPath)) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}`, plan: [] };
-      bond = s.policy!.proposal_bond;
+      const key = memberKey(m, member, deps.secretsRoot);
+      if ('refusal' in key) return { refusal: key.refusal, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, member, key.publicKey, keyPath);
+      if (onChain) return { refusal: onChain, plan: [] };
+      const bond = s.policy!.proposal_bond;
+      // The console (asked for the code) sends no bond but the pinned policy's; the CLI shows the bond and goes on.
+      if (deps.confirmWith === 'code' && bond !== pinnedBond(deps)) return { refusal: `the council's proposal bond is ${bond} yocto, not ${pinnedBond(deps)} as contracts/sputnik/policy.json says`, plan: [] };
       need = needed(s);
+      const proposal = { description, kind: functionCallKind(m.signer, 'propose_upgrade', { code_hash: hash }, PROPOSAL_CALL_GAS) };
       return {
         refusal: null,
+        tx: { signer: member, publicKey: key.publicKey, receiver: dao, actions: [jsonCall('add_proposal', { proposal }, ADD_PROPOSAL_GAS, BigInt(bond))] },
+        keyFile: keyPath,
         plan: [
           'It sends one transaction:',
           `  add_proposal on ${dao}: a FunctionCall proposal of propose_upgrade({"code_hash":"${hash}"}) on ${m.signer} (100 Tgas, no deposit),`,
@@ -905,12 +1018,9 @@ async function runContractPropose(argv: readonly string[], deps: UpgradeDeps, ev
         ],
       };
     });
-  return confirmAndSend(st, deps, judge, async () => {
-    const key = loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home });
-    const description = `${descriptionPrefix(m)}propose_upgrade(${JSON.stringify({ code_hash: hash })}) on ${m.signer}`;
-    const { hash: tx, value } = await st.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, dao, [
-      actionCreators.functionCall('add_proposal', { proposal: { description, kind: functionCallKind(m.signer, 'propose_upgrade', { code_hash: hash }, PROPOSAL_CALL_GAS) } }, ADD_PROPOSAL_GAS, BigInt(bond)),
-    ]);
+  return confirmAndSend(st, deps, judge, async (plan) => {
+    const key = loadPlanKey(plan, () => loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home }));
+    const { hash: tx, value } = await st.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, plan.receiver, txActions(plan));
     log(`  sent: ${explorerTx(tx)}`);
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
       st.outcome = { verdict: 'fail', why: 'the proposal transaction went through but returned no proposal id' };
@@ -939,6 +1049,38 @@ function otherUpgradeRefusal(env: string, others: readonly DaoProposal[]): strin
 }
 
 // ---- contract:approve ----
+
+/** A proposal's content: what can't change after it is added (its votes and status can). */
+const proposalContent = (p: DaoProposal): string => JSON.stringify([p.id, p.proposer, p.description, p.kind, p.submission_time]);
+
+/**
+ * Why proposal `id` can't be trusted as `p` (read on the env's `rpc`), or null: the manifest's `rpcFallback`, a second
+ * provider, must say it is testnet and give the same proposal. One provider that lies can't then make a member approve
+ * another proposal than the one shown.
+ */
+async function secondProviderProblem(st: Started, id: number, p: DaoProposal): Promise<string | null> {
+  const { m } = st;
+  if (!st.fallback) return `envs/${m.name}.json has no rpcFallback: an approval reads the proposal on two NEAR providers (the vote itself doesn't name what it approves)`;
+  let chainId: string;
+  let q: DaoProposal;
+  try {
+    chainId = await st.fallback.chainId();
+    q = await st.fallback.view<DaoProposal>(m.council!.dao, 'get_proposal', { id });
+  } catch (e) {
+    return `could not read proposal #${id} on the second provider ${m.rpcFallback} (rpcFallback): ${(e as Error).message.slice(0, 200)}`;
+  }
+  if (chainId !== 'testnet') return `the second provider ${m.rpcFallback} (rpcFallback) says it is "${chainId}", not testnet`;
+  if (!q || typeof q !== 'object' || proposalContent(q) !== proposalContent(p)) {
+    let other: string;
+    try {
+      other = proposalText(q);
+    } catch {
+      other = String(JSON.stringify(q)).slice(0, 200);
+    }
+    return `the two NEAR providers disagree about proposal #${id}: ${m.rpc} shows ${proposalText(p)}; ${m.rpcFallback} shows ${other}. Nothing is approved on one provider's word`;
+  }
+  return null;
+}
 
 export async function contractApprove(argv: readonly string[], deps: UpgradeDeps = {}): Promise<number> {
   return recorded(deps, (ev) => runContractApprove(argv, deps, ev));
@@ -973,6 +1115,10 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
       if (differs === null) return { refusal: `proposal #${id} is not a propose_upgrade on ${m.signer}: ${proposalText(p)}`, plan: [] };
       if (differs.includes('args')) return { refusal: `proposal #${id} proposes another build than the one contract:prepare built here (${hash}): ${proposalText(p)}`, plan: [] };
       if (differs.length) return { refusal: `proposal #${id} differs from what contract:propose makes (its ${differs.join(', ')}): ${proposalText(p)}`, plan: [] };
+      // The vote is not tied on chain to what it approves (the pinned Sputnik's act_proposal(id, action, memo) takes no
+      // proposal kind), so the proposal is read on a second provider too and must be the same there.
+      const second = await secondProviderProblem(st, id, p);
+      if (second) return { refusal: second, plan: [] };
       if (!linked) {
         linked = true;
         ev.emit({ type: 'upgrade', codeHash: hash, proposal: id, member });
@@ -983,12 +1129,17 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
       if (!isOpen(p, s.policy!, s.blockMs)) return { refusal: `proposal #${id} has expired (the council's proposals last ${Number(BigInt(s.policy!.proposal_period) / 3_600_000_000_000n)} h)`, plan: [] };
       const voted = p.votes?.[member];
       if (voted) return { refusal: `${member} already voted on #${id} (${voted}): each member votes once, and the next approval must come from a different person`, after: nextStep(m, s, hash), plan: [] };
-      if (!existsSync(keyPath)) return { refusal: `there is no key file for ${member} at ${rel(keyPath)}`, plan: [] };
+      const key = memberKey(m, member, deps.secretsRoot);
+      if ('refusal' in key) return { refusal: key.refusal, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, member, key.publicKey, keyPath);
+      if (onChain) return { refusal: onChain, plan: [] };
       const have = approvers(p);
       const need = needed(s);
       const passes = have.length + 1 >= need;
       return {
         refusal: null,
+        tx: votePlan(dao, id, member, 'VoteApprove', key.publicKey),
+        keyFile: keyPath,
         plan: [
           'It sends one transaction: ONE approval, as one council member.',
           `  act_proposal(${id}, VoteApprove) on ${dao}, signed by ${member} with the key file ${rel(keyPath)}.`,
@@ -1000,8 +1151,9 @@ async function runContractApprove(argv: readonly string[], deps: UpgradeDeps, ev
         ],
       };
     });
-  return confirmAndSend(st, deps, judge, async () => {
-    const r = await castVoteTx(m, dao, id, member, 'VoteApprove', { rpc: st.rpc, log: (l) => log(`  ${l.trim()}`), secretsRoot: deps.secretsRoot, home: deps.home });
+  return confirmAndSend(st, deps, judge, async (plan) => {
+    const key = loadPlanKey(plan, () => loadMemberKey(m, member, { secretsRoot: deps.secretsRoot, home: deps.home }));
+    const r = await castVoteTx(m, dao, id, member, 'VoteApprove', { rpc: st.rpc, log: (l) => log(`  ${l.trim()}`), secretsRoot: deps.secretsRoot, home: deps.home }, plan, key);
     if (r.status === 'InProgress') {
       const p = await st.rpc.view<DaoProposal>(dao, 'get_proposal', { id });
       const have = approvers(p);
@@ -1044,7 +1196,7 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
   const hash = record.wasm.codeHash;
   const relayerKey = relayerKeyPath(m, deps.home);
   const judge = () =>
-    judged(st, deps, (s) => {
+    judged(st, deps, async (s) => {
       if (s.signer?.code_hash === hash) return { refusal: `${m.signer} already runs this build (${hash})`, after: nextStep(m, s, hash), plan: [] };
       const pending = s.gov!.pending_upgrade;
       if (!pending) return { refusal: 'no upgrade is pending: the council has not approved this build yet', after: nextStep(m, s, hash), plan: [] };
@@ -1062,8 +1214,17 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
       const size = sizeProblem(record.wasm.bytes);
       if (size) return { refusal: size, plan: [] };
       if (!relayerKey.exists) return { refusal: `there is no key for ${m.relayer} at ${relayerKey.shown}`, plan: [] };
+      // The public key of the file loadLegacyCredential will load (its `public_key` field: the secret key is not read here).
+      const rk = legacyCredentialPublicKey(m.relayer, m.network, deps.home);
+      if (!rk) return { refusal: `there is no key for ${m.relayer} at ${relayerKey.shown}`, plan: [] };
+      if (!rk.publicKey) return { refusal: `the key file ${rk.file} names no public_key for ${m.relayer}: the step shows the key it signs with before it asks`, plan: [] };
+      const onChain = await keyOnChainProblem(st.rpc, m.relayer, rk.publicKey, rk.file, s.relayerKeys);
+      if (onChain) return { refusal: onChain, plan: [] };
       return {
         refusal: null,
+        // The wasm by its code hash: the send reads the file again and sends it only if it still has this hash.
+        tx: { signer: m.relayer, publicKey: rk.publicKey, receiver: m.signer, actions: [{ method: 'execute_upgrade', argsCodeHash: hash, gas: GAS_EXECUTE_UPGRADE.toString(), deposit: '0' }] },
+        keyFile: rk.file,
         plan: [
           'It sends one transaction:',
           `  execute_upgrade on ${m.signer} with the wasm as its input (${rel(record.wasm.path)}, ${bytesText(record.wasm.bytes)}, code hash ${hash}), 300 Tgas,`,
@@ -1074,7 +1235,7 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
         ],
       };
     });
-  return confirmAndSend(st, deps, judge, async () => {
+  return confirmAndSend(st, deps, judge, async (plan) => {
     // The bytes sent are read and checked again here: the file could have been rebuilt while the question waited.
     const code = (deps.readWasm ?? readFileSync)(record.wasm.path);
     if (codeHashOf(code) !== hash) {
@@ -1082,10 +1243,12 @@ async function runContractExecute(argv: readonly string[], deps: UpgradeDeps, ev
       log(`\nREFUSED: ${rel(record.wasm.path)} changed while the question waited (code hash ${codeHashOf(code)}). Nothing was sent. Run contract:prepare again.`);
       return 1;
     }
-    const key = loadLegacyCredential(m.relayer, m.network, deps.home);
+    const key = loadPlanKey(plan, () => loadLegacyCredential(m.relayer, m.network, deps.home));
+    // Built from the plan before the send (PlanChanged if the bytes are not the plan's code hash): never "may have been sent".
+    const actions = txActions(plan, () => code);
     let sendError: string | null = null;
     try {
-      const { hash: tx } = await st.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, m.signer, [executeUpgradeAction(code)]);
+      const { hash: tx } = await st.rpc.sendTx({ accountId: key.accountId, keyPair: key.keyPair }, plan.receiver, actions);
       log(`  sent: ${explorerTx(tx)}`);
     } catch (e) {
       sendError = (e as Error).message.slice(0, 500);

@@ -15,6 +15,7 @@ import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainne
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
+import { DEADLINE_WHY, expiredRequest, flooredAssessment } from './deadline-floor.ts';
 import { assessMainnetDemoBefore } from './mainnet-demo-before-reader.ts';
 import { FIXTURE_FEE_RECEIVER, baseSwapWith, feeEntry, stellarSwapWith, stellarSubject as stellarSubjectOf } from './sodax-subjects.ts';
 import { OTHER, USER, addressAuth, feeBumpBytes, i128, invocation, paymentOp, sorobanData, sourceAuth, txBytes } from './stellar-fixtures.ts';
@@ -125,9 +126,9 @@ describe('the fixtures are the SDK’s own requests', () => {
     expect(MAINNET_DEMO.evm[8453]!.sodaxAssetManager).toBe(AM_BASE);
     expect(MAINNET_DEMO.stellar.sodaxAssetManager).toBe(AM_STELLAR);
     expect(MAINNET_DEMO.sodaxIntents).toBe(SODAX.intents);
-    // The demo's bridge is the reader's, with Sui's member still delivery-only for the demo (it reads nothing signed on
-    // Sui until piece M5e).
-    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, usdc: SODAX.bridge.usdc.filter((m) => m.chain !== 'sui'), payoutUsdc: [...SODAX.bridge.payoutUsdc, ...SODAX.bridge.usdc.filter((m) => m.chain === 'sui')], hubWalletFactory: SODAX.hubWalletFactory });
+    // The demo's bridge is the reader's, Sui's member a source and Solana's still delivery-only for the demo (it reads
+    // nothing signed on Solana yet).
+    expect(MAINNET_DEMO.sodaxBridge).toEqual({ ...SODAX.bridge, usdc: SODAX.bridge.usdc.filter((m) => m.chain !== 'solana'), payoutUsdc: SODAX.bridge.usdc.filter((m) => m.chain === 'solana'), hubWalletFactory: SODAX.hubWalletFactory });
   });
 
   it('carries a partner fee as Sodax does: the approval is the whole deposit, the intent’s input is the deposit less the fee', () => {
@@ -161,6 +162,22 @@ describe('the shared module’s own pins', () => {
         { id: 'ethereum', name: 'Ethereum', kind: 'evm', chainId: 1, relayChainId: 2, assetManager: '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' },
         // Piece M5b: Sui mainnet, read from two providers (its reader has no caller yet).
         { id: 'sui', name: 'Sui', kind: 'sui', chainIdentifier: '4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S', relayChainId: 21, assetManager: { package: '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72', module: 'asset_manager', function: 'transfer' }, config: { objectId: '0xcb7346339340b7f8dea40fcafb70721dc2fcfa7e8626a89fd954d46c1f928b61', initialSharedVersion: 515_353_333n }, connection: { objectId: '0x3ee76d13909ac58ae13baab4c9be5a5142818d9a387aed641825e5d4356969bf', initialSharedVersion: 515_353_329n } },
+        // Piece M6b: Solana mainnet, read from two providers (its reader has no caller yet; test/sodax-solana-deposit.test.ts
+        // derives every account again).
+        {
+          id: 'solana',
+          name: 'Solana',
+          kind: 'solana',
+          genesisHash: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+          relayChainId: 1,
+          assetManager: { program: 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH', programData: 'xQdZRWaGxWURHguoFfGUUUkssR2Zf1noEi5Z1Na6sWz' },
+          connection: { program: 'GxS8i6D9qQjbSeniD487CnomUxU2pXt6V8P96T6MkUXB', programData: 'FoiTEQ29B13yZSrBQoBW7V75dSWUbmL6kjnsTi6BGNUL', config: '4sjRmizKHuBhaYihu4Lsn9ia7JQ9BBw1VcBDLA1vVYms' },
+          config: '5FnNTHFrcZGmbNtzVCBexxY5LEFYJY93C2xrLRsRyBkL',
+          nativeVault: 'FRNR8SpqXU3YL7FAeVqBf9vqU2An4SxS2pGYxXCrV4aY',
+          authority: 'B4wh2vvHgECtjH2spudaAomrykzJejZNkW922ctB1Uch',
+          tokenVaults: { EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: '28MrCrLHN8aoQd4KLX6dsqYxNZ6XxbZTeGb4a6bqBvhg' },
+          hub: { chainId: 146, assetManager: '0x60c5681bD1DB4e50735c4cA3386005A4BA4937C0' },
+        },
       ],
       assetManagers: {
         evm: {
@@ -189,14 +206,17 @@ describe('the shared module’s own pins', () => {
           { hubAsset: '0x46BD0cE9b2b455ac4377cD142eCB8B719715197D', decimals: 6, chain: 'evm', chainName: 'Ethereum', relayChainId: 2 },
           // Piece M5b: Sui's member, a spoke member since Sui became a source network.
           { hubAsset: '0x5635369c8a29A081d26C2e9e28012FCa548BA0Cb', decimals: 6, chain: 'sui', chainName: 'Sui', relayChainId: 21 },
+          // Piece M6b: Solana's member (stage A1's payout member), a spoke member since Solana became a source network.
+          { hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 },
         ],
-        // Stage A1: Solana's USDC member, as @sodax/types 2.4.0 lists it (the bridge delivers there only).
-        payoutUsdc: [{ hubAsset: '0xC3f020057510ffE10Ceb882e1B48238b43d78a5e', decimals: 6, chain: 'solana', chainName: 'Solana', relayChainId: 1 }],
       },
     });
-    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc) && Object.isFrozen(SODAX.bridge.payoutUsdc)).toBe(true);
-    expect([...SODAX.bridge.usdc, ...SODAX.bridge.payoutUsdc].every((side) => Object.isFrozen(side))).toBe(true);
+    expect(Object.isFrozen(SODAX) && Object.isFrozen(SODAX.assetManagers) && Object.isFrozen(SODAX.assetManagers.evm) && Object.isFrozen(SODAX.bridge) && Object.isFrozen(SODAX.bridge.usdc)).toBe(true);
+    expect(SODAX.bridge.usdc.every((side) => Object.isFrozen(side))).toBe(true);
     expect(Object.isFrozen(SODAX.networks) && SODAX.networks.every((n) => Object.isFrozen(n))).toBe(true);
+    // A row's nested records are frozen too: no caller can re-point a pinned account.
+    const solana = SODAX.networks.find((n) => n.kind === 'solana');
+    expect(solana && [solana.assetManager, solana.connection, solana.tokenVaults, solana.hub].every((o) => Object.isFrozen(o))).toBe(true);
   });
 
   // The factory's own answers through rpc.soniclabs.com (read-only `getDeployedAddress`, 2026-11-09).
@@ -327,8 +347,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
   ];
 
   it('takes no relay id but its networks’ (Base, Stellar, Arbitrum, Optimism, Polygon, Avalanche, Ethereum in the bridge): none of the six chains new in @sodax/types 2.4.0', () => {
-    // Sui's member (relay 21) joined the spoke members in piece M5b.
-    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21]);
+    // Sui's member (relay 21) joined the spoke members in piece M5b, Solana's (relay 1) in piece M6b.
+    expect(SODAX.bridge.usdc.map((side) => side.relayChainId)).toEqual([30, 27, 23, 24, 5, 6, 2, 21, 1]);
     for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.networks.some((n) => BigInt(n.relayChainId) === relay), name).toBe(false);
     for (const [name, relay] of NEW_IN_2_4_0) expect(SODAX.bridge.usdc.some((side) => BigInt(side.relayChainId) === relay), name).toBe(false);
   });
@@ -363,10 +383,46 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
     }
   });
 
+  // The deadline must be after the vault's clock and at most an hour after it, on every source network (the rule is the
+  // shared hub-call reading's); 'shown' applies neither limit (the popup's clock is the device's).
+  describe.each([
+    ['Base', 'Base USDC → Stellar XLM', 8453],
+    ['Arbitrum', 'Arbitrum ETH → Base USDC', 42161],
+    ['Stellar', 'Stellar USDC → Base ETH', 0],
+  ] as const)('a swap’s deadline, from %s', (_network, name, chainId) => {
+    const nowS = BigInt(NOW / 1000);
+    const at = (deadline: bigint): ApprovalSubject => {
+      const c = [...FIXTURES.swaps, ...(FIXTURES as unknown as { arbitrumSwaps: Captured[] }).arbitrumSwaps].find((f) => f.name === name && (f.fee ?? 'none') === 'none')!;
+      const change = (i: Parameters<Parameters<typeof baseSwapWith>[1]>[0]) => ({ ...i, deadline });
+      return c.chain === 'stellar' ? stellarSubjectOf([stellarSwapWith(c, change)]) : evmSubject(baseSwapWith(c, change), chainId);
+    };
+    const refused = unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away');
+    it.each([
+      ['a minute past', nowS - 60n, false],
+      ['exactly now', nowS, false],
+      ['one second after now', nowS + 1n, true],
+      ['exactly an hour away', nowS + 3_600n, true],
+      ['one second over the hour', nowS + 3_601n, false],
+    ] as const)('%s', (_n, deadline, reads) => {
+      const s = at(deadline);
+      if (reads) expect(read(s, { listing: MAINNET_DEMO })).toMatchObject({ kind: 'swap', swap: { deadline } });
+      else expect(read(s, { listing: MAINNET_DEMO })).toEqual(refused);
+      expect(read(s, { listing: MAINNET_DEMO, receivers: 'shown' })).toMatchObject({ kind: 'swap', swap: { deadline } });
+    });
+
+    it('within a second, the clock counts in whole seconds (rounded down): 999 ms past a second is still that second', () => {
+      const late = NOW + 999;
+      expect(read(at(nowS), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+      expect(read(at(nowS + 1n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 1n } });
+      expect(read(at(nowS + 3_600n), { listing: MAINNET_DEMO, nowMs: late })).toMatchObject({ kind: 'swap', swap: { deadline: nowS + 3_600n } });
+      expect(read(at(nowS + 3_601n), { listing: MAINNET_DEMO, nowMs: late })).toEqual(refused);
+    });
+  });
+
   it('does not read a swap whose deadline is more than an hour away for the vault’s clock (the popup doesn’t apply it)', () => {
     const c = fixture('Stellar EURC → Base EURC');
     const later = NOW - 3_600_000;
-    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, or one more than an hour away'));
+    expect(read(subjectOf(c), { nowMs: later })).toEqual(unread('unknown_call', 'a swap with no deadline, a past one, or one more than an hour away'));
     expect(read(subjectOf(c), { nowMs: later, receivers: 'shown' })).toMatchObject({ kind: 'swap' });
   });
 
@@ -448,7 +504,8 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 function same(s: ApprovalSubject, label: string): void {
   for (const now of [NOW, NOW - 3_600_000]) {
     for (const mode of MODES) {
-      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(assessMainnetDemoBefore(s, now, PRICES, mode));
+      // The deadline refusal's words name a past deadline today (the frozen demo's don't); nothing here is past at these clocks.
+      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, now, PRICES, mode), false, mode));
     }
   }
 }
@@ -604,7 +661,8 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
       const data = Buffer.from(tx.data.slice(2), 'hex');
       for (const [i, mask, m] of flips(data, [0xff])) {
         const s = evmSubject({ ...tx, data: `0x${Buffer.from(m).toString('hex')}` });
-        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+        const expired = expiredRequest(s, NOW);
+        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
         // The reader never throws, and what it reads in the vault's mode still goes to the user's own wallets.
         const r = readSodaxDeposit(decodeApprovalRequest(s), EVM_USER, OPTIONS);
         if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} byte ${i}`).toEqual([BASE_HUB_WALLET, USER]);
@@ -623,7 +681,8 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
         for (const [i, mask, m] of flips(args[at]!.bytes(), [0xff])) {
           const changed = args.map((a, n) => (n === at ? xdr.ScVal.scvBytes(Buffer.from(m)) : a));
           const s = stellarSubject([depositOp(changed)]);
-          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(s, NOW, PRICES, mode));
+          const expired = expiredRequest(s, NOW);
+          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
           const r = readSodaxDeposit(decodeApprovalRequest(s), USER, OPTIONS);
           if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
           if (r.kind === 'bridge') expect([r.hubWallet, r.bridge.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
@@ -636,7 +695,13 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
     const s = subjectOf(fixture('Stellar XLM → Base EURC'));
     for (const [i, mask, m] of flips(s.bytes, [0x01])) {
       const changed = { ...s, bytes: m };
-      expect(assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS }), `byte ${i} mask ${mask}`).toEqual(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }));
+      const before = flooredAssessment(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }), expiredRequest(changed, NOW), { wallets: WALLETS });
+      const after = assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS });
+      // A change to the hub calls' deadline also breaks the auth tree's copy of the call. Before, that was refused for the
+      // authorization (checked after the hub calls, and no deadline was too early); today a deadline it moves into the
+      // past is refused first. Still a refusal, for the same reason, on the same network.
+      if (!before.ok && before.message.includes('(an authorization for another call)') && !after.ok && after.message.includes(DEADLINE_WHY)) expect([after.reason, after.network]).toEqual([before.reason, before.network]);
+      else expect(after, `byte ${i} mask ${mask}`).toEqual(before);
       let decoded: DecodedApproval | null = null;
       try {
         decoded = decodeApprovalRequest(changed);
@@ -645,5 +710,38 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
       }
       if (decoded) expect(() => readSodaxDeposit(decoded, USER, OPTIONS)).not.toThrow();
     }
+  });
+});
+
+describe('a bridge with two fields broken: the refusal is the first check’s (the order is held)', () => {
+  // The deposit's own checks come before its hub calls: the source member, then the receivers, then the amount. Each
+  // pair is broken together, so swapping two checks changes the refusal and fails here.
+  const spokeAbi = parseAbi(['function transfer(address token, bytes to, uint256 amount, bytes data) payable']);
+  const HUB = parseAbiParameters('(address addr, uint256 value, bytes data)[]');
+  const c = bridge('Base USDC → Stellar USDC');
+  const unread = (reason: string, why: string) => ({ kind: 'unread', reason, why });
+  /** The Base bridge with the deposit's amount, and every amount its hub calls name, set to `amount`. */
+  const withAmount = (amount: bigint): ApprovalSubject => {
+    const tx = c.tx as EvmTx;
+    const [token, to, , data] = decodeFunctionData({ abi: spokeAbi, data: tx.data }).args as [Hex, Hex, bigint, Hex];
+    // Each hub call's amount word, by selector: approve and deposit (word 2) the amount, withdraw (word 2) it in 18
+    // decimals, the delivery (word 3) it in Stellar's 7.
+    const amounts: Record<string, [number, bigint]> = { '0x095ea7b3': [1, amount], '0x47e7ef24': [1, amount], '0xf3fef3a3': [1, amount * 10n ** 12n], '0xc6b4180b': [2, amount * 10n] };
+    const legs = (decodeAbiParameters(HUB, data)[0] as readonly { addr: Hex; value: bigint; data: Hex }[]).map((l) => {
+      const [i, v] = amounts[l.data.slice(0, 10)]!;
+      const at = 10 + i * 64;
+      return { ...l, data: `${l.data.slice(0, at)}${v.toString(16).padStart(64, '0')}${l.data.slice(at + 64)}` as Hex };
+    });
+    const hubData = encodeAbiParameters(HUB, [legs]);
+    return evmSubject({ ...tx, data: encodeFunctionData({ abi: spokeAbi, functionName: 'transfer', args: [token, to, amount, hubData] }) });
+  };
+
+  it('reads the bridge with its amounts set again (the control)', () => {
+    expect(read(withAmount(1_000_000n))).toMatchObject({ kind: 'bridge', amount: 1_000_000n });
+  });
+
+  it('no receivers and an amount of 0: the receivers', () => {
+    expect(read(withAmount(0n), { receivers: undefined })).toEqual(unread('unknown_call', 'a bridge whose recipient can’t be checked'));
+    expect(read(withAmount(0n))).toEqual(unread('unknown_call', 'a bridge of nothing'));
   });
 });

@@ -16,8 +16,10 @@ Partner apps don't need to import it to integrate; install it with the other `@h
 The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
 install them together:
 
+> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+
 ```sh
-npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz
+npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz
 ```
 
 ESM only, with TypeScript declarations.

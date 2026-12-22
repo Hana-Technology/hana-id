@@ -1,6 +1,6 @@
 // The Sui signers, each returning Sui's serialized signature (flag 0x00 ‖ signature ‖ public key, base64):
-// - signSuiTransfer: Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), a plain SUI send (phase 1) or
-//   a token send in the one shape (phase 3, token.ts) only, checked from the key's own address;
+// - signSuiTransfer: Ed25519 over BLAKE2b-256(intent [0, 0, 0] ‖ bcs(TransactionData)), a plain SUI send (phase 1),
+//   a token send, or an explicitly enabled, reviewed Sodax route, checked from the key's own address;
 // - signSuiPersonalMessage (phase 2a): Ed25519 over BLAKE2b-256(intent [3, 0, 0] ‖ bcs(vector<u8>)), a message the
 //   message rule accepts only (message.ts).
 // suiTransactionSignedBy checks a signed transaction from elsewhere (the vault's answer, in the SDK): the same bytes,
@@ -17,7 +17,9 @@ import { SUI_ED25519_FLAG, suiAddress } from '../addresses.ts';
 import { base64Decode, base64Encode, bytesEqual, concatBytes } from '../bytes.ts';
 import { type SuiCheckNetwork, checkSuiNetwork, decodeSuiTransactionData, suiTransactionDigest, suiTransactionSigningDigest } from './codec.ts';
 import { classifySuiMessage, suiPersonalMessageSigningDigest } from './message.ts';
-import { suiTransaction } from './token.ts';
+import { sodaxRouteTo } from '../sodax-route.ts';
+import { liveSuiRoute } from './sodax.ts';
+import { type SuiTransactionOptions, SUI_TRANSACTION_REFUSALS, suiTransaction } from './token.ts';
 
 export interface SuiSignedTransactionResult {
   /** base64 of the transaction bytes signed (exactly the request's), as Sui wallets return them. */
@@ -29,16 +31,20 @@ export interface SuiSignedTransactionResult {
 }
 
 /**
- * Signs transaction bytes that are a plain SUI send or a token send from this seed's address on `network` (token.ts
- * suiTransaction; the approved subject's network, required). Throws for anything else, and for a missing or unknown
- * network.
+ * Re-checks the approved network and the key's own address. A mainnet Sodax route also needs the session's
+ * wallets (never the window's display-only mode) and both of its ends reviewed. The vault separately enforces the cap.
  */
-export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array, network: SuiCheckNetwork): SuiSignedTransactionResult {
+export function signSuiTransfer(seed: Uint8Array, txBytes: Uint8Array, network: SuiCheckNetwork, options: SuiTransactionOptions = {}): SuiSignedTransactionResult {
   if (seed.length !== 32) throw new Error('Ed25519 seed must be 32 bytes');
   checkSuiNetwork(network);
   const pk = ed25519.getPublicKey(seed);
-  const checked = suiTransaction(decodeSuiTransactionData(txBytes), suiAddress(pk), network);
+  const checked = suiTransaction(decodeSuiTransactionData(txBytes), suiAddress(pk), network, options);
   if (!checked.ok) throw new Error(checked.message);
+  if (checked.send === 'sodax') {
+    const receivers = options.sodax?.receivers;
+    // Both ends of the route reviewed: the source entry and the payout network's own (sodax-route.ts liveSodaxRoute).
+    if (!receivers || receivers === 'shown' || !liveSuiRoute(checked.deposit.kind, sodaxRouteTo(checked.deposit))) throw new Error(SUI_TRANSACTION_REFUSALS.sui_move_call);
+  }
   const sig = ed25519.sign(suiTransactionSigningDigest(txBytes), seed);
   return { bytes: base64Encode(txBytes), signature: base64Encode(concatBytes(Uint8Array.of(SUI_ED25519_FLAG), sig, pk)), digest: suiTransactionDigest(txBytes) };
 }

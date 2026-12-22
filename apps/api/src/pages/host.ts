@@ -24,7 +24,7 @@
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { BUILD_PATH, VAULT_POINTER_LIMIT, type VaultScriptRef, deployedBuild, parseVaultPointer } from '../build.ts';
 import { log } from '../log.ts';
-import { BASE_CSP, GOOGLE_CERTS_ORIGIN, PASSKEY_GET_POLICY, PASSKEY_PAGE_POLICY, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, originOf, pageHeaders } from '../vault/page.ts';
+import { BASE_CSP, GOOGLE_CERTS_ORIGIN, PASSKEY_GET_POLICY, PASSKEY_PAGE_POLICY, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, nearSpareOrigins, originOf, pageHeaders } from '../vault/page.ts';
 
 /** The vault origin's Worker (wrangler.vault.jsonc). */
 export interface VaultHostEnv {
@@ -46,6 +46,8 @@ export interface AuthHostEnv {
   API_URL: string;
   NEAR_RPC: string;
   NEAR_RPC_FALLBACK?: string;
+  /** Manifest `rpcFallbackSpares` (a JSON array of URLs): the export and home pages' later second providers, in their connect-src. */
+  NEAR_RPC_FALLBACK_SPARES?: string;
   /**
    * Email login (manifest `emailIssuer`, D230): the issuer's origin, `/login/email`'s only connect-src besides the API.
    * Unset: that page gets the API alone (it then stops at once, as its build does).
@@ -58,8 +60,8 @@ export interface AuthHostEnv {
   FILES_ORIGIN?: string;
   /**
    * The mainnet demo (D428, D429): '1' in a dev env on testnet only (scripts/pages-wrangler.ts), where `/approve` may
-   * read a demo wallet's balance from Hana's two pinned public endpoints (core MAINNET_DEMO_BALANCE_ORIGINS), as the
-   * build's meta policy says. Unset: `/approve` fetches nothing.
+   * read a demo wallet's balance from Hana's pinned public endpoints (core MAINNET_DEMO_BALANCE_ORIGINS: Base, Arbitrum,
+   * Stellar, and Sonic's pair, Sonic Labs and PublicNode), as the build's meta policy says. Unset: `/approve` fetches nothing.
    */
   MAINNET_DEMO_BALANCE?: string;
   /**
@@ -91,7 +93,7 @@ export interface AuthHostEnv {
  * page whose header lacked it would run no watcher. test/pages-host.test.ts hashes the watcher's text and pins the two.
  * The page and this header deploy together (one Worker serves both), so a change to the watcher changes both at once.
  */
-export const AUTH_SCRIPT_HASH = "'sha256-7WKqN9g6a28+12bt+nukWqrU52PqpRgzIJQMt/Il+gY='";
+export const AUTH_SCRIPT_HASH = "'sha256-1UjRiGuQzNiuJjJAUxU42bdFV95VoNCzVUcOtN8XZRM='";
 
 /** Google's tokeninfo, which the callback page calls under token_first (packages/web auth/google.ts). */
 export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';
@@ -111,8 +113,8 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
     case '/login':
       return origins.passkeys ? ["frame-ancestors 'none'", `connect-src ${origins.api}`] : ["frame-ancestors 'none'"];
     // The approval popup decodes and renders what the vault sent; in a dev testnet env it may also read a mainnet demo
-    // wallet's balance from Hana's two pinned endpoints, and with the EVM transaction preview on (D976 phase 2) ask its
-    // providers (packages/web src/auth/pages.ts lists the same, in the same order).
+    // wallet's balance from Hana's pinned endpoints (Sonic's pair among them), and with the EVM transaction preview on
+    // ask its providers (packages/web src/auth/pages.ts lists the same, in the same order).
     case '/approve': {
       const connect = [...new Set([...(origins.demoBalance ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...(origins.preview ?? [])])];
       return connect.length > 0 ? ["frame-ancestors 'none'", `connect-src ${connect.join(' ')}`] : ["frame-ancestors 'none'"];
@@ -334,8 +336,10 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
   const api = originOf(env.API_URL);
   const primary = originOf(env.NEAR_RPC);
   const fallback = env.NEAR_RPC_FALLBACK ? originOf(env.NEAR_RPC_FALLBACK) : null;
-  // The export window falls back to rpcFallback when the primary fails (Q9): both are in its connect-src.
-  const rpc = primary && (!env.NEAR_RPC_FALLBACK || fallback) ? (fallback && fallback !== primary ? `${primary} ${fallback}` : primary) : null;
+  // The export window falls back to rpcFallback when the primary fails (Q9): both are in its connect-src; and its
+  // two-provider reads ask the spares after rpcFallback when it fails, so they are too (beside rpcFallback only).
+  const spares = nearSpareOrigins(env.NEAR_RPC_FALLBACK_SPARES);
+  const rpc = primary && (!env.NEAR_RPC_FALLBACK || fallback) && spares !== null ? [...new Set([primary, ...(fallback ? [fallback, ...spares] : [])])].join(' ') : null;
   const emailIssuer = env.EMAIL_ISSUER_URL ? originOf(env.EMAIL_ISSUER_URL) : null;
   // A malformed EMAIL_ISSUER_URL breaks only the email step's page (never a looser policy there). Hana Home is served
   // without the issuer's origin (its email sign-in then can't reach the issuer and says so; Google sign-in works); the

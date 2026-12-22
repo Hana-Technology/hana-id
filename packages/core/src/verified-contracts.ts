@@ -23,17 +23,38 @@
 // artifact of this repository's public source (the contract is deployed at that deterministic address and its runtime
 // code hash checked before a chain is pinned).
 //
+// Sodax's asset manager on Sui is a package, which no @sodax/types release names: the config gives the package where
+// its types were first published (`0xa17a…f922`), which no deposit calls, and the asset manager's shared `Config`
+// object. Its entry is the package that `Config` names as its latest (`latest_package_id`), read from two Sui
+// providers and held by the upgrade watch (scripts/lib/reviewed-programs-record.ts), with the config file that names the
+// `Config` as a source (packages/sodax/test/verified-contracts.test.ts checks the `Config` id against it).
+//
+// Sodax's asset manager on Solana is the program @sodax/types names (`spokeChainConfig.solana.addresses.assetManager`),
+// on Solana mainnet by its genesis hash. Its code can be replaced in place by its upgrade authority (the id never
+// changes), so the entry names the program only; what code runs is the upgrade watch's and the live upgrade check's
+// (scripts/lib/reviewed-programs-record.ts, solana/sodax-gate.ts), never this list's.
+//
 // Keys: EVM entries by chainId and address, compared lowercase (stored EIP-55); Stellar entries by network passphrase
-// and contract StrKey, compared exactly.
+// and contract StrKey, compared exactly; Sui entries by chain identifier and package id ("0x" and 64 lowercase hex
+// characters), compared exactly; Solana entries by genesis hash and program id (base58), compared exactly.
 import { DEMO_CHECK_IN } from './demo-check-in.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { SOLANA_MAINNET_GENESIS_HASH } from './solana/codec.ts';
+import { SUI_MAINNET_CHAIN_IDENTIFIER } from './sui/codec.ts';
 
-/** A chain a policy contract lives on: an EVM chain ID, or a Stellar network passphrase. */
-export type ContractChain = { readonly kind: 'evm'; readonly chainId: number } | { readonly kind: 'stellar'; readonly networkPassphrase: string };
+/**
+ * A chain a policy contract lives on: an EVM chain ID, a Stellar network passphrase, a Sui chain identifier, or a
+ * Solana genesis hash.
+ */
+export type ContractChain =
+  | { readonly kind: 'evm'; readonly chainId: number }
+  | { readonly kind: 'stellar'; readonly networkPassphrase: string }
+  | { readonly kind: 'sui'; readonly chainIdentifier: string }
+  | { readonly kind: 'solana'; readonly genesisHash: string };
 
 export interface VerifiedContract {
   readonly chain: ContractChain;
-  /** EVM: EIP-55. Stellar: contract StrKey (C…). */
+  /** EVM: EIP-55. Stellar: contract StrKey (C…). Sui: a package id ("0x" and 64 lowercase hex characters). Solana: a program id (base58). */
   readonly address: string;
   /** Shown as "✓ {name}". Self-describing: it names the protocol. */
   readonly name: string;
@@ -73,6 +94,12 @@ export const DEMO_CHECK_IN_NAME = 'Journear demo check-in';
 /** Its source: the checked-in artifact (address, runtime code hash, ABI) at the commit that pinned it. */
 const CHECK_IN_SOURCE = 'https://github.com/Hana-Technology/hana-id/blob/c6b434f4/contracts/evm-delegate/artifacts/CheckIn.json';
 const STELLAR = { kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE } as const;
+const SUI = { kind: 'sui', chainIdentifier: SUI_MAINNET_CHAIN_IDENTIFIER } as const;
+/** Sodax's asset manager package on Sui (version 11), the `Config`'s `latest_package_id` read 2026-12-17 and 2026-12-18. */
+const SODAX_SUI_ASSET_MANAGER = '0xc43afa921150b1bf1ac1d1b545b0a7ffaacc5b293398becbb4c821e430c11a72';
+const SOLANA = { kind: 'solana', genesisHash: SOLANA_MAINNET_GENESIS_HASH } as const;
+/** Sodax's asset manager program on Solana mainnet (`spokeChainConfig.solana.addresses.assetManager`). */
+const SODAX_SOLANA_ASSET_MANAGER = 'AnCCJjheynmGqPp6Vgat9DTirGKD4CtQzP8cwTYV8qKH';
 
 /** Spoke chains: `spokeChainConfig[chain].addresses.assetManager` and `.bnUSD`, the docs' AssetManager and bnUSD rows. */
 const SPOKES: readonly (readonly [chainId: number, assetManager: string, bnUSD: string])[] = [
@@ -138,6 +165,25 @@ export const VERIFIED_CONTRACTS: readonly VerifiedContract[] = deepFreeze([
   // Stellar: spokeChainConfig.stellar.addresses.assetManager and .bnUSD (docs "Stellar" AssetManager, bnUSD).
   sodax(STELLAR, 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3', 'Sodax Asset Manager', SODAX_CHAINS),
   sodax(STELLAR, 'CD6YBFFWMU2UJHX2NGRJ7RN76IJVTCC7MRA46DUBXNB7E6W7H7JRJ2CX', 'Sodax bnUSD', SODAX_CHAINS),
+  // Sui: the package the asset manager's `Config` (spokeChainConfig.sui.addresses.assetManagerConfigId) names as its
+  // latest, on the explorer @sodax/types links packages to.
+  {
+    chain: SUI,
+    address: SODAX_SUI_ASSET_MANAGER,
+    name: 'Sodax Asset Manager',
+    protocol: 'Sodax',
+    sources: [SODAX_CHAINS, `https://suivision.xyz/package/${SODAX_SUI_ASSET_MANAGER}`],
+    added: '2026-12-18',
+  },
+  // Solana: spokeChainConfig.solana.addresses.assetManager, on the explorer @sodax/types links Solana accounts to.
+  {
+    chain: SOLANA,
+    address: SODAX_SOLANA_ASSET_MANAGER,
+    name: 'Sodax Asset Manager',
+    protocol: 'Sodax',
+    sources: [SODAX_CHAINS, `https://solscan.io/account/${SODAX_SOLANA_ASSET_MANAGER}`],
+    added: '2026-12-18',
+  },
   // Journear's demo check-in, on every chain where it is pinned.
   ...Object.entries(DEMO_CHECK_IN).map(([chainId, c]) => ({
     chain: evm(Number(chainId)),
@@ -149,8 +195,19 @@ export const VERIFIED_CONTRACTS: readonly VerifiedContract[] = deepFreeze([
   })),
 ] satisfies VerifiedContract[]);
 
-const chainKey = (chain: ContractChain): string => (chain.kind === 'evm' ? `evm:${chain.chainId}` : `stellar:${chain.networkPassphrase}`);
-/** The lookup key: EVM addresses lowercase, Stellar contract IDs exact. */
+const chainKey = (chain: ContractChain): string => {
+  switch (chain.kind) {
+    case 'evm':
+      return `evm:${chain.chainId}`;
+    case 'stellar':
+      return `stellar:${chain.networkPassphrase}`;
+    case 'sui':
+      return `sui:${chain.chainIdentifier}`;
+    case 'solana':
+      return `solana:${chain.genesisHash}`;
+  }
+};
+/** The lookup key: EVM addresses lowercase, Stellar contract IDs, Sui package ids and Solana program ids exact. */
 export const verifiedContractKey = (chain: ContractChain, address: string): string =>
   `${chainKey(chain)}|${chain.kind === 'evm' ? address.toLowerCase() : address}`;
 
@@ -234,9 +291,16 @@ export interface Explorer {
 }
 
 /**
+ * The link text for Sonic testnet's explorer, in one place so its wording can change here alone ("View on …").
+ */
+export const SONIC_TESTNET_EXPLORER_NAME = 'SonicScan (testnet)';
+
+/**
  * EVM explorers by chain ID: viem@2.57.7's `blockExplorers.default` for each chain plus `/address/`, except Hedera,
- * whose contract pages are `/contract/` (@sodax/types@2.1.0 `baseChainInfo` hedera `contractUrl`). Chains without a
- * known explorer (Sonic testnet 14601, local chains) are left out: their addresses show without a link.
+ * whose contract pages are `/contract/` (@sodax/types@2.1.0 `baseChainInfo` hedera `contractUrl`), and Sonic testnet
+ * (14601), whose explorer is Sonic's own (`testnet.sonicscan.org`, read 2026-12-21; viem gives it to the retired Sonic
+ * Blaze testnet, 57054, which is not a chain Journear signs for). Chains without a known explorer (local chains) are
+ * left out: their addresses show without a link.
  */
 export const EVM_EXPLORERS: Readonly<Record<number, Explorer>> = deepFreeze({
   1: { name: 'Etherscan', contractUrl: 'https://etherscan.io/address/' },
@@ -260,7 +324,7 @@ export const EVM_EXPLORERS: Readonly<Record<number, Explorer>> = deepFreeze({
   84532: { name: 'Base Sepolia Basescan', contractUrl: 'https://sepolia.basescan.org/address/' },
   421614: { name: 'Arbitrum Sepolia Arbiscan', contractUrl: 'https://sepolia.arbiscan.io/address/' },
   11155420: { name: 'OP Sepolia Blockscout', contractUrl: 'https://optimism-sepolia.blockscout.com/address/' },
-  57054: { name: 'Sonic Blaze testnet explorer', contractUrl: 'https://testnet.sonicscan.org/address/' },
+  14601: { name: SONIC_TESTNET_EXPLORER_NAME, contractUrl: 'https://testnet.sonicscan.org/address/' },
   97: { name: 'BscScan testnet', contractUrl: 'https://testnet.bscscan.com/address/' },
   80002: { name: 'Amoy PolygonScan', contractUrl: 'https://amoy.polygonscan.com/address/' },
   43113: { name: 'SnowTrace Fuji', contractUrl: 'https://testnet.snowtrace.io/address/' },
@@ -272,9 +336,29 @@ export const STELLAR_EXPLORERS: Readonly<Record<string, Explorer>> = deepFreeze(
   [STELLAR_TESTNET_PASSPHRASE]: { name: 'StellarExpert (testnet)', contractUrl: 'https://stellar.expert/explorer/testnet/contract/' },
 });
 
+/** Sui explorers by chain identifier: Suivision's package pages (@sodax/types@2.4.0 `baseChainInfo` sui `contractUrl`). */
+export const SUI_EXPLORERS: Readonly<Record<string, Explorer>> = deepFreeze({
+  [SUI_MAINNET_CHAIN_IDENTIFIER]: { name: 'Suivision', contractUrl: 'https://suivision.xyz/package/' },
+});
+
+/** Solana explorers by genesis hash: Solscan's account pages (@sodax/types@2.4.0 `baseChainInfo` solana `addressUrl`). */
+export const SOLANA_EXPLORERS: Readonly<Record<string, Explorer>> = deepFreeze({
+  [SOLANA_MAINNET_GENESIS_HASH]: { name: 'Solscan', contractUrl: 'https://solscan.io/account/' },
+});
+
 export function explorerFor(chain: ContractChain): Explorer | null {
-  const table: Readonly<Record<string | number, Explorer>> = chain.kind === 'evm' ? EVM_EXPLORERS : STELLAR_EXPLORERS;
-  const key = chain.kind === 'evm' ? chain.chainId : chain.networkPassphrase;
+  const [table, key]: [Readonly<Record<string | number, Explorer>>, string | number] = (() => {
+    switch (chain.kind) {
+      case 'evm':
+        return [EVM_EXPLORERS, chain.chainId];
+      case 'stellar':
+        return [STELLAR_EXPLORERS, chain.networkPassphrase];
+      case 'sui':
+        return [SUI_EXPLORERS, chain.chainIdentifier];
+      case 'solana':
+        return [SOLANA_EXPLORERS, chain.genesisHash];
+    }
+  })();
   return Object.hasOwn(table, key) ? (table[key] ?? null) : null;
 }
 

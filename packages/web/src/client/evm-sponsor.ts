@@ -140,6 +140,11 @@ const isZeroValue = (v: unknown): boolean =>
   v === undefined || v === 0 || v === 0n || (typeof v === 'string' && (/^0x0*$/iu.test(v) ? v.length > 2 : /^0+$/u.test(v)));
 
 /**
+ * Why a call with a value is refused, after `calls[i].value must be 0: `. Every sponsored chain's coin, not only ETH.
+ */
+export const NONZERO_VALUE_REASON = 'Journear pays network fees only for calls that send no coins';
+
+/**
  * The calls as the port takes them: fresh `{to, value: '0x0', data}` objects (never the caller's own, which could
  * change after the check or be shared). Throws HanaSponsorError -32602 for anything else.
  */
@@ -150,7 +155,7 @@ export function sponsoredCalls(calls: unknown): PortParamsMap['evm_sendSponsored
     const { to, data, value } = c;
     if (typeof to !== 'string' || !isEvmAddress(to)) throw invalid(`calls[${i}].to must be an EVM address`);
     if (typeof data !== 'string' || !/^0x(?:[0-9a-fA-F]{2}){4,8192}$/u.test(data)) throw invalid(`calls[${i}].data must be 0x hex of 4 to 8192 bytes (a function call)`);
-    if (!isZeroValue(value)) throw invalid(`calls[${i}].value must be 0: Journear pays network fees only for calls that send no ETH`);
+    if (!isZeroValue(value)) throw invalid(`calls[${i}].value must be 0: ${NONZERO_VALUE_REASON}`);
     for (const k of Object.keys(c)) if (k !== 'to' && k !== 'data' && k !== 'value') throw invalid(`calls[${i}] has an unknown field ${k.slice(0, 32)}`);
     return { to, value: '0x0' as const, data: data as `0x${string}` };
   });

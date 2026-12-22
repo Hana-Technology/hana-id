@@ -8,17 +8,23 @@
 // ceiling: the highest price, and so the strictest cap.
 //
 // SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
-// Sui sends later; a price alone enables nothing (no Solana or Sui mainnet request is signed until M3d, M3e and the
-// Tech Lead's switch-on). The SDK's page gets a four-asset view of the book (mainnetDemoPagePrices): a 0.9.0 SDK
-// checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and EURC and drops anything else.
+// Sui sends (M3c); a price alone enables nothing (no Solana or Sui mainnet request is signed before the Tech Lead's
+// switch-on of the env's `demoSends` flags). S and USDT (Sonic mainnet) are in it the same way: a price alone signs
+// nothing on Sonic, where the demo signs only in a build whose env manifest names it. The SDK's page gets the whole book from SDK 0.10.0
+// (MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN), and a four-asset view of it
+// (mainnetDemoPagePrices) before that: a 0.9.0 SDK checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and
+// EURC and drops anything else.
+//
+// A price belongs to a price asset, never to a token's symbol: each token the demo lists names the asset it is valued
+// at (`DemoAsset.priceAsset`, MAINNET_DEMO_SONIC_PRICE_ASSETS), so wS is valued at S's price and Sonic's WETH at ETH's.
 
-/** The assets the mainnet demo can value, by the symbol the vault's config uses. */
-export const MAINNET_DEMO_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI'] as const);
+/** The assets the mainnet demo can value: each listed token names one (its price asset). */
+export const MAINNET_DEMO_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT'] as const);
 export type MainnetDemoAsset = (typeof MAINNET_DEMO_ASSETS)[number];
 
 /**
- * The assets the SDK's page is told about (the `mainnetDemoPrices` port event): frozen at the four a 0.9.0 SDK's check
- * takes, until an SDK that reads more ships behind its own version gate.
+ * The assets an SDK before 0.10.0 is told about (the `mainnetDemoPrices` port event): frozen at the four a 0.9.0 SDK's
+ * check takes. SDK 0.10.0 and later get every asset (MAINNET_DEMO_ASSETS).
  */
 export const MAINNET_DEMO_PAGE_ASSETS = Object.freeze(['ETH', 'XLM', 'USDC', 'EURC'] as const satisfies readonly MainnetDemoAsset[]);
 export type MainnetDemoPageAsset = (typeof MAINNET_DEMO_PAGE_ASSETS)[number];
@@ -35,6 +41,26 @@ export const MAINNET_DEMO_PRICE_BOUNDS: Readonly<Record<MainnetDemoAsset, { read
   // D1137 point 4: SOL $35 to $300, SUI $0.30 to $3.00.
   SOL: Object.freeze({ floorUsdMicros: 35_000_000n, ceilingUsdMicros: 300_000_000n }),
   SUI: Object.freeze({ floorUsdMicros: 300_000n, ceilingUsdMicros: 3_000_000n }),
+  // The Tech Lead's ranges for Sonic (2026-12-21): S $0.008 to $0.15, USDT $0.95 to $1.05.
+  S: Object.freeze({ floorUsdMicros: 8_000n, ceilingUsdMicros: 150_000n }),
+  USDT: Object.freeze({ floorUsdMicros: 950_000n, ceilingUsdMicros: 1_050_000n }),
+});
+
+/**
+ * The price asset of each Sonic mainnet (146) token the demo will list, by EIP-55 address (the token data on Journear's
+ * list must name the same addresses): wS is S wrapped 1:1, and WETH on Sonic is valued as ETH, at ETH's price and band,
+ * though it is only a claim on bridged ETH. `native` is the coin S. A request is read with these only in
+ * the Sonic config (mainnetDemoWithSonic), behind the Sonic switch. A token with no issuer page is dropped here (its line) and from the token data together; dropping
+ * USDT also drops its price asset.
+ */
+export const MAINNET_DEMO_SONIC_PRICE_ASSETS: Readonly<{ native: MainnetDemoAsset; tokens: Readonly<Record<string, MainnetDemoAsset>> }> = Object.freeze({
+  native: 'S',
+  tokens: Object.freeze({
+    '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': 'S', // wS
+    '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': 'USDC',
+    '0x6047828dc181963ba44974801FF68e538dA5eaF9': 'USDT',
+    '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': 'ETH', // WETH
+  }),
 });
 
 /** A live price is used at this percentage of the market (above it: the cap errs on the strict side). */
@@ -133,16 +159,28 @@ export function parseMainnetDemoPrices(raw: unknown, nowMs: number | null): Main
 
 /**
  * The page's four-asset view, exactly as it may be, or null: parseMainnetDemoPrices' rules over MAINNET_DEMO_PAGE_ASSETS
- * (so a six-asset book is refused). What the `mainnetDemoPrices` port event's check runs.
+ * (so a whole book is refused). What the `mainnetDemoPrices` port event's check runs.
  */
 export function parseMainnetDemoPagePrices(raw: unknown, nowMs: number | null): MainnetDemoPagePriceBook | null {
   return parseBook(raw, nowMs, MAINNET_DEMO_PAGE_ASSETS);
 }
 
+/** What the `mainnetDemoPrices` port event carries: the whole book (SDK 0.10.0 and later) or its four-asset view. */
+export type MainnetDemoPricesEvent = MainnetDemoPriceBook | MainnetDemoPagePriceBook;
+
+/**
+ * The `mainnetDemoPrices` event's check from SDK 0.10.0: the whole book (all eight assets) or the four-asset view (a
+ * vault that predates the whole book), each exactly as it may be; anything else (a six-asset book, a book of five, an
+ * odd field) is null.
+ */
+export function parseMainnetDemoPricesEvent(raw: unknown, nowMs: number | null): MainnetDemoPricesEvent | null {
+  return parseMainnetDemoPrices(raw, nowMs) ?? parseMainnetDemoPagePrices(raw, nowMs);
+}
+
 /**
  * The page's view of a book: its four entries, and the book's time when any of the four is live, else null (a book
- * whose only live prices are SOL or SUI carries no time for the page). The book's time is its oldest live price's, so
- * it may be SOL's or SUI's: never newer than the four's own. Passes parseMainnetDemoPagePrices whenever
+ * whose only live prices are SOL, SUI, S or USDT carries no time for the page). The book's time is its oldest live
+ * price's, so it may be one of those: never newer than the four's own. Passes parseMainnetDemoPagePrices whenever
  * `book` passed parseMainnetDemoPrices.
  */
 export function mainnetDemoPagePrices(book: MainnetDemoPriceBook): MainnetDemoPagePriceBook {

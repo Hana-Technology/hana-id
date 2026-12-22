@@ -7,12 +7,12 @@
   "scripts": {
     "gen": "tsx scripts/gen-wrangler.ts",
     "dev": "wrangler dev",
-    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0060_share_session_checked.sql",
+    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0061_solana_sui_mainnet_signatures.sql",
     "deploy:pages": "pnpm --filter @hana-id/web build && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc",
     "deploy:pages:strict": "pnpm --filter @hana-id/web build && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.vault.jsonc --strict && tsx ../../packages/env/src/stamped-deploy.ts -c wrangler.auth.jsonc --strict",
     "cf-typegen": "wrangler types --env-interface Env src/worker-configuration.d.ts",
     "test": "vitest run && vitest run -c vitest.scripts.config.ts && vitest run -c vitest.usage.config.ts",
-    "test:sandbox": "vitest run -c vitest.sandbox.config.ts",
+    "test:sandbox": "tsx ../smoke/scripts/ensure-web-envs.ts && vitest run -c vitest.sandbox.config.ts",
     "test:anvil": "vitest run -c vitest.anvil.config.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts && tsc --noEmit -p test-usage && tsc --noEmit -p test-sandbox && tsc --noEmit -p test-anvil && tsc --noEmit -p test-anvil/setup && tsx ../smoke/scripts/ensure-web-envs.ts && tsc --noEmit -p test-sandbox/tsconfig.site.json"
   },

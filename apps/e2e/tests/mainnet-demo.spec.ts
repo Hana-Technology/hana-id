@@ -151,3 +151,48 @@ test('key export: plain warnings, a fresh sign-in, a guarded reveal that hides a
   await expect(exportWindow.getByRole('button', { name: 'Show key' })).toBeVisible();
   await shot(exportWindow, 'export-5-auto-hidden', browserName);
 });
+
+// Sonic (146) is built but off: the e2e build has no `evm.mainnet.preview` block naming it, so a demo app's 146
+// request is any other mainnet's, refused before any popup, and the page is told Base and Arbitrum only.
+test('Sonic mainnet (146) without the build’s Sonic block: refused before any popup, as any other mainnet', async ({ page }) => {
+  const app = await newApp({ mainnetDemo: true });
+  await openPartner(page, app, { rawPort: true });
+  await login(page);
+  const demo = await page.evaluate(() => (window as unknown as { e2e: { hana: { mainnetDemo: { evmChains: number[] } | null } } }).e2e.hana.mainnetDemo);
+  expect(demo?.evmChains).toEqual([8453, 42161]);
+  // Every new window counts (an approval window opens as about:blank before its /approve URL).
+  let windows = 0;
+  page.context().on('page', () => void (windows += 1));
+  const tx = { chainId: '0x92', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: '0x4444444444444444444444444444444444444444', value: '0x38d7ea4c68000', data: '0x' };
+  await runAction(page, 'sonic', 'portRequest', 'eth_signTransaction', { tx });
+  expect(await errorOf(page, 'sonic')).toMatchObject({ code: 4100, reason: 'mainnet_not_allowed' });
+  await page.waitForTimeout(500);
+  expect(windows).toBe(0);
+});
+
+// USDT (Base's, Arbitrum's and Sonic's) without the Sonic switch: its three rows are listed, but this e2e build has no
+// Sonic block, so a demo app's USDT request on Base or Arbitrum is refused before any popup (its
+// token has no price in the demo), with no USDT bridge line anywhere. The on-state is in the window tests
+// (packages/web/test/auth/mainnet-demo-usdt-window.test.ts).
+test('USDT on Base and Arbitrum today: the approval before a USDT bridge and a plain send refused, before any popup', async ({ page }) => {
+  const app = await newApp({ mainnetDemo: true });
+  await openPartner(page, app, { rawPort: true });
+  const { evm } = await login(page);
+  let windows = 0;
+  page.context().on('page', () => void (windows += 1));
+  /** `approve(Sodax's spoke asset manager, 1 USDT)` and `transfer(the user, 1 USDT)` on the chain's USDT, as the SDK sends them. */
+  const word = (hex: string) => hex.toLowerCase().replace(/^0x/u, '').padStart(64, '0');
+  const cases = [
+    ['base', '0x2105', '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', `0x095ea7b3${word('0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3')}${word('f4240')}`],
+    ['arbitrum', '0xa4b1', '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', `0x095ea7b3${word('0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3')}${word('f4240')}`],
+    ['base-send', '0x2105', '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', `0xa9059cbb${word(evm)}${word('f4240')}`],
+  ] as const;
+  for (const [name, chainId, to, data] of cases) {
+    const tx = { chainId, nonce: '0x1', gas: '0x186a0', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to, value: '0x0', data };
+    await runAction(page, name, 'portRequest', 'eth_signTransaction', { tx });
+    expect(await errorOf(page, name), name).toMatchObject({ code: 4100, reason: 'mainnet_demo_unpriced' });
+  }
+  await page.waitForTimeout(500);
+  expect(windows).toBe(0);
+  await expect(launcher(page).getByText(/USDT/u)).toHaveCount(0);
+});

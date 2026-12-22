@@ -17,7 +17,7 @@ import { ENV, FakeWindow, type RemoteWindow, asWindow, flush, remoteWindow, rese
 import { onGoldenDevice } from './golden-device.ts';
 import { jargonWatch } from './plain-words.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
-import { PLACES, VARIANTS, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueWindows, sha256 } from './queue-line-golden.ts';
+import { PLACES, VARIANTS, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueSources, queueWindows, sha256 } from './queue-line-golden.ts';
 
 const T0 = 1_800_000_000_000;
 const ON: HanaEnv = Object.freeze({ ...ENV, queueLine: true as const });
@@ -175,10 +175,13 @@ describe('switch off: byte for byte the page before piece 7 (golden HTML written
 
 describe('switch on: nothing hidden (the request’s view, its red mark and the buttons are the same)', () => {
   for (const rejectMainOnRed of [undefined, true] as const) {
-    it(`every fixture at every place, piece 3’s switch ${rejectMainOnRed ? 'on' : 'off'}: the page without the line is the page with the switch off`, () => {
+    // One test per fixture (its windows at every place, drawn with the switch off and on): all of them in one test
+    // took over 2 s on a CI runner.
+    it.each(queueSources())(`every fixture at every place, piece 3’s switch ${rejectMainOnRed ? 'on' : 'off'}: the page without the line is the page with the switch off: %s`, (source) => {
       const over = rejectMainOnRed ? { rejectMainOnRed } : {};
-      const off = queueWindows(over);
-      const on = queueWindows({ ...over, queueLine: true });
+      const off = queueWindows(over, source);
+      const on = queueWindows({ ...over, queueLine: true }, source);
+      expect(Object.keys(on)).toEqual(PLACES.map((p) => placeName(source, p)));
       for (const [name, html] of Object.entries(on)) {
         const queued = !name.endsWith(' @ 1 of 1') && !name.startsWith('consent @ ');
         expect(html.includes('class="queue-line"'), name).toBe(queued);
@@ -334,9 +337,12 @@ describe('switch on: a fault while building the line shows the refusal, never th
 
 describe('switch on: the automatic-approvals window is not touched (piece 5’s)', () => {
   it('no line at any place; its windows and answered screens as the golden file has them', () => {
-    const on = { ...queueWindows({ queueLine: true }), ...answeredScreens({ queueLine: true }) };
-    for (const [name, html] of Object.entries(on)) {
-      if (!name.startsWith('consent @ ') && !name.startsWith('answered: automatic approvals')) continue;
+    // Only this window's own (the other fixtures' windows are drawn above, one test each).
+    const windows = queueWindows({ queueLine: true }, 'consent');
+    expect(Object.keys(windows)).toEqual(PLACES.map((p) => placeName('consent', p)));
+    const answered = Object.entries(answeredScreens({ queueLine: true })).filter(([name]) => name.startsWith('answered: automatic approvals'));
+    expect(answered).toHaveLength(PLACES.length * 2);
+    for (const [name, html] of [...Object.entries(windows), ...answered]) {
       expect(html, name).not.toContain('queue-line');
       matchesGolden(name, html);
     }

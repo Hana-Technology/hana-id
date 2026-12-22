@@ -56,10 +56,10 @@ assert.equal(typeof sodax.createSodaxStellarProvider, 'function');
 // The Solana and Sui entries load on their own; the Sui one without @mysten/sui, its optional peer (not installed here).
 const sodaxSolana = await import('@hana-id/sodax/solana');
 const sodaxSui = await import('@hana-id/sodax/sui');
-assert.deepEqual({ ...sodaxSolana.SODAX_SOLANA_CHAINS }, { devnet: 'solana:devnet' });
+assert.deepEqual({ ...sodaxSolana.SODAX_SOLANA_CHAINS }, { devnet: 'solana:devnet', mainnet: 'solana:mainnet' });
 assert.equal(typeof sodaxSolana.registerSodaxSolanaWallet, 'function');
 assert.equal(typeof sodaxSolana.createSodaxSolanaProvider, 'function');
-assert.deepEqual({ ...sodaxSui.SODAX_SUI_CHAINS }, { testnet: 'sui:testnet' });
+assert.deepEqual({ ...sodaxSui.SODAX_SUI_CHAINS }, { testnet: 'sui:testnet', mainnet: 'sui:mainnet' });
 assert.equal(typeof sodaxSui.registerSodaxSuiWallet, 'function');
 assert.equal(typeof sodaxSui.createSodaxSuiProvider, 'function');
 await assert.rejects(import('@mysten/sui/transactions'), /Cannot find (package|module)/u);

@@ -46,7 +46,6 @@ const NOT_RACES: Record<string, string> = {
   'apps/email-issuer/test/review.test.ts > one /24 gets at most 20% of a domain’s day; other requesters still get the rest; email_domain_cap at the cap': 'apps seeded side by side; the caps are checked in order',
   'apps/email-issuer/test/review.test.ts > a ticketed start skips the domain cap: a filled company domain never locks its owners out': 'apps seeded side by side; the caps are checked in order',
   'apps/email-issuer/test/review.test.ts > a drained mailbox still gives its owner 3 codes a day with a ticket; nobody else qualifies': 'apps seeded side by side; the caps are checked in order',
-  'apps/email-issuer/test/review.test.ts > a ticket revoked after its challenge started gets no owner path on resend: domain cap and general budget apply (scan)': 'apps seeded side by side; the caps are checked in order',
   'packages/email/test/vectors.test.ts > every input of one person gives one sub (Gmail dots, empty +tag, googlemail, case, whitespace)': 'a pure function over many inputs',
   'packages/web/test/auth/home-page.test.ts > Show more reads the next page and adds to the list': 'pages built side by side; one Show more',
   'packages/web/test/gen-envs.test.ts > writes through a temp file renamed over the target, leaves nothing else, and skips an unchanged file': 'the build tool’s own file writes, not the product',

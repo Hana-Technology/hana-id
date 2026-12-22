@@ -37,7 +37,7 @@ import {
 import { passkeyAud, passkeyCred, passkeyKeyId, passkeySessionNonce } from '@hana-id/core/passkey';
 import { type PasskeySignIn, checkPasskeyAnswer, checkRemovalAnswer, removalNonce, startSettingsRead } from '../../../packages/web/src/vault/passkey.ts';
 import { API_URL, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV, VAULT_ORIGIN } from '../src/stack.ts';
-import { expect, test } from './fixtures.ts';
+import { clickClosing, expect, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const SIZES = [
@@ -643,9 +643,9 @@ test.describe('a waiting removal: Keep this passkey, Remove that sign-in (piece 
     await result(b, 8, { t: 'passkey_removal', action: 'keep', outcome: 'late', code: 'sign_in_removed', effectiveAtMs: Date.UTC(2026, 11, 10, 9), waitMs: 7 * 86_400_000 }, 'Removal not stopped', 'removal-too-late');
     await expect(b.popup.locator('#passkey-change-what')).toHaveText('Too late. Passkey removed on 10 December');
     expect((await vaultReads(b, 9)).payload).toEqual({ error: 'passkey_removed' });
-    const closed = b.popup.waitForEvent('close');
-    await b.popup.locator('#passkey-change-close').click();
-    await closed;
+    // Close ends the sign-in and closes the window in its own click handler: the shared helper (the click can reject
+    // as the window goes, which is the click working; GitHub CI, 2026-12-21).
+    await clickClosing(b.popup, '#passkey-change-close');
 
     // C: can't tell (O), not you (H), and a removal of the sign-in refused as changed (D881's M).
     const c = await signInWith(context, made.chain, cred);

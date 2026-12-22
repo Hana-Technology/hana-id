@@ -4,10 +4,12 @@
 import { isNearImplicitAccountId, isSolanaAddress, isSuiAddress, nearImplicitPublicKey } from '../addresses.ts';
 import { type ApprovalSubject, type NearNetwork, type SolanaNetwork, type SuiNetwork, validateApprovalSubject } from '../approval.ts';
 import { type SolanaMessage, type SolanaPlainTransfer, decodeSolanaMessage } from '../solana/codec.ts';
-import { type SolanaTokenSend, solanaTransaction } from '../solana/token.ts';
+import type { SolanaTokenSend } from '../solana/token.ts';
+import { SOLANA_SODAX_NEEDS_DATA, type SolanaSodaxDeposit, type SolanaSodaxOptions, solanaSodaxTransaction } from '../solana/sodax-transaction.ts';
 import { type SolanaSignableMessage, classifySolanaMessage } from '../solana/message.ts';
 import { type SuiPlainSend, type SuiTransactionData, decodeSuiTransactionData, suiTransactionDigest } from '../sui/codec.ts';
-import { type SuiTokenSend, suiTransaction } from '../sui/token.ts';
+import { type SuiSodaxOptions, type SuiSodaxDeposit, type SuiTokenSend, suiTransaction } from '../sui/token.ts';
+import type { SodaxSuiWholeCoinAmount, SodaxUnread } from '../sodax-deposit.ts';
 import { classifySuiMessage } from '../sui/message.ts';
 import { bytesEqual } from '../bytes.ts';
 import { type NearPublicKey, decodeNearDelegateAction, decodeNearTransaction, decodeNep413Message, nearRelaysDelegate, nearTransactionHashString } from '../near/codec.ts';
@@ -49,11 +51,14 @@ export type DecodedApproval =
   | ({ readonly kind: 'near_delegate' } & DecodedNearDelegate)
   | ({ readonly kind: 'near_message' } & DecodedNearMessage)
   | ({ readonly kind: 'evm_sponsored' } & DecodedSponsoredAction)
+  // `transfer`: phase 1; `tokenSend`: phase 3.
   /**
    * The two Solana transactions the popup shows, told apart by `send`: a plain SOL send from the user's address
-   * (phase 1, `transfer`), or a token send in the one shape (phase 3, `tokenSend`: solana/token.ts). A reader of one
-   * must never read the other (a plain send's test run does not check a token send).
+   * (`transfer`), or a token send in the one shape (`tokenSend`: solana/token.ts). A reader of one
+   * must never read the other (a plain send's test run does not check a token send). A third, `sodax`, only with the
+   * `sodaxSolana` option on mainnet: a Sodax swap or bridge read whole, with the details it was read from.
    */
+  | { readonly kind: 'solana_tx'; readonly send: 'sodax'; readonly network: 'mainnet'; readonly deposit: SolanaSodaxDeposit; readonly sodaxData: Uint8Array; readonly message: SolanaMessage }
   | { readonly kind: 'solana_tx'; readonly send: 'sol'; readonly network: SolanaNetwork; readonly transfer: SolanaPlainTransfer; readonly message: SolanaMessage }
   | { readonly kind: 'solana_tx'; readonly send: 'token'; readonly network: SolanaNetwork; readonly tokenSend: SolanaTokenSend; readonly message: SolanaMessage }
   /**
@@ -62,17 +67,46 @@ export type DecodedApproval =
    */
   | { readonly kind: 'solana_message'; readonly message: DecodedMessage; readonly signable: SolanaSignableMessage }
   /**
-   * The two Sui transactions the popup shows, told apart by `send`: a plain SUI send from the user's address (phase 1,
-   * `transfer`), or a token send in the one shape (phase 3, `tokenSend`: sui/token.ts). A reader of one must never
-   * read the other (a plain send's test run does not check a token send).
+   * The plain send, token send and opt-in mainnet deposit have different approval and signing rules.
    */
+  | {
+      readonly kind: 'sui_tx';
+      readonly send: 'sodax';
+      readonly network: 'mainnet';
+      readonly deposit: SuiSodaxDeposit;
+      readonly tx: SuiTransactionData;
+      readonly digest: string;
+      // Plan piece M5g.
+      /**
+       * A deposit of whole coins, the amount it was read with (the option's `wholeCoin`, bound to exactly its coins),
+       * so a later reading of the same request (readSodaxDeposit) reads it alike. The demo never takes it from here.
+       */
+      readonly wholeCoin?: SodaxSuiWholeCoinAmount;
+    }
   | { readonly kind: 'sui_tx'; readonly send: 'sui'; readonly network: SuiNetwork; readonly transfer: SuiPlainSend; readonly tx: SuiTransactionData; readonly digest: string }
   | { readonly kind: 'sui_tx'; readonly send: 'token'; readonly network: SuiNetwork; readonly tokenSend: SuiTokenSend; readonly tx: SuiTransactionData; readonly digest: string }
   /** A Sui personal message the message rule accepts: always readable text (anything else was refused). */
   | { readonly kind: 'sui_message'; readonly message: DecodedMessage };
 
+// Preserve the reader's reason for the demo without accepting an unread call as a decoded approval.
+export class UnreadSuiDeposit extends DecodeError {
+  constructor(readonly unread: SodaxUnread, message: string) {
+    super('unsupported', message);
+  }
+}
+
+// The same for a Solana deposit; `needsData` when only the details were missing (the Tech Lead's words, not a reading).
+export class UnreadSolanaDeposit extends DecodeError {
+  constructor(readonly unread: SodaxUnread | null, message: string) {
+    super('unsupported', message);
+  }
+}
+
 /** What the popup knows besides the request: the build's own settings. */
 export interface DecodeOptions {
+  readonly sodaxSui?: SuiSodaxOptions;
+  /** Trusted build and session data only (the staff demo's): reads a Sodax deposit on Solana mainnet. */
+  readonly sodaxSolana?: SolanaSodaxOptions;
   /**
    * The chains this build sponsors (HanaEnv.evmSponsor): an `evm_sponsored` request is refused unless its chain is
    * here and its delegate and relayer are these (and the delegate the pinned one). Absent: every one is refused.
@@ -115,8 +149,8 @@ export function typedDataFromBytes(bytes: Uint8Array): NormalizedTypedData {
  * (it checks the blockhash there).
  * A Solana message must be one the message rule accepts for the subject's address (`unsupported` with the rule's
  * words otherwise): readable text, or an off-chain message whose only signer is that address.
- * A Sui transaction must be a plain SUI send or a token send from the subject's address (sui/token.ts
- * suiTransaction on the context's network; `unsupported` with the rule's words otherwise); the context is testnet, the only one the vault signs for (it checks the gas coins there). A Sui personal
+ * A Sui transaction must pass the rule for its own network. Only an explicit sodaxSui option allows a
+ * mainnet swap or bridge beside the two ordinary sends. A Sui personal
  * message must be readable text by Solana's strict rule (sui/message.ts; `unsupported` with the rule's words otherwise).
  */
 export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions = {}): DecodedApproval {
@@ -178,8 +212,17 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       if (!isSolanaAddress(s.address)) fail('malformed', 'The Solana address is not canonical');
       const message = decodeSolanaMessage(s.bytes);
       const network = ctx.solanaNetwork as SolanaNetwork;
-      const checked = solanaTransaction(message, s.address, network);
-      if (!checked.ok) fail('unsupported', checked.message);
+      const checked = solanaSodaxTransaction(message, s.address, network, Object.hasOwn(options, 'sodaxSolana') ? { sodax: options.sodaxSolana } : {});
+      if (!checked.ok) {
+        if (checked.unread || checked.reason === 'solana_sodax_needs_data') throw new UnreadSolanaDeposit(checked.unread ?? null, checked.message);
+        fail('unsupported', checked.message);
+      }
+      if (checked.send === 'sodax') {
+        // The decoder hands the details on only beside the reading they were checked for.
+        const data = options.sodaxSolana?.data;
+        if (network !== 'mainnet' || data === undefined) fail('unsupported', SOLANA_SODAX_NEEDS_DATA);
+        return { kind: s.kind, send: 'sodax', network: 'mainnet', deposit: checked.deposit, sodaxData: Uint8Array.from(data as Uint8Array), message };
+      }
       return checked.send === 'sol' ? { kind: s.kind, send: 'sol', network, transfer: checked.transfer, message } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, message };
     }
     case 'solana_message': {
@@ -193,9 +236,18 @@ export function decodeApprovalRequest(s: ApprovalSubject, options: DecodeOptions
       if (!isSuiAddress(s.address)) fail('malformed', 'The Sui address is not canonical');
       const tx = decodeSuiTransactionData(s.bytes);
       const network = ctx.suiNetwork as SuiNetwork;
-      const checked = suiTransaction(tx, s.address, network);
-      if (!checked.ok) fail('unsupported', checked.message);
+      const checked = suiTransaction(tx, s.address, network, Object.hasOwn(options, 'sodaxSui') ? { sodax: options.sodaxSui } : {});
+      if (!checked.ok) {
+        if (checked.unread) throw new UnreadSuiDeposit(checked.unread, checked.message);
+        fail('unsupported', checked.message);
+      }
       const digest = suiTransactionDigest(s.bytes);
+      if (checked.send === 'sodax') {
+        const whole = options.sodaxSui?.wholeCoin;
+        // Only when the deposit is a whole coin's (no split): a split's amount is its own bytes'.
+        const wholeCoin = whole && !tx.commands.some((c) => c.kind === 'SplitCoins') ? { wholeCoin: whole } : {};
+        return { kind: s.kind, send: 'sodax', network: 'mainnet', deposit: checked.deposit, tx, digest, ...wholeCoin };
+      }
       return checked.send === 'sui' ? { kind: s.kind, send: 'sui', network, transfer: checked.transfer, tx, digest } : { kind: s.kind, send: 'token', network, tokenSend: checked.tokenSend, tx, digest };
     }
     case 'sui_message': {

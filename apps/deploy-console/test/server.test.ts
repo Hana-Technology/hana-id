@@ -5,6 +5,9 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ACTION_PATHS, BODY_MAX, type ConsoleActions, type ConsoleData, SECURITY_HEADERS, TOKEN_HEADER, cookieName, cookieValue, guard, startConsoleServer, staticFiles, tokenMatches } from '../src/server.ts';
+import { type NextActions, deployController } from '../src/deploy.ts';
+import { publicNext } from '../src/resume.ts';
+import { tempDir } from './temp.ts';
 
 const TOKEN = 'k'.repeat(20) + 'Q7xZ_2-abcDEFghiJKLmn';
 /** A made-up database password, built here so no fake is written in this file (.gitleaks.toml). */
@@ -81,6 +84,7 @@ describe('the server', () => {
       if (run !== '20261216T140212Z-deploy-all-3f2a1b' || log !== '05-api.log') throw new Error('no');
       return ['line 1'];
     },
+    release: async () => (calls.push('release'), { held: { prs: [], more: 0 } }),
   };
   let cookie: string;
 
@@ -207,6 +211,20 @@ describe('the server', () => {
     expect((await raw(port, '/api/wrangler?env=sandbox-dev', { headers: { cookie } })).status).toBe(200);
     expect(calls.filter((c) => c.startsWith('wrangler')).length).toBe(before + 1);
   });
+
+  it('the Release panel: a GET reads it (no env needed); a HEAD never runs gh; a POST is refused', async () => {
+    const before = calls.filter((c) => c === 'release').length;
+    const h = await raw(port, '/api/release', { method: 'HEAD', headers: { cookie } });
+    expect(h.status).toBe(405);
+    expect(calls.filter((c) => c === 'release').length).toBe(before);
+    const g = await raw(port, '/api/release', { headers: { cookie } });
+    expect(g.status).toBe(200);
+    expect(JSON.parse(g.body)).toEqual({ held: { prs: [], more: 0 } });
+    expect(calls.filter((c) => c === 'release').length).toBe(before + 1);
+    const p = await raw(port, '/api/release', { method: 'POST', headers: { cookie, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
+    expect(p.status).toBe(405);
+    expect(calls.filter((c) => c === 'release').length).toBe(before + 1);
+  });
 });
 
 describe('staticFiles', () => {
@@ -239,7 +257,21 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
       const r = guard({ ...ok, ...change }, 4870);
       expect(r, what).toMatchObject({ ok: false, status });
     }
-    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop']);
+    expect(ACTION_PATHS).toEqual(['/api/deploy/start', '/api/deploy/answer', '/api/deploy/stop', '/api/release/coop', '/api/release/sdk-tag', '/api/release/tarballs', '/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']);
+    // The release steps pass the same guard as the deploy's start, and nothing else under /api/release does.
+    for (const path of ['/api/release/coop', '/api/release/sdk-tag', '/api/release/tarballs']) {
+      expect(guard({ ...ok, path }, 4870), path).toEqual({ ok: true });
+      for (const change of [{ origin: undefined }, { origin: 'https://evil.example' }, { origin: 'null' }, { secFetchSite: 'cross-site' }, { secFetchSite: 'same-site' }, { secFetchSite: 'none' }, { origin: 'http://localhost:4870' }]) expect(guard({ ...ok, path, ...change }, 4870), `${path} ${JSON.stringify(change)}`).toMatchObject({ ok: false, status: 403 });
+      expect(guard({ ...ok, path, host: 'evil.example:4870' }, 4870)).toMatchObject({ ok: false, status: 421 });
+    }
+    for (const p of ['/api/release', '/api/release/coop/', '/api/release/tag', '/api/release/coop?x=1', '/api/release/sdk-tag/', '/api/release/sdk-tag?force=1', '/api/release/retag', '/api/release/publish', '/api/release/tarball']) expect(guard({ ...ok, path: p }, 4870), p).toMatchObject({ ok: false, status: 405 });
+    // Build and Check, and Propose, Approve and Execute, pass the same guard as the deploy's start, and nothing else does.
+    for (const path of ['/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']) {
+      expect(guard({ ...ok, path }, 4870), path).toEqual({ ok: true });
+      for (const change of [{ origin: undefined }, { origin: 'https://evil.example' }, { origin: 'null' }, { secFetchSite: 'cross-site' }, { secFetchSite: 'same-site' }, { secFetchSite: 'none' }, { origin: 'http://localhost:4870' }]) expect(guard({ ...ok, path, ...change }, 4870), `${path} ${JSON.stringify(change)}`).toMatchObject({ ok: false, status: 403 });
+      expect(guard({ ...ok, path, host: 'evil.example:4870' }, 4870)).toMatchObject({ ok: false, status: 421 });
+    }
+    for (const path of ['/api/contract/sign', '/api/contract/vote', '/api/contract', '/api/contract/build/', '/api/contract/propose/', '/api/contract/Execute']) expect(guard({ ...ok, path }, 4870), path).toMatchObject({ ok: false, status: 405 });
   });
 
   let server: Server;
@@ -251,6 +283,15 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     start: (body, token) => (calls.push({ act: 'start', body, token }), token === 'action-token' ? { ok: true, id: 'r1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
     answer: (body, token) => (calls.push({ act: 'answer', body, token }), { ok: false, status: 409, why: 'the plan changed since you read it: read the new one' }),
     stop: (body, token) => (calls.push({ act: 'stop', body, token }), { ok: true }),
+    // As the controller's: the action token, a new one after each start (a used one is stale).
+    coop: (body, token) => (calls.push({ act: 'coop', body, token }), token === 'action-token' ? { ok: true, id: 'k1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    sdkTag: (body, token) => (calls.push({ act: 'sdkTag', body, token }), token === 'action-token' ? { ok: true, id: 's1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    tarballs: (body, token) => (calls.push({ act: 'tarballs', body, token }), token === 'action-token' ? { ok: true, id: 't1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    build: (body, token) => (calls.push({ act: 'build', body, token }), token === 'action-token' ? { ok: true, id: 'b1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    check: (body, token) => (calls.push({ act: 'check', body, token }), token === 'action-token' ? { ok: true, id: 'c1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    propose: (body, token) => (calls.push({ act: 'propose', body, token }), token === 'action-token' ? { ok: true, id: 'p1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    approve: (body, token) => (calls.push({ act: 'approve', body, token }), token === 'action-token' ? { ok: true, id: 'a1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
+    execute: (body, token) => (calls.push({ act: 'execute', body, token }), token === 'action-token' ? { ok: true, id: 'e1' } : { ok: false, status: 403, why: 'reload the page and try again' }),
   };
   const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
   beforeAll(async () => {
@@ -308,6 +349,114 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     expect(calls.length).toBe(before);
   });
 
+  it('the COOP check: its path reaches its own action only, with the body and token as sent', async () => {
+    const r = await post('/api/release/coop', own(), JSON.stringify({ env: 'sandbox-dev' }));
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body)).toEqual({ ok: true, id: 'k1' });
+    expect(calls.at(-1)).toEqual({ act: 'coop', body: { env: 'sandbox-dev' }, token: 'action-token' });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(r.headers[k]).toBe(v);
+  });
+
+  for (const [path, act] of [['/api/release/coop', 'coop'], ['/api/release/sdk-tag', 'sdkTag'], ['/api/release/tarballs', 'tarballs']] as const) it(`${path} is guarded exactly like the deploy start: a wrong Origin, no token or a stale token is refused`, async () => {
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    const before = calls.length;
+    const refused: [string, Record<string, string>, number][] = [
+      ['another site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
+      ['another site, no Sec-Fetch-Site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': '' }, 403],
+      ['another port of 127.0.0.1', { ...own(), origin: 'http://127.0.0.1:1', 'sec-fetch-site': 'same-site' }, 403],
+      ['localhost for 127.0.0.1', { ...own(), origin: `http://localhost:${port}` }, 403],
+      ['no Origin', (({ origin: _o, ...h }) => h)(own()), 403],
+      ['a link or the address bar', { ...own(), 'sec-fetch-site': 'none' }, 403],
+      ['a form post (text/plain)', { ...own(), 'content-type': 'text/plain' }, 415],
+      ['no cookie', (({ cookie: _c, ...h }) => h)(own()), 401],
+      ["another session's cookie", { ...own(), cookie: `${cookieName(port)}=${'x'.repeat(43)}` }, 401],
+      ['DNS rebinding', { ...own(), host: `rebind.evil.example:${port}` }, 421],
+    ];
+    for (const [what, headers, status] of refused) {
+      const h = Object.fromEntries(Object.entries(headers).filter(([, v]) => v !== ''));
+      expect((await post(path, h, body)).status, what).toBe(status);
+    }
+    // A body over 4 KiB or not JSON never reaches the action.
+    expect((await post(path, own(), JSON.stringify({ env: 'x'.repeat(BODY_MAX) }))).status).toBe(413);
+    expect((await post(path, own(), '{not json')).status).toBe(400);
+    expect(calls.length).toBe(before);
+    // No token, or a stale one: the action refuses.
+    const noToken = (({ [TOKEN_HEADER]: _t, ...h }) => h)(own());
+    expect((await post(path, noToken, body)).status).toBe(403);
+    expect(calls.at(-1)).toMatchObject({ act, token: undefined });
+    expect((await post(path, { ...own(), [TOKEN_HEADER]: 'action-token-stale' }, body)).status).toBe(403);
+    for (const method of ['GET', 'HEAD']) expect((await raw(port, path, { method, headers: { cookie } })).status, method).toBe(405);
+    for (const method of ['PUT', 'DELETE']) expect((await raw(port, path, { method, headers: own() })).status, method).toBe(405);
+  });
+
+  it('the SDK tag and the tarballs: each path reaches its own action only, with the body and token as sent', async () => {
+    for (const [path, act, id] of [['/api/release/sdk-tag', 'sdkTag', 's1'], ['/api/release/tarballs', 'tarballs', 't1']] as const) {
+      const r = await post(path, own(), JSON.stringify({ env: 'sandbox-dev' }));
+      expect(r.status, path).toBe(200);
+      expect(JSON.parse(r.body)).toEqual({ ok: true, id });
+      expect(calls.at(-1)).toEqual({ act, body: { env: 'sandbox-dev' }, token: 'action-token' });
+    }
+  });
+
+  it('Build and Check: each path reaches its own action only, with the body and token as sent', async () => {
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    const b = await post('/api/contract/build', own(), body);
+    expect(b.status).toBe(200);
+    expect(JSON.parse(b.body)).toEqual({ ok: true, id: 'b1' });
+    expect(calls.at(-1)).toEqual({ act: 'build', body: { env: 'sandbox-dev' }, token: 'action-token' });
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(b.headers[k]).toBe(v);
+    const c = await post('/api/contract/check', own(), body);
+    expect(JSON.parse(c.body)).toEqual({ ok: true, id: 'c1' });
+    expect(calls.at(-1)).toEqual({ act: 'check', body: { env: 'sandbox-dev' }, token: 'action-token' });
+  });
+
+  it('Propose, Approve and Execute: each path reaches its own action only, with the body and token as sent', async () => {
+    for (const [path, act, id, sent] of [
+      ['/api/contract/propose', 'propose', 'p1', { env: 'sandbox-dev', member: 'hana-id-council-a-dev1.testnet' }],
+      ['/api/contract/approve', 'approve', 'a1', { env: 'sandbox-dev', member: 'hana-id-council-b-dev1.testnet', proposal: 7 }],
+      ['/api/contract/execute', 'execute', 'e1', { env: 'sandbox-dev' }],
+    ] as const) {
+      const r = await post(path, own(), JSON.stringify(sent));
+      expect(r.status, path).toBe(200);
+      expect(JSON.parse(r.body)).toEqual({ ok: true, id });
+      expect(calls.at(-1)).toEqual({ act, body: sent, token: 'action-token' });
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) expect(r.headers[k]).toBe(v);
+    }
+  });
+
+  it('Build and Check, and Propose, Approve and Execute, are guarded exactly like the deploy actions: a wrong Origin, no token or a stale token is refused', async () => {
+    const body = JSON.stringify({ env: 'sandbox-dev' });
+    for (const path of ['/api/contract/build', '/api/contract/check', '/api/contract/propose', '/api/contract/approve', '/api/contract/execute']) {
+      const before = calls.length;
+      const refused: [string, Record<string, string>, number][] = [
+        ['another site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, 403],
+        ['another site, no Sec-Fetch-Site', { ...own(), origin: 'https://evil.example', 'sec-fetch-site': '' }, 403],
+        ['another port of 127.0.0.1', { ...own(), origin: 'http://127.0.0.1:1', 'sec-fetch-site': 'same-site' }, 403],
+        ['localhost for 127.0.0.1', { ...own(), origin: `http://localhost:${port}` }, 403],
+        ['no Origin', (({ origin: _o, ...h }) => h)(own()), 403],
+        ['a link or the address bar', { ...own(), 'sec-fetch-site': 'none' }, 403],
+        ['a form post (text/plain)', { ...own(), 'content-type': 'text/plain' }, 415],
+        ['no cookie', (({ cookie: _c, ...h }) => h)(own()), 401],
+        ['another session\'s cookie', { ...own(), cookie: `${cookieName(port)}=${'x'.repeat(43)}` }, 401],
+        ['DNS rebinding', { ...own(), host: `rebind.evil.example:${port}` }, 421],
+      ];
+      for (const [what, headers, status] of refused) {
+        const h = Object.fromEntries(Object.entries(headers).filter(([, v]) => v !== ''));
+        expect((await post(path, h, body)).status, `${path}: ${what}`).toBe(status);
+      }
+      // A body over 4 KiB or not JSON never reaches the action.
+      expect((await post(path, own(), JSON.stringify({ env: 'x'.repeat(BODY_MAX) }))).status).toBe(413);
+      expect((await post(path, own(), '{not json')).status).toBe(400);
+      expect(calls.length, path).toBe(before);
+      // No token, or a stale one (the token of a page loaded before the last start): the action refuses.
+      const noToken = (({ [TOKEN_HEADER]: _t, ...h }) => h)(own());
+      expect((await post(path, noToken, body)).status, `${path}: no token`).toBe(403);
+      expect(calls.at(-1)).toMatchObject({ token: undefined });
+      expect((await post(path, { ...own(), [TOKEN_HEADER]: 'action-token-stale' }, body)).status, `${path}: stale token`).toBe(403);
+      for (const method of ['GET', 'HEAD']) expect((await raw(port, path, { method, headers: { cookie } })).status, `${path} ${method}`).toBe(405);
+    }
+  });
+
   it("an action's refusal is its status and why", async () => {
     const r = await post('/api/deploy/answer', own(), JSON.stringify({ id: 'r1' }));
     expect(r.status).toBe(409);
@@ -320,9 +469,52 @@ describe('the deploy actions: CSRF-proof POSTs only', () => {
     try {
       const c = ((await raw(s2.port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
       expect((await raw(s2.port, '/api/deploy?env=sandbox-dev', { headers: { cookie: c } })).status).toBe(404);
-      expect((await raw(s2.port, '/api/deploy/start', { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status).toBe(404);
+      for (const path of ['/api/deploy/start', '/api/release/coop', '/api/release/sdk-tag', '/api/release/tarballs', '/api/contract/build', '/api/contract/check']) expect((await raw(s2.port, path, { method: 'POST', headers: { cookie: c, origin: `http://127.0.0.1:${s2.port}`, 'content-type': 'application/json' }, body: '{}' })).status, path).toBe(404);
     } finally {
       await new Promise<void>((r) => s2.server.close(() => r()));
     }
+  });
+});
+
+describe('a lost run\'s Resume through the server: the step is the server\'s own', () => {
+  let server: Server;
+  let port: number;
+  let cookie: string;
+  const ran: { argv: readonly string[]; expect: unknown }[] = [];
+  const HEAD = 'c8ff3d79263eba24ea8dbc9bda3382f6966fff92';
+  const next: NextActions = { resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] }, expect: { head: HEAD, tree: 'b'.repeat(40) } };
+  const c = deployController({
+    envs: () => ['sandbox-dev'],
+    runningElsewhere: () => false,
+    next: () => next,
+    lockDir: () => tempDir(),
+    echo: () => undefined,
+    recorder: () => ({ onEvent: () => undefined, log: () => undefined, logDir: () => '/nowhere', id: () => null, finish: () => undefined }) as never,
+    deployEnv: async (argv, deps) => (ran.push({ argv, expect: deps?.expect }), 0),
+  });
+  const actions: ConsoleActions = { state: (env) => ({ ...c.state(env), next: publicNext(next) }), start: c.start, answer: c.answer, stop: c.stop, build: (b, t) => c.startContract('contract-prepare', b, t), check: (b, t) => c.startContract('contract-verify', b, t), propose: (b, t) => c.startSigning('contract-propose', b, t), approve: (b, t) => c.startSigning('contract-approve', b, t), execute: (b, t) => c.startSigning('contract-execute', b, t), coop: (b, t) => c.startRelease('coop-canary', b, t), sdkTag: (b, t) => c.startRelease('sdk-tag', b, t), tarballs: (b, t) => c.startRelease('sdk-tarballs', b, t) };
+  const data: ConsoleData = { envs: () => ['sandbox-dev'], landed: async () => ({}), wrangler: async () => ({}), contract: async () => ({}), runs: async () => ({}), log: async () => [] };
+  beforeAll(async () => {
+    const s = await startConsoleServer({ token: TOKEN, port: 0, data, actions });
+    server = s.server;
+    port = s.port;
+    cookie = ((await raw(port, `/?t=${TOKEN}`)).headers['set-cookie'] as string[])[0]!.split(';')[0]!;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+  const headers = () => ({ cookie, origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', [TOKEN_HEADER]: c.state('sandbox-dev').token });
+
+  it('the page never gets the commit binding; a crafted step is refused, a crafted commit ignored', async () => {
+    const page = (await raw(port, '/api/deploy?env=sandbox-dev', { headers: { cookie } })).body;
+    expect(JSON.parse(page).next).toEqual({ resume: 'pages', checks: true, lost: { line: 'The last deploy stopped without finishing.', recovery: [] } });
+    expect(page).not.toContain(HEAD);
+    for (const from of ['files', 'api', 'check', 'pages --only api', 'install']) {
+      const r = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from }) });
+      expect(r.status, from).toBe(from === 'pages --only api' || from === 'install' ? 400 : 409);
+    }
+    expect(ran).toEqual([]);
+    const ok = await raw(port, '/api/deploy/start', { method: 'POST', headers: headers(), body: JSON.stringify({ env: 'sandbox-dev', kind: 'resume', from: 'pages', expect: { head: 'f'.repeat(40), tree: 'f'.repeat(40) }, head: 'f'.repeat(40) }) });
+    expect(ok.status).toBe(200);
+    await c.idle();
+    expect(ran).toEqual([{ argv: ['sandbox-dev', '--strict', '--from', 'pages'], expect: { head: HEAD, tree: 'b'.repeat(40) } }]);
   });
 });

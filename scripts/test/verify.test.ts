@@ -3,7 +3,7 @@
 // CI's commands; and the pre-push hook's branch filter and refusals, as functions and as the shell hook git runs, in
 // temp git repositories.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,7 @@ import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
 type Pkg = { name: string; dir: string; deps: string[] };
-type Reads = Map<string, { code: Set<string>; test: Set<string> }>;
+type Reads = Map<string, { code: Set<string>; test: Set<string>; run?: Set<string> }>;
 type Selection = { all: true; reason: string } | { all: false; names: string[]; reason: string };
 type Cmd = { cmd: string; args: string[]; cwd: string; env: Record<string, string>; retry?: 'vitest' | 'playwright' | 'cargo' };
 type Stack = { browser: string; base: number; ports: number[] };
@@ -24,7 +24,7 @@ type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?:
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
 type Run = { done: Promise<StepOut>; stop: (o?: { now?: boolean }) => void };
 type FailureRecord = { step: string; title: string; run: string; tests: string[]; log: string | null; evidence: string | null; refuses: string | null };
-type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
+type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; e2e: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
 type CarriedPart = { fingerprint: string; startedAt: string; finishedAt: string; run: string; flaky: string[] };
 type State = { head: string; tree: string; clean: boolean; dir: string };
 type Mode = 'quick' | 'default' | 'full';
@@ -108,6 +108,8 @@ interface VerifyModule {
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
+  sandboxTmp(home?: string): string;
+  ensureSandboxTmp(dir?: string, o?: { uid?: number }): string;
   sandboxCachePath(version?: string, home?: string): string;
   sandboxCopies(checkout: string, version?: string): string[];
   sandboxBinary(o?: { env?: Record<string, string | undefined>; platform?: string; cache?: string; checkouts?: () => string[]; hash?: (path: string) => string }):
@@ -122,8 +124,9 @@ interface VerifyModule {
   loadShare(cpus: number, load: number): number;
   parseWorkers(value: string | undefined): number | null;
   E2E_MIN_WORKERS: number;
-  unitWorkers(cpus: number, load?: number, override?: number | null): number | null;
+  unitWorkers(cpus: number, load?: number, override?: number | null): number;
   UNIT_MIN_WORKERS: number;
+  UNIT_WORKERS_PER_CORE: number;
   WORKERS_ENV: string;
   sandboxBinaries(root?: string): string[];
   STACK_PORT_OFFSETS: readonly number[];
@@ -268,7 +271,19 @@ describe('package selection (synthetic workspace)', () => {
     expect(sel('packages/base/src/a.ts')).toEqual(['base', 'mid', 'top', 'builder', 'after-builder', 'tester']);
     expect(sel('packages/mid/src/a.ts')).toEqual(['mid', 'top', 'builder', 'after-builder']);
     expect(sel('apps/top/src/a.ts')).toEqual(['top']);
-    expect(sel('apps/tester/test/a.test.ts')).toEqual(['tester', 'after-tester']);
+    // A change to a package's tests runs that package only: nothing imports a test.
+    expect(sel('apps/tester/test/a.test.ts')).toEqual(['tester']);
+    expect(sel('packages/base/test/a.test.ts')).toEqual(['base']);
+    // A test file another package's tests name runs that package too.
+    expect(sel('packages/base/test/helpers.ts')).toEqual(['base', 'tester']);
+  });
+
+  it("a path a package's script names reaches that path only, not the package it is in", () => {
+    const withRun = new Map([...reads].map(([n, r]) => [n, { ...r, run: new Set<string>() }]));
+    withRun.get('top')!.run.add('packages/loner/build.ts');
+    const s = (...files: string[]) => names(V.selectPackages(files, pkgs, withRun));
+    expect(s('packages/loner/build.ts')).toEqual(['top', 'loner']);
+    expect(s('packages/loner/other.ts')).toEqual(['loner']);
   });
 
   it('a doc outside the packages: the packages that name it or a dir above it, nothing transitive', () => {
@@ -313,7 +328,8 @@ describe("package selection (this repo's workspace)", () => {
     const leaf = sel('examples/identity-verify/src/verify.ts');
     expect(leaf.all).toBe(false);
     expect(has(leaf, '@hana-id/example-identity-verify')).toBe(true);
-    for (const n of ['@hana-id/api', '@hana-id/web', '@hana-id/core', '@hana-id/admin']) expect(has(leaf, n), n).toBe(false);
+    // Not the packages built on nothing it touches; the ones with a test that walks the whole checkout run (below).
+    for (const n of ['@hana-id/admin', '@hana-id/react', '@hana-id/sodax', '@hana-id/demo']) expect(has(leaf, n), n).toBe(false);
     expect(has(sel('packages/react/src/index.ts'), '@hana-id/react-on-react18')).toBe(true);
   });
 
@@ -434,7 +450,7 @@ describe('the plan', () => {
   it('a change to the verify or CI definitions runs every job', () => {
     for (const f of ['scripts/verify.mjs', '.githooks/pre-push', '.github/workflows/ci.yml']) {
       const p = plan('default', [f]);
-      expect(p.jobs, f).toEqual({ rust: true, web: true, evm: true });
+      expect(p.jobs, f).toEqual({ rust: true, web: true, e2e: true, evm: true });
       expect(p.selection.all, f).toBe(true);
     }
   });
@@ -524,6 +540,47 @@ describe('the plan', () => {
     for (const id of ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest']) expect(step(p, id).run[0]!.cwd).toBe('contracts/integration-tests');
   });
 
+  it('sandbox e2e: every cargo test that starts a sandbox runs with TMPDIR in one fixed folder, so the crate\'s port lock files stay out of the shared temp folder', () => {
+    const p = plan('full', null);
+    // Per user, beside the binary cache, whatever TMPDIR says (unset over SSH it would be the shared /tmp).
+    expect(V.sandboxTmp()).toBe(join(homedir(), '.cache', 'hana-id', 'near-sandbox-tmp'));
+    expect(V.sandboxTmp('/h')).toBe('/h/.cache/hana-id/near-sandbox-tmp');
+    const starts = p.steps.filter((s) => /^sandbox(?:-|$)/u.test(s.id)).flatMap((s) => s.run).filter((c) => c.cmd === 'cargo' && c.args.includes('--no-fail-fast'));
+    expect(starts.length).toBe(4);
+    for (const c of starts) expect(c.env).toEqual({ TMPDIR: V.sandboxTmp() });
+    // The failed tests' one rerun keeps the command's env.
+    expect(V.cargoRerun(starts[0]!, { target: ['--test', 'e2e'], names: ['a'] }).env).toEqual({ TMPDIR: V.sandboxTmp() });
+  });
+
+  describe('ensureSandboxTmp: a real folder of this user, 0700', () => {
+    const mode = (d: string) => statSync(d).mode & 0o777;
+    it('creates it at 0700, parents included', () => {
+      const d = join(testTempDir('sbt-'), 'a', 'b');
+      expect(V.ensureSandboxTmp(d)).toBe(d);
+      expect(mode(d)).toBe(0o700);
+    });
+    it('tightens an existing 0755 folder and keeps what is in it', () => {
+      const d = testTempDir('sbt-');
+      chmodSync(d, 0o755);
+      writeFileSync(join(d, 'near-sandbox-port1.lock'), '');
+      V.ensureSandboxTmp(d);
+      expect(mode(d)).toBe(0o700);
+      expect(existsSync(join(d, 'near-sandbox-port1.lock'))).toBe(true);
+    });
+    it('refuses a link, even to a folder, and a file', () => {
+      const root = testTempDir('sbt-');
+      mkdirSync(join(root, 'real'));
+      symlinkSync(join(root, 'real'), join(root, 'link'));
+      expect(() => V.ensureSandboxTmp(join(root, 'link'))).toThrow(/not a folder/u);
+      writeFileSync(join(root, 'file'), '');
+      expect(() => V.ensureSandboxTmp(join(root, 'file'))).toThrow();
+    });
+    it('refuses a folder another user owns', () => {
+      const d = testTempDir('sbt-');
+      expect(() => V.ensureSandboxTmp(d, { uid: statSync(d).uid + 1 })).toThrow(/owned by uid/u);
+    });
+  });
+
   it('sandbox e2e without a working cargo: tests/*.rs and tests/*/main.rs, as Cargo discovers them', () => {
     const root = testTempDir('hana-verify-sandbox-');
     const tests = join(root, 'contracts/integration-tests/tests');
@@ -575,7 +632,8 @@ describe('the plan', () => {
     const p = plan('quick', ['docs/operations.md']);
     const unit = step(p, 'unit').run;
     expect(unit).toHaveLength(1);
-    expect(unit[0]!.env).toEqual({ CI: 'true', HANA_TEST_RETRY: '1' });
+    // 8 cores, 4 packages side by side: 4 vitest workers each (2 a core in all, unitWorkers).
+    expect(unit[0]!.env).toEqual({ CI: 'true', HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '4' });
     expect(unit[0]!.args).toContain('--workspace-concurrency=4');
     expect(p.steps.some((s) => s.id === 'unit-api')).toBe(false);
     expect(unit[0]!.args).toContain('@hana-id/scripts');
@@ -590,7 +648,7 @@ describe('the plan', () => {
 
   it(`unit tests: the API's suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)`, () => {
     const all = plan('full', null);
-    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1' }]]);
+    expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '4' }]]);
     expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
     expect(step(all, 'unit').title).toBe(`unit tests (all packages but ${V.UNIT_LEAD})`);
     // A selection with the API in it: the API alone, the rest by name without it, every one of them once.
@@ -647,7 +705,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
     expect(cmds('secrets')).toContain('gitleaks git --no-banner --redact --config .gitleaks.toml --exit-code 1 .');
     expect(yml).toContain('node scripts/secret-scan-selftest.mjs ./gitleaks');
     expect(cmds('secrets')).toContain('node scripts/secret-scan-selftest.mjs gitleaks');
-    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r test', 'pnpm install --frozen-lockfile']) {
+    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r --no-bail test', 'pnpm install --frozen-lockfile']) {
       expect(yml, c).toContain(`run: ${c}`);
     }
     expect(cmds('contract')).toEqual(['cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm']);
@@ -760,8 +818,8 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4920, 4921, 4930, 4931, 4932, 4933, 4934, 4935, 4940 in use/u);
-    expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4914, 4920, 4921, 4930, 4931, 4932, 4933, 4934, 4935, 4936, 4937, 4938, 4939, 4940 in use/u);
+    expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4954, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
     expect(err).not.toContain('chromium');
@@ -1391,32 +1449,46 @@ describe('Playwright workers: load-aware, or set by HANA_E2E_WORKERS (D985)', ()
   });
 });
 
-describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', () => {
+describe('unit-test workers: at most 2 a core in all, load-aware, or set by HANA_TEST_WORKERS (D985)', () => {
   const pkgs = V.workspacePackages();
   const reads = V.scanReads(pkgs);
   const unitSteps = (p: Plan) => p.steps.filter((s) => s.id === 'unit' || s.id === 'unit-api');
   const envOf = (p: Plan) => unitSteps(p).map((s) => s.run[0]!.env.HANA_TEST_WORKERS ?? null);
 
-  it('up to half the cores busy: vitest\'s own number, as on an idle machine', () => {
-    for (const load of [0, 4, 8]) expect(V.unitWorkers(16, load)).toBeNull();
-    expect(V.unitWorkers(1, 0)).toBeNull();
+  it('up to half the cores busy: the packages side by side share 2 workers a core (5 each on the mini\'s 10 cores, not vitest\'s 9)', () => {
+    expect(V.UNIT_WORKERS_PER_CORE).toBe(2);
+    expect(V.UNIT_CONCURRENCY).toBe(4);
+    for (const load of [0, 2, 5]) expect(V.unitWorkers(10, load)).toBe(5);
+    for (const load of [0, 4, 8]) expect(V.unitWorkers(16, load)).toBe(8);
+    // In all, never more than 2 a core (vitest's own number would be 4 × 9 = 36 on 10 cores, 4 × 15 = 60 on 16).
+    for (const cpus of [1, 2, 3, 4, 8, 10, 12, 16, 24, 64]) {
+      expect(V.unitWorkers(cpus, 0) * V.UNIT_CONCURRENCY, `${cpus} cores`).toBeLessThanOrEqual(Math.max(V.UNIT_CONCURRENCY, cpus * V.UNIT_WORKERS_PER_CORE));
+      expect(V.unitWorkers(cpus, 0), `${cpus} cores`).toBeGreaterThanOrEqual(1);
+    }
+    // Small machines: at least 1, never more than vitest's own number (the cores less one).
+    expect(V.unitWorkers(1, 0)).toBe(1);
+    expect(V.unitWorkers(2, 0)).toBe(1);
+    expect(V.unitWorkers(3, 0)).toBe(1);
+    expect(V.unitWorkers(4, 0)).toBe(2);
   });
 
-  it('from there to every core busy, fewer workers per package in step (of the cores less one), never under 2 unless vitest\'s own number is less', () => {
-    expect(V.unitWorkers(16, 9)).toBe(13);
-    expect(V.unitWorkers(16, 12)).toBe(7);
-    expect(V.unitWorkers(16, 14)).toBe(3);
+  it('from there to every core busy, fewer workers per package in step (of that cap), never under 2 unless the cap is less', () => {
+    expect(V.unitWorkers(16, 9)).toBe(7);
+    expect(V.unitWorkers(16, 12)).toBe(4);
+    expect(V.unitWorkers(16, 14)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.unitWorkers(16, 16)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.unitWorkers(16, 180)).toBe(V.UNIT_MIN_WORKERS);
     expect(V.UNIT_MIN_WORKERS).toBe(2);
-    // On 1 or 2 cores vitest's own number is 1, under the floor: it stays 1.
+    // On 1 or 2 cores vitest's own number (and the cap) is 1, under the floor: it stays 1.
     expect(V.unitWorkers(2, 40)).toBe(1);
     expect(V.unitWorkers(1, 40)).toBe(1);
-    expect(V.unitWorkers(3, 40)).toBe(V.UNIT_MIN_WORKERS);
+    // On 3 cores the cap is 1 (2 a core × 3 cores / 4 packages, rounded down): it stays 1.
+    expect(V.unitWorkers(3, 40)).toBe(1);
+    expect(V.unitWorkers(4, 40)).toBe(V.UNIT_MIN_WORKERS);
     // Never more than vitest's own number (the cores less one, at least 1).
     for (const cpus of [1, 2, 16]) {
       const own = Math.max(cpus - 1, 1);
-      for (let load = 0; load <= 40; load++) expect(V.unitWorkers(cpus, load) ?? own, `${cpus} cores, load ${load}`).toBeLessThanOrEqual(own);
+      for (let load = 0; load <= 40; load++) expect(V.unitWorkers(cpus, load), `${cpus} cores, load ${load}`).toBeLessThanOrEqual(own);
     }
   });
 
@@ -1432,12 +1504,12 @@ describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', ()
   it('the plan gives the unit steps (only) the number; the same commands otherwise, so the same tests run', () => {
     const at = (o: { load?: number; testWorkers?: number | null }) => V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 16, forge: true, evmDeps: true, anvil: true, portBase: 4830, load: o.load, testWorkers: o.testWorkers });
     const idle = at({});
-    expect(envOf(idle)).toEqual([null, null]);
-    expect(idle.testWorkers).toBeNull();
+    expect(envOf(idle)).toEqual(['8', '8']);
+    expect(idle.testWorkers).toBe(8);
     const busy = at({ load: 30 });
     expect(envOf(busy)).toEqual(['2', '2']);
     expect(busy.testWorkers).toBe(2);
-    expect(envOf(at({ load: 12 }))).toEqual(['7', '7']);
+    expect(envOf(at({ load: 12 }))).toEqual(['4', '4']);
     expect(envOf(at({ load: 0, testWorkers: 4 }))).toEqual(['4', '4']);
     // Nothing else changes: every step's commands, arguments and env, but for the workers (Playwright's are load-aware too).
     const strip = (p: Plan) => p.steps.map((s) => ({ ...s, run: s.run.map((c) => ({ ...c, args: c.args.filter((a) => !a.startsWith('--workers=')), env: Object.fromEntries(Object.entries(c.env).filter(([k]) => k !== 'HANA_TEST_WORKERS')) })) }));
@@ -1451,6 +1523,22 @@ describe('unit-test workers: load-aware, or set by HANA_TEST_WORKERS (D985)', ()
     expect(R.verifyRetry({ HANA_TEST_WORKERS: '3' })).toEqual({});
     expect(R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '3' }).maxWorkers).toBe(3);
     expect(R.verifyRetry({ HANA_TEST_RETRY: '1' })).not.toHaveProperty('maxWorkers');
+  });
+
+  it('under verify a test\'s limit is 15 s, not vitest\'s 5 s, unless its config sets its own after the spread', () => {
+    expect(R.VERIFY_TEST_TIMEOUT).toBe(15_000);
+    expect(R.verifyRetry({ HANA_TEST_RETRY: '1' }).testTimeout).toBe(15_000);
+    expect(R.verifyRetry({})).not.toHaveProperty('testTimeout');
+    // A config's own testTimeout comes after `...verifyRetry()`, so it wins (a longer limit is never cut to 15 s).
+    const configs = spawnSync('git', ['ls-files', '*vitest*.config.*', '*vite.config.*'], { cwd: repoRoot, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    const wrong = configs.filter((f) => {
+      const text = readFileSync(join(repoRoot, f), 'utf8');
+      const spread = text.indexOf('...verifyRetry()');
+      const own = text.indexOf('testTimeout');
+      return spread >= 0 && own >= 0 && own < spread;
+    });
+    expect(configs.length).toBeGreaterThan(30);
+    expect(wrong).toEqual([]);
     expect(() => R.verifyRetry({ HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: 'many' })).toThrow(/HANA_TEST_WORKERS must be a whole number/u);
   });
 });
@@ -2002,7 +2090,8 @@ process.exit(101);
 });
 
 type RetryModule = {
-  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; reporters?: unknown[]; maxWorkers?: number };
+  verifyRetry(env?: Record<string, string | undefined>): { retry?: number; testTimeout?: number; reporters?: unknown[]; maxWorkers?: number };
+  VERIFY_TEST_TIMEOUT: number;
   parseTestWorkers(value: string | undefined): number | null;
   retryReporter(path: string | null, root?: string): { onTestCaseResult(t: unknown): void; onTestRunEnd(modules: unknown[], unhandled?: unknown[]): void };
 };

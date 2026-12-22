@@ -8,7 +8,7 @@ import { LOCALHOST_WILDCARD, isDevEnv, isLoopbackOrigin, isTestApp, originAllowe
  * What may appear in a CSP source list and the inlined config: a bare lowercase http(s) origin, or the localhost
  * wildcard. Anything else in D1 (whitespace, `;`, `,`, quotes, paths) is dropped rather than injected into a header.
  */
-const SAFE_ORIGIN_RE = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:\d{1,5})?$/u;
+export const SAFE_ORIGIN_RE = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)(:\d{1,5})?$/u;
 
 /** At most this many origins per app are served (frame-ancestors and the inlined config). */
 export const MAX_APP_ORIGINS = 20;

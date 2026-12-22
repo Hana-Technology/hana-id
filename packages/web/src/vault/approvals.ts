@@ -14,6 +14,12 @@
 //
 // Accepted only from the popup in use (the one this vault opened, or the partner-opened one it adopted), with
 // `event.origin === authOrigin`:
+//   hana:approve-takes   → {own: 2}, immediately before a hello: that window takes the wide `ownAddresses` (sui,
+//                          solana); {own: 3} (M6g): also a Solana-signed Sodax deposit's details (`sodaxData`). Only
+//                          noted for the hello that follows from the same window. A request that needs the wide form
+//                          (a Sui-signed Sodax deposit: 2 or more; a Solana-signed one: 3) is never sent to a window
+//                          that didn't say so: it ends `reload` (4100 sui_reload / solana_reload); every other request
+//                          goes to such a window as today
 //   hana:approve-hello   → the popup is ready: send the head of the queue (also how a partner-opened popup is adopted)
 //   hana:approve-result  → {id, approved, digest} for the request on show (pending, < 5 min old, digest matches)
 //                          D1054: every result is answered hana:approve-answered {id, outcome} (`approved` only when
@@ -65,6 +71,9 @@ import {
   type OwnAddresses,
   parseWindowMessage,
   type FrameSite,
+  type SodaxDataHex,
+  type SodaxSuiWholeCoinAmount,
+  suiWholeCoinField,
 } from '@hana-id/core';
 import type { MainnetDemoPriceBook } from '@hana-id/core/mainnet-demo-prices';
 import type { AutoApprovePolicyV1 } from '@hana-id/core/policy';
@@ -76,9 +85,10 @@ import { type Timers, type WindowMessageEvent, type WindowRef, randomHex128 } fr
 /**
  * How a request ended. Not approved: `rejected` (Reject pressed), `window_closed` (the window closed with it on show),
  * `timed_out` (its 5 min), `unmatched` (an Approve or Allow whose digest didn't match: none of the three) and
- * `cancelled` (logout, session end: 4900, not 4001).
+ * `cancelled` (logout, session end: 4900, not 4001). `reload`: a request that needs the wide `ownAddresses` (a
+ * Sui-signed Sodax deposit) and a window that never said it takes them (hana:approve-takes): never shown, 4100.
  */
-export type ApprovalOutcome = 'approved' | NotApproved | 'cancelled';
+export type ApprovalOutcome = 'approved' | NotApproved | 'cancelled' | 'reload';
 /** The outcomes that end a request 4001 (vault.ts `notApproved`). */
 export type NotApproved = 'rejected' | 'window_closed' | 'timed_out' | 'unmatched';
 
@@ -144,11 +154,50 @@ interface SignItem extends BaseItem {
    * sodaxOwnAddresses): sent as `ownAddresses`, so every other request is the message older windows take.
    */
   ownAddresses?: OwnAddresses;
+  /**
+   * The wide form (`sui`, `solana`), only for a request that needs it: sent in place of `ownAddresses` only to a window
+   * that said it takes it (hana:approve-takes); any other window gets `ownAddresses`, exactly today's message.
+   */
+  ownAddressesWide?: OwnAddresses;
+  /**
+   * What the window must have said it takes (hana:approve-takes `own`), else `reload`: 2 for a Sui-signed Sodax
+   * deposit (the wide form), 3 for a Solana-signed one (the wide form and its details).
+   */
+  needsTakes?: 2 | 3;
+  /** M6g: a Solana-signed Sodax deposit's details, sent only beside the wide form to a window that said `own: 3`. */
+  sodaxData?: SodaxDataHex;
+  /** M5g: a whole coin's amount as both providers gave it, sent only beside the wide form (WindowOwnAddresses). */
+  suiWholeCoin?: SodaxSuiWholeCoinAmount;
   /** D896: its partner labels were stale once and a fresh read was asked for (only once per request). */
   labelsRead?: true;
   /** D1144: counted as shown (only once per request). */
   shownCounted?: true;
 }
+
+/**
+ * What the vault tells the window about the user's own addresses beside one request (vault.ts): today's form for every
+ * window, the wide form for a window that takes it, and whether the request can't be shown without it.
+ */
+export interface WindowOwnAddresses {
+  /** Today's `{evm, stellar}` (null: no field), sent to a window that didn't say it takes the wide form. */
+  readonly narrow: OwnAddresses | null;
+  /** The wide form, only when the request needs it (null: `narrow` goes to every window). */
+  readonly wide: OwnAddresses | null;
+  /** A Sui-signed Sodax deposit: refused (`reload`) rather than sent to a window without the wide form. */
+  readonly needsTakes: boolean;
+  /**
+   * M5g: a Sui deposit of whole coins, the amount the vault read for exactly its coins from both mainnet providers:
+   * sent as `suiWholeCoin` only with the wide form, to a window that takes it (`needsTakes` keeps it from any other).
+   */
+  readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
+  /**
+   * M6g: a Solana-signed Sodax deposit's details (the request's own `sodaxData`), only beside the wide form: the request
+   * then needs a window that said `own: 3`, and the details go to no other.
+   */
+  readonly sodaxData?: SodaxDataHex;
+}
+
+const copyOwn = (o: OwnAddresses): OwnAddresses => ({ evm: o.evm, stellar: o.stellar, ...(o.sui !== undefined ? { sui: o.sui } : {}), ...(o.solana !== undefined ? { solana: o.solana } : {}) });
 
 /** `item.paused()`, as a plain boolean: a check that throws shows no line. */
 function pausedNow(item: SignItem): boolean {
@@ -236,6 +285,8 @@ export interface ApprovalDeps {
   testApp?: boolean;
   /** Whether that test app has the mainnet demo on, as last read: the popup's note then says what the demo allows. */
   mainnetDemo?: () => boolean;
+  /** Whether the vault's one Sonic switch is on too (only with `mainnetDemo`): the popup's lists then name Sonic. */
+  mainnetDemoSonic?: () => boolean;
   open(url: string, name: string, features: string): WindowRef | null;
   launcher: Launcher;
   timers: Timers;
@@ -292,11 +343,20 @@ export class Approvals {
   private waiting = false;
   /** D1054: the popup in use was told this vault answers every result (hana:approve-confirms). */
   private confirmsTold = false;
+  /** The window whose hana:approve-takes came last, until its hello (messages from one window arrive in order). */
+  private takesFrom: unknown = null;
+  /** What the popup in use said it takes, right before its last hello (hana:approve-takes `own`); 0: nothing. */
+  private takes: 0 | 2 | 3 = 0;
+  /** What the window whose hana:approve-takes came last said it takes, until its hello. */
+  private takesOwn: 0 | 2 | 3 = 0;
 
   constructor(private readonly d: ApprovalDeps) {}
 
   /** Queues a sign request for approval. */
-  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean, ownAddresses?: OwnAddresses | null): Promise<ApprovalOutcome> {
+  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean, ownAddresses?: OwnAddresses | WindowOwnAddresses | null): Promise<ApprovalOutcome> {
+    // A bare OwnAddresses is today's form only (its two keys), for every window.
+    const own: WindowOwnAddresses | null = !ownAddresses ? null : 'needsTakes' in ownAddresses ? ownAddresses : { narrow: ownAddresses, wide: null, needsTakes: false };
+    const narrow = own?.narrow ? { evm: own.narrow.evm, stellar: own.narrow.stellar } : null;
     return this.enqueue((base) => ({
       ...base,
       type: 'sign',
@@ -304,7 +364,10 @@ export class Approvals {
       ...(note ? { note } : {}),
       ...(demoPrices ? { demoPrices } : {}),
       ...(paused && !note ? { paused } : {}),
-      ...(ownAddresses ? { ownAddresses: { evm: ownAddresses.evm, stellar: ownAddresses.stellar } } : {}),
+      ...(narrow ? { ownAddresses: narrow } : {}),
+      ...(own?.wide ? { ownAddressesWide: copyOwn(own.wide) } : {}),
+      ...(own?.wide && own.sodaxData !== undefined ? { needsTakes: 3 as const, sodaxData: own.sodaxData } : own?.needsTakes ? { needsTakes: 2 as const } : {}),
+      ...(own?.needsTakes && own.wide && own.suiWholeCoin ? { suiWholeCoin: own.suiWholeCoin } : {}),
     }));
   }
 
@@ -422,7 +485,9 @@ export class Approvals {
     // position and queued are numbers of a fixed size, so this probe stands for every message the item can produce.
     // Without the shared-wallet line (D912): it never costs a request (send drops it should the popup refuse it).
     const probe = this.message(item, 1, 1, false, NO_LABELS, false);
-    if (!parseWindowMessage(probe, [probe.t])) {
+    // The wide form too, when there is one: a window that takes it gets that message instead.
+    const wideProbe = item.type === 'sign' && item.ownAddressesWide ? this.message(item, 1, 1, false, NO_LABELS, false, 3) : null;
+    if (!parseWindowMessage(probe, [probe.t]) || (wideProbe && !parseWindowMessage(wideProbe, [wideProbe.t]))) {
       return Promise.reject(new VaultError(ErrorCode.unauthorized, 'The request is too large or malformed to show', { reason: 'invalid_request' }));
     }
     item.timer = this.d.timers.setTimeout(() => this.expire(item), APPROVAL_TTL_MS);
@@ -525,6 +590,7 @@ export class Approvals {
     this.connected = false;
     this.fresh = false;
     this.confirmsTold = false;
+    this.takes = 0;
     this.batchDone = 0;
     this.lastActivity = this.d.now();
     this.startClosedPoll();
@@ -541,7 +607,7 @@ export class Approvals {
    * is authenticated by origin (checked by the caller) and by its opener being this vault's parent, as a partner-mode
    * login popup is (login.ts acceptHello).
    */
-  private partnerHello(source: unknown): void {
+  private partnerHello(source: unknown, takes: 0 | 2 | 3): void {
     if (!isOpenedBy(source, this.d.parentWindow)) return;
     const popup = source as WindowRef;
     if (this.popupInUse()) {
@@ -576,6 +642,7 @@ export class Approvals {
     this.connected = true;
     this.fresh = true;
     this.confirmsTold = false;
+    this.takes = takes;
     this.batchDone = 0;
     this.lastActivity = this.d.now();
     this.startClosedPoll();
@@ -607,6 +674,9 @@ export class Approvals {
     this.fresh = false;
     this.waiting = false;
     this.confirmsTold = false;
+    this.takes = 0;
+    this.takesFrom = null;
+    this.takesOwn = 0;
     if (this.closedPoll !== null) {
       this.d.timers.clearTimeout(this.closedPoll);
       this.closedPoll = null;
@@ -642,6 +712,15 @@ export class Approvals {
   private send(item: Item): void {
     const popup = this.popup;
     if (!popup) return;
+    // A request that needs the wide form, and a window that never said it takes it (an older page, still cached): it
+    // is never shown there. Refused (`reload`); a window left with nothing to show is closed.
+    if (item.type === 'sign' && item.needsTakes !== undefined && this.takes < item.needsTakes) {
+      this.queue.shift();
+      this.finish(item, 'reload');
+      if (this.queue.length === 0) this.dropPopup(true);
+      this.pump();
+      return;
+    }
     if (this.otherAppsWait(item)) return;
     const labels = this.labelsFor(item);
     if (labels === 'wait') return;
@@ -743,7 +822,7 @@ export class Approvals {
   }
 
   /** The hana:approve-request or hana:consent-request for `item`; `copy` gives the popup its own bytes and policy. */
-  private message(item: Item, position: number, queued: number, copy: boolean, labels: WindowLabelSet = NO_LABELS, others = true): { t: 'hana:approve-request' | 'hana:consent-request' } & Record<string, unknown> {
+  private message(item: Item, position: number, queued: number, copy: boolean, labels: WindowLabelSet = NO_LABELS, others = true, takes: 0 | 2 | 3 = this.takes): { t: 'hana:approve-request' | 'hana:consent-request' } & Record<string, unknown> {
     const logoUrl = this.d.logoUrl?.() ?? null;
     const common = {
       v: 1,
@@ -754,7 +833,7 @@ export class Approvals {
       position,
       queued,
       ...(this.d.testApp ? { testApp: true } : {}),
-      ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true } : {}),
+      ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true, ...(this.d.mainnetDemoSonic?.() ? { mainnetDemoSonic: true } : {}) } : {}),
       ...(logoUrl ? { logoUrl } : {}),
       // D912: the shared-wallet line's apps, only when there are some, so every other message is the older one.
       ...(others ? this.otherAppsField() : {}),
@@ -763,6 +842,8 @@ export class Approvals {
       return { ...common, t: 'hana:consent-request', policy: structuredPolicy(item.policy), policyId: item.policyId, expiresAtMs: item.expiresAtMs };
     }
     const supportId = this.d.supportId?.() ?? null;
+    const wide = takes >= 2;
+    const own = wide && item.ownAddressesWide ? item.ownAddressesWide : item.ownAddresses;
     return {
       ...common,
       t: 'hana:approve-request',
@@ -777,8 +858,13 @@ export class Approvals {
       ...(supportId ? { supportId } : {}),
       ...(this.d.emailShared?.() ? { emailShared: true } : {}),
       ...(item.demoPrices ? { demoPrices: item.demoPrices } : {}),
-      // Sodax rows piece B: the session's own addresses, only beside a Sodax swap or bridge the vault read itself.
-      ...(item.ownAddresses ? { ownAddresses: { evm: item.ownAddresses.evm, stellar: item.ownAddresses.stellar } } : {}),
+      // Sodax rows piece B: the session's own addresses, only beside a Sodax swap or bridge the vault read itself; the
+      // wide form only to a window that said it takes it (hana:approve-takes).
+      ...(own ? { ownAddresses: copyOwn(own) } : {}),
+      // M5g: a whole coin's amount, only with the wide form (the window reads the deposit with it, bound to its coins).
+      ...(wide && item.ownAddressesWide && item.suiWholeCoin ? { suiWholeCoin: suiWholeCoinField(item.suiWholeCoin) } : {}),
+      // M6g: a Solana-signed Sodax deposit's details, only with the wide form, to a window that said `own: 3`.
+      ...(takes >= 3 && item.ownAddressesWide && item.sodaxData !== undefined ? { sodaxData: item.sodaxData } : {}),
       // D896: only when there are fresh labels for this request's chain, so every other request is the older message.
       ...(labels.texts.length > 0 ? { partnerLabels: [...labels.texts] } : {}),
       // D900: a NEAR receiver's code hash as both of the vault's providers agreed on it, only beside its labels.
@@ -788,12 +874,24 @@ export class Approvals {
 
   /** Handles a window message meant for the approval popup protocol; true if it was one (accepted or not). */
   handleMessage(e: WindowMessageEvent): boolean {
-    const m = parseWindowMessage(e.data, ['hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:approve-waiting', 'hana:auto-approve-stop', 'hana:email-revoke']);
+    const m = parseWindowMessage(e.data, ['hana:approve-takes', 'hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:approve-waiting', 'hana:auto-approve-stop', 'hana:email-revoke']);
     if (!m) return false;
     if (e.origin !== this.d.authOrigin) return true;
-    if (m.t === 'hana:approve-hello' && e.source !== this.popup) {
-      this.partnerHello(e.source);
+    // Only noted: it counts for the hello that follows it from the same window, and nothing else.
+    if (m.t === 'hana:approve-takes') {
+      this.takesFrom = e.source;
+      this.takesOwn = m.own;
       return true;
+    }
+    if (m.t === 'hana:approve-hello') {
+      const takes = this.takesFrom !== null && this.takesFrom === e.source ? this.takesOwn : 0;
+      this.takesFrom = null;
+      this.takesOwn = 0;
+      if (e.source !== this.popup) {
+        this.partnerHello(e.source, takes);
+        return true;
+      }
+      this.takes = takes;
     }
     if (!this.popup || e.source !== this.popup) return true;
     switch (m.t) {

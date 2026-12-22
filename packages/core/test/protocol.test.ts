@@ -123,7 +123,7 @@ describe('port requests', () => {
 
   it.each([
     ['hana_export', { chain: 'aptos' }],
-    ['solana_signTransaction', { network: 'mainnet', transaction: base64Encode(PLAIN_LEGACY()) }],
+    ['solana_signTransaction', { network: 'mainnet-beta', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { network: 'testnet', transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { transaction: base64Encode(PLAIN_LEGACY()) }],
     ['solana_signTransaction', { network: 'devnet', transaction: 'not base64' }],
@@ -443,6 +443,7 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   },
   'hana:auth-progress': { v: 1, t: 'hana:auth-progress', stage: 'email_code' },
   'hana:auth-progress-ack': { v: 1, t: 'hana:auth-progress-ack', stage: 'google' },
+  'hana:approve-takes': { v: 1, t: 'hana:approve-takes', own: 2 },
   'hana:approve-hello': { v: 1, t: 'hana:approve-hello' },
   'hana:approve-request': APPROVE_REQUEST,
   'hana:approve-result': { v: 1, t: 'hana:approve-result', id: newRequestId(), approved: true, digest: new Uint8Array(32) },
@@ -752,6 +753,16 @@ describe('window messages', () => {
       expect(parseWindowMessage({ ...base, mainnetDemo: true }, [t])).toBeNull();
       expect(parseWindowMessage({ ...base, testApp: true, mainnetDemo: false }, [t])).toBeNull();
       expect(parseWindowMessage({ ...base, testApp: true, mainnetDemo: 'on' }, [t])).toBeNull();
+    }
+  });
+
+  it('approve-request and consent-request take an optional mainnetDemoSonic flag: only true, and only with mainnetDemo', () => {
+    for (const [t, base] of [['hana:approve-request', APPROVE_REQUEST], ['hana:consent-request', VALID_WINDOW['hana:consent-request']]] as const) {
+      const demo = { ...base, testApp: true, mainnetDemo: true };
+      expect(parseWindowMessage({ ...demo, mainnetDemoSonic: true }, [t])).not.toBeNull();
+      expect(parseWindowMessage({ ...base, testApp: true, mainnetDemoSonic: true }, [t])).toBeNull();
+      expect(parseWindowMessage({ ...base, mainnetDemoSonic: true }, [t])).toBeNull();
+      for (const bad of [false, 'on', 1, null]) expect(parseWindowMessage({ ...demo, mainnetDemoSonic: bad }, [t]), String(bad)).toBeNull();
     }
   });
 

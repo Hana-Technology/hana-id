@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "BUSL-1.1",
-  "description": "The deploy console (D1086, D1094): a page on 127.0.0.1, started on the operator's own machine with `pnpm deploy:console [env]`, that shows where each env landed, the contract and council, a running deploy:all or deploy:env and the deploy history, with Deploy, Resume and Run the checks again buttons that run the same scripts/lib functions as the terminal (deploy:all; the Workers with deploy:env --strict). It never answers a wrangler question.",
+  "description": "The deploy console (D1086, D1094): a page on 127.0.0.1, started on the operator's own machine with `pnpm deploy:console [env]`, that shows where each env landed, the contract and council, a running deploy:all or deploy:env and the deploy history, with Deploy, Resume and Run the checks again buttons and the contract's Build and Check (contract:prepare, contract:verify) and, started with --sign on a sandbox env, its Propose, Approve and Execute (contract:propose, contract:approve, contract:execute, one transaction per typed code), that run the same scripts/lib functions as the terminal (deploy:all; the Workers with deploy:env --strict). It never answers a wrangler question.",
   "type": "module",
   "scripts": {
     "start": "tsx src/main.ts",

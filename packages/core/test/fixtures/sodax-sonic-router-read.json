@@ -1,0 +1,468 @@
+{
+  "_about": "Sodax's wallet router on Sonic mainnet (146) and the wallets it makes, read on 2026-12-21: read-only JSON-RPC at one block from two providers agreeing, the source SonicScan shows compiled again and compared with the deployed code, and calls run on a local fork of that block (anvil). Nothing was signed or sent on Sonic. Used by test/sodax-sonic-router-read.test.ts and scripts/test/reviewed-programs-check.test.ts.",
+  "read": "2026-12-21",
+  "chainId": 146,
+  "block": 84401945,
+  "blockHash": "0x16225c0c6e0a9616460778bf5e359cfc7c680d50c83bcf3e9afdc0eb1da7dd97",
+  "providers": [
+    {
+      "url": "https://rpc.soniclabs.com",
+      "operator": "Sonic Labs"
+    },
+    {
+      "url": "https://sonic-rpc.publicnode.com",
+      "operator": "Allnodes (PublicNode)"
+    }
+  ],
+  "router": {
+    "proxy": "0xc67c3e55c665e78b25dc9829b3aa5af47d914733",
+    "proxyCodeHash": "0x139b461b244cad2a51fd5729ee294b015238127b1a0a192a85c4265403f1d5b2",
+    "proxyBytes": 163,
+    "implementation": "0x6325cdcbfa700ce5bf662e273a65a54ad1d435fa",
+    "implementationCodeHash": "0x6f46bfb818e45977e78368d44c3226b475fe66d97a1d8b4c8bc70beb7a53f7d2",
+    "implementationBytes": 7595,
+    "owner": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f",
+    "pendingOwnerSlot": "0x237e158222e3e6968b72b9db0d8043aacf074ad9f650f0d1606b4d82ee432c00",
+    "pendingOwner": "0x0000000000000000000000000000000000000000",
+    "walletImplementationSlot": "0x0",
+    "walletImplementation": "0x213de7fa4f664c3551bb040a8bdafab4513071fa",
+    "source": {
+      "contract": "SonicRouterWalletFactory",
+      "compiler": "0.8.28+commit.7893614a",
+      "optimizerRuns": 200,
+      "evmVersion": "prague",
+      "from": "SonicScan (exact match), its compiler input compiled again",
+      "result": "7,595 bytes, equal to the deployed code but for the three copies of the implementation's own address (UUPS `__self`, immutable) and two 32-byte metadata hashes that are never run (the router's own and the one inside the wallet proxy's creation code); so the executable code is the published source's, while the differing metadata hashes mean the published text and settings are not shown byte for byte the ones Sodax compiled"
+    },
+    "functions": [
+      {
+        "selector": "0x65a3b0a5",
+        "signature": "route((address,uint256,bytes)[])",
+        "caller": "anyone not blocked",
+        "does": "runs the calls from the caller's own wallet (salt from msg.sender alone), making the wallet first if it has no code"
+      },
+      {
+        "selector": "0x2b85ba38",
+        "signature": "deploy(bytes32)",
+        "caller": "the router itself",
+        "does": "makes the wallet proxy for a salt (CREATE3)"
+      },
+      {
+        "selector": "0x98a80467",
+        "signature": "getDeployedAddress(address)",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0x5c60da1b",
+        "signature": "implementation()",
+        "caller": "anyone",
+        "does": "view: slot 0, the code every wallet delegates to"
+      },
+      {
+        "selector": "0xe5962195",
+        "signature": "blocked(address)",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0xaaf10f42",
+        "signature": "getImplementation()",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0x8da5cb5b",
+        "signature": "owner()",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0xe30c3978",
+        "signature": "pendingOwner()",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0x52d1902d",
+        "signature": "proxiableUUID()",
+        "caller": "anyone",
+        "does": "view (not through the proxy)"
+      },
+      {
+        "selector": "0xad3cb1cc",
+        "signature": "UPGRADE_INTERFACE_VERSION()",
+        "caller": "anyone",
+        "does": "view"
+      },
+      {
+        "selector": "0x9a198d61",
+        "signature": "registerMe()",
+        "caller": "anyone",
+        "does": "the router calls Sonic's fee registry 0xDC2B0D2Dd2b7759D97D50db4eabDC36973110830 `selfRegister(158)`, no value; touches no wallet"
+      },
+      {
+        "selector": "0x8129fc1c",
+        "signature": "initialize()",
+        "caller": "no one (done)",
+        "does": "reverts through the proxy; the bare implementation is uninitialised, which gives no power over the proxy or its wallets"
+      },
+      {
+        "selector": "0x000af2a1",
+        "signature": "setBlocked(address,bool)",
+        "caller": "owner",
+        "does": "bars an address from `route`"
+      },
+      {
+        "selector": "0x59ba0f4b",
+        "signature": "updateWalletImplementation(address)",
+        "caller": "owner",
+        "does": "sets slot 0: the code of every wallet, those already made included"
+      },
+      {
+        "selector": "0x8e824bda",
+        "signature": "sweepTokens(address,address[])",
+        "caller": "owner",
+        "does": "makes a user's wallet transfer its whole balance of each token to the owner"
+      },
+      {
+        "selector": "0x6b2c08c6",
+        "signature": "repayAndWithdraw(address,address,address,uint256,address,uint256,address)",
+        "caller": "owner",
+        "does": "makes a user's wallet call `approve` on an address the owner names, then `repay` and `withdraw` on another, to a recipient the owner names"
+      },
+      {
+        "selector": "0x4f1ef286",
+        "signature": "upgradeToAndCall(address,bytes)",
+        "caller": "owner",
+        "does": "replaces the router's code (UUPS)"
+      },
+      {
+        "selector": "0xf2fde38b",
+        "signature": "transferOwnership(address)",
+        "caller": "owner",
+        "does": "names a pending owner"
+      },
+      {
+        "selector": "0x79ba5097",
+        "signature": "acceptOwnership()",
+        "caller": "the pending owner",
+        "does": "takes ownership"
+      },
+      {
+        "selector": "0x715018a6",
+        "signature": "renounceOwnership()",
+        "caller": "owner",
+        "does": "leaves the router with no owner"
+      }
+    ]
+  },
+  "wallet": {
+    "implementation": "0x213de7fa4f664c3551bb040a8bdafab4513071fa",
+    "implementationCodeHash": "0xadefa2f090b587abfc8d4454a2cb35eb2eef3249cf2bc5a943b29a96249e94b2",
+    "implementationBytes": 1304,
+    "upgradeOpcodes": [],
+    "storageWrites": 0,
+    "source": {
+      "contract": "SonicWallet",
+      "compiler": "0.8.28+commit.7893614a",
+      "optimizerRuns": 200,
+      "evmVersion": "cancun",
+      "from": "SonicScan (exact match), its compiler input compiled again",
+      "result": "1,304 bytes, equal to the deployed code, metadata included, but for the two copies of the `factory` immutable (the router)"
+    },
+    "proxy": {
+      "contract": "MinimalWalletProxy",
+      "bytes": 379,
+      "codeHash": "0x71e3535002b4f25a07ffbf3e51b200ffca9de8a104b6cfbf486913671f44584c",
+      "beacon": "0xc67c3e55c665e78b25dc9829b3aa5af47d914733",
+      "does": "answers `beacon()` itself (a view: the router, fixed in its code); every other call with data: asks the beacon's `implementation()` and delegates to the answer; a plain payment is accepted. The wallet has no storage of its own in use",
+      "functions": [
+        {
+          "selector": "0x59659e90",
+          "signature": "beacon()",
+          "caller": "anyone",
+          "does": "view: the router, answered by the proxy itself and never delegated"
+        }
+      ]
+    },
+    "functions": [
+      {
+        "selector": "0x1726fa81",
+        "signature": "executeCalls((address,uint256,bytes)[])",
+        "caller": "the router",
+        "does": "runs each call in turn; one that fails reverts everything"
+      },
+      {
+        "selector": "0xc45a0155",
+        "signature": "factory()",
+        "caller": "anyone",
+        "does": "view: the router"
+      },
+      {
+        "selector": "0x9a198d61",
+        "signature": "registerMe()",
+        "caller": "anyone",
+        "does": "the wallet calls Sonic's fee registry 0xDC2B0D2Dd2b7759D97D50db4eabDC36973110830 `selfRegister(158)`, no value: the target, the data and the value are fixed in the code"
+      }
+    ]
+  },
+  "derivation": {
+    "rule": "salt = keccak256(router ‖ user); proxy = CREATE2(router, salt, CREATE3 proxy init-code hash); wallet = CREATE(proxy, nonce 1)",
+    "answers": {
+      "0x00000000000000000000000000000000000A11ce": "0x4a86b031f4daacde3f01098009da4dc6f1622f6c",
+      "0x0000000000000000000000000000000000000B0b": "0x54dda029fe6f32c6a11654234503cda9446094c9",
+      "0x000000000000000000000000000000000000dEaD": "0x0b4a15790669ba6cf49142a10e68ff66b77df3bf"
+    }
+  },
+  "ownerSafe": {
+    "address": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f",
+    "threshold": 3,
+    "owners": [
+      "0x0a3bfacee82650fd7e538829842aae97c40c8bb2",
+      "0x749b50a054fe23b497f10850239e50335247f030",
+      "0x7e9b330385f142b85b7b0858ae8bf917cdf3e5d8",
+      "0x9920c45570dc76acb48b215308b7d3791e3518ce"
+    ],
+    "modules": [],
+    "guard": "0x0000000000000000000000000000000000000000",
+    "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+    "nonce": 449
+  },
+  "simulations": {
+    "_about": "On a local fork of the block. `helper` is four bytes of code that stores its caller; `failing` always reverts. A, B and X are throwaway senders with no key; the Safe's calls were made as the Safe on the fork only, to see what its powers do.",
+    "senders": {
+      "A": "0x00000000000000000000000000000000000A11ce",
+      "B": "0x0000000000000000000000000000000000000B0b",
+      "X": "0x000000000000000000000000000000000000dEaD",
+      "safe": "0x36bb43bed1338ab7d9f07e06bf5e330d4fdbfd6f"
+    },
+    "runs": [
+      {
+        "id": "route-a",
+        "from": "A",
+        "to": "router",
+        "call": "route([helper])",
+        "ok": true,
+        "helperSaw": "0x4a86b031f4daacde3f01098009da4dc6f1622f6c",
+        "note": "the wallet was made in this call (211,722 gas)"
+      },
+      {
+        "id": "route-b",
+        "from": "B",
+        "to": "router",
+        "call": "route([helper])",
+        "ok": true,
+        "helperSaw": "0x54dda029fe6f32c6a11654234503cda9446094c9"
+      },
+      {
+        "id": "route-a-again",
+        "from": "A",
+        "to": "router",
+        "call": "route([helper])",
+        "ok": true,
+        "helperSaw": "0x4a86b031f4daacde3f01098009da4dc6f1622f6c"
+      },
+      {
+        "id": "atomic",
+        "from": "B",
+        "to": "router",
+        "call": "route([helper, failing])",
+        "ok": false,
+        "revert": "External call failed",
+        "helperSaw": "0x4a86b031f4daacde3f01098009da4dc6f1622f6c",
+        "note": "the helper still holds A's wallet: B's first call was undone with the second"
+      },
+      {
+        "id": "stranger-wallet",
+        "from": "X",
+        "to": "A's wallet",
+        "call": "executeCalls([helper])",
+        "ok": false,
+        "revert": "Only the factory contract can execute calls"
+      },
+      {
+        "id": "user-wallet-direct",
+        "from": "A",
+        "to": "A's wallet",
+        "call": "executeCalls([helper])",
+        "ok": false,
+        "revert": "Only the factory contract can execute calls"
+      },
+      {
+        "id": "safe-wallet-direct",
+        "from": "safe",
+        "to": "A's wallet",
+        "call": "executeCalls([helper])",
+        "ok": false,
+        "revert": "Only the factory contract can execute calls"
+      },
+      {
+        "id": "stranger-wallet-code",
+        "from": "X",
+        "to": "the wallet implementation",
+        "call": "executeCalls([helper])",
+        "ok": false,
+        "revert": "Only the factory contract can execute calls"
+      },
+      {
+        "id": "other-users-wallet",
+        "from": "B",
+        "to": "router",
+        "call": "route([A's wallet.executeCalls([helper])])",
+        "ok": false,
+        "revert": "External call failed"
+      },
+      {
+        "id": "stranger-deploy",
+        "from": "X",
+        "to": "router",
+        "call": "deploy(A's salt)",
+        "ok": false,
+        "revert": "Can only be called by self"
+      },
+      {
+        "id": "stranger-unknown-selector",
+        "from": "X",
+        "to": "A's wallet",
+        "call": "0xdeadbeef",
+        "ok": false
+      },
+      {
+        "id": "stranger-payment",
+        "from": "X",
+        "to": "A's wallet",
+        "call": "plain payment of 1 wei",
+        "ok": true
+      },
+      {
+        "id": "stranger-register",
+        "from": "X",
+        "to": "A's wallet",
+        "call": "registerMe()",
+        "ok": true,
+        "note": "the one thing a stranger can make a wallet do: the fixed fee-registry call"
+      },
+      {
+        "id": "stranger-register-router",
+        "from": "X",
+        "to": "router",
+        "call": "registerMe()",
+        "ok": false,
+        "revert": "FeeM registration failed",
+        "note": "the router is registered already; the call changes nothing"
+      },
+      {
+        "id": "stranger-accept-ownership",
+        "from": "X",
+        "to": "router",
+        "call": "acceptOwnership()",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-initialize",
+        "from": "X",
+        "to": "router",
+        "call": "initialize()",
+        "ok": false,
+        "revert": "InvalidInitialization()"
+      },
+      {
+        "id": "stranger-initialize-implementation",
+        "from": "X",
+        "to": "the router implementation",
+        "call": "initialize()",
+        "ok": true,
+        "note": "X then owns the bare implementation's own storage only: the proxy's owner, slot 0 and wallets are untouched"
+      },
+      {
+        "id": "stranger-set-blocked",
+        "from": "X",
+        "to": "router",
+        "call": "setBlocked(B, true)",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-sweep",
+        "from": "X",
+        "to": "router",
+        "call": "sweepTokens(A, [USDC])",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-repay-withdraw",
+        "from": "X",
+        "to": "router",
+        "call": "repayAndWithdraw(A, helper, USDC, 0, USDC, 0, X)",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-transfer-ownership",
+        "from": "X",
+        "to": "router",
+        "call": "transferOwnership(X)",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-upgrade",
+        "from": "X",
+        "to": "router",
+        "call": "upgradeToAndCall(…)",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "stranger-update-wallet-code",
+        "from": "X",
+        "to": "router",
+        "call": "updateWalletImplementation(helper)",
+        "ok": false,
+        "revert": "OwnableUnauthorizedAccount(X)"
+      },
+      {
+        "id": "safe-set-blocked",
+        "from": "safe",
+        "to": "router",
+        "call": "setBlocked(B, true)",
+        "ok": true,
+        "note": "B's next route reverts: SonicRouterWalletFactory: blocked"
+      },
+      {
+        "id": "safe-sweep",
+        "from": "safe",
+        "to": "router",
+        "call": "sweepTokens(A, [USDC])",
+        "ok": true
+      },
+      {
+        "id": "safe-repay-withdraw",
+        "from": "safe",
+        "to": "router",
+        "call": "repayAndWithdraw(A, helper, USDC, 0, USDC, 0, X)",
+        "ok": true,
+        "note": "A's wallet approved and called an address the Safe chose"
+      },
+      {
+        "id": "safe-transfer-ownership",
+        "from": "safe",
+        "to": "router",
+        "call": "transferOwnership(X)",
+        "ok": true,
+        "note": "owner() still the Safe, pendingOwner() X"
+      },
+      {
+        "id": "safe-wallet-code",
+        "from": "safe",
+        "to": "router",
+        "call": "updateWalletImplementation(helper)",
+        "ok": true,
+        "note": "A's wallet, made before, ran the helper's code on the next call from X (its slot 0 then held X): wallets already made follow"
+      }
+    ]
+  }
+}

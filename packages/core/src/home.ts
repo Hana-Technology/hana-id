@@ -13,7 +13,8 @@ export const HOME_NONCE_DOMAIN = 'hana-id/home/v1';
 export const HOME_MESSAGE_DOMAIN = 'hana-id-home-v1:';
 /** The request header of every Home API call. */
 export const HOME_IDENTITY_HEADER = 'x-hana-home';
-/** How long the page makes a Home identity last (the spec's `expiresAtMs = now + 15 min`). */
+// The value is the spec's.
+/** How long the page makes a Home identity last (`expiresAtMs = now + 15 min`). */
 export const HOME_IDENTITY_LIFETIME_MS = 15 * 60_000;
 /** The API refuses an identity ending later than this from now (`expiresAtMs ≤ now + 20 min`): the page's clock can be a little off. */
 export const HOME_IDENTITY_MAX_LIFETIME_MS = 20 * 60_000;

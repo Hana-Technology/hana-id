@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CONTRACT_COMMANDS, createRecorder, EVENT_TEXT_MAX, isContractCommand, RUN_COMMANDS, runEvents, runGroup, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
+import { CONTRACT_COMMANDS, createRecorder, isReleaseCommand, RELEASE_COMMANDS, EVENT_TEXT_MAX, isContractCommand, RUN_COMMANDS, runEvents, runGroup, KEEP_RUNS, listRuns, newRunId, pruneRuns, readRunEvents, readTail, redact, resolveLogDir, RUN_ID_RE, runLogDir, runsDir, safeOnEvent, sanitizeEvent, stepLogPath, type RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
 
 // Made-up secrets of each shape, made at run time so no fake is written in this file (.gitleaks.toml): none is real.
@@ -144,6 +144,19 @@ describe('sanitizeEvent', () => {
     expect(sanitizeEvent({ type: 'step-ended', step: '../../x', kind: 'deploy', verdict: 'pass', ms: 1 })).toBeNull();
     // A log name that isn't NN-<step>.log is dropped (the console builds a path from it).
     expect(sanitizeEvent({ type: 'step-ended', step: 'api', kind: 'deploy', verdict: 'pass', ms: 1, log: '../../.env' })).not.toHaveProperty('log');
+  });
+
+  it('a restore point: a D1 bookmark only in its exact format, whole; the ledger with nothing but its key', () => {
+    const bm = '000026e0-0000000c-0000513b-6f2179c430d0b34503a5f651e5fbb254';
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bm, extra: CF_TOKEN })).toEqual({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bm });
+    expect(sanitizeEvent({ type: 'restore-point', key: 'ledger' })).toEqual({ type: 'restore-point', key: 'ledger' });
+    for (const bad of [`${bm} x`, bm.toUpperCase(), CF_TOKEN, bm.slice(0, -1), `${bm}0`, '../x', '']) {
+      expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev', bookmark: bad }), bad).toBeNull();
+    }
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: '../x', bookmark: bm })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: 'api', db: 'hana-id-sandbox-dev' })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: 'ledger', db: 'x', bookmark: bm })).toBeNull();
+    expect(sanitizeEvent({ type: 'restore-point', key: '../x', db: 'hana-id-sandbox-dev', bookmark: bm })).toBeNull();
   });
 
   it("run-ended's strict stop: the Worker and the reason, redacted and cut; dropped when either is missing", () => {
@@ -477,17 +490,24 @@ describe('readTail from the start of a line (PR 441\'s review, M2)', () => {
 describe('the records of deploy:prepare, deploy:migrate and the contract steps (D1093)', () => {
   const HASH = 'HFWuVq9Jb27GXgW22ZAFgtTHRNeWjkyreBv3VcsxapE';
 
-  it('every command has a run id of its own, and each is a contract step or a deploy', () => {
+  it('every command has a run id of its own, and each is a contract step, a release check or a deploy', () => {
     for (const c of RUN_COMMANDS) {
       const id = newRunId(c, Date.UTC(2026, 11, 16), () => 'abcdef');
       expect(id).toMatch(RUN_ID_RE);
       expect(id).toContain(c.replace(':', '-'));
-      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
+      expect(runGroup(c)).toBe(isContractCommand(c) ? 'contract' : isReleaseCommand(c) ? 'release' : c === 'deploy:prepare' || c === 'deploy:migrate' ? 'deploy-step' : 'deploy');
       // The id's command part (what pruning reads) is in the same group.
       expect(runGroup(id.slice(17))).toBe(runGroup(c));
     }
     expect([...CONTRACT_COMMANDS]).toEqual(['contract:prepare', 'contract:propose', 'contract:approve', 'contract:execute', 'contract:verify']);
     expect(RUN_ID_RE.test('20261216T000000Z-contract-sign-abcdef')).toBe(false);
+    // The release steps (the deploy console's COOP check, SDK tag and tarballs) are their own group: their runs never
+    // push out a deploy's.
+    expect([...RELEASE_COMMANDS]).toEqual(['coop-canary', 'sdk-tag', 'sdk-tarballs']);
+    for (const c of RELEASE_COMMANDS) expect(runGroup(c)).toBe('release');
+    expect(RUN_ID_RE.test('20261216T000000Z-coop-canaryx-abcdef')).toBe(false);
+    expect(RUN_ID_RE.test('20261216T000000Z-sdk-tagx-abcdef')).toBe(false);
+    expect(RUN_ID_RE.test('20261216T000000Z-sdk-tarballs-abcdef')).toBe(true);
   });
 
   it('the upgrade event: a code hash, the proposal, the member, the layout, and nothing else', () => {

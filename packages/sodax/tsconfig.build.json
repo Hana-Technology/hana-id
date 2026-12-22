@@ -1,5 +1,6 @@
 {
-  // The published build (`pnpm build:lib`): ESM + .d.ts + source maps into dist/. @hana-id/web and @hana-id/core
+  // The published build (`pnpm build:lib`): ESM + .d.ts into dist/ (no source maps:
+  // scripts/lib/sdk-build.ts). @hana-id/web and @hana-id/core
   // resolve to their built declarations, so their sources stay out of this program. Workspace code keeps importing
   // src/ through `exports`; pnpm pack swaps in `publishConfig.exports`.
   "extends": "./tsconfig.json",
@@ -8,8 +9,6 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true,
     "declaration": true,
-    "sourceMap": true,
-    "inlineSources": true,
     "rootDir": "src",
     "outDir": "dist",
     "paths": {

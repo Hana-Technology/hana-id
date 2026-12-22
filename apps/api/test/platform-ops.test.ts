@@ -10,7 +10,7 @@
 // platform proposed; the widget's origin on two apps; and what the operations may import.
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { getAppByKey } from '../src/apps.ts';
 import { planApp } from '../src/changes/apps.ts';
 import { HotDb } from '../src/changes/db.ts';
@@ -432,7 +432,13 @@ describe('GET /v1/platform/apps and /v1/platform/apps/:appId (A8)', () => {
     expect(r.status).toBe(200);
     const app = r.body.app as Record<string, unknown>;
     expect(Object.keys(app).sort()).toEqual(['createdAt', 'createdBy', 'environment', 'id', 'keys', 'name', 'origins', 'originsVersion', 'scopeId', 'suspended', 'userIds']);
-    expect(JSON.stringify(r.body)).not.toMatch(/policy|rawSign|mainnet|label|googleWebClient|proposer|sub"|email|settings/iu);
+    // No such field at any depth, and no such word in a value. The field names are read as names, and the values with
+    // the generated ids taken out (runs of letters and digits with a digit in them): the answer holds eight random
+    // ids, and one ends in "sub" (then the closing quote) about once in 3,500 runs.
+    const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+    const banned = /policy|rawSign|mainnet|label|googleWebClient|proposer|^sub$|email|settings/iu;
+    expect(names(r.body).filter((k) => banned.test(k))).toEqual([]);
+    expect(JSON.stringify(r.body).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/policy|rawSign|mainnet|label|googleWebClient|proposer|email|settings/iu);
     expect(Object.keys((app.origins as Record<string, unknown>[])[0]!).sort()).toEqual(['activeFrom', 'changeId', 'confirmedAt', 'display', 'frameOnly', 'idn', 'origin', 'state']);
     expect(Object.keys((app.keys as Record<string, unknown>[])[0]!).sort()).toEqual(['createdAt', 'id', 'key', 'revokedAt']);
   });
@@ -876,8 +882,13 @@ describe('publishable keys', () => {
 // ---- idempotency (A9, L3) ----
 
 describe('idempotency (A9, L3)', () => {
-  it('for every write: a retry returns the first result (`replayed`) and writes nothing; another body `idempotency_conflict`; another credential `conflict`; after 7 days `already_applied`', async () => {
-    for (const op of WRITES) {
+  describe('for every write', () => {
+    // The clock past every "8 days later" below, for the tests after these.
+    afterAll(() => {
+      while (freshNow() < Date.now() + 20 * DAY);
+    });
+
+    it.each(WRITES)('a retry returns the first result (`replayed`) and writes nothing; another body `idempotency_conflict`; another credential `conflict`; after 7 days `already_applied`: $name', async (op) => {
       const net = await network();
       const k2 = await seedKey({ org: net.site, scopes: [net.s1, net.s2] });
       const s = await op.setup(net);
@@ -917,8 +928,7 @@ describe('idempotency (A9, L3)', () => {
       const lateOther = await post(k2, op.path(s), body, { idempotencyKey: key, now: now + 8 * DAY + 1000 });
       expect(lateOther.body.code, op.name).toBe('conflict');
       expect(await written(), op.name).toEqual(after);
-    }
-    while (freshNow() < Date.now() + 20 * DAY);
+    });
   });
 
   it('two orgs never share a request id for one Idempotency-Key; a refused write records nothing, so its key can be used again', async () => {

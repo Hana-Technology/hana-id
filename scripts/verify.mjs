@@ -6,7 +6,8 @@
 //   pnpm verify --quick   lockfile, gitleaks, no conflict markers, typecheck and unit tests of the affected packages,
 //                           the docs checks
 //   pnpm verify           + what CI runs on a PR: contract (cargo test + wasm) and sandbox e2e if Rust changed; SDK
-//                           pack check and Playwright on Chromium if web code changed; the EVM delegate (forge fmt,
+//                           pack check if web code changed, and Playwright on Chromium if the change can reach its stack
+//                           (scripts/ci-changes.mjs reachesE2e); the EVM delegate (forge fmt,
 //                           test + artifacts check) if it changed and Foundry is installed; the anvil lane (EVM gas
 //                           sponsorship on a real node, D868) if sponsorship code changed and anvil is installed; the
 //                           EVM preview's anvil lane (D976) if the preview engine changed and anvil is installed (CI's
@@ -23,6 +24,7 @@
 //   --no-lock      run without waiting for the machine-wide lock (as HANA_VERIFY_NO_LOCK=1 does; see below)
 //   --resume       (--full only) run only the steps without a pass that still counts from earlier --full runs on
 //                  this tree (D985, below)
+//   --rerun        (default tier and --quick) run every step even when this tree already passed the same run (below)
 //
 // One retry for a failing test (D985): vitest suites (HANA_TEST_RETRY=1, scripts/vitest-retry.mjs), Playwright
 // (--retries=1) and the sandbox lanes' cargo tests (each failed test rerun once by its exact name). Never for the
@@ -40,8 +42,17 @@
 // never-retried test failed (or may have: failures not all named, a stopped Playwright step with nothing readable, a
 // run that didn't finish, a checkout that changed); that stays in the record until one run passes every step alone. The full pass is recorded only when every step has one, saying from how many runs and
 // listing each earlier failure it went past: it shows each step passed once on this commit, not that the whole check
-// passed in one go. Playwright's workers per browser follow the load average when the run is planned
-// (HANA_E2E_WORKERS=<n> sets them).
+// passed in one go.
+//
+// Playwright's workers per browser are sized as its stack starts (e2eWorkersAtStart): a 1.5 s CPU sample, less what
+// verify's own running steps use, from half the cores (one stack; the cores shared between several in --full) down to
+// 4 while the run holds the verify lock (2 without it); HANA_E2E_WORKERS=<n> sets them.
+//
+// Same tree, same run (routineCarry): the default tier and --quick keep a pass of a clean checkout
+// (scripts/verify-stamp.mjs, `pass-<mode>-<tree>.json`, keyed by the tree and a hash of the steps' commands, the tools
+// and the settings); the same mode on the same tree within a day, with the same hash, runs only the lockfile and the
+// secrets scan and carries the rest. `--rerun` runs every step. --full never reads or writes one: deploy:env's record
+// (full-<tree>.json) means a --full pass and nothing else.
 //
 // One run at a time on the machine (2026-12-07, D413's dated line): every run but --plan first takes a lock shared by
 // every worktree of this clone (scripts/verify-lock.mjs, in git's own folder) and holds it to the end, the steps it
@@ -77,14 +88,15 @@
 // own folder, keyed by the commit's tree. No dependencies beyond Node's standard library.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createConnection } from 'node:net';
-import { availableParallelism, homedir, loadavg, tmpdir } from 'node:os';
+import { availableParallelism, cpus as cpuTimes, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CI_FILES, EVM_DIR, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
+import { closure, e2eReach, fileGraph, isTestFile, pathsNamed, resolveFile, scansRepo, withoutComments } from './change-reach.mjs';
+import { CI_FILES, EVM_DIR, checkoutReach, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
 import { SKIP_ENV, STALE_ENV, WAIT_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
-import { assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, readParts, stampRefusal, writeParts, writeStamp } from './verify-stamp.mjs';
+import { NEVER_CARRIED, PASS_MODES, assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, passProblem, readParts, readPass, stampRefusal, writeParts, writePass, writeStamp } from './verify-stamp.mjs';
 import { RETRY_ENV, TEST_LOG_ENV, TEST_WORKERS_ENV, parseTestWorkers } from './vitest-retry.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,7 +104,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A change to these runs everything, as CI_FILES do in CI: they decide what runs (and, for vitest-retry.mjs, how every
  * vitest suite retries under verify, D985). No package counts as reading them: every vitest config names
  * vitest-retry.mjs, and a change elsewhere in scripts/ must not run every package for that. */
-export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/playwright-tests.mjs'];
+export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
 /** Playwright's reporters under verify: the list for the log, its JSON report (the tests that passed only on their
  * retry, the failed ones), and scripts/playwright-tests.mjs, which writes each attempt as it ends, so a run that is
  * stopped still says what failed (D985). The path is from apps/e2e, where `pnpm run e2e` runs Playwright. */
@@ -155,65 +167,24 @@ export function ownerOf(file, pkgs) {
 }
 
 const SCAN_EXT = /\.(?:[cm]?[jt]sx?|json|jsonc|html)$/u;
-const RELATIVE = /(?<![\w.$/-])((?:\.\.\/)+[\w.@-]*(?:\/[\w.@-]+)*)/gu;
-const REPO_ROOT_JOIN = /repoRoot\s*,\s*((?:['"][^'"]+['"]\s*,\s*)*['"][^'"]+['"])/gu;
-const ROOT_RELATIVE = /['"`]((?:apps|packages|examples|scripts|docs|contracts|envs|legacy|\.github)\/[^'"`\s$]*)/gu;
-const ROOT_MARKDOWN = /['"`]([\w.-]+\.md)['"`]/gu;
 
-/**
- * Repo paths a file names: `../` paths from its dir, `join(repoRoot, '…', …)`, quoted root-relative paths (unless the
- * package has an entry of that name, as in a vitest config's `'scripts/test/**'`) and quoted names of root Markdown
- * files. Over-reporting only runs more tests.
- *
- * @param {string} file the file's repo path
- * @param {{ rootFiles?: Set<string>, ownDirs?: Set<string> }} [ctx] the repo root's entries; the package dir's entries
- */
-export function pathsNamed(file, text, { rootFiles = new Set(), ownDirs = new Set() } = {}) {
-  const out = new Set();
-  const add = (p) => {
-    const n = posix.normalize(p).replace(/\/+$/u, '');
-    if (n && n !== '.' && !n.startsWith('..')) out.add(n);
-  };
-  for (const m of text.matchAll(RELATIVE)) add(posix.join(posix.dirname(file), m[1]));
-  for (const m of text.matchAll(REPO_ROOT_JOIN)) add([...m[1].matchAll(/['"]([^'"]+)['"]/gu)].map((s) => s[1]).join('/'));
-  for (const m of text.matchAll(ROOT_RELATIVE)) if (!ownDirs.has(m[1].split('/')[0])) add(m[1]);
-  for (const m of text.matchAll(ROOT_MARKDOWN)) if (rootFiles.has(m[1])) add(m[1]);
-  return out;
-}
-
-/** The text without comment lines (`//`, `/*`, ` * `) and trailing ` // …` comments: paths named in prose are not
- * reads. URLs (`https://`) are kept. */
-export function withoutComments(text) {
-  return text
-    .split('\n')
-    .filter((l) => !/^\s*(?:\/\/|\/\*|\*)/u.test(l))
-    .map((l) => l.replace(/\s\/\/\s.*$/u, ''))
-    .join('\n');
-}
-
-/** A test or a test config (path inside its package): no other package imports it. */
-export function isTestFile(pathInPackage) {
-  const parts = pathInPackage.split('/');
-  const name = parts.at(-1) ?? '';
-  return (
-    parts.slice(0, -1).some((d) => d === 'test' || d === 'tests' || d.startsWith('test-')) ||
-    /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(name) ||
-    /^(?:vitest|playwright)(?:\.[\w-]+)*\.config\.[cm]?[jt]s$/u.test(name)
-  );
-}
+// Where a file's named paths come from (pathsNamed, withoutComments) and what counts as a test (isTestFile):
+// scripts/change-reach.mjs, which the Playwright rule (scripts/ci-changes.mjs) reads too.
+export { isTestFile, pathsNamed, withoutComments };
 
 /**
  * The paths each package's tracked files name (git ls-files: nothing under node_modules, nothing generated), split
- * into what its code names (`code`: other packages may import that code) and what its tests and test configs name.
+ * into what its code names (`code`: other packages may import that code), what its tests and test configs name
+ * (`test`), and what its package.json's scripts name (`run`: a build script, say; nothing imports it).
  *
- * @returns {Map<string, { code: Set<string>, test: Set<string> }>}
+ * @returns {Map<string, { code: Set<string>, test: Set<string>, run: Set<string> }>}
  */
 export function scanReads(pkgs, root = ROOT) {
   const ls = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (ls.status !== 0) throw new Error(`git ls-files failed: ${ls.stderr}`);
   const rootFiles = new Set(readdirSync(root));
   const ownDirs = new Map(pkgs.map((p) => [p.name, new Set(readdirSync(join(root, p.dir)))]));
-  const reads = new Map(pkgs.map((p) => [p.name, { code: new Set(), test: new Set() }]));
+  const reads = new Map(pkgs.map((p) => [p.name, { code: new Set(), test: new Set(), run: new Set(), repo: null }]));
   for (const f of ls.stdout.split('\0')) {
     if (!f || !SCAN_EXT.test(f)) continue;
     const owner = ownerOf(f, pkgs);
@@ -226,8 +197,33 @@ export function scanReads(pkgs, root = ROOT) {
     } catch {
       continue; // deleted in the working tree
     }
-    const into = reads.get(owner.name)[isTestFile(f.slice(owner.dir.length + 1)) ? 'test' : 'code'];
-    for (const p of pathsNamed(f, withoutComments(text), { rootFiles, ownDirs: ownDirs.get(owner.name) })) if (!VERIFY_FILES.includes(p)) into.add(p);
+    const ctx = { rootFiles, ownDirs: ownDirs.get(owner.name) };
+    const r = reads.get(owner.name);
+    const add = (into, named) => {
+      for (const p of named) if (!VERIFY_FILES.includes(p)) into.add(p);
+    };
+    if (f === `${owner.dir}/package.json`) {
+      // Its scripts apart (`run`): `build:lib` naming scripts/sdk-build.ts makes no code of the package's.
+      let j = null;
+      try {
+        j = JSON.parse(text);
+      } catch {
+        // not JSON: read as text, below
+      }
+      if (j && typeof j === 'object') {
+        for (const v of Object.values(j.scripts ?? {})) if (typeof v === 'string') add(r.run, pathsNamed(f, v, ctx));
+        add(r.code, pathsNamed(f, JSON.stringify({ ...j, scripts: undefined }), ctx));
+        continue;
+      }
+    }
+    const bare = withoutComments(text);
+    const isTest = isTestFile(f.slice(owner.dir.length + 1));
+    add(r[isTest ? 'test' : 'code'], pathsNamed(f, bare, ctx));
+    // A guard test that walks the whole checkout reads files no path names: its package runs for every change but docs.
+    if (isTest && !r.repo) {
+      const how = scansRepo(f, bare, owner.dir);
+      if (how) r.repo = `${f} ${how}`;
+    }
   }
   return reads;
 }
@@ -246,54 +242,117 @@ const reaches = (path, pkg) => path === pkg.dir || path.startsWith(`${pkg.dir}/`
  *
  * - a file outside every package that is not documentation (contracts/, envs/, root config, the CI and verify
  *   definitions) runs every package: the tests read such files;
- * - a package's own change changes its code, and so the code of every package that depends on it or whose code
- *   names a path in it (a build script bundling another app), transitively; each of those runs, and so does every
- *   package whose tests or test configs name a path in one of them (a vitest config bundling another Worker, a test
- *   importing another app's helpers);
+ * - a change to a package's code (any file of it but its tests and test configs) changes the code of every package
+ *   that depends on it, transitively; each of those runs;
+ * - a change to a package's tests runs that package only: nothing imports a test;
+ * - a path another package names reaches that path, not the whole package it is in: the files it is, holds or
+ *   imports (the file graph, scripts/change-reach.mjs) and the packages those import. A package whose code names a
+ *   path a change reaches (a build script bundling another app) has changed code, and so its dependents run; one whose
+ *   tests, test configs or package.json scripts name it runs itself (`build:lib` naming scripts/sdk-build.ts runs
+ *   the package for a change to that file, not for every change in scripts/);
  * - documentation outside the packages (docs/, root Markdown) runs the packages that name it, without the transitive
  *   step (no code changed).
  *
+ * Without the graph (synthetic tests), a path in code or tests reaches the package it is in when that package's code
+ * changed (as before the graph), and a path a script names reaches only the changed files it covers.
+ *
  * @param {string[] | null} files changed paths; null = everything
- * @param {Map<string, { code: Set<string>, test: Set<string> }>} reads from scanReads
+ * @param {Map<string, { code: Set<string>, test: Set<string>, run?: Set<string> }>} reads from scanReads
+ * @param {ReturnType<typeof fileGraph> | null} [graph] the checkout's file graph
  * @returns {{ all: true, reason: string } | { all: false, names: string[], reason: string }}
  */
-export function selectPackages(files, pkgs, reads) {
+export function selectPackages(files, pkgs, reads, graph = null) {
   if (files === null) return { all: true, reason: 'everything (--all, --full or no usable base)' };
+  const codeChanged = new Set();
+  const testChanged = new Set();
   const changed = new Set();
   const docs = [];
   for (const f of files) {
     if (CI_FILES.includes(f) || VERIFY_FILES.includes(f)) return { all: true, reason: `${f} decides what runs: every package` };
     const owner = ownerOf(f, pkgs);
-    if (owner) changed.add(owner.name);
-    else if (isDocOnly(f)) docs.push(f);
+    if (owner) {
+      (isTestFile(f.slice(owner.dir.length + 1)) ? testChanged : codeChanged).add(owner.name);
+      changed.add(f);
+    } else if (isDocOnly(f)) docs.push(f);
     else return { all: true, reason: `${f} is outside every package (the tests read such files): every package` };
   }
   const byName = new Map(pkgs.map((p) => [p.name, p]));
   const named = (n, kinds) => kinds.flatMap((k) => [...(reads.get(n)?.[k] ?? [])]);
-  const affected = new Set(changed);
-  const queue = [...changed];
-  while (queue.length) {
-    const x = byName.get(queue.pop());
+  const affected = new Set(codeChanged);
+  // Affected through another package (a dependency, a path it names), not only by its own change.
+  const through = new Set();
+  const reachOf = new Map();
+  const reached = (path) => {
+    if (!reachOf.has(path)) reachOf.set(path, closure(graph, [path], { intoPackages: false }));
+    return reachOf.get(path);
+  };
+  const holdsPackages = (path) => pkgs.some((x) => x.dir.startsWith(`${path}/`));
+  // What a package's code names, for the transitive step: with the graph, its code files' edges (the paths they import,
+  // load or name as a whole string, the packages they import); else scanReads' `code`, which also counts paths in prose.
+  const codeMemo = new Map();
+  const codeOf = (p) => {
+    if (codeMemo.has(p.name)) return codeMemo.get(p.name);
+    let out = { paths: named(p.name, ['code']), imports: [] };
+    if (graph) {
+      const paths = new Set();
+      const imports = new Set();
+      for (const [f, e] of graph.edges) {
+        if (ownerOf(f, pkgs) !== p || isTestFile(f.slice(p.dir.length + 1))) continue;
+        for (const x of e.paths) paths.add(x);
+        for (const x of e.rootFiles) if (resolveFile(graph, x).length) paths.add(x);
+        for (const x of e.pkgs) imports.add(x.split('/').slice(0, 2).join('/'));
+      }
+      imports.delete(p.name);
+      out = { paths: [...paths], imports: [...imports] };
+    }
+    codeMemo.set(p.name, out);
+    return out;
+  };
+  const hit = (path, kind = 'code') => {
+    for (const f of changed) if (f === path || f.startsWith(`${path}/`)) return true;
+    if (graph) {
+      const r = reached(path);
+      for (const f of r.files) if (changed.has(f)) return true;
+      for (const n of r.pkgs) if (affected.has(n)) return true;
+      return false;
+    }
+    return kind !== 'run' && pkgs.some((x) => affected.has(x.name) && reaches(path, x));
+  };
+  for (let grew = true; grew; ) {
+    grew = false;
     for (const p of pkgs) {
       if (affected.has(p.name)) continue;
-      if (p.deps.includes(x.name) || named(p.name, ['code']).some((path) => reaches(path, x))) {
+      // Its own paths aside: they are its own change, which selects it below (a tsconfig naming its vitest config).
+      // A folder holding whole packages (`apps`, `packages`) is a scan, not a bundle: it reads, below.
+      const code = codeOf(p);
+      const elsewhere = code.paths.filter((path) => path !== p.dir && !path.startsWith(`${p.dir}/`) && !holdsPackages(path));
+      if (p.deps.some((d) => affected.has(d)) || code.imports.some((n) => affected.has(n)) || elsewhere.some((x) => hit(x))) {
         affected.add(p.name);
-        queue.push(p.name);
+        through.add(p.name);
+        grew = true;
       }
     }
   }
-  const selected = new Set(affected);
+  const selected = new Set([...affected, ...testChanged]);
   let readers = 0;
+  let scanners = 0;
+  for (const p of pkgs) {
+    if (selected.has(p.name) || !changed.size || !reads.get(p.name)?.repo) continue;
+    selected.add(p.name);
+    scanners++;
+  }
   for (const p of pkgs) {
     if (selected.has(p.name)) continue;
-    const paths = named(p.name, ['code', 'test']);
-    if (paths.some((path) => [...affected].some((a) => reaches(path, byName.get(a)))) || docs.some((d) => covers(paths, d))) {
+    const run = named(p.name, ['run']).filter((path) => path !== p.dir && !path.startsWith(`${p.dir}/`));
+    if ([...named(p.name, ['test']), ...named(p.name, ['code']).filter(holdsPackages)].some((x) => hit(x)) || run.some((x) => hit(x, 'run')) || docs.some((d) => covers(named(p.name, ['code', 'test', 'run']), d))) {
       selected.add(p.name);
       readers++;
     }
   }
   const names = pkgs.map((p) => p.name).filter((n) => selected.has(n));
-  const why = `${changed.size} changed, ${affected.size - changed.size} depend on them, ${readers} read them${docs.length ? ` or the ${docs.length} changed doc(s)` : ''}`;
+  const own = new Set([...codeChanged, ...testChanged]);
+  const testsOnly = [...testChanged].filter((n) => !codeChanged.has(n)).length;
+  const why = `${own.size} changed${testsOnly ? ` (${testsOnly} in tests only)` : ''}, ${through.size} depend on them, ${readers} read them${docs.length ? ` or the ${docs.length} changed doc(s)` : ''}${scanners ? `, ${scanners} scan the whole checkout` : ''}`;
   if (names.length === pkgs.length) return { all: true, reason: `every package: ${why}` };
   return { all: false, names, reason: why };
 }
@@ -422,6 +481,30 @@ export const SANDBOX_TEST_THREADS = 8;
 export const SANDBOX_CRATE = 'contracts/integration-tests';
 
 /**
+ * The temp folder the sandbox suite's tests run with (TMPDIR). The near-sandbox crate (via near-workspaces) writes a
+ * `near-sandbox-port<port>.lock` file into the temp folder for every port it tries and never removes it, and a
+ * sandbox node killed mid-run leaves its `.tmp…` home behind: thousands of entries in the shared temp folder. One
+ * fixed per-user folder beside the binary cache, whatever TMPDIR says (unset over SSH it would be the world-writable
+ * /tmp), for every run of every checkout: it keeps them out of the shared folder and still shares the port locks
+ * between concurrent runs (they only work when every run uses the same folder). At most one file per port.
+ */
+export const sandboxTmp = (home = homedir()) => join(home, '.cache', 'hana-id', 'near-sandbox-tmp');
+
+/**
+ * Makes the sandbox temp folder (0700) and checks it: a real folder (not a link) owned by this user, its group and
+ * other bits cleared if set. Throws otherwise.
+ * @returns {string} the folder
+ */
+export function ensureSandboxTmp(dir = sandboxTmp(), { uid = process.getuid?.() } = {}) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (!st.isDirectory()) throw new Error(`${dir} is not a folder (a link or a file); remove it and run again.`);
+  if (uid !== undefined && st.uid !== uid) throw new Error(`${dir} is owned by uid ${st.uid}, not this user (${uid}); remove it and run again.`);
+  if (st.mode & 0o077) chmodSync(dir, 0o700);
+  return dir;
+}
+
+/**
  * The near-sandbox binary the sandbox lanes run (OPER-8). Without NEAR_SANDBOX_BIN_PATH, near-workspaces' build
  * script downloads it with no checksum (over rustls-webpki 0.103.17 since near-workspaces 0.24; RUSTSEC-2026-0382 was
  * 0.103.13's), and the tests then run it. So verify never lets it download: it runs only a binary whose SHA-256 is
@@ -538,7 +621,7 @@ export function sandboxBinaries(root = ROOT) {
 
 /** The stack's ports are its base plus these (apps/e2e/src/ports.ts `portsFrom`; scripts/test/verify.test.ts keeps
  * the two equal). */
-export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 50]);
+export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 4, 10, 11, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
 /** A stack's span: base … base + 50. */
 export const STACK_SPAN = Math.max(...STACK_PORT_OFFSETS) + 1;
 /** The distance between the stacks of one run: more than a stack's span, so they never meet. */
@@ -633,6 +716,84 @@ export function e2eWorkers(cpus, stacks, load = 0, override = null) {
   return Math.max(E2E_MIN_WORKERS, Math.floor((idle ?? Math.floor(cpus / 2)) * share));
 }
 
+/** At least this many Playwright workers per stack while the run holds the verify lock (below the cap, e2eWorkersAtStart):
+ * the lock means no other verify is running, and on 2 workers the suite took 16.5 minutes against 4.4 on 8, failing no
+ * more often (2026-12-21, the analysis of the batch runs): the desktop alone keeps the load average at 5 to 9. */
+export const E2E_LOCKED_MIN_WORKERS = 4;
+
+/**
+ * Playwright workers per stack, sized as the step starts (not when the run is planned: the unit tests and the pack
+ * check have ended by then, and the load average still counts them for minutes). `busy`: the cores in use in a short
+ * CPU sample (busyCores); `own`: the cores verify's own running steps use in it (ownCores: a sandbox lane, another
+ * browser's stack), which are not load to back off from. The rest sizes the workers as e2eWorkers does, from the cap
+ * (half the cores for one stack, Playwright's own default; the cores shared between several) down to E2E_MIN_WORKERS,
+ * or E2E_LOCKED_MIN_WORKERS under the verify lock; never over the cap. `override` (HANA_E2E_WORKERS) sets the number
+ * outright.
+ */
+export function e2eWorkersAtStart({ cpus, stacks, busy, own = 0, override = null, locked = false }) {
+  if (override !== null) return override;
+  const cap = stacks <= 1 ? Math.max(1, Math.floor(cpus / 2)) : Math.max(E2E_MIN_WORKERS, Math.floor((cpus * E2E_WORKERS_PER_CORE) / stacks));
+  const others = Math.max(0, busy - own);
+  const sized = e2eWorkers(cpus, stacks, others) ?? cap;
+  return Math.min(cap, Math.max(locked ? E2E_LOCKED_MIN_WORKERS : E2E_MIN_WORKERS, sized));
+}
+
+/** The cores in use over a short sample: the machine's CPU times twice, `ms` apart. */
+export async function busyCores(ms = 1500, { read = cpuTimes, wait = (t) => new Promise((r) => setTimeout(r, t)) } = {}) {
+  const sum = (cs) => cs.reduce((a, c) => ({ idle: a.idle + c.times.idle, all: a.all + c.times.user + c.times.nice + c.times.sys + c.times.irq + c.times.idle }), { idle: 0, all: 0 });
+  const a = read();
+  await wait(ms);
+  const b = read();
+  const x = sum(a);
+  const y = sum(b);
+  const all = y.all - x.all;
+  if (!(all > 0)) return 0;
+  return b.length * Math.max(0, Math.min(1, 1 - (y.idle - x.idle) / all));
+}
+
+/**
+ * The cores the process trees of `pids` use (each process's %CPU over 100), from one `ps -axo pid=,ppid=,%cpu=`
+ * listing: verify's own running steps.
+ */
+export function ownCores(pids, table = spawnSync('ps', ['-axo', 'pid=,ppid=,%cpu='], { encoding: 'utf8' }).stdout ?? '') {
+  const kids = new Map();
+  const cpu = new Map();
+  for (const line of table.split('\n')) {
+    const [pid, ppid, pc] = line.trim().split(/\s+/u).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    cpu.set(pid, Number.isFinite(pc) ? pc : 0);
+    if (!kids.has(ppid)) kids.set(ppid, []);
+    kids.get(ppid).push(pid);
+  }
+  let total = 0;
+  const seen = new Set();
+  const queue = pids.filter((p) => Number.isInteger(p));
+  while (queue.length) {
+    const p = queue.pop();
+    if (seen.has(p)) continue;
+    seen.add(p);
+    total += cpu.get(p) ?? 0;
+    queue.push(...(kids.get(p) ?? []));
+  }
+  return total / 100;
+}
+
+/**
+ * Sizes a Playwright step's workers as it starts (e2eWorkersAtStart), for schedule's `beforeStart`: the step with its
+ * `--workers=` replaced, and a line saying how. Other steps pass through as they are.
+ */
+export function workersAtStart({ cpus = availableParallelism(), override = null, locked = false, sample = busyCores, own = ownCores, log = console.log } = {}) {
+  return async (s, running) => {
+    if (!s.sizing) return s;
+    const busy = await sample();
+    const mine = own([...running.values()].map((r) => r.pid).filter(Boolean));
+    const n = e2eWorkersAtStart({ cpus, stacks: s.sizing.stacks, busy, own: mine, override, locked });
+    const how = override !== null ? WORKERS_ENV : `${busy.toFixed(1)} of ${cpus} cores busy, ${Math.min(busy, mine).toFixed(1)} of them verify's own${locked ? `; at least ${Math.min(E2E_LOCKED_MIN_WORKERS, n)} under the verify lock` : ''}`;
+    log(`  size   ${s.title}: ${n} worker${n === 1 ? '' : 's'} (${how})`);
+    return { ...s, run: s.run.map((c) => (c.retry === 'playwright' ? { ...c, args: [...c.args.filter((a) => !a.startsWith('--workers=')), `--workers=${n}`] } : c)) };
+  };
+}
+
 /** The share of the idle-machine workers a load allows: 1 up to half the cores busy, then down to 0 at every core. */
 export function loadShare(cpus, load) {
   if (!(load > cpus / 2)) return 1;
@@ -640,21 +801,28 @@ export function loadShare(cpus, load) {
 }
 
 /**
- * vitest workers per unit-test package: null keeps vitest's own number (the cores less one) on a machine with up to half
- * its cores busy, as before. Load-aware (D985, as e2eWorkers): from there to every core busy each package's workers fall
- * in step, to UNIT_MIN_WORKERS (or vitest's own number, if fewer): the unit tests run UNIT_CONCURRENCY packages side by side, each with a worker per core,
- * and at load averages of 30 to 180 on 16 cores (2026-12-09) tests of 2 ms went past vitest's 5 s, their processes not
- * running. Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS, parseTestWorkers in
- * scripts/vitest-retry.mjs) sets the number outright.
+ * vitest workers per unit-test package. The unit tests run UNIT_CONCURRENCY packages side by side (the API in its lane,
+ * three more beside it), and vitest's own number is a worker per core less one in each: 4 × 9 = 36 workers on the Mac
+ * mini's 10 cores (D1200). There a test of 0.4 s alone went past vitest's 5 s twice on 2026-12-21 (verify-bm650 and
+ * bm650c, both at vitest's own number on an idle mini). So all packages together get at most UNIT_WORKERS_PER_CORE
+ * workers a core: 5 a package on the mini (20 in all), 8 on 16 cores. Not one a core: 3 a package (12 in all) made the
+ * phase 51 s longer on the mini (web 110 → 179 s, the API 275 → 323 s; much of a worker's time is waiting for its
+ * workerd or its imports, not running). Load-aware (D985, as e2eWorkers): with more than half the cores busy at the
+ * start, each package's workers fall in step, to UNIT_MIN_WORKERS (or the cap, if fewer): at load averages of 30 to 180
+ * on 16 cores (2026-12-09) tests of 2 ms went past 5 s, their processes not running. Never more than vitest's own number
+ * (the cores less one). Fewer workers run the same tests, fewer at a time. `override` (HANA_TEST_WORKERS,
+ * parseTestWorkers in scripts/vitest-retry.mjs) sets the number outright.
  */
 export const UNIT_MIN_WORKERS = 2;
+export const UNIT_WORKERS_PER_CORE = 2;
 export function unitWorkers(cpus, load = 0, override = null) {
   if (override !== null) return override;
-  const share = loadShare(cpus, load);
-  if (share >= 1) return null;
-  // Never more than vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
+  // vitest's own number: on a 1- or 2-core machine that is 1, under UNIT_MIN_WORKERS.
   const own = Math.max(cpus - 1, 1);
-  return Math.min(own, Math.max(UNIT_MIN_WORKERS, Math.floor(own * share)));
+  const cap = Math.min(own, Math.max(1, Math.floor((cpus * UNIT_WORKERS_PER_CORE) / UNIT_CONCURRENCY)));
+  const share = loadShare(cpus, load);
+  if (share >= 1) return cap;
+  return Math.min(cap, Math.max(UNIT_MIN_WORKERS, Math.floor(cap * share)));
 }
 
 /** The environment variable that sets Playwright's workers per stack (D985). */
@@ -832,27 +1000,30 @@ export function plan({
   load = 0,
   workers = null,
   testWorkers = null,
+  graph = null,
 }) {
   const scope = mode === 'full' ? null : files;
-  const sel = selectPackages(scope, pkgs, reads);
-  const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, evm: true } : { ...classify(scope), evm: evmChanged(scope) };
+  const sel = selectPackages(scope, pkgs, reads, graph);
+  const e2eReachOf = () => (graph ? { reach: e2eReach(graph), pkgs: graph.pkgs, files: graph.files } : checkoutReach());
+  const jobs = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) ? { rust: true, web: true, e2e: true, evm: true } : { ...classify(scope, e2eReachOf()), evm: evmChanged(scope) };
   const sponsor = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmSponsorChanged(scope);
   const preview = scope === null || scope.some((f) => VERIFY_FILES.includes(f)) || evmPreviewChanged(scope);
   const unit = sel.all ? sel : { ...sel, names: sel.names.filter((n) => !DOCS_PACKAGES.includes(n)) };
   const notQuick = mode === 'quick' ? 'not in --quick' : null;
   const browsers = mode === 'full' ? BROWSERS : ['chromium'];
   const webSkip = notQuick ?? (jobs.web ? null : 'no web change');
+  const e2eSkip = notQuick ?? (jobs.e2e ? null : 'no change reaches the Playwright stack');
   const sandboxSkip = notQuick ?? (jobs.rust ? null : 'no Rust change');
   // The ports are worked out (and checked) only when the browsers run: a bad base fails a run that needs it.
-  const stacks = webSkip ? browsers.map((browser) => ({ browser, base: null, ports: [] })) : browserLanes(typeof portBase === 'function' ? portBase() : portBase, browsers);
+  const stacks = e2eSkip ? browsers.map((browser) => ({ browser, base: null, ports: [] })) : browserLanes(typeof portBase === 'function' ? portBase() : portBase, browsers);
   const threads = ['--', `--test-threads=${SANDBOX_TEST_THREADS}`];
   const sandboxSolo = SANDBOX_SOLO_BINARIES.filter((b) => sandboxTests.includes(b));
   const sandboxBeforeApi = sandboxTests.includes(SANDBOX_BEFORE_API) ? [SANDBOX_BEFORE_API] : [];
   const sandboxRest = sandboxTests.filter((b) => !sandboxSolo.includes(b) && !sandboxBeforeApi.includes(b));
   const perStack = e2eWorkers(cpus, stacks.length, load, workers);
   const perPackage = unitWorkers(cpus, load, testWorkers);
-  // The unit tests' vitest workers per package, on a loaded machine only (unitWorkers): the same tests, fewer at a time.
-  const unitEnv = { CI: 'true', ...(perPackage === null ? {} : { [TEST_WORKERS_ENV]: String(perPackage) }) };
+  // The unit tests' vitest workers per package (unitWorkers): the same tests, fewer at a time.
+  const unitEnv = { CI: 'true', [TEST_WORKERS_ENV]: String(perPackage) };
   const unitLead = unit.all || unit.names.includes(UNIT_LEAD);
   const unitRest = unit.all ? unit : { ...unit, names: unit.names.filter((n) => n !== UNIT_LEAD) };
 
@@ -861,7 +1032,7 @@ export function plan({
   // One retry for a failing test (D985): vitest's own, through scripts/vitest-retry.mjs.
   const vitest = (c) => ({ ...c, env: { ...c.env, [RETRY_ENV]: '1' }, retry: 'vitest' });
   // The sandbox suite's tests: verify reruns the failed ones once (cargoRetry); every target runs to its end first.
-  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, {}, 'cargo');
+  const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, { TMPDIR: sandboxTmp() }, 'cargo');
   const recursive = (script, s, concurrency, env = {}) =>
     cmd('pnpm', ['-r', ...(s.all ? [] : s.names.flatMap((n) => ['--filter', n])), `--workspace-concurrency=${concurrency}`, '--reporter=append-only', script], '.', env);
   const count = (s) => (s.all ? 'all packages' : `${s.names.length} package${s.names.length === 1 ? '' : 's'}`);
@@ -959,8 +1130,8 @@ export function plan({
       Object.assign(
         step(k === 0 ? 'e2e' : `e2e-${l.browser}`, `Playwright (${l.browser})`, BROWSERS_BESIDE_SANDBOX ? 3 : 4, [
           cmd('pnpm', ['--filter', '@hana-id/e2e', 'run', 'e2e', '--forbid-only', '--project', l.browser, '--retries=1', `--reporter=${PLAYWRIGHT_REPORTERS}`, ...(perStack ? [`--workers=${perStack}`] : [])], '.', l.base === null ? {} : { HANA_E2E_PORT_BASE: String(l.base), HANA_E2E_NO_REUSE: '1' }, 'playwright'),
-        ], webSkip),
-        { stack: l },
+        ], e2eSkip),
+        { stack: l, sizing: { stacks: stacks.length } },
         BROWSERS_BESIDE_SANDBOX ? { after: ['pack'] } : {},
       ),
     ),
@@ -1323,7 +1494,13 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS, after } = {}) {
     stopped = true;
     if (child?.pid) stopping = stopTree(child.pid, { grace: now ? 0 : grace, ...(after ? { after } : {}) });
   };
-  return { done, stop };
+  return {
+    done,
+    stop,
+    get pid() {
+      return child?.pid ?? null;
+    },
+  };
 }
 
 /** Every descendant of `pid` (from one `ps` listing), children before their own children. */
@@ -1428,13 +1605,15 @@ export const passResult = (flaky) => (flaky.length ? `pass (${flaky.length} pass
  * @param {{ steps: object[] }} p
  * @param {{ run?: (s: object, logPath: string) => { done: Promise<object>, stop: () => void },
  *   log?: (line: string) => void, logDir?: string, carried?: Map<string, { finishedAt: string, flaky: string[] }>,
- *   onPass?: (s: object, part: { startedAt: string, finishedAt: string, flaky: string[] }) => void }} [deps] onPass:
+ *   onPass?: (s: object, part: { startedAt: string, finishedAt: string, flaky: string[] }) => void,
+ *   beforeStart?: (s: object, running: Map<string, { pid?: number | null }>) => Promise<object> }} [deps] beforeStart:
+ *   the step as it is to run, asked just before it starts (workersAtStart: Playwright's workers); onPass:
  *   called as each step passes (the parts record); run, log, logDir: stand-ins for the tests
  * @returns {Promise<{ results: Map<string, { result: string, ms: number, start: number, flaky: string[],
  *   carried?: boolean, startedAt?: string, finishedAt?: string, evidence?: string | null, out?: object }>,
  *   failed: object | null, ms: number, logDir: string }>} out: a failed or stopped step's runStep result
  */
-export async function schedule(p, { run = runStep, log = console.log, logDir, carried = new Map(), onPass = () => {} } = {}) {
+export async function schedule(p, { run = runStep, log = console.log, logDir, carried = new Map(), onPass = () => {}, beforeStart = null } = {}) {
   const dir = logDir ?? mkdtempSync(join(tmpdir(), 'hana-verify-'));
   const results = new Map();
   const running = new Map();
@@ -1470,11 +1649,13 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
       }
       if (s.after?.length) await Promise.all(s.after.map((id) => ended.get(id)?.promise));
       if (failed) return;
+      const ready = beforeStart ? await beforeStart(s, running) : s;
+      if (failed) return;
       const logPath = join(dir, `${s.id}.log`);
       const start = Date.now() - t0;
       const startedAt = new Date().toISOString();
       log(`  start  ${s.title}`);
-      const r = run(s, logPath);
+      const r = run(ready, logPath);
       running.set(s.id, r);
       const out = await r.done;
       running.delete(s.id);
@@ -1865,7 +2046,46 @@ export function passKeeper({
   };
 }
 
-async function execute(p, before = null, o = { resume: false }) {
+/**
+ * The hash a routine pass is kept under (verify-stamp.mjs writePass): the mode, each step's id, whether it runs (and
+ * why not) and its commands (stepFingerprint: the port base and the worker count aside), the tools and the settings.
+ * Another base that selects other packages, a skipped step that now runs, a new node or pnpm: another hash.
+ */
+export function routinePlan(p, { tools, settings }) {
+  const steps = p.steps.map((s) => ({ id: s.id, skip: s.skip ?? null, fingerprint: s.skip ? null : stepFingerprint(s) }));
+  return sha256(JSON.stringify({ kind: 'verify routine pass', mode: p.mode, steps, tools, settings }));
+}
+
+/**
+ * What a routine run (default or --quick) carries from a pass of the same tree (verify-stamp.mjs passProblem): every
+ * step that runs but the lockfile and the secrets scan (NEVER_CARRIED), as schedule's `carried`. Nothing for --full, a
+ * checkout with changes, `--rerun`, or a pass that doesn't count (the note says why), another checkout's among them.
+ *
+ * @param {{ p: object, before: object | null, rerun: boolean, plan: () => string, read?: typeof readPass, now: number,
+ *   checkout?: string }} o checkout: this checkout's real path (default: this script's)
+ * @returns {{ carried: Map<string, { finishedAt: string, flaky: string[] }>, note: string | null, keep: boolean }} keep:
+ *   whether this run's pass is to be recorded (a routine run on a clean checkout that carried nothing)
+ */
+export function routineCarry({ p, before, rerun, plan, read = readPass, now, checkout = realpathSync(ROOT) }) {
+  const none = (note, keep) => ({ carried: new Map(), note, keep });
+  if (!PASS_MODES.includes(p.mode) || !before) return none(null, false);
+  if (!before.clean) return none(null, false);
+  if (rerun) return none('--rerun: every step runs, whatever passed on this tree before', true);
+  const steps = p.steps.filter((s) => !s.skip && !NEVER_CARRIED.includes(s.id)).map((s) => s.id);
+  const prev = read(before.dir, p.mode, before.tree);
+  if (!prev) return none(null, true);
+  const why = passProblem(prev, { mode: p.mode, tree: before.tree, plan: plan(), steps, now, checkout });
+  if (why) return none(`an earlier pass of this tree doesn't count (${why}): every step runs`, true);
+  const carried = new Map(steps.map((id) => [id, { finishedAt: prev.finishedAt, flaky: prev.flaky[id] ?? [] }]));
+  const label = p.mode === 'quick' ? '`pnpm verify --quick`' : '`pnpm verify`';
+  return {
+    carried,
+    note: `this tree (${before.tree.slice(0, 12)}) passed ${label} with the same steps at ${prev.finishedAt} (commit ${prev.commit.slice(0, 12)}): only the lockfile and the secrets scan run again; \`--rerun\` runs every step`,
+    keep: false,
+  };
+}
+
+async function execute(p, before = null, o = { resume: false, rerun: false, locked: false }) {
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {
     const taken = await checkLanePorts(stacks);
@@ -1883,13 +2103,38 @@ async function execute(p, before = null, o = { resume: false }) {
     }
     console.log(`verify: near-sandbox: ${bin.path} (${bin.how})`);
     process.env.NEAR_SANDBOX_BIN_PATH = bin.path;
+    try {
+      ensureSandboxTmp();
+    } catch (e) {
+      console.log(`verify: the sandbox temp folder: ${e.message}\nNothing was run.`);
+      return 1;
+    }
   }
   const runId = `${new Date().toISOString()} pid ${process.pid}`;
   const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools: () => toolFingerprint(), settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });
   for (const n of prep.notes) console.log(`verify: ${n}`);
   const earlierFailures = prep.parts ? [...prep.parts.failures] : [];
   const keeper = passKeeper({ before, parts: prep.parts, fingerprints: prep.fingerprints, runId });
-  const { results, failed, ms, logDir } = await schedule(p, { carried: prep.carried, onPass: keeper.onPass });
+  let planHash = null;
+  const routinePlanHash = () => (planHash ??= routinePlan(p, { tools: toolFingerprint(), settings: settingsFingerprint().hash }));
+  const routine = routineCarry({ p, before, rerun: Boolean(o.rerun), plan: routinePlanHash, now: Date.now() });
+  if (routine.note) console.log(`verify: ${routine.note}`);
+  const carried = p.mode === 'full' ? prep.carried : routine.carried;
+  const beforeStart = workersAtStart({ override: parseWorkers(process.env[WORKERS_ENV]), locked: Boolean(o.locked) });
+  const { results, failed, ms, logDir } = await schedule(p, { carried, onPass: keeper.onPass, beforeStart });
+  if (routine.keep && !failed) {
+    const after = checkoutState(gitIn(ROOT), ROOT);
+    if (after?.clean && after.head === before.head && after.tree === before.tree) {
+      const ran = p.steps.filter((s) => !s.skip).map((s) => s.id);
+      const flaky = Object.fromEntries(ran.map((id) => [id, results.get(id)?.flaky ?? []]).filter(([, f]) => f.length));
+      try {
+        writePass(before.dir, { mode: p.mode, tree: before.tree, commit: before.head, finishedAt: new Date().toISOString(), plan: routinePlanHash(), steps: ran, flaky, checkout: realpathSync(ROOT) });
+        console.log(`verify: pass kept for this tree (${before.tree.slice(0, 12)}): the same run on it within a day carries it (\`--rerun\` runs every step)`);
+      } catch (e) {
+        console.log(`verify: could not keep this run's pass: ${e.message}`);
+      }
+    } else console.log('verify: the checkout changed during the run: its pass is not kept');
+  }
   if (failed) {
     console.log(`\n--- ${failed.s.title}: \`${failed.out.failed}\`${failed.out.cwd === '.' ? '' : ` (in ${failed.out.cwd})`} failed. Last lines of ${failed.log}:\n`);
     console.log(tail(failed.log, 60));
@@ -1933,7 +2178,7 @@ async function execute(p, before = null, o = { resume: false }) {
 // ---------------------------------------------------------------------------------------------------------------
 
 export function parseArgs(argv) {
-  const o = { mode: 'default', all: false, base: 'origin/develop', plan: false, json: false, files: null, help: false, lock: true, resume: false };
+  const o = { mode: 'default', all: false, base: 'origin/develop', plan: false, json: false, files: null, help: false, lock: true, resume: false, rerun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--quick' || a === '--full') {
@@ -1947,6 +2192,7 @@ export function parseArgs(argv) {
     } else if (a === '--plan') o.plan = true;
     else if (a === '--no-lock') o.lock = false;
     else if (a === '--resume') o.resume = true;
+    else if (a === '--rerun') o.rerun = true;
     else if (a === '--json') o.json = true;
     else if (a === '--files') {
       o.files = argv.slice(i + 1);
@@ -1957,6 +2203,7 @@ export function parseArgs(argv) {
   if (o.files && !o.plan) throw new Error('--files is only for --plan: a real run measures the diff');
   if (o.json && !o.plan) throw new Error('--json is only for --plan');
   if (o.resume && o.mode !== 'full') throw new Error('--resume is only for --full: it carries over the steps an earlier --full run passed on this tree');
+  if (o.rerun && o.mode === 'full') throw new Error('--rerun is for the default tier and --quick: --full always runs every step (--resume is its way to carry passes)');
   return o;
 }
 
@@ -2024,6 +2271,7 @@ async function main() {
   }
   const pkgs = workspacePackages();
   const reads = scanReads(pkgs);
+  const graph = fileGraph({ root: ROOT });
   const change = o.files
     ? { files: o.files, reason: `${o.files.length} file(s) given` }
     : o.all || o.mode === 'full'
@@ -2031,7 +2279,7 @@ async function main() {
       : changedFiles(o.base);
   const dirty = !o.files && git(['status', '--porcelain']).stdout.trim() !== '';
   let p;
-  const planWith = (extra = {}) => plan({ mode: o.mode, files: change.files, pkgs, reads, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]), testWorkers: parseTestWorkers(process.env[TEST_WORKERS_ENV]), ...extra });
+  const planWith = (extra = {}) => plan({ mode: o.mode, files: change.files, pkgs, reads, graph, dirty, load: loadavg()[0], workers: parseWorkers(process.env[WORKERS_ENV]), testWorkers: parseTestWorkers(process.env[TEST_WORKERS_ENV]), ...extra });
   try {
     p = planWith();
   } catch (e) {
@@ -2062,15 +2310,17 @@ async function main() {
   console.log(`verify ${o.mode === 'default' ? '(default)' : `--${o.mode}`} at ${head}${dirty ? ' + uncommitted changes' : ''}`);
   console.log(`  change:   ${change.reason}`);
   console.log(`  packages: ${p.selection.all ? 'all' : p.selection.names.join(', ') || 'none'} (${p.selection.reason})`);
-  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}`);
+  console.log(`  jobs:     Rust ${p.jobs.rust ? 'affected' : 'not affected'}, web ${p.jobs.web ? 'affected' : 'not affected'}, Playwright ${p.jobs.e2e ? 'affected' : 'not affected'}, EVM ${p.jobs.evm ? 'affected' : 'not affected'}`);
   if (p.steps.some((s) => (s.id === 'unit' || s.id === 'unit-api') && !s.skip)) {
-    const how = process.env[TEST_WORKERS_ENV] ? TEST_WORKERS_ENV : `load ${loadavg()[0].toFixed(1)} on ${availableParallelism()} cores; ${TEST_WORKERS_ENV} sets it`;
-    console.log(`  unit:     ${p.testWorkers === null ? 'vitest\'s own workers' : `${p.testWorkers} vitest workers`} per package, ${UNIT_CONCURRENCY} packages at a time (${how})`);
+    const how = process.env[TEST_WORKERS_ENV] ? TEST_WORKERS_ENV : `at most ${UNIT_WORKERS_PER_CORE} a core in all; load ${loadavg()[0].toFixed(1)} on ${availableParallelism()} cores; ${TEST_WORKERS_ENV} sets it`;
+    console.log(`  unit:     ${p.testWorkers} vitest workers per package, ${UNIT_CONCURRENCY} packages at a time (${how})`);
   }
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {
     const load = loadavg()[0];
-    const workers = process.env[WORKERS_ENV] ? `${p.workers} per browser (${WORKERS_ENV})` : `${p.workers ?? 'Playwright\'s default'}${p.workers ? ' per browser' : ''} (load ${load.toFixed(1)} on ${availableParallelism()} cores; ${WORKERS_ENV} sets it)`;
+    const workers = process.env[WORKERS_ENV]
+      ? `${p.workers} per browser (${WORKERS_ENV})`
+      : `sized as each browser's stack starts, from a CPU sample (at least ${E2E_LOCKED_MIN_WORKERS} under the verify lock; load ${load.toFixed(1)} on ${availableParallelism()} cores now; ${WORKERS_ENV} sets it)`;
     console.log(`  ports:    ${lanesSpan(stacks)} (${stacks.map((l) => `${l.browser} ${l.base}`).join(', ')}; HANA_E2E_PORT_BASE)`);
     if (portNote) console.log(`  ports:    ${portNote}`);
     console.log(`  workers:  ${workers}`);
@@ -2083,7 +2333,8 @@ async function main() {
     }
     return;
   }
-  process.exitCode = await execute(p, o.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null, { resume: o.resume });
+  // Every mode reads the checkout: --full for its stamp and parts, the others for a routine pass of the same tree.
+  process.exitCode = await execute(p, checkoutState(gitIn(ROOT), ROOT), { resume: o.resume, rerun: o.rerun, locked });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

@@ -226,6 +226,12 @@ describe('the build’s sponsored chains (status and ready, D855)', () => {
     expect(sponsorChains({ name: 'local-x', evmSponsor: { '31337': { ...entry, relayer: DELEGATE } } })).toEqual([]);
     // Chain 1 (a mainnet) and 84532 (no pinned delegate yet) never; nor a non-canonical key.
     expect(sponsorChains({ name: 'local-x', evmSponsor: { '1': entry, '84532': entry, '031337': entry, '0': entry } })).toEqual([]);
+    // Sonic testnet (14601) is a test chain but core pins no delegate there: even a build that names it sponsors nothing
+    // (the vault's own check, after the generators'); Sonic mainnet (146) never.
+    expect(SPONSOR_DELEGATES[14601]).toBeUndefined();
+    const sonic = { delegate: DELEGATE, relayer: RELAYER, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' };
+    expect(sponsorChains({ name: 'sandbox-dev', evmSponsor: { '14601': sonic, '146': sonic } })).toEqual([]);
+    expect(sponsorChains({ name: 'local-x', evmSponsor: { '14601': sonic } })).toEqual([]);
   });
 });
 
@@ -353,18 +359,14 @@ describe('the first action: one window with the setup, then the authorization an
     expect(api.sends).toHaveLength(0);
   });
 
-  it('D1156: an SDK of 0.9.0 is told why in data.reason (Reject, a closed window, 5 min); 0.8.0 is not', async () => {
-    for (const sdk of ['0.9.0', '0.8.0']) {
-      for (const [end, reason] of REJECT_ENDS) {
-        const { t, api } = await session({ sdk });
-        const reply = send(t);
-        const { popup, m } = await windowOf(t);
-        endUnapproved(t, popup, m, end);
-        const want = sdk === '0.9.0' ? { code: 4001, message: 'The user rejected the request', data: { reason } } : { code: 4001, message: 'The user rejected the request' };
-        expect((await reply).error, `${sdk} ${end}`).toEqual(want);
-        expect(api.sends).toHaveLength(0);
-      }
-    }
+  it.each(['0.9.0', '0.8.0'].flatMap((sdk) => REJECT_ENDS.map(([end, reason]) => [sdk, end, reason] as const)))('D1156: an SDK of 0.9.0 is told why in data.reason (Reject, a closed window, 5 min); 0.8.0 is not: %s, %s', async (sdk, end, reason) => {
+    const { t, api } = await session({ sdk });
+    const reply = send(t);
+    const { popup, m } = await windowOf(t);
+    endUnapproved(t, popup, m, end);
+    const want = sdk === '0.9.0' ? { code: 4001, message: 'The user rejected the request', data: { reason } } : { code: 4001, message: 'The user rejected the request' };
+    expect((await reply).error).toEqual(want);
+    expect(api.sends).toHaveLength(0);
   });
 
   it('an approval of other bytes (a forged digest) signs nothing', async () => {

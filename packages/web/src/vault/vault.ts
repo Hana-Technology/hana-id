@@ -107,6 +107,7 @@ import {
   QUIET_SIGNIN_SDK_MIN,
   type PortAddresses,
   TEST_APP_NETWORK_RULE,
+  mainnetNotAllowedLine,
   decodeNearDelegateAction,
   decodeNearTransaction,
   nearHashString,
@@ -121,12 +122,18 @@ import {
   apiTakesSui,
   fromHex,
   sdkAtLeast,
+  timingGroupIfRoom,
   timingIfRoom,
   toHex,
   vaultPayload,
   walletRecordEvmDigest,
   type FrameSite,
   type ActivityOutcome,
+  SUI_TRANSACTION_REFUSALS,
+  type SuiSodaxOptions,
+  type SodaxSuiWholeCoinAmount,
+  approvalContent,
+  isWideOwnAddresses,
 } from '@hana-id/core';
 import { chainAddress, deriveAddresses, suiPublicKey } from '@hana-id/core/derivation';
 import { AUTO_APPROVE_PERSON_MS, consentRegisterPayload, consentRevokePayload } from '@hana-id/core/home';
@@ -138,7 +145,7 @@ import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSh
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
 import { type ActivitySession, ActivityReporter } from './activity.ts';
-import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -155,7 +162,8 @@ import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAc
 import { type IssuerApi, issuerApi } from './issuer.ts';
 import type { GoogleEmailFlow } from '../auth/google.ts';
 import { NearView } from './near.ts';
-import { checkSolanaNetwork, checkSuiNetwork, recheckSolanaMainnet } from './chain-network.ts';
+import type { WalletProof } from '@hana-id/core/identity';
+import { type SuiViews, checkSodaxSolanaUpgrade, checkSolanaNetwork, checkSuiNetwork, readSuiWholeCoin, recheckSolanaMainnet, solanaTestSendWired, suiTestSendWired } from './chain-network.ts';
 import { SolanaView } from './solana.ts';
 import { SuiView } from './sui.ts';
 import { SuiGrpcView } from './sui-grpc.ts';
@@ -189,7 +197,22 @@ import {
 } from './record.ts';
 import { type MemberWord, parseMemberWord } from './standing.ts';
 import { type Channel, Clock, type Locks, type Timers, type WindowMessageEvent, type WindowRef, randomHex128, realTimers, sleep } from './runtime.ts';
-import { MAINNET_DEMO_REFUSALS, type SignRequest, approvalSubject, demoRefusalFlash, signRequest } from './signing.ts';
+import {
+  MAINNET_DEMO_REFUSALS,
+  type SignRequest,
+  type SigningAddresses,
+  type SolanaSodaxSigning,
+  type SubjectRules,
+  approvalSubject,
+  demoRefusal,
+  demoRefusalFlash,
+  requestSodaxData,
+  signRequest,
+  solanaSodaxDeposit,
+  solanaSodaxRules,
+  suiSodaxOptions,
+  suiSodaxRules,
+} from './signing.ts';
 import {
   SPONSOR_PREPARE_TIMEOUT_MS,
   SPONSOR_SEND_TIMEOUT_MS,
@@ -212,7 +235,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -630,11 +653,17 @@ class ConsentRegisterTimeout extends Error {
   }
 }
 
+/** M6g: a Solana deposit that can't be shown in this window (no wide form or details): the words already used for Sui's. */
+const solanaReload = (): VaultError => new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'solana_reload', chain: 'solana' });
+
 /**
  * D1156: an approval that ended without an Approve, as the partner's 4001: `data.reason` says why (core
  * USER_REJECTED_REASONS); an Approve whose digest didn't match (`unmatched`) fits none of them and goes without one.
  */
-function notApproved(outcome: NotApproved): VaultError {
+function notApproved(outcome: NotApproved | 'reload', chain?: string): VaultError {
+  // M5f: never shown (an older window, without the wide form a Sui deposit needs): a refusal, not the user's 4001.
+  // M6g: a Solana deposit the same way (a window that didn't say it takes its details), in the same words.
+  if (outcome === 'reload') return chain === 'solana' ? solanaReload() : new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
   return outcome === 'unmatched' ? userRejected() : userRejected(undefined, outcome);
 }
 
@@ -786,6 +815,12 @@ export const SHARE_WAIT_MS = 8_000;
 export const POLICY_FRESH_MS = 10_000;
 /** Instant sign-in: the least time between two re-reads of the app's `earlyAddresses` (a failed read is off until then). */
 export const EARLY_REREAD_MS = 2_000;
+/**
+ * Instant sign-in: when a sign-in's answer (a Google token or a passkey's answer) reaches the vault, the app's
+ * `earlyAddresses` is read again at once unless the answer in hand stays fresh (POLICY_FRESH_MS) for at least this
+ * long more: the early addresses are released about 2 s after the answer, so the read is done, and still fresh, by then.
+ */
+export const EARLY_PRIME_LEFT_MS = 5_000;
 /** While the mainnet demo is on: how often GET /v1/app is re-read so the page sees live prices as they change. */
 export const DEMO_PRICE_REFRESH_MS = 5 * 60_000;
 /** The same while only the fixed table could be had: a live price may be available shortly. */
@@ -848,6 +883,10 @@ export class Vault {
    */
   private mainnetDemo = false;
   private mainnetDemoCheckedAt = Number.NEGATIVE_INFINITY;
+  /** The send order (appReadSeq) of the GET /v1/app read whose staff switch `mainnetDemo` holds; -Infinity before any. */
+  private mainnetDemoSent = Number.NEGATIVE_INFINITY;
+  /** GET /v1/app reads, numbered as sent: strictly increasing, so two reads in one millisecond still have an order. */
+  private appReadSeq = 0;
   /** The prices a demo request is valued with (D436): the latest API answer the vault accepted, else the fixed table. */
   private mainnetDemoPrices: MainnetDemoPriceBook = fixedMainnetDemoPrices();
   /** The prices the SDK was last told about (JSON), so an unchanged book isn't re-sent. */
@@ -941,13 +980,19 @@ export class Vault {
   private unconfirmedAsked = false;
   /**
    * Instant sign-in: the app's `earlyAddresses` as the newest-sent GET /v1/app said it (`on`: only `true` counts), with
-   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow). Answers apply in the order their
-   * reads were sent, so an older `true` never overwrites a newer `false`. Off until a read says otherwise; the page
-   * render doesn't count.
+   * when that read was sent on both clocks (`at` server-corrected, `sent` perfNow) and its send order (`seq`). Answers
+   * apply in the order their reads were sent (by `seq`, never by clock), so an older `true` never overwrites a newer
+   * `false`. Off until a read says otherwise; the page render doesn't count.
    */
-  private earlyRead: { on: boolean; at: number; sent: number } | null = null;
+  private earlyRead: { on: boolean; at: number; sent: number; seq: number } | null = null;
   /** When the last re-read for it was started (perfNow): a page that keeps asking can't make reads back to back. */
   private earlyReadTried = Number.NEGATIVE_INFINITY;
+  /**
+   * Instant sign-in: the read `primeEarlyAddresses` started when a sign-in's answer reached the vault, while it runs.
+   * Like the sign-in's own re-read (`reReadForSignin`) it is a read of its own: while it runs it is never the saved
+   * answer (`appConfig()` doesn't wait on it); its answer updates the vault's state as every read does.
+   */
+  private earlyPrimeRead: Promise<AppConfig> | null = null;
   /** The EVM chains this build sponsors (HanaEnv.evmSponsor, checked: evm-sponsor.ts sponsorChains). */
   private readonly sponsorChains: readonly SponsorChain[];
   /** One sponsored action in flight per account (D855). */
@@ -972,7 +1017,7 @@ export class Vault {
   /**
    * M2e (D1166): Sui mainnet's two gRPC-web providers' reader, only in a demo build (a test app in a dev testnet env)
    * whose env has `sui` and `suiMainnet` (no manifest has it); else null, and nothing is ever fetched from a mainnet
-   * provider. No request reaches it in M2: the port takes only testnet.
+   * provider. Since M3e a Sui mainnet request reaches it only under the staff mainnet demo's rule (suiMainnetRules).
    */
   private suiMainnet: SuiGrpcView | null = null;
   /** As solanaMainnetRefused, for `suiMainnet`. */
@@ -1029,11 +1074,11 @@ export class Vault {
   private exportJob: ExportJob | null = null;
   private appConfigPromise: Promise<AppConfig> | null = null;
   /** The newest-sent GET /v1/app answer that settled: its promise, and when it was sent (D990's re-read, `newPending`). */
-  private appSettled: { p: Promise<AppConfig>; at: number; sent: number } | null = null;
+  private appSettled: { p: Promise<AppConfig>; at: number; sent: number; seq: number } | null = null;
   /** D990: the early close as the newest-sent GET /v1/app answer says it (`earlyCloseOn`); null before any answer. */
-  private earlyCloseRead: { on: boolean; sent: number } | null = null;
+  private earlyCloseRead: { on: boolean; seq: number } | null = null;
   /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
-  private lateMatchRead: { on: boolean; sent: number } | null = null;
+  private lateMatchRead: { on: boolean; seq: number } | null = null;
   /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
   private signinReRead: Promise<AppConfig> | null = null;
   /**
@@ -1043,15 +1088,15 @@ export class Vault {
   private logoUrl: string | null = null;
   /**
    * D896: the partner labels of the latest GET /v1/app answer, as the vault checked them (verifyDeliveredLabels), with
-   * when that read was sent (server-corrected `at`, and `sent` on perfNow); null until an answer. Used only while that
-   * read is younger than PARTNER_LABELS_FRESH_MS on both clocks (`labelsForWindow`).
+   * when that read was sent (server-corrected `at`, and `sent` on perfNow) and its send order (`seq`); null until an
+   * answer. Used only while that read is younger than PARTNER_LABELS_FRESH_MS on both clocks (`labelsForWindow`).
    */
-  private labels: { docs: VerifiedLabel[]; at: number; sent: number } | null = null;
+  private labels: { docs: VerifiedLabel[]; at: number; sent: number; seq: number } | null = null;
   /**
    * D912: the other apps that use this wallet, from the latest GET /v1/app answer that had them (other-apps.ts), with
-   * when that read was sent (perfNow); null until one did. An answer without them (a failed read) keeps what is known.
+   * that read's send order (`seq`); null until one did. An answer without them (a failed read) keeps what is known.
    */
-  private otherApps: { apps: OtherApps; sent: number } | null = null;
+  private otherApps: { apps: OtherApps; seq: number } | null = null;
   /**
    * D900: what the vault last read of a labelled NEAR contract's code, by account: the hash both providers agreed on, or
    * null (couldn't check), with when that read was sent (as `labels`). Used only while younger than NEAR_CODE_FRESH_MS.
@@ -1062,8 +1107,12 @@ export class Vault {
   /** Each GET /v1/app answer's round trip on this clock (pk_test_ login timings: `appRtt`). */
   private readonly appRtts = new WeakMap<AppConfig, number>();
   private declinedPolicyId: string | null = null;
-  /** The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at` and at `sent` on perfNow. */
-  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number } | null = null;
+  /**
+   * The latest answer about a consent (GET /v1/app, or the register that recorded it), asked at server-corrected `at`
+   * and at `sent` on perfNow; `seq`, a GET /v1/app read's send order (none for a register), settles two reads sent in
+   * the same tick.
+   */
+  private consentRead: { id: string; status: 'active' | 'idle' | 'revoked' | 'unknown'; at: number; sent: number; seq?: number } | null = null;
   /** The consent id the GET /v1/app last sent asked about, or null. */
   private consentAsked: string | null = null;
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
@@ -1145,9 +1194,9 @@ export class Vault {
       // D1144: the approval counts waiting go now (keepalive), whether or not the page comes back.
       this.activityHidden();
     });
-    // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `sent` -∞).
+    // D912: the last answer naming other apps this vault origin kept (never a count of 0; any read replaces it: `seq` -∞).
     const kept = readKeptOtherApps(o.keptStore, o.config.appId, this.clock.now());
-    if (kept) this.otherApps = { apps: kept.apps, sent: Number.NEGATIVE_INFINITY };
+    if (kept) this.otherApps = { apps: kept.apps, seq: Number.NEGATIVE_INFINITY };
     this.constructedAt = this.perfNow();
   }
 
@@ -1242,7 +1291,7 @@ export class Vault {
       ...(fetchFn ? { fetch: fetchFn } : {}),
       onServerTime: (t) => this.clock.refresh(t),
     });
-    this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback }, this.env.signer, this.env.relayer, fetchFn);
+    this.near = new NearView({ rpc: this.env.rpc, rpcFallback: this.env.rpcFallback, rpcFallbackSpares: this.env.rpcFallbackSpares }, this.env.signer, this.env.relayer, fetchFn);
     const sol = this.env.solana;
     this.solana = sol ? new SolanaView([sol.rpc, ...(sol.rpcFallback !== undefined ? [sol.rpcFallback] : [])], fetchFn) : null;
     const solMainnet = this.env.solanaMainnet;
@@ -1266,14 +1315,14 @@ export class Vault {
     const suiMainnet = this.env.suiMainnet;
     this.suiMainnet = null;
     if (sui && suiMainnet && this.demoBuild) {
-      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: a mainnet
-      // request then gets 4200, still fail closed.
+      // A pair the view refuses (D1166: two https origins on two hosts) leaves mainnet off, not the vault: the Sui
+      // mainnet rule is never set then, so a mainnet request is refused (M3e), still fail closed.
       try {
         this.suiMainnet = new SuiGrpcView([suiMainnet.grpc, suiMainnet.grpcFallback], fetchFn, undefined, { network: 'mainnet' });
       } catch (e) {
         // Fail closed, as Solana's: testnet requests with a coin are refused (`sui_mainnet_check_unavailable`).
         this.suiMainnetRefused = true;
-        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet requests are refused until they are fixed.`);
+        console.warn(`[Journear Passport vault] Sui mainnet is off: its providers were refused (${e instanceof Error ? e.message : 'unknown'}). Sui testnet and mainnet requests are refused until they are fixed.`);
       }
     }
     this.issuer = this.env.emailIssuerUrl ? issuerApi(this.env.emailIssuerUrl, fetchFn) : null;
@@ -1302,6 +1351,7 @@ export class Vault {
       now: this.deviceNow,
       testApp: this.testApp,
       mainnetDemo: () => this.demoBuild && this.mainnetDemo,
+      mainnetDemoSonic: () => this.demoBuild && this.mainnetDemo && this.demoSonic,
       onStop: () => void this.revokeAutoApprove(),
       onWindow: (open) => this.emit('approvalWindow', { open }),
       partnerLabels: {
@@ -1529,6 +1579,7 @@ export class Vault {
   private readApp(): Promise<AppConfig> {
     const at = this.clock.now();
     const sent = this.perfNow();
+    const seq = ++this.appReadSeq;
     // The consent this read reports on: the session's, as last read. The answer applies to that consent alone.
     const consentId = this.session?.consent?.consentId ?? null;
     this.consentAsked = consentId;
@@ -1541,22 +1592,33 @@ export class Vault {
       this.noteStatusMark(at, sent);
       this.statusFailures = 0;
       this.logoUrl = logoUrlOn(this.env.filesOrigin, app.logoUrl, this.config.appId);
-      this.applyServedLabels(app, at, sent);
-      this.applyServedOtherApps(app, at, sent);
+      this.applyServedLabels(app, at, sent, seq);
+      this.applyServedOtherApps(app, at, seq);
       this.applyServedPolicy(app, at, sent);
       this.applyServedRawSign(app, at);
-      this.applyServedConsent(app, consentId, at, sent);
+      this.applyServedConsent(app, consentId, at, sent, seq);
       if (asked && shareId) this.applyServedShare(app, asked, shareId, at, sent);
-      this.mainnetDemo = app.mainnetDemo === true;
+      // The staff switch from the newest-sent read only (by send order, never by clock: two reads can share a
+      // millisecond): a slower, older reply never undoes a newer one. On a tie, "off" wins over "on". Freshness is the
+      // newest read time seen.
+      const demoOn = app.mainnetDemo === true;
+      if (seq > this.mainnetDemoSent || (seq === this.mainnetDemoSent && !demoOn)) {
+        this.mainnetDemo = demoOn;
+        this.mainnetDemoSent = seq;
+      }
       this.mainnetDemoCheckedAt = Math.max(this.mainnetDemoCheckedAt, at);
+      // The switches below, and the saved answer, from the newest-sent read: by send order (`seq`), never by clock. Two
+      // reads sent in the same tick must not both count as the newest, or an older answer landing later would win.
       // Instant sign-in: only `true` counts; a newer answer that says anything else switches it off at once.
       // The page's switch is the env's and the app's together (earlySwitches: `instantSignin: true` and `earlyAddresses: true`).
-      if (this.earlyRead === null || sent >= this.earlyRead.sent) this.earlyRead = { on: earlySwitches(app).page, at, sent };
+      if (this.earlyRead === null || seq > this.earlyRead.seq) this.earlyRead = { on: earlySwitches(app).page, at, sent, seq };
       // D990: the early close, from the newest answer (a sign-in reads it at its chain step, `earlyCloseNow`).
-      if (this.earlyCloseRead === null || sent >= this.earlyCloseRead.sent) this.earlyCloseRead = { on: earlyCloseOn(app), sent };
+      if (this.earlyCloseRead === null || seq > this.earlyCloseRead.seq) this.earlyCloseRead = { on: earlyCloseOn(app), seq };
       // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
-      if (this.lateMatchRead === null || sent >= this.lateMatchRead.sent) this.lateMatchRead = { on: lateMatchOn(app), sent };
-      if (this.appSettled === null || sent >= this.appSettled.sent) this.appSettled = { p, at, sent };
+      if (this.lateMatchRead === null || seq > this.lateMatchRead.seq) this.lateMatchRead = { on: lateMatchOn(app), seq };
+      // The saved answer, likewise: otherwise it and the newest settled one could part for good (the sign-in's re-read
+      // would then stop).
+      if (this.appSettled === null || seq > this.appSettled.seq) this.appSettled = { p, at, sent, seq };
       // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
       this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
       this.announceMainnetDemo();
@@ -1568,11 +1630,14 @@ export class Vault {
 
   // ---- the other apps that use this wallet (D912) ----
 
-  /** Keeps the other apps GET /v1/app (sent at `sent`) served; no answer, or a read sent before the one kept, changes nothing. */
-  private applyServedOtherApps(app: AppConfig, at: number, sent: number): void {
+  /**
+   * Keeps the other apps GET /v1/app (send order `seq`) served; no answer, or a read sent before the one kept (by send
+   * order, never by clock), changes nothing.
+   */
+  private applyServedOtherApps(app: AppConfig, at: number, seq: number): void {
     const apps = readServedOtherApps(app.otherApps);
-    if (!apps || (this.otherApps && this.otherApps.sent > sent)) return;
-    this.otherApps = { apps, sent };
+    if (!apps || (this.otherApps && this.otherApps.seq > seq)) return;
+    this.otherApps = { apps, seq };
     keepOtherApps(this.o.keptStore, this.config.appId, apps, at);
   }
 
@@ -1597,17 +1662,18 @@ export class Vault {
 
   /**
    * Keeps the partner labels GET /v1/app (sent at `at`) served, as the vault's own check passes them (a missing field,
-   * a switch off or a refused document is none). A read sent before the one already kept changes nothing.
+   * a switch off or a refused document is none). A read sent before the one already kept (by send order `seq`, never
+   * by clock) changes nothing.
    */
-  private applyServedLabels(app: AppConfig, at: number, sent: number): void {
-    if (this.labels && this.labels.sent > sent) return;
+  private applyServedLabels(app: AppConfig, at: number, sent: number, seq: number): void {
+    if (this.labels && this.labels.seq > seq) return;
     let docs: VerifiedLabel[];
     try {
       docs = verifyDeliveredLabels(app.partnerLabels, { network: this.env.network });
     } catch {
       docs = [];
     }
-    this.labels = { docs, at, sent };
+    this.labels = { docs, at, sent, seq };
   }
 
   /**
@@ -1731,12 +1797,14 @@ export class Vault {
    * the person check's limit) is recorded too and clears nothing and ends nothing: the consent stands, nothing is
    * auto-signed under it while the answer is `'idle'`, and each request is asked in the approval popup (`sign`).
    */
-  private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number): void {
+  private applyServedConsent(app: AppConfig, id: string | null, at: number, sent: number, seq: number): void {
     if (id === null) return;
     const status = app.consent;
     if (status !== 'active' && status !== 'idle' && status !== 'revoked' && status !== 'unknown') return;
-    if (this.consentRead?.id === id && this.consentRead.sent > sent) return;
-    this.consentRead = { id, status, at, sent };
+    const kept = this.consentRead;
+    // By clock, since a register's answer is ordered against these too; two reads sent in the same tick by send order.
+    if (kept?.id === id && (kept.sent > sent || (kept.sent === sent && kept.seq !== undefined && kept.seq > seq))) return;
+    this.consentRead = { id, status, at, sent, seq };
   }
 
   /**
@@ -1964,16 +2032,25 @@ export class Vault {
   }
 
   /**
+   * The one Sonic switch (core mainnetDemoSonicOn), in a demo build only: the build's `evmMainnetPreview` names Sonic
+   * (146), and this page's SDK said MAINNET_DEMO_SONIC_SDK_MIN or later in its hello. Off: 146 is any other mainnet, and
+   * no reader is given the listing's Sonic member.
+   */
+  private get demoSonic(): boolean {
+    return this.demoBuild && mainnetDemoSonicOn(this.env.evmMainnetPreview, this.sdkVersion);
+  }
+
+  /**
    * The mainnet demo rule for a request the D39 check would refuse: on only when GET /v1/app confirmed it within
    * POLICY_FRESH_MS (re-read first when older). A re-read that fails refuses the request (fail closed), as raw signing.
    */
-  private async freshMainnetDemo(): Promise<{ nowMs: number; prices: MainnetDemoPriceBook } | null> {
+  private async freshMainnetDemo(): Promise<{ nowMs: number; prices: MainnetDemoPriceBook; sonic: boolean } | null> {
     if (!this.demoBuild) return null;
     if (this.clock.now() - this.mainnetDemoCheckedAt >= POLICY_FRESH_MS) await this.refreshPolicy().catch(() => undefined);
     if (this.clock.now() - this.mainnetDemoCheckedAt >= POLICY_FRESH_MS) {
       throw new VaultError('api_unavailable', 'Could not confirm that the mainnet demo is on for this app', { reason: 'mainnet_demo_unconfirmed' });
     }
-    return this.mainnetDemo ? { nowMs: this.clock.now(), prices: this.mainnetDemoPrices } : null;
+    return this.mainnetDemo ? { nowMs: this.clock.now(), prices: this.mainnetDemoPrices, sonic: this.demoSonic } : null;
   }
 
   /**
@@ -1983,6 +2060,10 @@ export class Vault {
    * Fails closed: a failed or late read is off. Never rejects.
    */
   private async freshEarlyAddresses(): Promise<boolean> {
+    // A read already on its way (started when the sign-in's answer arrived, or at the sign-in's start) is waited for
+    // rather than sent again. Its answer is judged below like any other: fresh at this moment, or read again.
+    const pending = this.earlyAnswerFresh() ? null : (this.earlyPrimeRead ?? this.signinReRead);
+    if (pending) await pending.catch(() => undefined);
     if (!this.earlyAnswerFresh() && this.perfNow() - this.earlyReadTried >= EARLY_REREAD_MS) {
       this.earlyReadTried = this.perfNow();
       await this.refreshPolicy().catch(() => undefined);
@@ -1990,10 +2071,48 @@ export class Vault {
     return this.earlyAnswerFresh() && this.earlyRead?.on === true;
   }
 
-  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS, on the larger of two clocks. */
-  private earlyAnswerFresh(): boolean {
+  /** The `earlyAddresses` answer was read within POLICY_FRESH_MS (less `leftMs`), on the larger of two clocks. */
+  private earlyAnswerFresh(leftMs = 0): boolean {
     const r = this.earlyRead;
-    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS;
+    return r !== null && Math.max(this.clock.now() - r.at, this.perfNow() - r.sent) < POLICY_FRESH_MS - leftMs;
+  }
+
+  /**
+   * Instant sign-in: a sign-in's answer reached the vault (a Google token or a passkey's answer; the sign-in's own
+   * GET /v1/app said the page may get early addresses). The release, about 2 s later, needs an `earlyAddresses` answer
+   * younger than POLICY_FRESH_MS at the moment of sending (`freshEarlyAddresses`, unchanged); one read now, in the
+   * background, runs beside the token check and the lookup instead of after them. Nothing is read for a page that
+   * never asked (or whose SDK can't take them), while a read is already on its way, or while the answer in hand stays
+   * fresh for EARLY_PRIME_LEFT_MS more. A read of its own, as `reReadForSignin`'s: the saved answer stays what `appConfig()`
+   * gives while it runs (a sign-in started meanwhile never waits on it, nor starts a re-read of its own beside it), and
+   * it is saved only as that read's is. It counts as a re-read for EARLY_REREAD_MS, so a failure leaves the release
+   * with no fresh answer (nothing sent) unless that time has passed. Never throws, never awaited.
+   */
+  private primeEarlyAddresses(): void {
+    try {
+      if (!this.unconfirmedAsked || !this.sdkTakesUnconfirmed) return;
+      if (this.earlyPrimeRead || this.signinReRead || this.policyCheck) return;
+      if (this.earlyAnswerFresh(EARLY_PRIME_LEFT_MS)) return;
+      // As `reReadForSignin`: the answer becomes the saved one only if it succeeded, the saved answer is still the one
+      // it started from and no newer answer settled (so the next sign-in's start still sees a settled, saved answer).
+      const before = this.appConfigPromise;
+      // It counts as the release's re-read (EARLY_REREAD_MS): a failed early read is not followed at once by another.
+      this.earlyReadTried = this.perfNow();
+      const p = this.readApp();
+      this.earlyPrimeRead = p;
+      void p
+        .then(
+          () => {
+            if (this.appConfigPromise === before && this.appSettled?.p === p) this.appConfigPromise = p;
+          },
+          () => undefined,
+        )
+        .finally(() => {
+          if (this.earlyPrimeRead === p) this.earlyPrimeRead = null;
+        });
+    } catch {
+      // Never the sign-in's problem: the release reads as before.
+    }
   }
 
   /**
@@ -2004,6 +2123,7 @@ export class Vault {
   private earlyPort(): EarlyPagePort {
     return {
       allowed: async () => this.unconfirmedAsked && this.sdkTakesUnconfirmed && (await this.freshEarlyAddresses()),
+      prime: () => this.primeEarlyAddresses(),
       send: (attempt, addresses) => this.emit('unconfirmedAddresses', { attempt, addresses }),
       end: (attempt, outcome) => this.emit('unconfirmedAddressesEnd', { attempt, outcome }),
     };
@@ -2021,11 +2141,12 @@ export class Vault {
   private announceMainnetDemo(): void {
     if (!this.demoBuild || !this.port) return;
     const on = this.mainnetDemo;
-    // The prices first, so an SDK that reads them has them when it learns the demo is on (D436). The page gets the
-    // book's four-asset view (a 0.9.0 SDK drops any other book; D1167), so a change to SOL or SUI alone sends nothing
-    // unless it moves the book's time (the oldest live price's, which the view carries when one of the four is live).
+    // The prices first, so an SDK that reads them has them when it learns the demo is on. An SDK from 0.10.0 gets the
+    // whole book; an older one the book's four-asset view (a 0.9.0 SDK drops any other book), so for it
+    // a change to SOL or SUI alone sends nothing unless it moves the book's time (the oldest live price's, which the
+    // view carries when one of the four is live).
     if (on) {
-      const view = mainnetDemoPagePrices(this.mainnetDemoPrices);
+      const view = mainnetDemoPricesForSdk(this.mainnetDemoPrices, this.sdkVersion);
       const book = JSON.stringify(view);
       if (book !== this.announcedDemoPrices) {
         this.announcedDemoPrices = book;
@@ -2034,7 +2155,7 @@ export class Vault {
     } else this.announcedDemoPrices = null;
     if (this.announcedDemo !== on) {
       this.announcedDemo = on;
-      this.emit('mainnetDemo', on ? mainnetDemoState(this.sdkVersion) : null);
+      this.emit('mainnetDemo', on ? mainnetDemoState(this.sdkVersion, this.demoSonic) : null);
     }
   }
 
@@ -2477,11 +2598,15 @@ export class Vault {
    * banners read) takes the newest answer at the chain step (`earlyCloseNow`), the earlier one if this read failed or
    * hasn't answered; and D995's sign-in step 4 takes it the same way when Google's token arrives and again when it
    * decides (`lateMatchNow`), so staff's `late-match:off` reaches an open page too. The answer updates the vault's own state as the background read does. No re-read while a read is
-   * in flight, or when none settled (the sign-in's own read is then the fresh one).
+   * in flight (the instant sign-in's early read included), or when none settled (the sign-in's own read is then the
+   * fresh one).
    */
   private reReadForSignin(): void {
     const s = this.appSettled;
-    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead) return;
+    // Not beside the instant sign-in's early read either (`primeEarlyAddresses`): that read is this sign-in's fresh
+    // one, and two reads of their own at once could leave the newest answer unsaved, which would stop every later
+    // sign-in's re-read at the guard above.
+    if (!s || this.appConfigPromise !== s.p || this.policyCheck || this.signinReRead || this.earlyPrimeRead) return;
     if (Math.max(this.clock.now() - s.at, this.perfNow() - s.sent) < POLICY_FRESH_MS) return;
     // A read of its own, not `refreshPolicy()`: the saved answer stays what `appConfig()` gives while it runs, so a
     // sign-in started meanwhile (a cancel and a click again, "Try signing in again") runs at once on the saved answer,
@@ -3093,7 +3218,9 @@ export class Vault {
       // D1088: `early`, when the early part let a returning wallet's result through before the key; likewise only with room.
       const withEarly = success.earlyMs === undefined ? withLoading : timingIfRoom(withLoading, 'early', success.earlyMs);
       // D1152: `earlyLead`, a passkey sign-in's held lookup sent this long before its check ended; likewise only with room.
-      result.timings = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
+      const withLead = success.earlyLeadMs === undefined ? withEarly : timingIfRoom(withEarly, 'earlyLead', success.earlyLeadMs);
+      // The early check's lookup (round trip and the API's phases): one group, all or none, only while it all fits.
+      result.timings = success.lookupTimings === undefined ? withLead : timingGroupIfRoom(withLead, success.lookupTimings);
     }
     return result;
   }
@@ -3425,7 +3552,18 @@ export class Vault {
       // In a build that may sign under the mainnet demo (D428), a mainnet request's network check waits for sign(),
       // which reads whether the app has the demo on (fresh) before deciding; every other check runs here.
       const deferMainnet = this.demoBuild && Vault.namesMainnet(request);
-      const rules = (rawSign: RawSign) => ({ rawSign, testApp: this.testApp && !deferMainnet, reservedEvmDigests: this.reservedEvmDigests(addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+      const rules = (rawSign: RawSign) => ({
+        rawSign,
+        testApp: this.testApp && !deferMainnet,
+        reservedEvmDigests: this.reservedEvmDigests(addresses.evm),
+        ...this.solanaTokenRules(request),
+        ...this.suiTokenRules(request),
+        ...this.solanaMainnetRules(),
+        ...this.suiMainnetRules(),
+        ...(deferMainnet ? { mainnetDeferred: true as const } : {}),
+        ...this.suiSodaxRules(request, deferMainnet ? this.clock.now() : null),
+        ...this.solanaSodaxRules(request, deferMainnet ? this.clock.now() : null),
+      });
       approvalSubject(request, this.signingAddresses(addresses), rules(this.rawSign));
       // On as this tab last knew it: confirmed (fresh) before anything wakes, as sign() would after (it reuses this read).
       if (this.rawSign === 'approval' && Vault.needsRawSign(request) && !this.testApp && (await this.freshRawSign()) !== 'approval') {
@@ -3447,8 +3585,27 @@ export class Vault {
    * that holds Approve: the `solana` switch with its `solana.preview` providers (the window's, never fetched here).
    * Without them every token send is refused before any popup (`solana_token_check_off`).
    */
-  private solanaTokenRules(): { solanaTokenSends?: true } {
-    return this.env.solana && this.env.solanaPreview ? { solanaTokenSends: true } : {};
+  private solanaTokenRules(request: SignRequest): { solanaTokenSends?: true } {
+    // M3d: a mainnet request's token send needs the window's mainnet check (`solanaMainnetPreview`), never devnet's.
+    const mainnet = request.method === 'solana_signTransaction' && request.params.network === 'mainnet';
+    return this.env.solana && (mainnet ? this.env.solanaMainnetPreview : this.env.solanaPreview) ? { solanaTokenSends: true } : {};
+  }
+
+  /**
+   * M3d: the staff mainnet demo may sign Solana mainnet sends only in a demo build (a test app in a dev testnet env)
+   * whose env has the `solana.mainnet.demoSends` flag, whose mainnet view was built (not refused at start-up), and whose
+   * test-send check (D1165) is wired for Solana, so a devnet send can't pass for a mainnet one unchecked. Otherwise
+   * nothing, and every Solana mainnet request is refused before any popup (signing.ts solanaMainnetAllowed). Each app
+   * still needs the staff switch, confirmed fresh (freshMainnetDemo), before the request is valued.
+   */
+  private solanaMainnetRules(): { solanaMainnet?: true } {
+    if (!this.demoBuild || this.env.solanaMainnetSends !== true) return {};
+    return solanaTestSendWired(this.solanaViews()) ? { solanaMainnet: true } : {};
+  }
+
+  /** The Solana views the network checks read (chain-network.ts). */
+  private solanaViews(): { devnet: SolanaView | null; mainnet: SolanaView | null; mainnetRefused: boolean } {
+    return { devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused };
   }
 
   /**
@@ -3457,8 +3614,79 @@ export class Vault {
    * every Sui token send is refused before any popup (`sui_token_check_off`). Set in the same change as the window's
    * hold (approve-page.ts, preview/sui-token-check.ts): never one without the other.
    */
-  private suiTokenRules(): { suiTokenSends?: true } {
-    return this.env.sui && this.env.suiPreview ? { suiTokenSends: true } : {};
+  private suiTokenRules(request: SignRequest): { suiTokenSends?: true } {
+    // M3e: a mainnet request's token send needs the window's mainnet check (`suiMainnetPreview`), never testnet's.
+    const mainnet = request.method === 'sui_signTransaction' && request.params.network === 'mainnet';
+    return this.env.sui && (mainnet ? this.env.suiMainnetPreview : this.env.suiPreview) ? { suiTokenSends: true } : {};
+  }
+
+  /**
+   * M3e, Sui's twin of solanaMainnetRules: the staff mainnet demo may sign Sui mainnet sends only in a demo build (a
+   * test app in a dev testnet env) whose env has the `sui.mainnet.demoSends` flag, whose mainnet view was built (not
+   * refused at start-up), and whose test-send check is wired for Sui, so a testnet send can't pass for a mainnet one
+   * unchecked. Otherwise nothing, and every Sui mainnet request is refused before any popup (signing.ts
+   * suiMainnetAllowed). Each app still needs the staff switch, confirmed fresh (freshMainnetDemo), before the request
+   * is valued.
+   */
+  private suiMainnetRules(): { suiMainnet?: true } {
+    if (!this.demoBuild || this.env.suiMainnetSends !== true) return {};
+    return suiTestSendWired(this.suiViews()) ? { suiMainnet: true } : {};
+  }
+
+  /**
+   * M5f: the staff demo's Sodax deposits from Sui (signing.ts SubjectRules.sodaxSui) for a Sui mainnet request: only in
+   * a demo build whose env has `sui` and whose Sui mainnet view was built, with the build's Sui mainnet rule
+   * (suiMainnetRules), and only when `nowMs` is given: sign() gives it when the app's staff switch was confirmed on
+   * (freshMainnetDemo), the early check when it defers that decision to sign(). Otherwise nothing, and a Sodax deposit
+   * on Sui is refused as before (`sui_move_call`). Whether it is then signed is the demo's: a live, signed entry and the cap.
+   */
+  private suiSodaxRules(request: SignRequest, nowMs: number | null): { sodaxSui?: { nowMs: number } } {
+    return suiSodaxRules({ demoBuild: this.demoBuild, sui: this.env.sui !== undefined, suiMainnetView: this.suiMainnet !== null, suiMainnetRule: this.suiMainnetRules().suiMainnet === true }, request, nowMs);
+  }
+
+  /**
+   * M6g: the staff demo's Sodax deposits from Solana (signing.ts SubjectRules.sodaxSolana) for a Solana mainnet request:
+   * only in a demo build whose env has `solana`, Solana mainnet's view (built, not refused), the build's Solana mainnet
+   * rule (solanaMainnetRules) and the window's mainnet check (`solanaMainnetPreview`), and only when `nowMs` is given
+   * (as suiSodaxRules). Otherwise nothing, and a Sodax deposit on Solana is refused as before.
+   */
+  private solanaSodaxRules(request: SignRequest, nowMs: number | null): { sodaxSolana?: { nowMs: number } } {
+    return solanaSodaxRules(
+      {
+        demoBuild: this.demoBuild,
+        solana: this.env.solana !== undefined,
+        solanaMainnetView: this.solanaMainnet !== null,
+        solanaMainnetRule: this.solanaMainnetRules().solanaMainnet === true,
+        solanaMainnetPreview: this.env.solanaMainnetPreview !== undefined,
+      },
+      request,
+      nowMs,
+    );
+  }
+
+  /**
+   * M5f: what the approval window is told of the session's own addresses beside `subject` (approvals.ts
+   * WindowOwnAddresses): today's `{evm, stellar}` reading for every window; the wide form only when the request needs
+   * it (core sodaxOwnAddresses gives the Sui or Solana key only then); and, for a Sodax deposit from Sui (`suiDeposit`:
+   * the vault's own network check read it as one), that it can't be shown without it. Never throws.
+   */
+  private windowOwnAddresses(subject: ApprovalSubject, signing: SigningAddresses, suiDeposit: boolean, suiWholeCoin?: SodaxSuiWholeCoinAmount, solanaDeposit: SignRequest | null = null): WindowOwnAddresses {
+    // M5g: a deposit of whole coins is read with the amount both providers gave for exactly its coins.
+    // M6g: a Solana deposit with the request's details (the same bytes the rule read); its details go to the window
+    // only beside the wide form, and only to a window that said it takes them (approvals.ts).
+    const solanaData = solanaDeposit ? requestSodaxData(solanaDeposit) : undefined;
+    const options = { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now(), ...(suiWholeCoin ? { suiWholeCoin } : {}), ...(solanaData !== undefined ? { solanaSodaxData: solanaData } : {}) };
+    const narrow = sodaxOwnAddresses(subject, { evm: signing.evm, stellar: signing.stellar }, options);
+    const wideWallets = { evm: signing.evm, stellar: signing.stellar, ...(signing.sui !== undefined ? { sui: signing.sui } : {}), ...(signing.solana !== undefined ? { solana: signing.solana } : {}) };
+    const read = signing.sui !== undefined || signing.solana !== undefined ? sodaxOwnAddresses(subject, wideWallets, options) : null;
+    const wide = read && isWideOwnAddresses(read) ? read : null;
+    const sodaxData = solanaDeposit && solanaDeposit.method === 'solana_signTransaction' && wide !== null ? solanaDeposit.params.sodaxData : undefined;
+    return { narrow, wide, needsTakes: suiDeposit, ...(suiWholeCoin ? { suiWholeCoin } : {}), ...(sodaxData !== undefined ? { sodaxData } : {}) };
+  }
+
+  /** The Sui views the network check reads (chain-network.ts). */
+  private suiViews(): SuiViews {
+    return { testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused };
   }
 
   /** approvalSubject, with a mainnet demo refusal also said in Hana's own UI (the launcher), not only to the page. */
@@ -4888,7 +5116,36 @@ export class Vault {
     const demo = this.testApp && Vault.namesMainnet(request);
     const mainnetDemo = demo ? await this.freshMainnetDemo() : null;
     if (this.live() !== s) throw sessionEnded(s);
-    const subject = this.subjectOf(request, this.signingAddresses(s.addresses), { rawSign, testApp: this.testApp, mainnetDemo, reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm), ...this.solanaTokenRules(), ...this.suiTokenRules() });
+    const signingAddresses = this.signingAddresses(s.addresses);
+    const rules: SubjectRules = {
+      rawSign,
+      testApp: this.testApp,
+      mainnetDemo,
+      reservedEvmDigests: this.reservedEvmDigests(s.addresses.evm),
+      ...this.solanaTokenRules(request),
+      ...this.suiTokenRules(request),
+      ...this.solanaMainnetRules(),
+      ...this.suiMainnetRules(),
+      ...this.suiSodaxRules(request, mainnetDemo?.nowMs ?? null),
+      ...this.solanaSodaxRules(request, mainnetDemo?.nowMs ?? null),
+    };
+    // M5g: a Sodax deposit from Sui that hands over whole coins has no amount in its bytes. Under the demo's Sodax option
+    // only, its coins' balances are read first, at the exact versions and digests the bytes name, from both mainnet
+    // providers, which must agree (chain-network.ts readSuiWholeCoin); the subject is then read, valued and capped with
+    // that amount, bound to exactly those coins. Any other request asks nothing here.
+    const sodaxOption = request.method === 'sui_signTransaction' ? suiSodaxOptions(rules, signingAddresses) : undefined;
+    if (sodaxOption && rules.sodaxSui && signingAddresses.sui !== undefined) {
+      let bytes: Uint8Array;
+      try {
+        bytes = approvalContent(request).bytes;
+      } catch {
+        throw new VaultError(ErrorCode.unauthorized, 'The request is malformed', { reason: 'invalid_request' });
+      }
+      const wholeCoin = await readSuiWholeCoin(this.suiViews(), bytes, signingAddresses.sui, sodaxOption);
+      if (this.live() !== s) throw sessionEnded(s);
+      if (wholeCoin) rules.sodaxSui = { ...rules.sodaxSui, wholeCoin };
+    }
+    const subject = this.subjectOf(request, signingAddresses, rules);
     // D726: NEAR's bytes name no network, so the network a request claims is checked on this env's RPC before any
     // popup (a refusal costs no click). A transaction's block hash ties it to one network: every app's testnet claim
     // must name a testnet block (the popup then shows the network as checked), and a mainnet claim must not. A test
@@ -4902,17 +5159,41 @@ export class Vault {
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Solana phase 1: the message names no network either; its recent blockhash must be a current one of the network
-    // the request names (devnet: the port takes no other) on that network's providers, each first proved on it by its
-    // genesis hash, before any popup (chain-network.ts).
+    // the request names on that network's providers, each first proved on it by its genesis hash, before any popup
+    // (chain-network.ts). M3d: one network value end to end: read once from the request into the subject's context
+    // (approvalContent), and that value, never the request again, is what the providers are asked about here, what the
+    // window shows (the digest binds it) and what the signer is given (signing.ts approvedSolanaNetwork). A mainnet
+    // request gets here only under the demo's rule, after the staff switch was read fresh (freshMainnetDemo, above).
+    const solanaNetwork = 'solanaNetwork' in subject.context ? subject.context.solanaNetwork : null;
     if (request.method === 'solana_signTransaction') {
-      await checkSolanaNetwork({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
+      if (solanaNetwork === null) throw new Error('A Solana subject without its network');
+      await checkSolanaNetwork(this.solanaViews(), subject.bytes, solanaNetwork);
+      if (this.live() !== s) throw sessionEnded(s);
+    }
+    // M6g: a Sodax deposit from Solana (the staff demo only: solanaSodaxRules, read whole by approvalSubject) also needs
+    // gate 1 before any popup: Sodax's programs and config exactly as reviewed, on every mainnet provider
+    // (chain-network.ts checkSodaxSolanaUpgrade). Asked again just before the key is used, below.
+    const solanaDeposit = solanaSodaxDeposit(request, subject, rules, signingAddresses);
+    if (solanaDeposit) {
+      await checkSodaxSolanaUpgrade(this.solanaViews());
       if (this.live() !== s) throw sessionEnded(s);
     }
     // Sui phase 1: the transaction names its network only through the objects it spends; its gas coins must exist as
-    // coins of this address on the network the request names (testnet: the port takes no other) on that network's
-    // providers, each first proved on it by its chain identifier, before any popup (chain-network.ts).
+    // coins of this address on the network named on that network's providers, each first proved on it by its chain
+    // identifier, before any popup (chain-network.ts). M3e, as Solana's: one network value end to end, the subject's
+    // (read once from the request into its context), never the request again: what the providers are asked about here
+    // (with the rule run for that network), what the window shows and what the signer is given (signing.ts
+    // approvedSuiNetwork). A mainnet request gets here only under the demo's rule, after the staff switch was read
+    // fresh. A Sui send has no ask again before signing: a coin at its version and digest is a fixed fact, not a
+    // freshness one (a spent coin fails on chain).
+    // M5f: a Sodax deposit from Sui (the staff demo only: suiSodaxRules) is asked about with the same option the signing
+    // rule read it with, so its own coins are vouched for by both mainnet providers beside the gas coins; only the option
+    // that check gives back is passed to the signer (`suiSodax`), never one built after it.
+    const suiNetwork = 'suiNetwork' in subject.context ? subject.context.suiNetwork : null;
+    let suiSodax: SuiSodaxOptions | null = null;
     if (request.method === 'sui_signTransaction') {
-      await checkSuiNetwork({ testnet: this.sui, mainnet: this.suiMainnet, mainnetRefused: this.suiMainnetRefused }, subject.bytes, subject.address, request.params.network);
+      if (suiNetwork === null) throw new Error('A Sui subject without its network');
+      suiSodax = await checkSuiNetwork(this.suiViews(), subject.bytes, subject.address, suiNetwork, suiSodaxOptions(rules, signingAddresses));
       if (this.live() !== s) throw sessionEnded(s);
     }
     // A mainnet demo request always gets the approval popup and its banner: never auto-approved.
@@ -4980,25 +5261,75 @@ export class Vault {
     // Arbitrum, Optimism, Polygon, BNB Chain, Avalanche and Ethereum), a superset of the demo's, so a network's card can
     // show once its entries are signed. What decides
     // signing is unchanged: this never refuses or allows anything.
-    const ownAddresses = sodaxOwnAddresses(subject, { evm: s.addresses.evm, stellar: s.addresses.stellar }, { listing: REVIEWED_SODAX_LISTING, nowMs: this.clock.now() });
+    // M5f: beside that, the wide form (the session's Sui and Solana addresses where the SDK takes them), only for a
+    // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
+    // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
+    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
+    // M6g: a Solana deposit is shown only with the wide form and its details: without the wide form (the window's own
+    // reading couldn't bind the receivers) it is refused here, before any popup.
+    if (solanaDeposit && (ownAddresses.wide === null || ownAddresses.sodaxData === undefined)) throw solanaReload();
+    // M5g: a whole coin's amount goes only beside the wide form. Without it the window couldn't read the deposit and would
+    // wait until the timeout: refused here, before any popup, in the Tech Lead's words.
+    if (suiSodax?.wholeCoin && ownAddresses.wide === null) throw new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
+    // M5g: a whole coin's amount (only as both providers gave it, and only for a Sodax deposit the network check passed)
+    // goes to the window beside the wide form (windowOwnAddresses), so it can show it and its value against the cap.
     const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
     // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
-    if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(subject, 'rejected');
+    if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
-    if (outcome !== 'approved') throw notApproved(outcome);
+    if (outcome !== 'approved') throw notApproved(outcome, subject.chain);
     await this.shareConfirmed(s);
     if (this.live() !== s) throw sessionEnded(s);
+    // A mainnet demo request (every chain's): the staff switch is confirmed again now, after the popup, which can stay
+    // up for minutes. Usually free (the read before the popup is still fresh). Switched off meanwhile: refused as a
+    // switched-off demo is before the popup (approvalSubject); unconfirmable: mainnet_demo_unconfirmed. Nothing signed.
+    // Then the demo's whole assessment again on the same subject with that fresh time and those prices (every chain's):
+    // a swap whose deadline came while the popup was up, or a price book that expired meanwhile, signs nothing. A Sui
+    // deposit's signer reads it again with the same fresh time.
+    if (demo) {
+      const still = await this.freshMainnetDemo();
+      if (this.live() !== s) throw sessionEnded(s);
+      const mainnet = mainnetOfRequest(request);
+      if (!still) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet?.chain ?? 'evm'), { reason: 'mainnet_not_allowed', ...mainnet });
+      if (mainnet) {
+        const assessed = assessMainnetDemo(subject, still.nowMs, still.prices, { wallets: signingAddresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request), mainnetDemoConfig(still.sonic));
+        if (!assessed.ok) throw demoRefusal(assessed, mainnet);
+      }
+      if (suiSodax) suiSodax = { ...suiSodax, nowMs: still.nowMs };
+    }
     // M2g (M1): a Solana devnet request in a build with mainnet's view is asked of it once more, now, right before the
-    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. A refusal here
-    // signs nothing (chain-network.ts recheckSolanaMainnet).
-    if (request.method === 'solana_signTransaction') {
-      await recheckSolanaMainnet({ devnet: this.solana, mainnet: this.solanaMainnet, mainnetRefused: this.solanaMainnetRefused }, subject.bytes, request.params.network);
+    // key is used: a mainnet blockhash too fresh for a provider before the popup is seen seconds later. M3d: a mainnet
+    // request is asked again too (both mainnet providers still vouch for its blockhash). A refusal here signs nothing
+    // (chain-network.ts recheckSolanaMainnet). The subject's network, as before the popup.
+    if (request.method === 'solana_signTransaction' && solanaNetwork !== null) {
+      await recheckSolanaMainnet(this.solanaViews(), subject.bytes, solanaNetwork);
       if (this.live() !== s) throw sessionEnded(s);
     }
-    const result = signRequest(s.prk, request, subject);
+    // M6g: the demo's state read fresh after the popup (its time and prices are what the signer values the deposit
+    // with), then gate 1 again as the last wait before the key is used (a program upgraded while the popup was up signs
+    // nothing). The signer runs the demo's whole assessment again on the same bytes and details before deriving the key
+    // (signing.ts signRequest).
+    let solanaSodax: SolanaSodaxSigning | null = null;
+    if (solanaDeposit) {
+      const fresh = await this.freshMainnetDemo();
+      if (this.live() !== s) throw sessionEnded(s);
+      if (!fresh) throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine('solana'), { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
+      await checkSodaxSolanaUpgrade(this.solanaViews());
+      if (this.live() !== s) throw sessionEnded(s);
+      solanaSodax = { receivers: solanaDeposit.receivers, nowMs: fresh.nowMs, prices: fresh.prices };
+    }
+    // M3d: a Solana (M3e: or Sui) mainnet demo signature's wallet proof is made in the same derivation as the signature
+    // (no stored proof for either): public bytes, kept here only for the report below, never logged or sent to the page.
+    // It proves the session controls the address; it is not tied to this transaction.
+    let signedProof: WalletProof | null = null;
+    const demoProof =
+      demo && mainnetDemo && (solanaNetwork === 'mainnet' || suiNetwork === 'mainnet')
+        ? { ctx: { signer: this.env.signer, appId: this.config.appId, sessionPublicKey: Uint8Array.from(s.sessionPk) }, take: (p: WalletProof) => void (signedProof = p) }
+        : undefined;
+    const result = signRequest(s.prk, request, subject, demoProof, suiSodax, solanaSodax);
     this.countActivity(subject, 'approved');
     this.maybeTouch();
-    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices);
+    if (demo && mainnetDemo) this.reportDemoSignature(s, subject, mainnetDemo.prices, signedProof, suiSodax?.wholeCoin, solanaSodax ? requestSodaxData(request) : undefined);
     return result;
   }
 
@@ -5149,16 +5480,17 @@ export class Vault {
    * The mainnet demo's usage event (D428): what was signed, on which network, for how much, from which address; never
    * a key, a signature or the transaction's bytes. Best effort: a failure never touches the signature.
    */
-  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook): void {
-    // The mainnet demo covers Stellar and EVM only (never NEAR, D726).
+  private reportDemoSignature(s: Session, subject: ReturnType<typeof approvalSubject>, prices: MainnetDemoPriceBook, signedProof: WalletProof | null = null, suiWholeCoin?: SodaxSuiWholeCoinAmount, solanaSodaxData?: Uint8Array): void {
+    // The mainnet demo covers Stellar, EVM, (M3d) Solana and (M3e) Sui (never NEAR, D726).
     const chain = subject.chain;
-    if (chain !== 'stellar' && chain !== 'evm') return;
+    if (chain !== 'stellar' && chain !== 'evm' && chain !== 'solana' && chain !== 'sui') return;
     // The same addresses the signing check used (signingAddresses): a swap or bridge it signed to the session's Solana or
     // Sui address is read the same way here, so it is reported.
-    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) });
+    const assessed = assessMainnetDemo(subject, this.clock.now(), prices, { wallets: this.signingAddresses(s.addresses) }, suiWholeCoin, solanaSodaxData, mainnetDemoConfig(this.demoSonic));
     const api = this.api;
     // The session's proof of the signing address (the identity token's): without one there is nothing to report with.
-    const proof = s.walletProofs?.[chain];
+    // Solana's (M3d) and Sui's (M3e) were made with the signature, by the same key, not stored with the session.
+    const proof = chain === 'solana' || chain === 'sui' ? signedProof : s.walletProofs?.[chain];
     if (!assessed.ok || !api || !proof || proof.address !== subject.address) return;
     const network = assessed.network.chain === 'evm' ? String(assessed.network.chainId) : assessed.network.network;
     void demoEventBody(s.keyPair.privateKey, {
@@ -5237,7 +5569,7 @@ export class Vault {
       // Never auto-approved (D839): no policy is read, every action shows its window.
       const outcome = await this.approvals!.requestApproval(approval);
       // D1144 with D1156: every outcome that ends in a 4001 counts `rejected`.
-      if (outcome !== 'approved' && outcome !== 'cancelled') this.countActivity(approval, 'rejected');
+      if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(approval, 'rejected');
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
       if (outcome !== 'approved') throw notApproved(outcome);
       await this.shareConfirmed(s);

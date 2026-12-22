@@ -1,7 +1,8 @@
 // Manifest `evm.sponsor` (D834–D836): EVM gas sponsorship's schema, its rules and bounds, the pinned-delegate check
 // and the vault build's table. sandbox-dev carries no such block (its `evm` holds only the preview, D1076): every case
 // adds the fixture to a copy in memory.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   checksumEvmAddress,
@@ -18,7 +19,7 @@ import {
   SPONSOR_TEST_EVM_CHAIN_IDS,
   type EvmSponsor,
 } from './index.ts';
-import { CHECK_IN_SELECTOR, FIXTURE_APP, FIXTURE_CHECK_IN, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_RELAYER, fixtureAddress, sponsorFixture } from './evm-sponsor.fixture.ts';
+import { CHECK_IN_SELECTOR, FIXTURE_APP, FIXTURE_CHECK_IN, FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from './evm-sponsor.fixture.ts';
 
 const raw = (): Record<string, unknown> => JSON.parse(readFileSync(manifestPath('sandbox-dev'), 'utf8')) as Record<string, unknown>;
 const withSponsor = (sponsor: unknown, base: Record<string, unknown> = raw()) => ({ ...base, evm: { sponsor } });
@@ -41,9 +42,9 @@ const target = (fields: Record<string, unknown>) => ({ address: FIXTURE_CHECK_IN
 const problems = (sponsor: EvmSponsor, name = 'sandbox-dev', network = 'testnet') => evmSponsorProblems({ name, network, evm: { sponsor } }).map((p) => p.message);
 
 describe('evm.sponsor: optional, off when absent (D834)', () => {
-  it('sandbox-dev has no evm.sponsor block, so sponsorship is off there (its evm block holds only the preview, D1076)', () => {
+  it('sandbox-dev has no evm.sponsor block, so sponsorship is off there (its evm block holds only the preview and the staff mainnet demo’s preview)', () => {
     expect(loadEnv('sandbox-dev').evm?.sponsor).toBeUndefined();
-    expect(Object.keys((raw() as { evm?: object }).evm ?? {})).toEqual(['preview']);
+    expect(Object.keys((raw() as { evm?: object }).evm ?? {})).toEqual(['preview', 'mainnet']);
   });
 
   it('accepts no block, an empty evm block, and the spec’s block', () => {
@@ -126,13 +127,14 @@ describe('evm.sponsor: testnet only', () => {
 describe('evm.sponsor: chains', () => {
   it('lists the same test chain IDs as core’s TEST_EVM_CHAINS (checked against core in packages/web), local ones and OP Stack ones among them', () => {
     expect(SPONSOR_TEST_EVM_CHAIN_IDS).toContain(84532);
+    expect(SPONSOR_TEST_EVM_CHAIN_IDS).toContain(14601); // Sonic testnet
     expect(LOCAL_EVM_CHAIN_IDS.every((id) => SPONSOR_TEST_EVM_CHAIN_IDS.includes(id))).toBe(true);
     expect(OP_STACK_TEST_CHAIN_IDS.every((id) => SPONSOR_TEST_EVM_CHAIN_IDS.includes(id))).toBe(true);
     for (const mainnet of [1, 10, 56, 137, 146, 8453, 42161, 43114]) expect(SPONSOR_TEST_EVM_CHAIN_IDS).not.toContain(mainnet);
   });
 
   it('refuses a chain that is not a known EVM test chain: mainnets and unknown chains', () => {
-    for (const id of ['1', '8453', '10', '999999']) {
+    for (const id of ['1', '8453', '10', '146', '57054', '999999']) {
       const s = sponsorFixture();
       const sponsor = { ...s, chains: { [id]: { ...s.chains['84532']!, opStack: false } }, apps: {} };
       expect(messages(withSponsor(sponsor)), id).toContain(`evm.sponsor.chains.${id}: evm.sponsor.chains: ${id} is not a known EVM test chain (TEST_EVM_CHAINS)`);
@@ -168,6 +170,38 @@ describe('evm.sponsor: chains', () => {
     const s = sponsorFixture();
     expect(problems({ ...s, chains: { '11155111': { ...s.chains['84532']!, opStack: true } }, apps: {} })).toContain('evm.sponsor.chains.11155111.opStack must be false for chain 11155111');
     expect(refused(chain({ opStack: 'yes' }))).toBe(true);
+  });
+});
+
+describe('evm.sponsor: Sonic testnet (14601), supported but off', () => {
+  it('no env manifest has an evm.sponsor block, so sponsorship is off on every chain, 14601 included', () => {
+    const dir = dirname(manifestPath('sandbox-dev'));
+    const names = readdirSync(dir).filter((f) => f.endsWith('.json'));
+    expect(names.length).toBeGreaterThan(0);
+    for (const f of names) expect((JSON.parse(readFileSync(`${dir}/${f}`, 'utf8')) as { evm?: { sponsor?: unknown } }).evm?.sponsor, f).toBeUndefined();
+  });
+
+  it('the schema takes a 14601 block (not OP Stack, its own caps in S) and refuses opStack true there', () => {
+    expect(SPONSOR_TEST_EVM_CHAIN_IDS).toContain(14601);
+    expect(OP_STACK_TEST_CHAIN_IDS).not.toContain(14601);
+    expect(messages(withSponsor(sonicSponsorFixture()))).toEqual([]);
+    expect(manifestSchema.parse(withSponsor(sonicSponsorFixture())).evm?.sponsor?.chains['14601']).toMatchObject({ opStack: false, dailyBudgetEth: 1, appDailyBudgetEth: 0.5, lowBalanceEth: 2, maxFeePerGasGwei: 5 });
+    const s = sonicSponsorFixture();
+    const opStack = { ...s, chains: { '14601': { ...s.chains['14601']!, opStack: true } } };
+    expect(messages(withSponsor(opStack))).toContain('evm.sponsor.chains.14601.opStack: evm.sponsor.chains.14601.opStack must be false for chain 14601');
+  });
+
+  it('Sonic mainnet (146) is refused: sponsorship is testnet only', () => {
+    const s = sonicSponsorFixture();
+    const mainnet = { ...s, chains: { '146': s.chains['14601']! }, apps: {} };
+    expect(problems(mainnet)).toContain('evm.sponsor.chains: 146 is not a known EVM test chain (TEST_EVM_CHAINS)');
+  });
+
+  it('the generators’ check: refused without a pinned 14601 delegate (Base Sepolia’s pin doesn’t count), accepted with one', () => {
+    expect(evmSponsorDelegateProblems(sonicSponsorFixture(), {}, 'sandbox-dev')).toEqual(['evm.sponsor.chains.14601: no pinned delegate for chain 14601: sponsorship needs a reviewed delegate there first']);
+    expect(evmSponsorDelegateProblems(sonicSponsorFixture(), FIXTURE_PINNED_DELEGATES, 'sandbox-dev')).toEqual(['evm.sponsor.chains.14601: no pinned delegate for chain 14601: sponsorship needs a reviewed delegate there first']);
+    expect(evmSponsorDelegateProblems(sonicSponsorFixture(), FIXTURE_PINNED_DELEGATES_SONIC, 'sandbox-dev')).toEqual([]);
+    expect(evmSponsorPageChains(sonicSponsorFixture())).toEqual({ '14601': { delegate: FIXTURE_DELEGATE, relayer: FIXTURE_RELAYER, rpc: 'https://rpc.testnet.soniclabs.com', rpcFallback: 'https://sonic-testnet-v2.drpc.org' } });
   });
 });
 
@@ -444,5 +478,20 @@ describe('evmSponsorPageChains: what the vault build gets', () => {
     const c = { ...s.chains['84532']! };
     delete (c as { rpcFallback?: string }).rpcFallback;
     expect(evmSponsorPageChains({ ...s, chains: { '84532': c } })).toEqual({ '84532': { delegate: FIXTURE_DELEGATE, relayer: FIXTURE_RELAYER, rpc: 'https://sepolia.base.org' } });
+  });
+});
+
+// The staff mainnet demo's Sonic (146): no delegate code (EIP-7702) may reach the user's address there while an
+// allowance to Sodax's intents contract can exist. Sponsorship is the only way Journear sets delegate code, and it can
+// never name a mainnet: Sonic mainnet (146) is refused like Base and Arbitrum mainnet, while Sonic testnet (14601) stays.
+describe('evm.sponsor never names the mainnet demo’s chains (146 included)', () => {
+  it('the schema refuses a block for 146, 8453 or 42161, built from the Sonic testnet fixture', () => {
+    for (const id of [146, 8453, 42161]) expect(SPONSOR_TEST_EVM_CHAIN_IDS, String(id)).not.toContain(id);
+    const s = sonicSponsorFixture();
+    for (const id of ['146', '8453', '42161']) {
+      const moved = { ...s, chains: { [id]: s.chains['14601']! }, apps: { [FIXTURE_APP]: { [id]: s.apps[FIXTURE_APP]!['14601']! } } };
+      expect(refused(moved), id).toBe(true);
+    }
+    expect(refused(s)).toBe(false);
   });
 });

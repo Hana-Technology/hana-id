@@ -144,6 +144,34 @@ describe('chains', () => {
     await expect(p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0xaa36a7' }] })).resolves.toBeNull();
   });
 
+  it('a test app (pk_test_) may switch to and add Sonic testnet (14601), and is refused Sonic (146) before anything is filled or asked', async () => {
+    const rpc = rpcFetch(CHAIN);
+    const chains = [{ id: 14601, rpcUrl: 'https://sonic-testnet.rpc.test' }, { id: 146, rpcUrl: 'https://sonic.rpc.test' }, ...EVM_CONFIG.chains];
+    s = setup({ config: { evm: { chains, defaultChainId: SEPOLIA } }, fetch: rpc });
+    await s.vault.connect(LOGGED_IN);
+    const p = s.client.ethereum;
+    await expect(p.request({ method: 'wallet_addEthereumChain', params: [{ chainId: '0x3909' }] })).resolves.toBeNull();
+    await expect(p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x3909' }] })).resolves.toBeNull();
+    expect(await p.request({ method: 'eth_chainId' })).toBe('0x3909');
+    for (const method of ['wallet_switchEthereumChain', 'wallet_addEthereumChain']) {
+      const e = await refused(p.request({ method, params: [{ chainId: '0x92' }] }), 4100);
+      expect(e.data).toEqual({ reason: 'mainnet_not_allowed', chainId: '0x92' });
+    }
+    expect(await p.request({ method: 'eth_chainId' })).toBe('0x3909');
+    s.client.destroy();
+
+    const mainnetRpc = rpcFetch(CHAIN);
+    s = setup({ config: { evm: { chains, defaultChainId: 146 } }, fetch: mainnetRpc });
+    await s.vault.connect(LOGGED_IN);
+    const calls = mainnetRpc.calls.length;
+    for (const method of ['eth_sendTransaction', 'eth_signTransaction']) {
+      const e = await refused(s.client.ethereum.request({ method, params: [{ from: EVM, to: TO, value: '0x1' }] }), 4100);
+      expect(e.data).toEqual({ reason: 'mainnet_not_allowed', chainId: '0x92' });
+    }
+    expect(mainnetRpc.calls.length).toBe(calls);
+    expect(s.vault.requests.filter((r) => r.method === 'eth_signTransaction')).toHaveLength(0);
+  });
+
   it('a test app uses Base only while its vault says the mainnet demo is on (D428): exactly the chains it names', async () => {
     const rpc = rpcFetch(CHAIN);
     s = setup({ config: { evm: { chains: [{ id: 8453, rpcUrl: 'https://base.rpc.test' }, { id: 10, rpcUrl: 'https://op.rpc.test' }, ...EVM_CONFIG.chains], defaultChainId: SEPOLIA } }, fetch: rpc });
@@ -236,10 +264,31 @@ describe('chains', () => {
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...book.assets, ETH: { usdMicros: '99000000000', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
     expect(seen).toHaveLength(2);
-    // So is a six-asset book (the vault's own; the page is sent the four-asset view until M4).
+    // The whole book (a vault telling an SDK from 0.10.0): SOL, SUI, S and USDT too, in the book's order.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
+    await vi.waitFor(() => expect(seen).toHaveLength(3));
+    expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
+    expect(s.client.mainnetDemo?.prices?.assets.SOL).toEqual({ usd: '56.112', usdMicros: '56112000', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.SUI).toEqual({ usd: '1.617', usdMicros: '1617000', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.S).toEqual({ usd: '0.025935', usdMicros: '25935', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.assets.USDT).toEqual({ usd: '1.04979', usdMicros: '1049790', source: 'live' });
+    expect(s.client.mainnetDemo?.prices?.source).toBe('live');
+    // `live` only when all eight are: SUI on the fixed table makes it `fixed`.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '3000000', source: 'fixed' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
+    await vi.waitFor(() => expect(seen).toHaveLength(4));
+    expect(s.client.mainnetDemo?.prices?.source).toBe('fixed');
+    // A book of seven, a six-asset book (an SDK side that never shipped), or a SOL or S price outside its band, is
+    // dropped whole: the last good one stays.
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' } } });
     s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '400000000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '25935', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
+    s.vault.emit('mainnetDemoPrices', { atMs: book.atMs, assets: { ...allLive.assets, SOL: { usdMicros: '56112000', source: 'live' }, SUI: { usdMicros: '1617000', source: 'live' }, S: { usdMicros: '150001', source: 'live' }, USDT: { usdMicros: '1049790', source: 'live' } } });
     await new Promise((r) => setTimeout(r, 20));
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(4);
+    expect(s.client.mainnetDemo?.prices?.assets.SUI?.source).toBe('fixed');
+    // The four-asset view again (a vault that predates the whole book): SOL and SUI are absent, not stale.
+    s.vault.emit('mainnetDemoPrices', allLive);
+    await vi.waitFor(() => expect(seen).toHaveLength(5));
     expect(Object.keys(s.client.mainnetDemo?.prices?.assets ?? {})).toEqual(['ETH', 'XLM', 'USDC', 'EURC']);
     // Off clears the prices; on again without any starts from null.
     s.vault.emit('mainnetDemo', null);

@@ -2,5 +2,6 @@
 // (D985, scripts/vitest-retry.mjs): nothing otherwise.
 import { defineConfig } from 'vitest/config';
 import { verifyRetry } from './vitest-retry.mjs';
+import { NETWORK_GUARD } from './vitest-network.mjs';
 
-export default defineConfig({ test: { ...verifyRetry() } });
+export default defineConfig({ test: { ...verifyRetry(), setupFiles: [NETWORK_GUARD] } });

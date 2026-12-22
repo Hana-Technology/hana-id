@@ -45,6 +45,7 @@ import { STELLAR_TESTNET_PASSPHRASE } from '../src/verified-contracts.ts';
 import * as B from './sodax-before-f1/reviewed-programs.ts';
 import { reviewedSummaryBefore } from './sodax-before-f1/reviewed-summary.ts';
 import { readSodaxDeposit as readBefore, sodaxHubWalletOf as hubWalletBefore } from './sodax-before-f1/sodax-deposit.ts';
+import { expiredSwap, flooredReading } from './deadline-floor.ts';
 import { REVIEWED_SODAX_LISTING as LISTING_BEFORE, SODAX_HUB_ASSETS as HUB_ASSETS_BEFORE } from './sodax-before-f1/sodax-hub-assets.ts';
 import { sodaxOwnAddresses as ownBefore } from './sodax-before-f1/sodax-own-addresses.ts';
 import {
@@ -105,7 +106,10 @@ const F1_HUB_ASSETS = SODAX_HUB_ASSETS.filter((h) => F1_NETWORKS.includes(h.netw
 const F1_LISTING = sodaxListingOf(F1_HUB_ASSETS);
 /** The records of every network pieces F2 and F4 added (Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Ethereum). */
 // Also every network's asset manager settings and rate limit, watched since PR 509's security review (after F1).
-const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum)(-|$)|^sodax-(asset-manager-settings|rate-limit)-/u;
+// And Sui's, a destination of every entry since its own entries (piece M5d). And the hub manager, the Solana and Sui
+// rate limits' admin on Sonic, watched since 2026-12-21. And the rate-limit contract both bridge vaults call, in every
+// bridge entry since the USDT bridge piece, and the sodaUSDC vault's word naming it, since the Sonic switch-on.
+const LATER_RECORDS = /-(arbitrum|optimism|polygon|bnb|avalanche|ethereum|sui|solana)(-|$)|^sodax-(asset-manager-settings|rate-limit)-|^sodax-hub-(manager(-settings)?|admin-key|signers-key)$|^sodax-vault-rate-limits$|^sodax-usdc-vault-settings$|^squads-v4-program$/u;
 const F1_PROGRAMS: readonly ReviewedProgramCall[] = REVIEWED_PROGRAMS.filter((e) => F1_NETWORKS.includes(e.network));
 
 const TEST_DATE = '2026-12-15';
@@ -155,7 +159,7 @@ function sameReadings(s: ApprovalSubject, full = true): void {
       for (const fees of [undefined, 'read'] as const) {
         for (const nowMs of full ? [NOW, LATER] : [NOW]) {
           const o = { ...(receivers ? { receivers } : {}), nowMs, ...(fees ? { fees } : {}) };
-          const before = readBefore(decoded, s.address, { listing: lb, ...o });
+          const before = flooredReading(readBefore(decoded, s.address, { listing: lb, ...o }), expiredSwap(decoded, s.address, nowMs), receivers);
           const after = readSodaxDeposit(decoded, s.address, { listing: la, ...o });
           expect(withoutOutputHubAsset(after, la)).toStrictEqual(renamed(before));
         }
@@ -169,7 +173,8 @@ function sameReadings(s: ApprovalSubject, full = true): void {
  * with the symbol the swap names.
  */
 function withoutOutputHubAsset(r: ReturnType<typeof readSodaxDeposit>, listing: SodaxAssetListing): unknown {
-  if (r.kind !== 'swap') return r;
+  // No listing here has a `hub` member, so no swap pays out on Sonic (one would differ from the reading before F1).
+  if (r.kind !== 'swap' || !('outputHubAsset' in r.swap)) return r;
   const { outputHubAsset, ...swap } = r.swap;
   const listed = [...Object.values(listing.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]), listing.stellar.native, ...Object.values(listing.stellar.assets)];
   expect(listed.some((a) => a.sodaxHubAsset === outputHubAsset && a.symbol === swap.outputSymbol)).toBe(true);
@@ -191,22 +196,29 @@ function summaryBefore(s: ApprovalSubject, own: (typeof OWNS)[number], list: rea
 /** The reviewed reading and the window's whole summary, before and after, for every list and every set of addresses. */
 function sameReviewed(s: ApprovalSubject, lists: Lists = LISTS, owns: readonly (typeof OWNS)[number][] = OWNS): void {
   const decoded = decodeApprovalRequest(s);
+  // A swap whose deadline has passed gets no card today (the reader refuses it with the user's wallets): as with no
+  // addresses before.
+  const expired = expiredSwap(decoded, s.address, NOW);
   for (const [name, lb, la] of lists) {
     for (const own of owns) {
-      const before = B.sodaxReviewedReading(decoded, s.address, { own, nowMs: NOW, list: lb, notes: NOTES });
+      const ownBefore = expired ? null : own;
+      const before = B.sodaxReviewedReading(decoded, s.address, { own: ownBefore, nowMs: NOW, list: lb, notes: NOTES });
       const after = sodaxReviewedReading(decoded, s.address, { own, nowMs: NOW, list: la, notes: NOTES });
       expect(readingAfter(after), name).toStrictEqual(readingBefore(before));
-      expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own, list: la, notes: NOTES } })), name).toStrictEqual(summaryBefore(s, own, lb));
+      expect(summarizeApproval(decoded, ctx(s, { reviewedPrograms: { own, list: la, notes: NOTES } })), name).toStrictEqual(summaryBefore(s, ownBefore, lb));
     }
   }
 }
 
 /** The vault's own-address rule, before and after. */
 function sameOwnAddresses(s: ApprovalSubject): void {
+  const decoded = decodeApprovalRequest(s);
   for (const nowMs of [NOW, LATER]) {
+    // A swap whose deadline has passed gets no addresses today.
+    const expired = expiredSwap(decoded, s.address, nowMs);
     for (const wallets of [WALLETS, { evm: OTHER_EVM, stellar: OTHER }]) {
-      expect(sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs })).toStrictEqual(ownBefore(s, wallets, { listing: MAINNET_DEMO, nowMs }));
-      expect(sodaxOwnAddresses(s, wallets, { listing: F1_LISTING, nowMs })).toStrictEqual(ownBefore(s, wallets, { listing: LISTING_BEFORE, nowMs }));
+      expect(sodaxOwnAddresses(s, wallets, { listing: MAINNET_DEMO, nowMs })).toStrictEqual(expired ? null : ownBefore(s, wallets, { listing: MAINNET_DEMO, nowMs }));
+      expect(sodaxOwnAddresses(s, wallets, { listing: F1_LISTING, nowMs })).toStrictEqual(expired ? null : ownBefore(s, wallets, { listing: LISTING_BEFORE, nowMs }));
     }
   }
 }
@@ -233,11 +245,15 @@ const ETH_AM = '0x39E77f86C1B1f3fbAb362A82b49D2E86C09659B4' as Hex;
 describe('the tables are the same', () => {
   it('the hub-asset table and the reviewed listing, but for the network’s name becoming its id (the later networks’ rows aside)', () => {
     expect(F1_HUB_ASSETS).toStrictEqual(renamed(HUB_ASSETS_BEFORE));
+    // Solana is a listing's only when its table has Solana's rows (piece M6b; before it, every table's): F1's has none.
+    expect(Object.hasOwn(F1_LISTING, 'solana')).toBe(false);
     expect(F1_LISTING).toStrictEqual(renamed(LISTING_BEFORE));
     // The later networks' rows are the table's last, and their chains the listing's only other keys.
     expect(SODAX_HUB_ASSETS.slice(0, F1_HUB_ASSETS.length)).toStrictEqual(F1_HUB_ASSETS);
     expect(Object.keys(REVIEWED_SODAX_LISTING.evm).sort()).toEqual([...Object.keys(F1_LISTING.evm), '42161', '10', '137', '56', '43114', '1'].sort());
-    expect({ ...REVIEWED_SODAX_LISTING, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
+    // Sui (piece M5d) and Solana are the reviewed listing's only other keys.
+    const { sui: _sui, solana: _solana, ...reviewed } = REVIEWED_SODAX_LISTING;
+    expect({ ...reviewed, evm: { 8453: REVIEWED_SODAX_LISTING.evm[8453] } }).toStrictEqual(F1_LISTING);
   });
 
   it('the entries: the same ids, programs, chains, functions, readings, sources, code and waits, in the same order (the later networks’ records aside)', () => {
@@ -318,8 +334,9 @@ describe('every crafted case reads the same before and after', () => {
   });
 
   // The bridge one call at a time: every member and asset as the withdrawal and the delivery, other amounts.
-  // Sui's hub assets joined the table in piece M5b; what they change is pinned by sodax-m5b-differential.test.ts.
-  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui').map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
+  // Sui's and Solana's hub assets joined the table in pieces M5b and M6b; what they change is pinned by
+  // sodax-m5b-differential.test.ts and sodax-m6b-differential.test.ts.
+  const hubAssets = [...new Set([...SODAX_HUB_ASSETS.filter((h) => h.network !== 'sui' && h.network !== 'solana').map((h) => h.hubAsset as Hex), OTHER_HUB_WALLET])];
   const changes = [
     ['the withdrawal of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 2 ? ([c[0], c[1], encodeFunctionData({ abi: HUB_VAULT_ABI, functionName: 'withdraw', args: [h, 1_000_000_000_000_000_000n] })] as const) : c))],
     ['the approval of each hub asset', (calls: readonly (readonly [Hex, bigint, Hex])[], h: Hex) => calls.map((c, i) => (i === 0 ? ([h, c[1], c[2]] as const) : c))],

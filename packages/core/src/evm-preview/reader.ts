@@ -183,8 +183,10 @@ export function assemble(items: readonly Item[]): Uint8Array {
 export const READER_CODE: string = toHex0x(assemble(PROGRAM));
 /** The Arbitrum reader's runtime code, `0x` hex. */
 export const ARBITRUM_READER_CODE: string = toHex0x(assemble(ARBITRUM_PROGRAM));
+/** Each family's reader: a Sonic chain reads as Ethereum does, with the same program (limits.ts `ChainFamily`). */
+const READER_BY_FAMILY: Readonly<Record<ChainFamily, string>> = Object.freeze({ ethereum: READER_CODE, arbitrum: ARBITRUM_READER_CODE, sonic: READER_CODE });
 /** The reader's code for a chain of `family`. */
-export const readerCode = (family: ChainFamily): string => (family === 'arbitrum' ? ARBITRUM_READER_CODE : READER_CODE);
+export const readerCode = (family: ChainFamily): string => READER_BY_FAMILY[family];
 
 /** Words before the queries' answers. */
 export const READER_HEADER_WORDS = 10;

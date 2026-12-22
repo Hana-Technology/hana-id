@@ -152,7 +152,7 @@ Login stages, in order:
 | `emailVerify` | `/login/email` | email login only: the issuer's `verify` round trip and encrypting the token, until the relay POST is sent |
 | `emailRelay` | vault | email login only, instead of `google`: what is left of hello → token, the relay's network legs (the page's POST upstream, the vault's read downstream) and any gap between the measured parts |
 | `google` | vault | Google login only: what is left of hello → token: the user at Google and Google's pages, **plus the relay's network legs** no single clock sees (the callback's CORS preflight and POST upstream, the vault's read response downstream, ≈ 1.5 API round trips) |
-| `firstLoad` | `/login/callback` | only when the sign-in asks Google for the access token first (token_first, D270; never in a returning browser's sign-in-first order, D1057, built and switched off): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
+| `firstLoad` | `/login/callback` | only when the sign-in asks Google for the access token first (token_first, D270; never in a returning browser's sign-in-first order, D1057, switched on in the code, not deployed yet): the load that brought Google's first answer, from its navigation's start to the page's script running (Google's redirect hops, the page's fetch, the script's load); carried to the next load in the sign-in's stored entry (D994) |
 | `firstPrep` | `/login/callback` | the same load: from the script running until the next request's entry is stored (Google's tokeninfo and the write to follow-up slot 1) |
 | `callbackRedirect` | `/login/callback` | Google's redirect hops before the callback page was fetched (its navigation `fetchStart`); when the sign-in asked Google twice, this is the second, silent request's whole trip |
 | `callbackFetch` | `/login/callback` | DNS, TLS, the auth page Worker and the HTML (`fetchStart` → `responseEnd`) |
@@ -168,7 +168,13 @@ Login stages, in order:
 
 Two more, each only while the record has room (`LOGIN_TIMING_IF_ROOM`): `loading` (D1009: the window closed to the
 wallet ready) and `early` (D1088: the sign-in's answer, a Google token or a passkey's, reaching the vault to instant
-sign-in letting a returning wallet's result through; absent when nothing was let through).
+sign-in letting a returning wallet's result through; absent when nothing was let through). And one group, added
+whole or not at all, only while the record has room for every one of them (core `LOGIN_TIMING_LOOKUP`,
+`timingGroupIfRoom`): the early check's `POST /v1/wallets/lookup`, overlapped with `verify` and `chain` (not added
+up): `lookupRtt` its round trip on the vault's clock, `lookupServer` the API's own total, and its phases
+`lookupServerGate`, `lookupServerLimits`, `lookupServerToken`, `lookupServerBudgets`, `lookupServerChain`
+(`get_identity`), `lookupServerReads` (D1's wallet rows) and `lookupServerInsert` (the `wallet_lookups` row); none of
+it for a lookup that answered `{known: false}`.
 
 Login breakdown: `appRtt` / `appServer` (inside `app`: the `GET /v1/app` request it waited for, on the vault's clock,
 which may have started before the login / the API's own total) with `appServerGate` (D1 app + IP limiter),

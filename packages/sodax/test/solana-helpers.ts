@@ -10,6 +10,7 @@ import {
   signSolanaMessage,
   signSolanaTransfer,
   solanaTransaction,
+  SOLANA_MAINNET_OFF,
 } from '@hana-id/core';
 import { HanaError, HanaSolana, type HanaAddresses } from '@hana-id/web';
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync, NATIVE_MINT } from '@solana/spl-token';
@@ -58,6 +59,8 @@ export class FakeSolanaVault {
   tokenSends = true;
   /** Set to make the user reject in the window. */
   reject = false;
+  /** Whether this app may sign on mainnet (the staff demo, everything on); otherwise 4100 mainnet_not_allowed, as the vault. */
+  mainnetAllowed = false;
   /** The seed of the session's key (another user's after a switch). */
   seed: Uint8Array = SEED;
   /** While set, a signing request waits for it (the window is open). */
@@ -68,7 +71,8 @@ export class FakeSolanaVault {
     if (this.gate) await this.gate;
     const me = Keypair.fromSeed(this.seed).publicKey.toBase58();
     if (method === 'solana_signTransaction') {
-      const { network, transaction } = params as { network: 'devnet'; transaction: string };
+      const { network, transaction } = params as { network: 'devnet' | 'mainnet'; transaction: string };
+      if (network === 'mainnet' && !this.mainnetAllowed) throw new HanaError(4100, SOLANA_MAINNET_OFF, { reason: 'mainnet_not_allowed', chain: 'solana', network: 'mainnet' });
       let message;
       try {
         message = decodeSolanaTransaction(base64Decode(transaction));
@@ -79,7 +83,7 @@ export class FakeSolanaVault {
       if (!checked.ok) throw new HanaError(4100, checked.message, { reason: checked.reason, chain: 'solana' });
       if (checked.send === 'token' && !this.tokenSends) throw new HanaError(4100, SOLANA_TOKEN_REFUSALS.solana_token_check_off, { reason: 'solana_token_check_off', chain: 'solana' });
       if (this.reject) throw new HanaError(4001, 'User rejected');
-      return signSolanaTransfer(this.seed, message.messageBytes, 'devnet');
+      return signSolanaTransfer(this.seed, message.messageBytes, network);
     }
     if (method === 'solana_signMessage') {
       if (this.reject) throw new HanaError(4001, 'User rejected');
@@ -121,13 +125,26 @@ export class FakeHana {
     return this.#addresses === null ? null : { ...this.#addresses };
   }
 
+  /** `hana.mainnetDemo` (null: off) and `hana.mainnetDemoKnown`, as the client holds them. */
+  mainnetDemo: object | null = null;
+  mainnetDemoKnown = true;
+  readonly demoListeners = new Set<() => void>();
+  /** The staff demo turns on or off, as the client emits mainnetDemoChanged. */
+  setDemo(on: boolean, known = true): void {
+    this.mainnetDemo = on ? { evmChains: [8453] } : null;
+    this.mainnetDemoKnown = known;
+    for (const l of [...this.demoListeners]) l();
+  }
+
   on(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.add(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.add(listener as unknown as () => void);
     return this;
   }
 
   removeListener(event: string, listener: Listener): this {
     if (event === 'accountsChanged') this.listeners.delete(listener);
+    if (event === 'mainnetDemoChanged') this.demoListeners.delete(listener as unknown as () => void);
     return this;
   }
 
@@ -241,15 +258,15 @@ export function sodaxSendMessageIxs(): TransactionInstruction[] {
 const MEMO = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
 const memo = (text: string) => new TransactionInstruction({ programId: MEMO, keys: [], data: Buffer.from(text) });
 
-/** Transactions Journear refuses, each with the reason the vault gives. */
-export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: string }[] {
+/** Transactions Journear refuses, each with the reason the vault gives; `sodaxDeposit` when the add-on's words name the raw-mode member. */
+export function refusedFixtures(): { name: string; bytes: Uint8Array; reason: string; sodaxDeposit?: true }[] {
   const table = new AddressLookupTableAccount({ key: Keypair.fromSeed(new Uint8Array(32).fill(4)).publicKey, state: { deactivationSlot: 2n ** 64n - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, addresses: [RECIPIENT] } });
   return [
     ...moreRefusedFixtures(),
-    { name: 'a Sodax native deposit (v0, as the kit signs it)', bytes: v0(sodaxDepositIxs()).serialize(), reason: 'solana_not_one_instruction' },
-    { name: 'a Sodax token deposit', bytes: v0(sodaxDepositIxs(USDC_DEVNET)).serialize(), reason: 'solana_not_one_instruction' },
+    { name: 'a Sodax native deposit (v0, as the kit signs it)', bytes: v0(sodaxDepositIxs()).serialize(), reason: 'solana_not_one_instruction', sodaxDeposit: true },
+    { name: 'a Sodax token deposit', bytes: v0(sodaxDepositIxs(USDC_DEVNET)).serialize(), reason: 'solana_not_one_instruction', sodaxDeposit: true },
     { name: 'a Sodax message to the hub (send_message)', bytes: v0(sodaxSendMessageIxs()).serialize(), reason: 'solana_not_one_instruction' },
-    { name: 'a Sodax deposit, legacy', bytes: unsignedLegacy(legacy(sodaxDepositIxs())), reason: 'solana_not_one_instruction' },
+    { name: 'a Sodax deposit, legacy', bytes: unsignedLegacy(legacy(sodaxDepositIxs())), reason: 'solana_not_one_instruction', sodaxDeposit: true },
     { name: 'a compute-budget step before a plain send', bytes: v0([ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }), transfer()]).serialize(), reason: 'solana_not_one_instruction' },
     { name: 'a memo after a plain send', bytes: unsignedLegacy(legacy([transfer(), memo('hi')])), reason: 'solana_not_one_instruction' },
     { name: 'a call to another program', bytes: unsignedLegacy(legacy([memo('hi')])), reason: 'solana_other_program' },

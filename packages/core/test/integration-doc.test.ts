@@ -13,6 +13,8 @@ import { PARTNER_POINTER, RELEASED_SDK_VERSION, integrationPointer } from '../..
 const guide = readText('../../../docs/integration.md');
 /** The partner's first page, sent with the SDK files beside the guide. */
 const startHere = readText('../../../docs/partner-start-here.md');
+/** What changed in the SDK releases before the current one; the guide links to it. */
+const releaseNotes = readText('../../../docs/sdk-release-notes.md');
 /** The network's guide to the platform API (its code is checked against the API in apps/api/test/platform-guide.test.ts). */
 const platformGuide = readText('../../../docs/platform-guide.md');
 
@@ -87,6 +89,7 @@ describe('docs/integration.md', () => {
   it.each([
     ['docs/integration.md', guide],
     ['docs/partner-start-here.md', startHere],
+    ['docs/sdk-release-notes.md', releaseNotes],
     ['docs/platform-guide.md', platformGuide],
     ['packages/core/README.md', readText('../README.md')],
     ['packages/web/README.md', readText('../../web/README.md')],
@@ -94,7 +97,8 @@ describe('docs/integration.md', () => {
     ['packages/sodax/README.md', readText('../../sodax/README.md')],
   ])('%s points at nothing a partner cannot open', (_name, text) => {
     const internal = [
-      /\bD\d{2,3}\b/u,
+      /\bD\d{2,4}\b/u,
+      /\bPR \d+/u,
       /(?<![\w@/.-])(docs|apps|examples|scripts|contracts|envs|legacy)\/[\w.-]/u,
       /\bpackages\/\w/u,
       // Journear's internal docs by bare file name (PR 160's review, M2): a partner can't open them either. The
@@ -136,6 +140,25 @@ describe('docs/integration.md', () => {
     expect(platformGuide.match(/[–—]/u)?.[0] ?? null).toBeNull();
     // Fixed text since D1015: what each change checked is in Journear's own notes, not in the partner's copy.
     expect(platformGuide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
+  });
+
+  it('every link in the partner pages goes to a heading or anchor that is there', () => {
+    const pages: Record<string, string> = { 'integration.md': guide, 'partner-start-here.md': startHere, 'sdk-release-notes.md': releaseNotes };
+    // GitHub's heading ids: lower case, no punctuation, each space a hyphen.
+    const slug = (h: string) => h.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/gu, '-');
+    const ids = Object.fromEntries(
+      Object.entries(pages).map(([name, text]) => {
+        const prose = text.replace(/^ *```[\s\S]*?^ *```$/gmu, '');
+        return [name, new Set([...[...prose.matchAll(/^#{1,6} (.+)$/gmu)].map((m) => slug(m[1]!)), ...[...prose.matchAll(/<a id="([^"]+)"/gu)].map((m) => m[1]!)])];
+      }),
+    );
+    const broken = Object.entries(pages).flatMap(([name, text]) =>
+      [...text.matchAll(/\]\(([\w.-]*)(?:#([^)\s]+))?\)/gu)]
+        .filter(([, file, id]) => (file || id) && (!ids[file || name] || (id && !ids[file || name]!.has(id))))
+        .map(([link]) => `${name}: ${link}`),
+    );
+    expect(broken).toEqual([]);
+    expect(guide).toContain('](sdk-release-notes.md)');
   });
 
   it('starts with the content: one short Last verified line, not a changelog', () => {

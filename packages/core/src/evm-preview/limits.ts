@@ -12,8 +12,9 @@
  * non-capping one run the same call with the same gas.
  */
 export const MAX_TX_GAS: Readonly<Record<number, bigint>> = Object.freeze({
-  // Ethereum Sepolia: EIP-7825's per-transaction cap, 2^24 (in force since the Fusaka upgrade); PublicNode caps a
-  // simulated call at exactly this, without an error (measured 2026-12-16).
+  // Ethereum Sepolia: EIP-7825's cap, 2^24; PublicNode caps a simulated call at exactly this, without an error (measured
+  // 2026-12-16). Since the Glamsterdam upgrade (EIP-8037) the chain's cap is on a transaction's execution gas only: one
+  // may ask for more, the rest going to new state (117 of 7,209 did, 2026-12-22). The engine still doesn't run those.
   11155111: 16_777_216n,
   // Base Sepolia (OP Stack): the same 2^24. The largest gas limit among 123 recent Base Sepolia transactions was
   // 16,700,000 (measured 2026-12-16), which suggests the rule applies there too; the simulation itself doesn't enforce

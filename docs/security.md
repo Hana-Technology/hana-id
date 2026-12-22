@@ -8178,6 +8178,15 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   after the user's call in one simulated block (fee-on-transfer, rebasing and lying-log fixtures on anvil). The reads
   are STATICCALLs: a token can't write or log while being read. Each read comes from its own fresh sender, both
   funded alike, so a token reading `BALANCE(ORIGIN)` sees the same in both (a fixture on anvil).
+- **The coin's own logs are not a token's** (`isCoinLog`): two addresses' logs nominate nothing, because the coin's
+  balance is read anyway: a simulator's synthetic ones (`0xEeee…EEeE`) and, on a chain with EIP-7708 (Ethereum's
+  Glamsterdam upgrade; Sepolia since 2026-10-06), the chain's real ones from the system address `0xffff…fffe`. The
+  second counts only from exactly that address and in exactly the EIP's shape (`Transfer`, 3 topics, two addresses,
+  one word of data); any other log from there is read as any contract's, so the run is partial or has no result. No
+  contract can write from that address (nobody can deploy there; no code there on any chain the preview or its probe
+  runs on, read 2026-12-22), so a token can't hide behind it, and a token copying the log from its own address is still
+  a token. Before this the address was taken for a token whose balance can't be read, so on Sepolia every request that
+  moved the user's coin got no result (the amber line on a card that says exactly what moves): it failed closed.
 - **Red pills, limited**: validation on, the transaction's own gas, fees and nonce, a real fee recipient, base fee,
   gas limit and a fresh random `prevRandao`; the reader checks each from inside the EVM before and after the call, so
   a provider that ignores an override is refused (a fixture per zero-value test on anvil shows the drain).
@@ -8441,7 +8450,9 @@ reads at their largest beside it) stays under 50,000,000, the lowest provider ca
 pool; on Sonic testnet under 31,000,000, Sonic Labs' endpoint's silent cap, a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call, `PROVIDER_GAS_CAPS`), so a capping and a non-capping provider run the call with the same gas. A provider whose cap for one
 request is below that (none seen) would still lower a call's gas silently; the probe's gas checks find one (the call
 at the limit, and the engine's whole round in one request, each must get all its gas; a fail is named) and are run
-for every pair before a manifest names it. **Gas at the first opcode** (the security review of PR 461): a contract
+for every pair before a manifest names it. On Sepolia the chain itself now allows more than 2^24 (since the Glamsterdam
+upgrade, EIP-8037, the cap is on execution gas only, and new state is paid beside it: 117 of 7,209 transactions in 60
+blocks asked for more, 2026-12-22); the engine still doesn't run those, so they get the lines above. **Gas at the first opcode** (the security review of PR 461): a contract
 that knows the app's gas limit could compare `gasleft()` with a real send's to the unit. The run starts the call
 exactly as a real send: the engine sends the transaction's own gas limit and the node charges the chain's own
 intrinsic gas (Sepolia's 15,002 first-opcode figure in the plan is its current fork's lower charge for a value-0

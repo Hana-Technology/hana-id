@@ -84,6 +84,8 @@ describe('demo EVM approve', () => {
     const tx = demoEvmApprove(DEMO_EVM_STRANGER);
     expect(tx.data).toBe(`0x095ea7b3${'0'.repeat(24)}000000000000000000000000000000000000dead${'0'.repeat(63)}1`);
     expect(tx.chainId).toBe('0xaa36a7');
+    // A first approve on Sepolia needed 139 776 gas on 2026-12-22 (EIP-8037's price of a new storage slot).
+    expect(Number(tx.gas)).toBeGreaterThan(139_776);
     expect(() => demoEvmApprove('nope')).toThrow(/0x address/);
   });
 });

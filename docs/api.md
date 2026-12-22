@@ -4138,7 +4138,8 @@ a budget. Independent jobs (one failing doesn't skip the others):
 
 - **The one-wallet job, at :31** (`one-wallet-job.ts`, D1231). Unless the switch is `off`, sends the wallet directory's
   active Google and email sign-ins to the email issuer (`/v1/email/wallet-import`), oldest first, at most 5 calls of 200, the
-  place kept in `one_wallet_import`; after the first pass only what is new, and a waiting link once it has started. Counts
+  place kept in `one_wallet_import` at the end of the run (with the `unmarked_wallet` event in one transaction, and only if
+  the switch hasn't changed since the run began); after the first pass only what is new, and a waiting link once it has started. Counts
   the attempts with no known end (`unknown`), raises `one_wallet` security events (`operations.md` "One wallet per
   person"), and drops counts and handed-over list entries after 400 days. It logs `one_wallet_import`.
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
@@ -5434,7 +5435,7 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 |---|---|---|
 | `/v1/email/wallet-check` | the mode (`on` or `report`), the scope, `complete`, the attempt's id (one per attempt, never used again), its sign-in or two (each with its token's end, **in milliseconds**: a value in seconds is refused), `joins` (required with two sign-ins), `unread`, `noGoogleHere` | `200` `open` (`marked`, `how`: `first`, `replaced`, `joined`, `anyway`, `known`; in report also `would`) or `refused` (`reason`, `method?`, `root?`, `person?`); `5xx` when the database fails: the API then opens nothing |
 | `/v1/email/wallet-result` | the scope, the attempt's id, `has_wallet` or `not_sent` | `204` |
-| `/v1/email/wallet-import` | up to 200 sign-ins of the wallet directory, and a span of time | `200`: which had no mark, and per scope how many attempts of that span have no known result |
+| `/v1/email/wallet-import` | up to 200 sign-ins of the wallet directory, and a span of time | `200`: which are known from the directory only (from this call or an earlier one), and per scope how many attempts of that span have no known result |
 
 - **A mark** (`wallet_marks`) is one attempt to open a wallet, written before the login is sent. In one D1 transaction the
   attempt writes its own mark only if the marks of the *other* method at the address are exactly the ones it judged
@@ -5459,7 +5460,7 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 - **After it:** `not_sent` removes that attempt's own mark, never one with a wallet; `has_wallet` keeps it for good; a login
   of unknown result reports nothing and its mark stays.
 - **`report`** writes the mark whatever stands, refuses nobody, reads nothing on NEAR and says in `would` what the marks
-  alone would have said.
+  alone would have said (no `google_unknown` for a login that joins its own email sign-in's wallet, when a mark shows one).
 - It answers within 1.8 s; out of time is `unavailable`, and what it wrote is taken back.
 - Log lines: the scope, the result and the reason. Never a `sub`, an address, a mark's id or the marks judged.
 

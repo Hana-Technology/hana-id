@@ -103,6 +103,8 @@ async function markedSince(deps: OneWalletDeps): Promise<number | null> {
   return r?.since == null ? null : Number(r.since);
 }
 
+const CHANGED = 'The switch or what the command checked changed meanwhile: nothing was written. Look at one-wallet:status and run it again';
+
 interface Change {
   action: Exclude<OneWalletCommand, 'status'>;
   from: OneWalletState;
@@ -114,18 +116,22 @@ interface Change {
   then?: (written: string) => string[];
 }
 
-/** One change with its audit line, written only while the switch is still as it was read. */
-async function write(deps: OneWalletDeps, reason: string, c: Change): Promise<void> {
+/**
+ * One change with its audit line, written only while the switch is still as it was read. `since` is that switch's
+ * `changed_at`: the state alone isn't enough, since a reset leaves `closing` as `closing`. The time of this change.
+ */
+async function write(deps: OneWalletDeps, reason: string, since: number, c: Change): Promise<number> {
   const [now, id] = [deps.now(), deps.newRequestId()];
   const written = sql`EXISTS (SELECT 1 FROM one_wallet_changes WHERE request_id = ${id})`;
   const statements = [
-    `${sql`INSERT INTO one_wallet_changes (at, action, from_state, to_state, scope_id, actor, reason, request_id) SELECT ${now}, ${c.action}, ${c.from}, ${c.to}, ${c.scope ?? null}, ${deps.actor.id}, ${reason}, ${id} FROM one_wallet WHERE id = 1 AND state = ${c.from}`}${c.only ? ` AND ${c.only}` : ''}`,
+    `${sql`INSERT INTO one_wallet_changes (at, action, from_state, to_state, scope_id, actor, reason, request_id) SELECT ${now}, ${c.action}, ${c.from}, ${c.to}, ${c.scope ?? null}, ${deps.actor.id}, ${reason}, ${id} FROM one_wallet WHERE id = 1 AND state = ${c.from} AND changed_at = ${since}`}${c.only ? ` AND ${c.only}` : ''}`,
     ...(c.from === c.to && c.action !== 'reset' ? [] : [`${sql`UPDATE one_wallet SET state = ${c.to}, changed_at = ${now}, changed_by = ${deps.actor.id}`}${c.to === 'on' ? sql`, ready_at = COALESCE(ready_at, ${now})` : ''}${c.action === 'reset' ? ', ready_at = NULL' : ''} WHERE id = 1 AND ${written}`]),
     ...(c.then?.(written) ?? []),
     sql`SELECT COUNT(*) AS written FROM one_wallet_changes WHERE request_id = ${id}`,
   ];
   const rows = await deps.api(statements.join(';\n'));
-  if (Number(rows.at(-1)?.written ?? 0) !== 1) throw new Error('The switch or what the command checked changed meanwhile: nothing was written. Look at one-wallet:status and run it again');
+  if (Number(rows.at(-1)?.written ?? 0) !== 1) throw new Error(CHANGED);
+  return now;
 }
 
 /** Sign-ins of the wallet directory older than `before` that the hourly job still has to send to the email service. */
@@ -169,7 +175,7 @@ export async function oneWalletReport(m: Pick<Manifest, 'name'>, o: OneWalletOpt
   if (s.state === 'report') return (deps.log(`one wallet per person in ${m.name}: already report, nothing written`), false);
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → report, reason: ${o.reason}`;
   if (!mayWrite(line, o, deps)) return false;
-  await write(deps, o.reason, { action: 'report', from: s.state, to: 'report' });
+  await write(deps, o.reason, s.changedAt, { action: 'report', from: s.state, to: 'report' });
   deps.log(`${at(deps.now())} ${line}`);
   if (s.readyAt === null) deps.log(`one-wallet:on is possible 70 minutes after the switch left off or was reset (${at(((await markedSince(deps)) ?? deps.now()) + READY_AFTER_MS)}).`);
   return true;
@@ -181,13 +187,16 @@ export async function oneWalletOff(m: Pick<Manifest, 'name'>, o: OneWalletOption
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → off, reason: ${o.reason}`;
   deps.log('Off is for an outage only, with the Tech Lead’s yes each time: a person who opens two wallets meanwhile keeps two.');
   if (!mayWrite(line, o, deps)) return false;
-  await write(deps, o.reason, { action: 'off', from: s.state, to: 'off' });
+  await write(deps, o.reason, s.changedAt, { action: 'off', from: s.state, to: 'off' });
   deps.log(`${at(deps.now())} ${line}`);
   return true;
 }
 
-/** Copies the listed sign-ins into the issuer's marks, page by page; each page is counted there before it is ticked off here. */
-async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['issuer']>): Promise<number> {
+/**
+ * Copies the listed sign-ins into the issuer's marks, page by page; each page is counted there before it is ticked off
+ * here. It stops when the switch has changed since the door closed: after a reset the whole list has to go again.
+ */
+async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['issuer']>, closedAt: number): Promise<number> {
   let copied = 0;
   for (;;) {
     const rows = await deps.api(`SELECT mark_id, scope_id, provider, sub, at, token_end_ms FROM one_wallet_unchecked WHERE copied_at IS NULL ORDER BY at, mark_id LIMIT ${COPY_PAGE}`);
@@ -206,7 +215,9 @@ async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['
     );
     const n = Number(there.at(-1)?.n ?? 0);
     if (n !== rows.length) throw new Error(`The email service holds ${n} of the ${rows.length} sign-ins just copied. New wallets stay closed: run one-wallet:on again`);
-    await deps.api(sql`UPDATE one_wallet_unchecked SET copied_at = ${deps.now()} WHERE copied_at IS NULL AND mark_id IN (SELECT value FROM json_each(${ids}))`);
+    const still = sql`EXISTS (SELECT 1 FROM one_wallet WHERE id = 1 AND changed_at = ${closedAt})`;
+    const ticked = await deps.api([`${sql`UPDATE one_wallet_unchecked SET copied_at = ${deps.now()} WHERE copied_at IS NULL AND mark_id IN (SELECT value FROM json_each(${ids}))`} AND ${still}`, `SELECT ${still} AS ok`].join(';\n'));
+    if (Number(ticked.at(-1)?.ok ?? 0) !== 1) throw new Error(CHANGED);
     copied += rows.length;
   }
 }
@@ -235,17 +246,17 @@ export async function oneWalletOn(m: Pick<Manifest, 'name'>, o: OneWalletOptions
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → on, reason: ${o.reason}`;
   deps.log(`${await waiting(deps)} listed sign-in(s) to copy to the email service. New wallets and links are refused for about a minute; everybody else signs in as before.`);
   if (!mayWrite(line, o, deps)) return false;
+  // What this command read or wrote itself, never read again: a reset in between must not pass for it.
   let closedAt = s.changedAt;
   if (s.state !== 'closing') {
-    await write(deps, o.reason, { action: 'on', from: s.state, to: 'closing' });
-    closedAt = (await readSwitch(deps)).changedAt;
+    closedAt = await write(deps, o.reason, s.changedAt, { action: 'on', from: s.state, to: 'closing' });
     deps.log(`${at(deps.now())} closing: no new wallets while the list is copied. If this command stops now, run it again.`);
   }
   // From the moment the door closed, however often the command was started since.
   const left = closedAt + CLOSING_WAIT_MS - deps.now();
   if (left > 0) await deps.wait(left);
-  deps.log(`${at(deps.now())} copied ${await copyList(deps, deps.issuer)} listed sign-in(s); both sides agree.`);
-  await write(deps, o.reason, { action: 'on', from: 'closing', to: 'on', only: 'NOT EXISTS (SELECT 1 FROM one_wallet_unchecked WHERE copied_at IS NULL)' });
+  deps.log(`${at(deps.now())} copied ${await copyList(deps, deps.issuer, closedAt)} listed sign-in(s); both sides agree.`);
+  await write(deps, o.reason, closedAt, { action: 'on', from: 'closing', to: 'on', only: 'NOT EXISTS (SELECT 1 FROM one_wallet_unchecked WHERE copied_at IS NULL)' });
   deps.log(`${at(deps.now())} ${line}`);
   return true;
 }
@@ -274,7 +285,7 @@ export async function oneWalletComplete(m: Pick<Manifest, 'name'>, scope: string
   if (!mayWrite(line, o, deps)) return false;
   // Judged again in the write itself; the email service's side just before it.
   if ((await marks()) !== 0) throw new CliError(`Scope ${scope} was used just now: nothing was written`);
-  await write(deps, o.reason, { action: 'complete', from: 'on', to: 'on', scope, only: `NOT ${usedSql(scope)}`, then: (written) => [`${sql`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${scope}, ${deps.now()}, ${'staff'}`} WHERE ${written} ON CONFLICT (scope_id) DO NOTHING`] });
+  await write(deps, o.reason, s.changedAt, { action: 'complete', from: 'on', to: 'on', scope, only: `NOT ${usedSql(scope)}`, then: (written) => [`${sql`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${scope}, ${deps.now()}, ${'staff'}`} WHERE ${written} ON CONFLICT (scope_id) DO NOTHING`] });
   deps.log(`${at(deps.now())} ${line}`);
   return true;
 }
@@ -284,7 +295,7 @@ export async function oneWalletReset(m: Pick<Manifest, 'name'>, o: OneWalletOpti
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → closing (reset), reason: ${o.reason}`;
   deps.log('A reset refuses new wallets until the next one-wallet:report or one-wallet:on, forgets which scopes are complete, and sends the list and the wallet directory to the email service again.');
   if (!mayWrite(line, o, deps)) return false;
-  await write(deps, o.reason, {
+  await write(deps, o.reason, s.changedAt, {
     action: 'reset',
     from: s.state,
     to: 'closing',

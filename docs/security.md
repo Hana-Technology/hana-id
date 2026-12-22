@@ -5826,7 +5826,8 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the link beside a Google session token, only while the check decides, and only when the Google sign-in joins the wallet
   that address already has; the scope's email client, the link's nonce and the contract still judge it. `one-wallet:on`
   is refused while a wallet could be invisible: the contract's `unrecorded_wallets` not false, or older sign-ins of the
-  directory not yet at the issuer. No `sub`, address, mark id or token in a log, an alert or an error.
+  directory not yet at the issuer. A reset can't be undone by an `on` or an hourly run that was already going: each
+  writes only while `changed_at` is what it read or set. No `sub`, address, mark id or token in a log, an alert or an error.
   **Personal data:** `one_wallet_unchecked` holds sign-in pseudonyms (`sub`) of people who opened a wallet unchecked, 400
   days at most after they were handed over; the counts name apps and scopes only.
   **Limits accepted:** a wallet or a link made straight on the contract isn't checked (the hourly job raises

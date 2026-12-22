@@ -798,7 +798,6 @@ function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepo
  * reading, for the window only: one that can't be read leaves the route unknown and refuses nothing.
  */
 function sodaxCall<A extends DemoAsset>(ctx: BridgeContext, spend: SodaxSpend<A>, native: DemoAsset, value: Valuer, read: DemoSodaxCall['route']): DemoMovement[] {
-  if (ctx.sodax) unknownCall('more than one bridge or swap in a request');
   const { asset, token, amount, extraNativeValue } = spend;
   const alsoSends = extraNativeValue > 0n ? { symbol: native.symbol, decimals: native.decimals, amount: extraNativeValue } : null;
   ctx.sodax = { symbol: asset.symbol, decimals: asset.decimals, token, amount, alsoSends, route: read };
@@ -945,6 +944,9 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
       case 'invokeHostFunction': {
         const hf = op.hostFunction;
         if (hf.type !== 'invokeContract' || hf.contract !== s.sodaxAssetManager) unknownCall('a Soroban call Journear can’t read');
+        // The window shows the Sodax call alone, so nothing may go with it (Stellar itself takes no other operation
+        // beside a contract call).
+        if (tx.operations.length !== 1) unknownCall('another operation beside a bridge or swap');
         const spend = sodaxStellarDepositSpend(tx, index, signer, ctx.demo);
         if (spend.kind === 'unread') return refuse(spend);
         out.push(...sodaxCall(ctx, spend, s.native, value, routeOf(readSodaxStellarDeposit(tx, networkPassphrase, index, signer, forDisplay(ctx)))));

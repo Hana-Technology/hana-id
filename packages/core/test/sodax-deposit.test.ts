@@ -648,7 +648,7 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
     const otherCall = invocation(AM_STELLAR, 'transfer', stellarEmpty);
     cases.push(
       ['a Stellar payment', stellarSubject([paymentOp()])],
-      ['a Stellar deposit beside a payment', stellarSubject([depositOp(stellarSwap), paymentOp()])],
+      // A deposit beside a payment signed then; it is refused now (mainnet-demo-one-route.test.ts).
       ['two Stellar swaps', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap)])],
       ['a swap, then a swap authorized for another call', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap, [sourceAuth(otherCall)])])],
       ['a swap, then a swap from another account', stellarSubject([depositOp(stellarSwap), depositOp([new Address(OTHER).toScVal(), ...stellarSwap.slice(1)])])],

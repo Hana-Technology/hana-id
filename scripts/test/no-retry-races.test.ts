@@ -35,6 +35,14 @@ describe('vitest race tests are never saved by a retry (D985)', () => {
       ['apps/email-issuer/test/support-links.test.ts', 'two presses at once'],
       ['packages/web/test/vault/identity.test.ts', 'tabs of one session share the token'],
     ];
+    // Race tests the look doesn't see: a loop that starts calls with `void` under a table of cases (here only the title
+    // says it), or a list of started calls awaited by its name. Their `{ retry: 0 }` is all that keeps them.
+    const source = (file: string) => readFileSync(join(repoRoot, file), 'utf8');
+    expect(source('packages/web/test/vault/consents.test.ts')).toContain("describe('parallel requests and limits', { retry: 0 }, () => {\n  it.each([");
+    expect(raceThatRan('packages/web/test/vault/consents.test.ts', 'parallel requests and limits > "none" mode: parallel covered requests can\'t pass perDayCount', { root: repoRoot })).toBe(true);
+    for (const [file, start] of [['apps/api/test/evm-relayer.test.ts', 'caps: ${EVM_RELAYER_MAX_UNMINED} unmined'], ['packages/web/test/vault/persistence.test.ts', 'several requests that join one wake']] as const) {
+      expect(all.find((x) => x.file === file && x.title.startsWith(start))?.noRetry, `${file} > ${start}`).toBe(true);
+    }
     for (const [file, start] of known) {
       const t = flagged.find((x) => x.file === file && x.title.startsWith(start!));
       expect(t, `${file} > ${start}`).toBeDefined();
@@ -74,6 +82,13 @@ describe('vitest race tests are never saved by a retry (D985)', () => {
     // No title fits (built at run time): the file holds a race, or none.
     expect(ran('limits > made at run time')).toBe(true);
     expect(ran('limits > made at run time', "it('x', () => {\n  spend();\n});")).toBe(false);
+    // Only a placeholder title fits, and the file holds a test the parser can't read (its table over several lines),
+    // which may be the one that ran: the whole file is judged. With every test read, the one that fits is.
+    const loose = ["it('spend ${N}', async () => {", '  await spend();', '});'];
+    const unread = ['it.each([', "  ['a', 1],", "])('spend %s', async () => {", '  await Promise.all([spend(), spend()]);', '});'];
+    expect(ran('spend 5', loose.join('\n'))).toBe(false);
+    expect(ran('spend 5', [...loose, ...unread].join('\n'))).toBe(true);
+    expect(ran('spend five', ["it('spend five', async () => {", '  await spend();', '});', ...unread].join('\n'))).toBe(false);
     expect(raceThatRan('gone.test.ts', 'a', { root: '/no-such-folder' })).toBe(true);
   });
 

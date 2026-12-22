@@ -1630,10 +1630,16 @@ export function summaryRows(steps, results, failed, wallMs) {
 /** A step's result in the table: `pass`, or how many of its tests passed only on their retry (D985). */
 export const passResult = (flaky) => (flaky.length ? `pass (${flaky.length} passed only on a retry)` : 'pass');
 
+/** How long the steps still running after the first failure have to end before they are stopped: far past what any of
+ * them takes beside a failure, so only a step that hangs meets it. */
+export const LATE_LIMIT_MS = 15 * 60_000;
+
 /**
  * Runs the plan: phases in order; a phase's lanes side by side, a lane's steps one after another. From the first
  * failure on nothing else starts ("not run" in the table); the steps already running go on to their end, each with its
- * own result, so `failures` may hold more than one. Only Ctrl-C or a kill stops a running step. A step in `carried` (--resume, D985) doesn't run: its earlier pass counts, and the steps after it go on at once.
+ * own result, so `failures` may hold more than one. One still running LATE_LIMIT_MS after the first failure is stopped
+ * (stopTree): `stopped`, never a pass. A step in `carried` (--resume, D985) doesn't run: its earlier pass counts, and
+ * the steps after it go on at once.
  *
  * @param {{ steps: object[] }} p
  * @param {{ run?: (s: object, logPath: string) => { done: Promise<object>, stop: () => void },
@@ -1644,14 +1650,23 @@ export const passResult = (flaky) => (flaky.length ? `pass (${flaky.length} pass
  *   called as each step passes (the parts record); run, log, logDir: stand-ins for the tests
  * @returns {Promise<{ results: Map<string, { result: string, ms: number, start: number, flaky: string[],
  *   carried?: boolean, startedAt?: string, finishedAt?: string, evidence?: string | null, out?: object }>,
- *   failed: object | null, failures: object[], ms: number, logDir: string }>} out: a failed step's runStep result;
- *   failures: every failed step ({ s, log, out }) as it ended, `failed` the first of them
+ *   failed: object | null, failures: object[], stopped: object[], ms: number, logDir: string }>} out: a failed step's
+ *   runStep result; failures: every failed step ({ s, log, out }) as it ended, `failed` the first of them; stopped: the
+ *   steps stopped at LATE_LIMIT_MS, the same way
  */
 export async function schedule(p, { run = runStep, log = console.log, logDir, carried = new Map(), onPass = () => {}, beforeStart = null } = {}) {
   const dir = logDir ?? mkdtempSync(join(tmpdir(), 'hana-verify-'));
   const results = new Map();
   const running = new Map();
   const failures = [];
+  const stopped = [];
+  /** The steps told to stop at the limit. */
+  const late = new Set();
+  let limit = null;
+  const stopLate = () => {
+    if (running.size) log(`  …      ${fmt(LATE_LIMIT_MS)} after the first failure: stopping ${[...running.keys()].join(', ')}`);
+    for (const [id, r] of running) (late.add(id), r.stop());
+  };
   const t0 = Date.now();
   const onSignal = () => {
     for (const r of running.values()) r.stop({ now: true });
@@ -1694,7 +1709,11 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
       const out = await r.done;
       running.delete(s.id);
       const flaky = out.flaky ?? [];
-      if (out.ok) {
+      if (late.has(s.id)) {
+        stopped.push({ s, log: logPath, out });
+        results.set(s.id, { result: 'stopped', ms: out.ms, start, out });
+        log(`  stop   ${s.title} (${fmt(out.ms)})`);
+      } else if (out.ok) {
         const finishedAt = new Date().toISOString();
         results.set(s.id, { result: passResult(flaky), ms: out.ms, start, flaky, startedAt, finishedAt, evidence: out.evidence ?? null });
         log(`  pass   ${s.title} (${fmt(out.ms)})${flaky.length ? ` !!! ${flaky.length} test(s) passed only on a retry` : ''}`);
@@ -1706,7 +1725,8 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
         // Said at once: the steps still running may take minutes.
         for (const line of whatFailed(failures.at(-1), (path) => readText(path) ?? '')) log(line);
         if (failures.length === 1) {
-          log(`  …      nothing new starts${running.size ? `; still running, to their end: ${[...running.keys()].join(', ')}` : ''}`);
+          log(`  …      nothing new starts${running.size ? `; still running, to their end (${fmt(LATE_LIMIT_MS)} at most): ${[...running.keys()].join(', ')}` : ''}`);
+          limit = setTimeout(stopLate, LATE_LIMIT_MS);
           // A step waiting on another lane's step stops waiting (it never starts).
           for (const e of ended.values()) e.resolve();
         }
@@ -1721,10 +1741,11 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
     }
   } finally {
     clearInterval(heartbeat);
+    clearTimeout(limit);
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
   }
-  return { results, failed: failures[0] ?? null, failures, ms: Date.now() - t0, logDir: dir };
+  return { results, failed: failures[0] ?? null, failures, stopped, ms: Date.now() - t0, logDir: dir };
 }
 
 /**
@@ -1762,21 +1783,22 @@ function whatFailed({ log, out }, read) {
   let what = out.failures ?? [];
   if (!what.length) what = failingLines(read(log));
   if (!what.length) what = failedPackages(read(log)).map((p) => `${p}: failed`);
-  if (!what.length) what = [`\`${out.failed ?? 'its command'}\``];
+  if (!what.length && !out.ok) what = [`\`${out.failed ?? 'its command'}\``];
   const more = what.length - FAILURES_LISTED;
   return [...what.slice(0, FAILURES_LISTED).map((t) => (t.length > 300 ? `${t.slice(0, 300)}…` : t)), ...(more > 0 ? [`… and ${more} more`] : []), `log: ${log}`].map((l) => `           ${l}`);
 }
 
 /**
  * The run's last lines when it failed: one short list of every failed step and, under each, what failed in it
- * (whatFailed); null when nothing failed.
+ * (whatFailed), then the steps stopped at LATE_LIMIT_MS; null when nothing failed.
  *
  * @param {{ s: object, log: string, out: object }[]} failures schedule's
  * @param {(path: string) => string} [read] a log's text
+ * @param {{ s: object, log: string, out: object }[]} [stopped] schedule's
  */
-export function failureList(failures, read = (path) => readText(path) ?? '') {
+export function failureList(failures, read = (path) => readText(path) ?? '', stopped = []) {
   if (!failures.length) return null;
-  return [`FAILED: ${failures.length} step${failures.length === 1 ? '' : 's'}`, ...failures.flatMap((f) => [`  FAIL   ${f.s.title}`, ...whatFailed(f, read)])].join('\n');
+  return [`FAILED: ${failures.length} step${failures.length === 1 ? '' : 's'}`, ...failures.flatMap((f) => [`  FAIL   ${f.s.title}`, ...whatFailed(f, read)]), ...stopped.flatMap((f) => [`  STOP   ${f.s.title}: still running ${fmt(LATE_LIMIT_MS)} after the first failure`, ...whatFailed(f, read)])].join('\n');
 }
 
 /** The end of a failed step's log: its last `lines` lines or, when pnpm ran several packages, that of each failed one's
@@ -2211,7 +2233,7 @@ export async function execute(p, before = null, o = { resume: false, rerun: fals
   if (routine.note) console.log(`verify: ${routine.note}`);
   const carried = p.mode === 'full' ? prep.carried : routine.carried;
   const beforeStart = workersAtStart({ override: parseWorkers(process.env[WORKERS_ENV]), locked: Boolean(o.locked) });
-  const { results, failed, failures, ms, logDir } = await schedule(p, { carried, onPass: keeper.onPass, beforeStart });
+  const { results, failed, failures, stopped, ms, logDir } = await schedule(p, { carried, onPass: keeper.onPass, beforeStart });
   if (routine.keep && !failed) {
     const after = state();
     if (after?.clean && after.head === before.head && after.tree === before.tree) {
@@ -2262,7 +2284,7 @@ export async function execute(p, before = null, o = { resume: false, rerun: fals
         : 'verify: this run\'s passes are kept: on this same commit, `corepack pnpm verify --full --resume` runs only the failed steps and those that never ran (and the lockfile, the secrets scan and the advisories).',
     );
   }
-  const list = failureList(failures);
+  const list = failureList(failures, undefined, stopped);
   if (list) console.log(`\n${list}`);
   return failed ? 1 : 0;
 }

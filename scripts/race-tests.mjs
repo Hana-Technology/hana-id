@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** Test titles (with their describes' titles) about concurrency. */
-export const RACE_TITLE = /concurren|interleav|\brac(?:e|es|ing)\b|simultaneous|at the same time|in parallel|atomic/iu;
+export const RACE_TITLE = /concurren|interleav|\brac(?:e|es|ing)\b|simultaneous|at the same time|\bparallel\b|atomic/iu;
 
 const BLOCK = /^(\s*)(describe|it|test)((?:\.\w+(?:\([^)]*\))?)*)\(\s*(['"`])((?:\\.|(?!\4).)*)\4/u;
 /** A block whose title starts on the next line (`it(` then `'title',`). */
@@ -111,24 +111,35 @@ export function sendsCopiesAtOnce(body) {
 /** Whether a test (testsOf) looks like a race test, by its titles or its body. */
 export const looksLikeRace = (t) => RACE_TITLE.test(t.path) || sendsCopiesAtOnce(t.body);
 
+/** A title as written, its escaped quotes and backslashes read. */
+const literal = (s) => s.replace(/\\(['"`\\])/gu, '$1');
+
 /** A title as written, as a pattern for what vitest calls the test: a `${…}`, an `it.each` placeholder (`%s`, `$name`) or
  * an escape other than a quote's stands for any text. */
 function titlePattern(path) {
   const any = /\$\{[^}]*\}|%[sdifjoO#$%]|\$[A-Za-z_][\w.]*|\\(?:u\{[^}]*\}|u[\da-f]{4}|x[\da-f]{2}|[^'"`\\])/giu;
-  const literal = (s) => s.replace(/\\(['"`\\])/gu, '$1').replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&');
+  const exact = (s) => literal(s).replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&');
   let out = '';
   let at = 0;
   for (const m of path.matchAll(any)) {
-    out += `${literal(path.slice(at, m.index))}[\\s\\S]*`;
+    out += `${exact(path.slice(at, m.index))}[\\s\\S]*`;
     at = m.index + m[0].length;
   }
-  return new RegExp(`^${out}${literal(path.slice(at))}$`, 'u');
+  return new RegExp(`^${out}${exact(path.slice(at))}$`, 'u');
+}
+
+/** Whether the text has a test testsOf didn't read (`tests`: what it read), as an `it.each([` whose table goes on over
+ * the next lines. */
+function unreadTests(text, tests) {
+  const read = new Set(tests.map((t) => t.line));
+  return text.split('\n').some((l, i) => /^\s*(?:it|test)(?:\.\w+|<|\()/u.test(l) && !read.has(i + 1));
 }
 
 /**
  * Whether a test that ran looks like a race test: `file` from the repo root, `name` as vitest gives it (its describes'
- * titles and its own, ` > ` between). When its source can't be read, it counts as one; when no title in the file fits the
- * name, the whole file's text is judged in its place.
+ * titles and its own, ` > ` between). When its source can't be read, it counts as one. The whole file's text is judged in
+ * its place when no title in the file fits the name, or only one with a placeholder does while the file has a test
+ * testsOf can't read, which may be the one that ran.
  *
  * @param {string} file
  * @param {string} name
@@ -143,6 +154,9 @@ export function raceThatRan(file, name, { root, read = (path) => readFileSync(pa
   } catch {
     return true;
   }
-  const fits = testsOf(file, text).filter((t) => titlePattern(t.path).test(name));
-  return fits.length ? fits.some(looksLikeRace) : sendsCopiesAtOnce(text);
+  const tests = testsOf(file, text);
+  const fits = tests.filter((t) => titlePattern(t.path).test(name));
+  if (fits.some(looksLikeRace)) return true;
+  if (fits.some((t) => literal(t.path) === name)) return false;
+  return (fits.length === 0 || unreadTests(text, tests)) && sendsCopiesAtOnce(text);
 }

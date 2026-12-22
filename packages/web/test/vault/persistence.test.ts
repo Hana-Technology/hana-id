@@ -1985,7 +1985,7 @@ describe('D967: the default limits, 23 h 50 min after the sign-in at most and as
     expect(unlocks(browser)).toBe(3);
   });
 
-  it('several requests that join one wake the API doesn’t answer are all refused the same way by one call; the session stays, and one later try wakes it', async () => {
+  it('several requests that join one wake the API doesn’t answer are all refused the same way by one call; the session stays, and one later try wakes it', { retry: 0 }, async () => {
     const { browser, first, addresses } = await loggedIn(new Browser(), day(), { fakePerf: true });
     browser.timers.advance(3 * HOUR);
     const seen = ends(first).length;

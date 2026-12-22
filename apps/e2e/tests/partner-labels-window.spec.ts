@@ -92,6 +92,14 @@ async function finish(page: Page, popup: Page, name: string, how: 'approve' | 'r
 /** The window's request content, children in order, by each one's first class (the tag where it has none). */
 const order = (popup: Page) => popup.evaluate(() => [...document.querySelector('div.request')!.children].map((c) => c.classList[0] ?? c.tagName.toLowerCase()));
 
+/** The window's request content as HTML, but for the partner's box. */
+const requestWithoutBox = (popup: Page) =>
+  popup.locator('div.request').evaluate((el) => {
+    const copy = el.cloneNode(true) as HTMLElement;
+    for (const box of copy.querySelectorAll('div.partner-label')) box.remove();
+    return copy.outerHTML;
+  });
+
 /**
  * The app's words come last: one box of them, after everything Journear says, with only the details below it. Which
  * blocks Journear shows, and how many, isn't this check's business.
@@ -156,6 +164,7 @@ test.describe('partner labels in the approval window (D896)', () => {
     await expect(box).not.toContainText(TILL);
     await expect(popup.locator('dl.id-rows code.id-full')).toHaveText(TILL);
     await expect(popup.locator('h2.summary-headline')).toHaveText(/^Send 2\.5 XLM to /u);
+    const withoutBox = await requestWithoutBox(popup);
     // Journear's own words, then the box, then only the details; the account and network's block is first (D976), and
     // the test-app badge in Journear's header, above everything.
     await partnerWordsLast(popup);
@@ -225,6 +234,8 @@ test.describe('partner labels in the approval window (D896)', () => {
     popup = await popupFor(page, 'pay-again', payment(stellar));
     expect((await appReads(app)).some((t) => t > removedAt)).toBe(true);
     await expect(popup.locator('div.partner-label')).toHaveCount(0);
+    // The same payment as the first: the label had added its box and changed nothing else.
+    expect(withoutBox).toBe(await requestWithoutBox(popup));
     await check(popup, 'without-label', browserName);
     await finish(page, popup, 'pay-again');
     popup = await popupFor(page, 'trust-again', trust);

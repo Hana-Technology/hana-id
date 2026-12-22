@@ -10,7 +10,7 @@
   3. **Every long check's result and cause is kept**, one line each; a failed one's cause is written down before the next
      long check starts.
   4. **A failing check finishes what is already running** and starts nothing new; the tests run on through every
-     package. It ends with one list of what failed. What counts as a pass, and what is recorded for a deploy, stays as
+     package. A step still running 15 minutes after the first failure is stopped. It ends with one list of what failed. What counts as a pass, and what is recorded for a deploy, stays as
      strict as before.
   5. **Tests that broke without finding a bug** are changed to check what matters, one at a time, never by making a race
      or timing-dependent security test more forgiving. So a test that looks like a race test no longer has to be

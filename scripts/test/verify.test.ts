@@ -59,14 +59,15 @@ interface VerifyModule {
       carried?: Map<string, { finishedAt: string; flaky?: string[] }>;
       onPass?: (s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }) => void;
     },
-  ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; failures: Failure[]; ms: number }>;
+  ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; failures: Failure[]; stopped: Failure[]; ms: number }>;
+  LATE_LIMIT_MS: number;
   runStep(s: Step, logPath: string, o?: { grace?: number; after?: After }): Run;
   retryEnv(c: Cmd, logPath: string, k: number): Record<string, string>;
   failedPackages(output: string): string[];
   unnamedPackages(packages: string[], failed: string[]): string[];
   FAILURES_LISTED: number;
   failingLines(output: string): string[];
-  failureList(failures: Failure[], read?: (path: string) => string): string | null;
+  failureList(failures: Failure[], read?: (path: string) => string, stopped?: Failure[]): string | null;
   failedTail(text: string, lines?: number): string;
   vitestResults(text: string, isRace?: (file: string, test: string) => boolean): { flaky: string[]; failed: string[]; neverRetried: string[]; races: string[] };
   playwrightFlaky(report: unknown): string[];
@@ -1180,7 +1181,40 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
     expect(passed).toEqual(['install', 'unit', 'docs', 'pack']);
     expect(out.results.has('e2e')).toBe(false);
     expect(out.results.has('later')).toBe(false);
-    expect(said).toContain('  …      nothing new starts; still running, to their end: pack');
+    expect(said).toContain('  …      nothing new starts; still running, to their end (15m00s at most): pack');
+  });
+
+  it('a step still running 15 minutes after the first failure is stopped: never a pass, and named at the end', async () => {
+    expect(V.LATE_LIMIT_MS).toBe(15 * 60_000);
+    // pack ends just inside the limit; hang never does, and says it passed when stopped.
+    const f = fake({ sandbox: 5, pack: V.LATE_LIMIT_MS - 10, hang: 100 * V.LATE_LIMIT_MS }, ['sandbox']);
+    const run = (s: Step): Run => {
+      const r = f.run(s);
+      return s.id === 'hang' ? { ...r, done: r.done.then((o) => ({ ...o, ok: true })) } : r;
+    };
+    const passed: string[] = [];
+    const said: string[] = [];
+    const at = [st('sandbox', 0), st('pack', 0), st('hang', 0), st('later', 1)];
+    const running = V.schedule({ steps: at }, { ...quiet, log: (l) => said.push(l), run, onPass: (s) => passed.push(s.id) });
+    await vi.advanceTimersByTimeAsync(V.LATE_LIMIT_MS + 4);
+    expect(f.events.some((e) => e.startsWith('stop'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const out = await running;
+    expect(f.events.filter((e) => e.startsWith('stop'))).toEqual(['stop hang']);
+    expect([...out.results].map(([id, r]) => [id, r.result])).toEqual([['sandbox', 'FAIL'], ['pack', 'pass'], ['hang', 'stopped']]);
+    expect(passed).toEqual(['pack']);
+    expect([out.failures.map((x) => x.s.id), out.stopped.map((x) => x.s.id)]).toEqual([['sandbox'], ['hang']]);
+    expect(said).toContain('  …      15m00s after the first failure: stopping hang');
+    expect(V.failureList(out.failures, () => '', out.stopped)).toContain('\n  STOP   step hang: still running 15m00s after the first failure\n');
+    // Its limit goes with the run: nothing is left to fire.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('without a failure nothing is ever stopped, however long it takes', async () => {
+    const f = fake({ sandbox: 3 * V.LATE_LIMIT_MS });
+    const running = V.schedule({ steps: [st('sandbox', 0)] }, { ...quiet, run: f.run });
+    await vi.advanceTimersByTimeAsync(3 * V.LATE_LIMIT_MS);
+    expect([(await running).failed, f.events]).toEqual([null, ['start sandbox', 'end sandbox']]);
   });
 
   it('two steps that fail are both failures, the first one first, neither a pass', async () => {

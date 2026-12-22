@@ -16565,7 +16565,8 @@ login on your machine and no token.
     were several) and, last, one list headed `FAILED: N steps`: every failed step with its failing tests and its log. The
     exit code is 1 and no pass is recorded, whatever passed beside the failure. A run that passes is unchanged. A failed
     run can take minutes longer (a failure beside the browsers waits for them): Ctrl-C ends it, and then `--resume` is
-    refused, as after any interrupted run. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    refused, as after any interrupted run. A step still running **15 minutes after the first failure** (one that hangs)
+    is stopped: `stopped` in the table, `STOP` in the list, never a pass. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
     steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
     with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
     from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
@@ -16658,14 +16659,17 @@ login on your machine and no token.
       like a race test (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
       waits on calls at once through `Promise.all`, `allSettled` or `race`: copies of one call, or two or more promises
       it had already started), the pass doesn't count: the step fails, and `--resume` is refused, as for a race test. A
-      name no title in the file fits (built at run time) is judged by the whole file, and a file that can't be read
+      name no title in the file fits (built at run time), or only a title with a placeholder in a file with tests verify can't read, is judged by the
+      whole file, and a file that can't be read
       counts as a race. `scripts/test/no-retry-races.test.ts` holds known race tests to their `{ retry: 0 }`. A race test
       the look misses still needs its `{ retry: 0 }` by hand.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as
-      that attempt ends, so a run that died still says which tests had failed by then (Playwright writes its JSON report
-      only at the end). The traces and screenshots of each failed attempt (of a test that
+      that attempt ends, so a run that verify had to stop, or that died, still says which tests had failed by then
+      (Playwright writes its JSON report only at the end). verify stops a step at that limit with SIGINT first, on which
+      Playwright ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s
+      later, or as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
       passed on its retry or failed twice) are copied beside the step's log (`<step>.log.evidence/`) as soon as the
       run ends, before the next run of that stack empties `test-results`; the `!!!` block and a failed step's tail say
       where. That log folder is verify's own, made in the OS temp folder for each run (`hana-verify-*`, printed as
@@ -16698,7 +16702,7 @@ login on your machine and no token.
       tests run inside one): verify gives them to the commands that retry, for that command only.
   - **Resuming a failed `--full` (D985): `corepack pnpm verify --full --resume`.** A `--full` run on a clean tree keeps
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
-    and at its end what failed: each failed step with its
+    and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
     list; else the step's log), the log's path and the traces kept. The vitest records name every failure only when each
     package pnpm says failed has a failed test in them (one that crashed has none). While a run goes, the record says it hasn't
@@ -16706,7 +16710,7 @@ login on your machine and no token.
     it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
     every step by itself. After a failure that wasn't the code's (a flaky test that failed
     twice, the machine, the network), `--full --resume` on the same commit runs only the steps without a pass that
-    still counts (the failed ones, the ones never reached) and the lockfile, the secrets scan and the
+    still counts (the failed and stopped ones, the ones never reached) and the lockfile, the secrets scan and the
     advisories, and prints a `carry` line for each step it takes over and a line for each earlier failure. When every
     step then has a pass, it records the full pass for `deploy:env`, saying `assembled from N runs, the oldest part from
     <time>` and how many failures of the earlier runs it passed; the record lists each, and `deploy:env`'s plan prints
@@ -16716,7 +16720,7 @@ login on your machine and no token.
     check passed in one go: a test that failed once and passed on the next run is in the list, not hidden, and is a
     flaky test to fix as one that passed on its retry is. A failure that may hide a security regression is never
     resumed past: when a never-retried test failed (a race test, a timing-dependent security check), a step holding
-    such tests failed without its failures all named, an
+    such tests failed without its failures all named, a stopped Playwright step left no result that can be read, an
     earlier run didn't finish, or the checkout changed during a run, `--resume` carries nothing, runs every step as a
     plain `--full` does, and says why; the run that fails says so too. Such a failure stays in the tree's record,
     whatever runs next and on any commit of that tree (an amend keeps the tree), until one run passes every step by

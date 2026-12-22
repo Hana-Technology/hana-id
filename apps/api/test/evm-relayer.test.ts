@@ -339,7 +339,7 @@ describe('send: new records', () => {
     expect(chain.calls.filter((c) => c.endpoint === 1)).toEqual([]);
   });
 
-  it(`caps: ${EVM_RELAYER_MAX_UNMINED} unmined (records seen mined don’t count), ${EVM_RELAYER_MAX_RECORDS} records in all, ${EVM_RELAYER_MAX_QUEUE} waiting`, async () => {
+  it(`caps: ${EVM_RELAYER_MAX_UNMINED} unmined (records seen mined don’t count), ${EVM_RELAYER_MAX_RECORDS} records in all, ${EVM_RELAYER_MAX_QUEUE} waiting`, { retry: 0 }, async () => {
     const stub = await fresh();
     chain.safeDepth = 1000;
     for (let round = 0; round < EVM_RELAYER_MAX_RECORDS / EVM_RELAYER_MAX_UNMINED; round++) {

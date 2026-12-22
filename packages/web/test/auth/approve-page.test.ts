@@ -3398,14 +3398,10 @@ describe('/approve: a request under the mainnet demo', () => {
 
   it('what it can’t read: one warning that it can’t check, what goes in, and no receiver or amount coming out', () => {
     for (const data of [
-      sodaxBridgeDeposit(USER, EVM, OTHER_HUB_WALLET),
-      sodaxSwapDeposit(USER, EVM, { to: OTHER_HUB_WALLET }),
-      sodaxSwapDeposit(USER, EVM, { creator: OTHER_HUB_WALLET }),
       sodaxSwapDeposit(USER, EVM, { outputToken: `0x${'33'.repeat(20)}` }),
       sodaxSwapDeposit(USER, EVM, { deadline: 0n }),
       sodaxEvmSwapDeposit('base', 'solana', EVM, `0x${'07'.repeat(31)}`),
       sodaxEmptyDeposit(EVM),
-      sodaxEmptyDeposit(EVM, OTHER_HUB_WALLET),
     ]) {
       startDemo(async () => rpcAnswer('0x0'));
       sodaxRequest(data);
@@ -3416,6 +3412,20 @@ describe('/approve: a request under the mainnet demo', () => {
       expect(card()).not.toMatch(/You get|They get/u);
       expect(viewText()).not.toContain(USER);
       expect(viewText()).not.toContain('someone else');
+    }
+  });
+
+  it('a stranger’s Sodax wallet: the red line with it whole, what goes in, and nothing coming out', () => {
+    for (const data of [sodaxBridgeDeposit(USER, EVM, OTHER_HUB_WALLET), sodaxSwapDeposit(USER, EVM, { to: OTHER_HUB_WALLET }), sodaxSwapDeposit(USER, EVM, { creator: OTHER_HUB_WALLET }), sodaxEmptyDeposit(EVM, OTHER_HUB_WALLET)]) {
+      startDemo(async () => rpcAnswer('0x0'));
+      sodaxRequest(data);
+      expect(alerts()).toHaveLength(1);
+      expect(alerts()[0]!.textContent).toContain('This pays someone else, not you.');
+      expect(alerts()[0]!.textContent).toContain(OTHER_HUB_WALLET);
+      expect(card()).toContain('You send');
+      expect(card()).toContain('−1');
+      expect(card()).not.toMatch(/You get|They get/u);
+      expect(viewText()).not.toContain('can’t check');
     }
   });
 

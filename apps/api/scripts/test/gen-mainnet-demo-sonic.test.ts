@@ -42,10 +42,11 @@ describe('MAINNET_DEMO_SONIC', () => {
     dirs.push(dir);
     const m = withBlock({ '146': SONIC });
     const run = (awaiting: readonly number[]) => main([m.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => m, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: awaiting });
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(146);
-    expect(() => run(PERMIT2_PINS_AWAITING_TECH_LEAD)).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive/u);
+    // Today 146's pin is re-derived (off the awaiting list since 2026-12-22); held awaiting, it is refused.
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(146);
+    expect(() => run([...PERMIT2_PINS_AWAITING_TECH_LEAD, 146])).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive/u);
     expect(() => readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toThrow();
-    run(PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => id !== 146));
+    run(PERMIT2_PINS_AWAITING_TECH_LEAD);
     const written = JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { vars: Record<string, string> };
     expect(written.vars.MAINNET_DEMO_SONIC).toBe('on');
   });

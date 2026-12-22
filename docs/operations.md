@@ -4694,11 +4694,15 @@ note's contract on the chain ("Harmless notes" below).
 ### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
 
 The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
-engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and no
-build can take it today:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, and the page
-build (`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
-(`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
-(`evmMainnetPreviewPinProblems`) each refuse a block naming a chain whose pin awaits, or has none. Without the block the
+engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and
+no code gate remains in front of adding it:** Base and Sonic mainnet's Permit2 pins were re-derived by the Tech Lead on
+2026-12-22 and are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the page build (`packages/web/scripts/gen-envs.ts`
+`mainnetPreviewProblems`, `awaitingPinProblems`), `gen api` (`apps/api/scripts/pages-wrangler.ts`
+`evmMainnetPreviewGenProblem`) and deploy:env's pre-flight (`evmMainnetPreviewPinProblems`) all take a valid block for
+either chain (they still refuse one naming a chain whose pin awaits or has none, and outside a testnet
+`local*`/`sandbox*` env). Switching it on is a people's step, in order: a person's probe run on both providers of each
+chain ("Adding a chain to the preview"), then a reviewed manifest change adding the block, then a deploy. Nothing in
+the code stops that manifest edit, so the review of it is the gate. Without the block the
 window previews no mainnet request, fetches nothing for one, and `/approve`'s CSP names no EVM mainnet provider.
 
 With the block, the window previews a request only when all three hold: the build has the block and is a testnet dev
@@ -4732,8 +4736,8 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 | Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 | Sonic testnet (14601), a candidate: **re-derived by the Tech Lead on 2026-12-21** (below) | `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` | read on 2026-12-21, after its deploy ("Sonic testnet (14601)" below), from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network`, `sonic-testnet.gateway.tenderly.co` | none: Sourcify had no verified copy for 14601 on 2026-12-21, so the check is the byte comparison with Base Sepolia's pinned code (only the two immutables differ) and the deploy transaction's input being Sepolia's |
-| Base mainnet (8453), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
-| Sonic mainnet (146), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Base mainnet (8453), the staff mainnet demo's: **re-derived by the Tech Lead on 2026-12-22** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Sonic mainnet (146), the staff mainnet demo's: **re-derived by the Tech Lead on 2026-12-22** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -4825,10 +4829,12 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. 14601 then left
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change.
 
-**Base and Sonic mainnet's pins (the staff mainnet demo's) await the Tech Lead's re-derive.** Committed so the probe can
-check the providers' code (Base and Sonic mainnet); neither chain is in
-`PREVIEW_CHAINS` or the manifest's list, so no build, deploy or window takes them, and both are on
-`PERMIT2_PINS_AWAITING_TECH_LEAD`. A test checks that their committed code (`permit2-code.json`) is the test networks'
+**Base and Sonic mainnet's pins (the staff mainnet demo's): re-derived by the Tech Lead on 2026-12-22.** Committed so
+the probe can check the providers' code (Base and Sonic mainnet); neither chain is in `PREVIEW_CHAINS` (the test
+networks' table), and both are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the probe's Permit2 line reads `Permit2: the
+known code (…)` and the build, `gen api` and deploy:env no longer refuse an `evm.mainnet.preview` block for its pin.
+That switches nothing on: no manifest has such a block; adding one (after a person's probe run on both providers) is
+the switch-on step. A test checks that their committed code (`permit2-code.json`) is the test networks'
 Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above (read-only mainnet calls, no key), every Base line must print `8453` and its pin, every Sonic line `146` and its:
 
@@ -5017,11 +5023,11 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
 ```
 
 For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
-simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
-awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`
+(the pin is re-derived), and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
-Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
+Nothing in any env switches the preview on for 8453 or 146: no manifest has `evm.mainnet.preview`, and the `evm.preview` list refuses both.
 
 #### Sonic mainnet (146), the staff mainnet demo's
 
@@ -5045,8 +5051,7 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --orig
 
 A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
 16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
-at least one real transfer charged for its unused gas; `Permit2: the pinned code (…), awaiting the Tech Lead's
-re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
+at least one real transfer charged for its unused gas; `Permit2: the known code (…)` (the pin is re-derived); and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
@@ -6490,8 +6495,9 @@ Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and 
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
 chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
-keeps its token out (today none: S alone). The block is refused today by the page build,
-`gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
+keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
+146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. No manifest has it: Sonic is
+still on in no env until someone adds the block (after a person's probe run on both providers). Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
 comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
 book), every swap with S or wS on either side is refused ("The demo can’t value this, so it won’t sign it", D1216): with
@@ -6505,20 +6511,22 @@ the fee at its most, under the same $9.99 cap. Before it, the user approves the 
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
 Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
 or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
-refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC moved
-from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
-refused, even with the switch.
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC on
+`KNOWN_TOKENS` and off `KNOWN_TOKENS_AWAITING_TECH_LEAD`: listed since the Tech Lead's check of 2026-12-22 (Circle's
+page, row "Sonic"), so with the switch on they are read; without it, refused.
 
-**The USDT bridge: built, behind the same switch, waiting for three issuer pages.** USDT moves the same way through
+**The USDT bridge: built, behind the same switch.** USDT moves the same way through
 Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
 the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
 a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
 says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
 Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (as USDT, 6 decimals, at
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
-swaps included. To switch USDT on, for each row: the Tech Lead names the issuer and records its
-own page for that address, then the row moves to `KNOWN_TOKENS` in a reviewed change (or is deleted, and USDT stays
-out). Today all three await, so every USDT request is refused.
+swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
+(Bridged)"), Base's and Arbitrum's from Sodax's published package `@sodax/types` 2.4.0, by the Tech Lead's exception for
+tokens used only in Sodax routes (neither Tether nor Base publishes Base's address; Tether's page doesn't list
+Arbitrum's, and USDT0's page that does now redirects to a domain that couldn't be explained). So with the switch
+on, USDT requests are read; without it (today, in every env), refused.
 
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are

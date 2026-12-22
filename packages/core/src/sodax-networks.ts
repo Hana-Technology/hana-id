@@ -271,8 +271,8 @@ export const SODAX_USDT_VAULT_MEMBERS: readonly SodaxVaultMember[] = Object.free
 ] as const);
 
 /**
- * The sodaUSDT vault's member on Sonic itself: Sonic's USDT (sodax-sonic.ts SODAX_SONIC_TOKENS lists it; bridged, who
- * issues it is not established), which the vault holds directly. As for USDC, a bridge delivers it only for a caller
+ * The sodaUSDT vault's member on Sonic itself: Sonic's USDT (sodax-sonic.ts SODAX_SONIC_TOKENS lists it; bridged, from
+ * Sonic Labs' page, which names no issuer), which the vault holds directly. As for USDC, a bridge delivers it only for a caller
  * whose listing's `hub` member lists it, and that same listing is what lets any USDT bridge be read
  * (sodax-deposit.ts). The vault's `tokenInfo` for it, read 2026-12-21 (the same reads): 6 decimals, supported, no fee,
  * and a cap of 500,000 USDT on what the vault holds of it in total (about 493,739 USDT of room then).

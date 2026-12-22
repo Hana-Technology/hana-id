@@ -32,6 +32,7 @@ import { type FakeEndpoint, TO, USER, fakeEndpoint, header, seededRandom, transf
 const BASE = 8453;
 const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const BASE_EURC = '0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42';
+const BASE_USDT = '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2';
 /** Base mainnet's block gas limit (measured 2026-12-21 on both providers). */
 const BASE_BLOCK_GAS = 40_000_000n;
 const signal = () => new AbortController().signal;
@@ -102,10 +103,10 @@ describe('the mainnet demo’s table', () => {
     expect(round).toBeLessThanOrEqual(BASE_BLOCK_GAS);
   });
 
-  it('both Permit2 pins (Base and Sonic mainnet) are set, lowercase keccak-256, and await the Tech Lead', () => {
+  it('both Permit2 pins (Base and Sonic mainnet) are set, lowercase keccak-256, and re-derived by the Tech Lead (off the awaiting list)', () => {
     for (const id of [BASE, 146]) {
       expect(PERMIT2_CODE_HASHES[id], String(id)).toMatch(/^0x[0-9a-f]{64}$/u);
-      expect(PERMIT2_PINS_AWAITING_TECH_LEAD, String(id)).toContain(id);
+      expect(PERMIT2_PINS_AWAITING_TECH_LEAD, String(id)).not.toContain(id);
     }
     expect(PERMIT2_CODE_HASHES[BASE]).toBe('0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed');
     expect(PERMIT2_CODE_HASHES[146]).toBe('0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c');
@@ -172,7 +173,8 @@ describe('a run on a scripted Base mainnet node', () => {
     const price = 1_000_000n + t.maxPriorityFeePerGas < t.maxFeePerGas ? 1_000_000n + t.maxPriorityFeePerGas : t.maxFeePerGas;
     expect(r.feePaidWei).toBe(120_000n * price);
     const by = Object.fromEntries(r.deltas.map((d) => [d.asset.kind === 'native' ? 'native' : d.asset.token.toLowerCase(), d.after - d.before]));
-    expect(by).toEqual({ native: -5n - 120_000n * price, [BASE_USDC]: -25_000_000n, [BASE_EURC]: 0n });
+    // Every token listed on Base is read: USDC, EURC and (listed since the Tech Lead's check) USDT.
+    expect(by).toEqual({ native: -5n - 120_000n * price, [BASE_USDC]: -25_000_000n, [BASE_EURC]: 0n, [BASE_USDT]: 0n });
     for (const e of eps) {
       const [first] = sims(e);
       const o = first!.params[0].blockStateCalls[0]!.blockOverrides;

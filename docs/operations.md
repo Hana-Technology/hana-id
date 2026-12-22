@@ -3197,7 +3197,7 @@ directory and Passport Home, and a Sui key export is labelled `sui` in `user_eve
 66 characters, `0x` and 64 lowercase hex; Solana keeps 32 to 44, the others 42 to 64) and `user_events` (`chain` may
 be `sui`, never on a `mainnet_signature` row), each copy checking itself first, as 0052 did: same columns, rows and
 indexes, plus one unique index, `end_user_wallets_one_sui` (one Sui address per user and key index). Every env gets
-the migration, switch or not: the API since then requires it (it **requires 0061** now, which comes after it: next
+the migration, switch or not: the API since then requires it (it **requires 0062** now, which comes after it: next
 section, "The API cron's call budget" and "A share follows its session on the chain"). The API takes Sui only where the manifest has the `sui` block (gen-wrangler then writes
 `SUI_WALLETS` `"on"` and `SUI_GRAPHQL_ORIGINS`): only there does `GET /v1/app` list `sui` in `walletChains`;
 elsewhere a Sui record or export label is refused (`400 bad_request`). The two switches are separate: Solana's never
@@ -3243,7 +3243,7 @@ then, if `user_events` still exists, drop what the run made by hand, `DROP TABLE
 already gone, don't drop `user_events_new`: it holds the rows; restore from the bookmark.
 
 **Deploy**: `pnpm deploy:prepare <env>` lists it, `pnpm deploy:migrate <env>` applies it (with `ledger-check`'s
-snapshot before and comparison after) before the API: the API of this build **requires 0061**
+snapshot before and comparison after) before the API: the API of that build **requires 0061** (0062 since D1231)
 (`--require-migrations DB:0061_solana_sui_mainnet_signatures.sql`; since M3b a test reads the newest file in
 `apps/api/migrations/` and fails if the deploy requires any other, so a merge can't keep an older name). It applies after whichever of 0057 to 0060 the env
 has (the open PRs 515, 529, 538 and 539); none of them changes `user_events`. An API ahead of the migration answers
@@ -3256,6 +3256,63 @@ breaks). Widening it is a follow-up after both merge.
 
 **Checking it** (after the switch-on only): one demo send of each kind, then the admin app's Users detail (or a
 Support ID lookup) for that user lists each signature as `Solana mainnet` or `Sui mainnet`, with its address and value.
+
+## One wallet per person
+
+**The API's part built 2026-12-22 (D1231, hot-DB migration 0062); deployed nowhere yet, and off until switched on.** What it does:
+`architecture.md` "One wallet per person: the API's side"; the answers: `api.md`, `POST /v1/login`. Everything below is
+`corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:<command> --remote`, by the Tech Lead. Without `--yes` a
+command only says what it would do. Each change leaves a line in `one_wallet_changes`, with who and why.
+
+| Command | What happens |
+|---|---|
+| `status` | the switch, its last changes, counts of today and 7 days, the list still to copy, how many sign-ins the hourly job still has to send. Reads only |
+| `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused |
+| `on --reason "<why>"` | the check decides. Takes about a minute, in which new wallets are refused. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
+| `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two |
+| `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
+| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent |
+
+**Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
+(`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
+API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`.
+
+**Switching it on, the first time.** Not before the linking piece (1e of the plan: `/v1/link` checked too) is live: until
+then a sign-in added to a wallet leaves no mark, and the check could let that person open a second one. And only where the
+owner has accepted the contract's unrecorded wallets (`unrecorded_wallets` false, "Email login on sandbox-dev" step 7).
+Accepted isn't recorded: a wallet from before contract v3 that never signed in again stays invisible to the check.
+
+1. Deploy as usual (`deploy:all`): both migrations, the API, the pages, the issuer. The switch is `off`: everything as before,
+   except that each new wallet's sign-in is written to a list.
+2. `one-wallet:report`. Marks are kept from now on, and the job at :31 sends the directory's older sign-ins.
+3. Wait until both are true (`on` refuses earlier): **70 minutes** have passed, so that the last sign-in sent by a server
+   of the older build has ended, and `status` says that **0** sign-ins "must go before one-wallet:on". The job sends up to
+   1,000 an hour. In `status`, `would:no_address` should be near zero (it counts old pages that can't give Google's address),
+   and `would:has_wallet` says whom the check would have stopped.
+4. `one-wallet:on`. If it stops half-way, new wallets stay refused: run it again, it carries on.
+5. `one-wallet:complete` for scopes nobody has used. Scopes made from now on are complete by themselves.
+
+A brand-new environment: steps 1 to 4 before its first app is made.
+
+**After a restore or a move of either database (the API's or the issuer's), or a new `EMAIL_SUB_KEY`:** `one-wallet:reset`
+before anybody signs in; when 70 minutes have passed and `status` says 0 "must go before one-wallet:on", `one-wallet:on`. New wallets
+and links are refused meanwhile; everybody else signs in as before.
+
+**Before an API rollback to a build without the check:** `one-wallet:reset`. That older API opens wallets nobody lists, so
+run `reset` **again** once the newer build is back, then wait as after a restore, then `on`.
+
+**Alerts.** The job writes a `one_wallet` security event (emailed by the admin's feed; playbook `one-wallet-check`), one for
+each reason and hour, with counts and scopes only:
+
+| `reason` | When |
+|---|---|
+| `unavailable` | 10 or more new wallets in an hour got no answer from the check |
+| `no_answer` | no answer or no address from Google for 20 or more in an hour, and for over a tenth of those asked for |
+| `off` | the switch has been off for more than 2 hours, once it had ever been on; again each hour |
+| `closing` | new wallets have been refused for more than 10 minutes, or 2 hours before the first `on` and after a reset; again each hour |
+| `unmarked_wallet` | a wallet first seen while the check was on that it never saw |
+
+`unmarked_wallet` can also be a person whose wallet is older than the wallet directory, signing in for the first time since.
 
 ## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
 
@@ -3286,7 +3343,7 @@ identity tokens, rejected and failed requests, and the failure codes with their 
   reach can use it, so no other read of `apps` changes plan), so a report page walks one org's apps in id order and reads about its
   own rows. Additive (no table or row changed; an older API runs on top unchanged). The API of this build **requires
   0056** (`--require-migrations DB:0056_evm_sponsor_polls.sql`, D1141's EVM receipt sweep), which comes after it;
-  since M3b it requires 0061 ("Solana and Sui mainnet demo signatures"; before it, D1162 part B's 0060, "A share follows its session on the chain").
+  since D1231 it requires 0062 ("One wallet per person"; before it, M3b's 0061, "Solana and Sui mainnet demo signatures"; before it, D1162 part B's 0060, "A share follows its session on the chain").
 - The job (`apps/api/src/usage/rollup.ts`), in the cron's usage run (minute 1, D1141) after the partitions call and
   the identity and email copies, inside the Neon window they already opened (no wake-up of its own; with `NEON_PLAN` it is
   noted with them). One D1 batch read (the apps and the run state), **one** ledger statement, one D1 batch write
@@ -9236,7 +9293,7 @@ open, and an hourly `evm_relay_stuck` row of their own, beside any other for tha
 playbook's EVM relayer step 5 says to ask an engineer, who checks the provider and the share). Such a row can still settle from the relayer's `mined` verdict or
 inline; it is only never given up as `lost`. Migration 0056's `evm_sponsor_polls` (a row's reads carried over between runs, by
 the first build of phase 2) is no longer written; `pruneEvmSponsorSends` deletes any row left in it (hourly). A receipt found with no read left for its block's time leaves the row open for the next run (never billed
-without the time). 0056 is applied after 0055, and the API's deploy now requires 0061 (M3b; it was 0060 for D1162 part B, 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
+without the time). 0056 is applied after 0055, and the API's deploy now requires 0062 (D1231; it was 0061 for M3b, 0060 for D1162 part B, 0059 for part A). Its billing copy takes at most 5 statements, the one-by-one retries
 after a refused batch included (before phase 2 those retries could add 20): a refused batch of 4 rows is copied one
 by one, so only 4 rows a run are retried, and the rest wait for the next run. That is enough for testnet and is left
 as it is.
@@ -9256,6 +9313,7 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 | NEAR billing (`near/relay-billing.ts`) | :01 :16 :31 :46 | `NEAR_BILLING_FETCHES` 10 + its ledger copy 1 | 11 |
 | EVM relay check (`evm/sponsor.ts`) | :01 :16 :31 :46 | sponsorship off: the billing copy, at most 5 statements (its retries included); on: + 8 reads a chain (`EVM_RELAY_CHECK_CHAIN_CALLS`), the run's last share | 5 |
 | Usage (`usage/*.ts`) | :01 | partitions 1 + the identity and email copies at most 2 statements each (newest days first) + the per-app roll-up 1 (`ROLLUP_CALLS`, D1132) | 6 |
+| One-wallet job (`one-wallet-job.ts`, D1231) | :31 | `ONE_WALLET_IMPORT_CALLS` 5 calls to the email issuer over its binding | 5 |
 | Owner allowance (`owner-pool.ts`) | :05 | one `view_access_key_list` (`OWNER_ALLOWANCE_READS`, enforced) | 4 |
 | Relay funds (`near/relay-funds.ts`) | :05 | one `view_account` (`RELAY_FUNDS_READS`, enforced) | 4 |
 | Hourly D1 jobs (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in, the late prune) | :10 | D1 only | 0 |
@@ -9264,13 +9322,14 @@ their own minute either way). Worst cases with sandbox-dev's four endpoints (`NE
 |---|---|---|
 | :00 :15 :30 :45 | floor + issuer keys (no late outcomes) | 33 |
 | :01 | floor + NEAR billing + EVM relay check + usage (no late outcomes) | 32 |
-| :16 :31 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
+| :16 :46 | floor + NEAR billing + EVM relay check (no late outcomes) | 26 |
+| :31 | the same + the one-wallet job | 31 |
 | :05 | floor + late outcomes + owner allowance + relay funds | **39** (the busiest, with the 51 below) |
 | :10 | floor + late outcomes + removal cut-off + the hourly D1 jobs | 39 |
 | every other minute | floor + late outcomes + removal cut-off | 39 |
 
 So **52 of the 60 minutes are now at 39 of 40** (every late-outcome minute: :05 and the 51 removal cut-off minutes);
-only the 8 quarter-hour and billing minutes have more room (33, 32, 26). A job added to those 52 minutes must take
+only the 8 quarter-hour and billing minutes have more room (33, 32, 31, 26). A job added to those 52 minutes must take
 from an existing cap first.
 
 Each endpoint added past four adds 2 to the floor, 3 to the issuer keys, 2 to late outcomes, 2 to the removal cut-off
@@ -15096,14 +15155,11 @@ done that day, "Upgrading the signer to v7"):
 
 1. The contract is layout v7 ("Upgrading the signer to v7" above) and the session keys carry the two methods (1).
 2. The issuer is deployed with migration 0006.
-3. The API's config with the binding (`EMAIL_ISSUER`). **Since D1069 the plain `gen <env>` writes it whenever the
-   manifest has both the `passkey` block and `emailIssuer`** (a `passkey` block needs `emailIssuer`, D1062), so
-   `deploy:env` and `deploy:all`, which run the plain `gen <env>`, keep it; `gen` then prints `email issuer binding:
-   EMAIL_ISSUER → <issuer Worker> (passkey removal notices; from the manifest's passkey block)`. `corepack pnpm --filter
-   @hana-id/api gen <env> --issuer-binding` still writes it in an env with an issuer and no block (removals are off
-   there, so it only matters for a test). The issuer Worker must already exist (Cloudflare refuses a binding to a
-   Worker that does not): in a brand-new env with the block, deploy the issuer once before the API (`deploy:env`
-   deploys the API first). Without the binding the notices stop (an error line `removal_notice_asked` with
+3. The API's config with the binding (`EMAIL_ISSUER`). **Since D1231 the plain `gen <env>` writes it whenever the
+   manifest has `emailIssuer`** (before, only with the `passkey` block too, D1069), so `deploy:env` and `deploy:all` keep
+   it; `gen` prints `email issuer binding: EMAIL_ISSUER → <issuer Worker> (the check before a new wallet, passkey removal
+   notices)`. The issuer Worker must already exist (Cloudflare refuses a binding to a Worker that does not): in a
+   brand-new env, deploy the issuer once before the API (`deploy:env` deploys the API first). Without the binding the notices stop (an error line `removal_notice_asked` with
    `no_issuer_binding` on every request).
 4. `PASSKEYS` on, as for passkey sign-in ("Passkey brakes"): the manifest's `passkey` block (P5-a) sets it, with the
    vault's gate, only after the steps at the end of "Upgrading the signer to v6".

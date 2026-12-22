@@ -5,14 +5,14 @@ import {
   ApiError,
   type AppConfig,
   type CkdResult,
-  type CreateSessionBody,
   type DeriveBody,
+  type LoginBody,
+  type LoginResponse,
   type Relayed,
   type RevokeBody,
-  type SessionView,
   isAppConfig,
   isCkdResult,
-  isSessionView,
+  isLoginResponse,
   parseApiResponse,
 } from '@hana-id/core';
 
@@ -20,15 +20,15 @@ export {
   ApiError,
   type AppConfig,
   type CkdResult,
-  type CreateSessionBody,
   type DeriveBody,
+  type LoginBody,
+  type LoginResponse,
   type GoogleMode,
   type Relayed,
   type RevokeBody,
-  type SessionView,
   isAppConfig,
   isCkdResult,
-  isSessionView,
+  isLoginResponse,
 } from '@hana-id/core';
 
 type Fetch = typeof fetch;
@@ -54,8 +54,11 @@ export class HanaApi {
     return body;
   }
 
-  createSession(body: CreateSessionBody): Promise<Relayed<SessionView>> {
-    return this.post('/v1/sessions', body, isSessionView);
+  /** One transaction opens the session and makes its first derive. */
+  async login(body: LoginBody): Promise<LoginResponse> {
+    const { status, body: answer } = await this.send('/v1/login', body);
+    if (!isLoginResponse(answer)) throw new ApiError(status, 'bad_response', 'Unexpected /v1/login response', str(answer.nearTx), str(answer.requestId));
+    return answer;
   }
 
   derive(body: DeriveBody): Promise<Relayed<CkdResult>> {
@@ -66,16 +69,20 @@ export class HanaApi {
     return this.post('/v1/sessions/revoke', body, (v): v is null => v === null);
   }
 
-  private async post<T>(path: string, payload: object, check: (v: unknown) => v is T): Promise<Relayed<T>> {
+  private async send(path: string, payload: object): Promise<{ status: number; body: Awaited<ReturnType<typeof parseApiResponse>> }> {
     const res = await this.fetchFn(`${this.base}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-hana-key': this.publishableKey },
       body: JSON.stringify(payload),
     });
-    const body = await parseApiResponse(res);
+    return { status: res.status, body: await parseApiResponse(res) };
+  }
+
+  private async post<T>(path: string, payload: object, check: (v: unknown) => v is T): Promise<Relayed<T>> {
+    const { status, body } = await this.send(path, payload);
     const nearTx = str(body.nearTx);
     const requestId = str(body.requestId);
-    if (!check(body.result)) throw new ApiError(res.status, 'bad_response', `Unexpected ${path} result`, nearTx, requestId);
+    if (!check(body.result)) throw new ApiError(status, 'bad_response', `Unexpected ${path} result`, nearTx, requestId);
     return { result: body.result, nearTx, requestId };
   }
 }

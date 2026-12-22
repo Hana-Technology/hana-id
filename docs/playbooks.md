@@ -81,6 +81,7 @@ alert kind means: `docs/operations.md` "Watchdog alerts (runbook)".
 | [Removing a passkey: a user says they did not ask for it](#passkey-removal-disputed) | warning (planned) | — |
 | [Removing a passkey: many removals asked, or cancelled by another sign-in, across the environment](#passkey-removal-burst) | critical | — |
 | [The usage report copy has not updated for 6 hours](#usage-rollup-stale) | warning | — |
+| [The check before a new wallet: no answers, left off, or a wallet it never saw](#one-wallet-check) | critical | — |
 | [Instant sign-in: many more wallet records written in an hour than usual](#fingerprint-write-volume) | warning | — |
 | [Instant sign-in: stop sending addresses](#instant-signin-stop-sending) | critical | — |
 | [Instant sign-in: after a restore of the API’s database](#instant-signin-after-restore) | critical | — |
@@ -2744,6 +2745,65 @@ A `usage_rollup_stale` security event: the API's hourly copy of each platform-ma
 - If the cause was the usage database, check its compute use for the month (the `neon-compute-high` playbook).
 
 **Refs:** [`docs/operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132`](operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132), D1132 (`docs/decisions.md`) · **See also:** [neon-compute-high](#neon-compute-high)
+
+<a id="one-wallet-check"></a>
+
+### The check before a new wallet: no answers, left off, or a wallet it never saw
+
+`one-wallet-check` · critical
+
+A `one_wallet` security event. Before a Google or email sign-in opens its first wallet in a scope, the API asks the email service whether the person's other sign-in already has one there. Without an answer the wallet is not opened. People who have a wallet sign in as before; adding another sign-in to it needs the check too.
+
+**Signals**
+
+- A `one_wallet` row in the admin's security events, emailed by the feed, with a `reason`: `unavailable` (10 or more new wallets in an hour got no answer), `no_answer` (20 or more, and over a tenth of those asked for, got no answer or had no address from Google), `off` (the check has been off for more than 2 hours; again every hour), `closing` (new wallets have been refused for more than 10 minutes, or 2 hours after a reset; again every hour), `unmarked_wallet` (a wallet opened while the check was on, but not through it, with the `scopes`). Counts and scopes only.
+- The API Worker’s log lines `wallet_check_failed` (with a `code`), `one_wallet_import` and `one_wallet_job` with `outcome: error`. `POST /v1/login` lines carry `walletCheck`.
+- `one-wallet:status` prints the switch, its last changes, and the counts of today and of 7 days.
+
+**Impact**
+
+- `unavailable`, `no_answer`: new people can’t open a wallet and see "try again". Everybody else signs in as before. Urgent: now, if a partner is live.
+- `closing`: no new person gets in: a `one-wallet:on` stopped half-way, or nobody ran it after a reset. Urgent: now, if a partner is live. Turn it on again (below).
+- `off`: a person can open a second wallet by signing in the other way. Two wallets opened meanwhile can’t be made one again. Urgent: today.
+- `unmarked_wallet`: one person may have two wallets in the scope, or something opens wallets past the check. Urgent: today.
+
+**Steps**
+
+1. **Look at the switch and the counts** (who: anyone). Read-only. `refused:unavailable` rising: the email service. `refused:no_address` rising: people whose page didn’t ask Google for the address, usually a page left open from before a deploy. `refused:has_wallet` and `refused:in_use` are the check doing its work.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:status --remote
+   ```
+
+2. **No answers: bring the email service back** (who: the Tech Lead). In the API Worker’s logs, the `code` of `wallet_check_failed`: `no_issuer_binding` means the API was deployed without its binding to the email service (deploy the API again with `deploy:env`); any other code, the email service itself: its logs, its database, its last deploy (roll that back first). The check works again by itself, at the next sign-in.
+
+3. **Only in a long outage: turn the check off** (who: the Tech Lead). Each time a decision of the Tech Lead’s, never a routine step: new people get in again, and somebody with two sign-ins can end up with two wallets for good. A dry run without `--yes`. Sign-ins that open a wallet meanwhile are listed, and given to the email service by the next `one-wallet:on`.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:off --reason "<why>" --remote --yes
+   ```
+
+4. **Turn it on again** (who: the Tech Lead). As soon as the email service answers. It takes about a minute, in which new wallets are refused. If it stops half-way, new wallets stay refused: run the same command again.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:on --reason "<why>" --remote --yes
+   ```
+
+5. **A wallet the check never saw** (who: the Tech Lead). First rule out the harmless cause: a person whose wallet is older than the directory, seen there for the first time now. Otherwise the wallet was opened past the API (a transaction straight to the contract), or by an API from before the check (a rollback). Was the API rolled back? Then `one-wallet:reset`, and `one-wallet:on` 70 minutes after the newer API is back. If neither explains it, tell an engineer, with the scope ids and the hour.
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:reset --reason "<why>" --remote
+   ```
+
+**Verify**
+
+- `one-wallet:status` says `on`, `new` goes up and `refused:unavailable` doesn’t. No new `one_wallet` event in the next hour.
+
+**Follow-ups**
+
+- After an `off`: note how many sign-ins the next `one-wallet:on` copied. After a restore or a move of either database: `one-wallet:reset` before anybody signs in (docs/operations.md “One wallet per person”).
+
+**Refs:** [`docs/operations.md#one-wallet-per-person`](operations.md#one-wallet-per-person), D1231 (`docs/decisions.md`) · **See also:** [d1-data-loss](#d1-data-loss)
 
 <a id="fingerprint-write-volume"></a>
 

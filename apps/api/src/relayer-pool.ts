@@ -97,7 +97,17 @@ export async function warmRelay(env: Env, pool: Pool, claim: RelayClaim): Promis
   }
 }
 
-type PoolRelayResult = RelayResult & { keyIndex?: number };
+/**
+ * `neverSent`: no try on any key let a transaction out, or the pool refused before asking a key. `notSent` alone speaks
+ * for one key's object only: with a failover, the key before it may have sent one. Absent whenever that isn't certain.
+ */
+export type PoolRelayResult = RelayResult & { keyIndex?: number; neverSent?: true };
+
+const refusedByPool = (r: Extract<RelayResult, { ok: false }>): PoolRelayResult => ({ ...r, neverSent: true });
+/** `r` as the pool's answer, with `neverSent` when every one of `tries` said its key sent nothing. */
+function answered(r: PoolRelayResult, tries: readonly PoolRelayResult[]): PoolRelayResult {
+  return tries.every((t) => !t.ok && t.notSent === true) ? { ...r, neverSent: true } : r;
+}
 
 /**
  * Outcomes of a claimed relay that move to the next key (D455's note). All but `relayer_unavailable` are "this transaction never ran":
@@ -134,27 +144,27 @@ export const RELAY_DEADLINE_GRACE_MS = 5_000;
  * nothing here differs from before. `opts.late` (D1097, a passkey relay only, and only beside `notAfterMs`): the
  * late-outcome ticket each key object queues a failure under (passkey/late-queue.ts).
  */
-export async function relay(env: Env, pool: Pool, call: ContractCall, requestId: string, claim?: RelayClaim, opts: { notAfterMs?: number; late?: string } = {}): Promise<RelayResult & { keyIndex?: number }> {
+export async function relay(env: Env, pool: Pool, call: ContractCall, requestId: string, claim?: RelayClaim, opts: { notAfterMs?: number; late?: string } = {}): Promise<PoolRelayResult> {
   const notAfterMs = opts.notAfterMs;
   // D1097: the late-outcome ticket goes only with a deadline (a passkey relay); never alone.
   const late = notAfterMs === undefined ? undefined : opts.late;
-  if (!poolAllows(pool, call.method)) return { ok: false, status: 400, code: 'method_not_allowed', error: `Method ${call.method} is not relayed by the ${pool} pool` };
+  if (!poolAllows(pool, call.method)) return refusedByPool({ ok: false, status: 400, code: 'method_not_allowed', error: `Method ${call.method} is not relayed by the ${pool} pool` });
   let count: number;
   try {
     count = relayerKeyCount(env, pool);
   } catch {
-    return { ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' };
+    return refusedByPool({ ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' });
   }
-  if (count === 0) return { ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' };
+  if (count === 0) return refusedByPool({ ok: false, status: 503, code: 'relayer_unconfigured', error: 'The relayer is not configured' });
   const keyIndex = claim ? await claimKeyIndex(pool, env[POOL_SECRET[pool]] as string, claim.sessionPublicKey, count) : pickKeyIndex(count, pool);
   const first = await relayThrough(env, pool, call, requestId, claim, keyIndex, notAfterMs, late);
-  if (!claim || count < 2 || first.ok || !notExecutedOnKey(first)) return first;
-  if (notAfterMs !== undefined && Date.now() >= notAfterMs) return first;
+  if (!claim || count < 2 || first.ok || !notExecutedOnKey(first)) return answered(first, [first]);
+  if (notAfterMs !== undefined && Date.now() >= notAfterMs) return answered(first, [first]);
   log({ event: 'relay_failover', requestId, pool, keyIndex, method: call.method, code: first.code }, 'warn');
   const second = await relayThrough(env, pool, call, requestId, claim, (keyIndex + 1) % count, notAfterMs, late);
   // A first outcome that may have left the object stays the answer unless the second says more than "not executed": the
   // client must keep polling for it rather than resend blind (packages/web NOT_EXECUTED).
-  return first.code === 'relayer_unavailable' && notExecutedOnKey(second) ? first : second;
+  return answered(first.code === 'relayer_unavailable' && notExecutedOnKey(second) ? first : second, [first, second]);
 }
 
 async function relayThrough(env: Env, pool: Pool, call: ContractCall, requestId: string, claim: RelayClaim | undefined, keyIndex: number, notAfterMs?: number, late?: string): Promise<PoolRelayResult> {

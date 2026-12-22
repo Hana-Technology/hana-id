@@ -5,11 +5,8 @@
 //
 //   pnpm --filter @hana-id/api gen <env> [--d1-id <uuid>] [--usage-hyperdrive-id <id>|off] [--dev-vars] [--issuer-binding]
 //
-// --issuer-binding  Also bind the env's email issuer Worker as EMAIL_ISSUER (removal notices, src/retire.ts). Refused
-//              in an env without an `emailIssuer` block. Since D1069 the binding is written without the flag whenever
-//              the manifest has both a `passkey` block and `emailIssuer` (`issuerBindingOf`), so `deploy:env` and
-//              `deploy:all`, which run the plain `gen <env>`, keep removal notices working; the flag stays for an env
-//              with an issuer and no passkey block (removals are off there: the routes are 404 without the passkey switch).
+// --issuer-binding  Asks for the binding to the env's email issuer Worker (EMAIL_ISSUER), which is written without it too
+//              wherever the manifest has an `emailIssuer` block (`issuerBindingOf`). Refused in an env without one.
 //
 // --d1-id      D1 database id (`wrangler d1 create <cloudflare.d1Name>` prints it). Without it, the id already in
 //              wrangler.jsonc is kept only when that file was generated for the same D1 database (same
@@ -212,15 +209,11 @@ export function durableObjectsConfig(withEvmRelayer: boolean): { durable_objects
 }
 
 /**
- * Whether the API's config binds the email issuer as `EMAIL_ISSUER` (D1021's removal notices): always when the manifest
- * has both a `passkey` block and `emailIssuer` (D1069: removals are reachable only with the passkey switch on, and a passkey block
- * needs `emailIssuer` since D1062, so every passkey env gets the binding from the plain `gen <env>` every deploy command
- * runs), else only with `--issuer-binding` (`asked`). Never without an issuer.
+ * Whether the API's config binds the email issuer as `EMAIL_ISSUER`: whenever the env has one, from the plain
+ * `gen <env>` every deploy command runs. The check before a new wallet asks it (src/one-wallet.ts), and without the
+ * binding no new Google or email wallet opens while that check decides; removal notices go to it too (D1021).
  */
-export function issuerBindingOf(m: Pick<Manifest, 'passkey' | 'emailIssuer'>, asked: boolean): boolean {
-  if (!m.emailIssuer) return false;
-  return asked || m.passkey !== undefined;
-}
+export const issuerBindingOf = (m: Pick<Manifest, 'emailIssuer'>): boolean => m.emailIssuer !== undefined;
 
 /**
  * `usageHyperdriveId`: the usage ledger writer's Hyperdrive config (docs/batch-c-spec.md "Bindings"), bound as
@@ -228,11 +221,10 @@ export function issuerBindingOf(m: Pick<Manifest, 'passkey' | 'emailIssuer'>, as
  * `sponsorDelegates`: the pinned delegate table `evm.sponsor` is checked against (evmSponsorVars).
  */
 export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriveId?: string; sponsorDelegates?: PinnedSponsorDelegates; issuerBinding?: boolean } = {}): Record<string, unknown> {
-  // The binding to the email issuer (removal notices, src/retire.ts `tellIssuer`): with the manifest's passkey switch
-  // and an issuer (D1069), or when asked for (`--issuer-binding`), and only in an env that has an issuer
-  // (docs/operations.md "Removing a passkey: the API's part").
+  // The binding to the email issuer (src/one-wallet.ts, src/retire.ts `tellIssuer`): in every env that has one.
+  // `--issuer-binding` asks for what is now always there; it still refuses an env without an issuer.
   if (opts.issuerBinding && !m.emailIssuer) throw new Error(`envs/${m.name}.json has no emailIssuer block: there is no issuer Worker to bind (--issuer-binding)`);
-  const bindIssuer = issuerBindingOf(m, opts.issuerBinding === true);
+  const bindIssuer = issuerBindingOf(m);
   if (opts.usageHyperdriveId !== undefined && !HYPERDRIVE_ID_RE.test(opts.usageHyperdriveId)) throw new Error('A Hyperdrive id is 32 lowercase hex characters');
   // The API checks callers against both Hana origins (and the login relay serves only them).
   if (!m.vaultOrigin || !m.authOrigin) throw new Error(`envs/${m.name}.json needs vaultOrigin and authOrigin`);
@@ -652,8 +644,8 @@ export function main(argv: string[], opts: { root?: string; dir?: string; loadMa
   const { path, d1Id, usageHyperdriveId } = writeWranglerConfig(manifest, d1Arg, opts.dir, usageArg, opts.sponsorDelegates, loaded.cloudflare.d1Name, argv.includes('--issuer-binding'));
   console.log(`wrote ${path} (env ${manifest.name}, worker ${manifest.cloudflare.workerName}${d1Id === LOCAL_D1_ID ? LOCAL_D1_PLACEHOLDER : ''})`);
   console.log(usageCaptureLine(usageHyperdriveId));
-  // D1069: say so when the API is bound to the issuer (removal notices); nothing is printed without it.
-  if (issuerBindingOf(manifest, argv.includes('--issuer-binding'))) console.log(`email issuer binding: EMAIL_ISSUER → ${manifest.emailIssuer!.cloudflare.workerName} (passkey removal notices${manifest.passkey ? '; from the manifest\'s passkey block' : '; --issuer-binding'})`);
+  // Say so when the API is bound to the issuer; nothing is printed without one.
+  if (issuerBindingOf(manifest)) console.log(`email issuer binding: EMAIL_ISSUER → ${manifest.emailIssuer!.cloudflare.workerName} (the check before a new wallet, passkey removal notices)`);
   for (const p of pages) console.log(`wrote ${p}`);
 
   if (argv.includes('--dev-vars')) {

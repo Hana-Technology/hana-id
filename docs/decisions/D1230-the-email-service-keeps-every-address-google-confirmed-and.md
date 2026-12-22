@@ -45,6 +45,7 @@
   - D270: `google-record` also stores the address.
 - **Details settled while building.**
   - The Google wallet a login is joining never makes that login's email be asked "Used Google here before?".
+  - Nor is it asked in a login that joins the wallet the email sign-in itself already has, as NEAR shows it: no new wallet opens.
   - In report, the reasons come in one order, from the marks alone: has a wallet, in use, no address, a Google wallet with
     no known address. So report may count a little too many.
   - A Google sign-in that doesn't share its address is refused as today (400) unless the check is on; then it is told so.

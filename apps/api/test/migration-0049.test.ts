@@ -12,7 +12,7 @@ const db = env.FRESH_DB;
 const FILE = '0049_removal_burst_alarm.sql';
 const NEW_KIND = 'passkey_removal_burst';
 // D1077's 0050 adds one more kind after it.
-const LATER_KINDS: readonly string[] = ['sessions_floor_raised', 'usage_rollup_stale'];
+const LATER_KINDS: readonly string[] = ['sessions_floor_raised', 'usage_rollup_stale', 'one_wallet'];
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>

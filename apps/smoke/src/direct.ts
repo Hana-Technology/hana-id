@@ -1,19 +1,20 @@
-// Hana ID smoke, direct page: the in-page flow from before the vault (Google, openid only → POST /v1/sessions →
-// POST /v1/derive → CKD decryption here). It stays as the split-flow baseline for the ship gate and for what the vault
-// can't do (key_index ≠ 0, a client choice, derive again, revoke, replays). Google is asked with `scope=openid` only
+// Hana ID smoke, direct page: the in-page flow from before the vault (Google, openid only → POST /v1/login → CKD
+// decryption here; POST /v1/derive for each further derive). It stays for what the vault can't do (key_index ≠ 0, a
+// client choice, derive again, revoke, replays). It opens existing wallets only: with no address from Google, nobody
+// can say whether a new wallet would be a person's second one, and the API refuses it. Google is asked with `scope=openid` only
 // (google.ts, the implicit flow the Hana login popup uses), so the token passes the API's claim allow-list, which is
 // always on (D271); the page also refuses to send a token with any other claim. Public data only on screen, in the log
-// and in storage. Never display, log, persist or send (except the token to POST /v1/sessions) the Google ID token, the
+// and in storage. Never display, log, persist or send (except the token to POST /v1/login) the Google ID token, the
 // CKD secret or derived private keys.
 import { checkSessionParams, ckdKeyProblem, jsonBytes, toHex } from '@hana-id/core';
-import { ApiError, type AppConfig, type CreateSessionBody, type GoogleMode, HanaApi } from './api.ts';
+import { ApiError, type AppConfig, type GoogleMode, HanaApi, type LoginBody } from './api.ts';
 import type { PageEnv } from './config.ts';
 import { $, code, fillDl, h, logEvent, ms, txLink } from './dom.ts';
-import { deriveOnce } from './flow.ts';
+import { type DeriveOutcome, deriveOnce, loginOnce } from './flow.ts';
 import { type GoogleSignIn, openGoogleSignIn, readClaims } from './google.ts';
 import { NearRpc, formatNear, formatTgas, googleOwnClients, googleSharedClients, type ScopeView } from './near.ts';
 import { type RunRecord, type StepTimings, compareRun, parseStoredRuns, pkPrefix, resultsJson } from './runs.ts';
-import { type PendingSession, newPendingSession, signCreateProof, signRevoke } from './session.ts';
+import { type PendingSession, newPendingSession, signRevoke } from './session.ts';
 import { PK_STORAGE, RUNS_STORAGE, isPublishableKey } from './storage-keys.ts';
 
 const env: PageEnv = __HANA_SMOKE_ENV__;
@@ -49,17 +50,17 @@ interface ActiveSession {
   pending: PendingSession;
   /** The Google popup this session waits on, if any. */
   signIn: GoogleSignIn | null;
-  /** Set once POST /v1/sessions succeeded. */
+  /** Set once POST /v1/login succeeded. */
   path: string | null;
   used: number;
   maxUses: number;
   revoked: boolean;
   googleMs: number | null;
-  createSessionMs: number | null;
-  createSessionTx: string | null;
-  createSessionGas: number | null;
-  /** Last create_session body, memory only (it holds the Google token), for the replay test. Never shown. */
-  lastCreateBody: CreateSessionBody | null;
+  loginMs: number | null;
+  loginTx: string | null;
+  loginGas: number | null;
+  /** The login's body, memory only (it holds the Google token), for the replay test. Never shown. */
+  lastLoginBody: LoginBody | null;
   lastDeriveBody: Parameters<HanaApi['derive']>[0] | null;
 }
 
@@ -108,7 +109,7 @@ function renderButtons(): void {
   ($('load-app') as HTMLButtonElement).disabled = busy;
   ($('derive-again') as HTMLButtonElement).disabled = busy || session === null || session.path === null;
   ($('revoke') as HTMLButtonElement).disabled = busy || !live;
-  ($('replay-session') as HTMLButtonElement).disabled = busy || session?.lastCreateBody == null;
+  ($('replay-session') as HTMLButtonElement).disabled = busy || session?.lastLoginBody == null;
   ($('replay-derive') as HTMLButtonElement).disabled = busy || session?.lastDeriveBody == null;
   ($('restart') as HTMLButtonElement).disabled = busy || session === null;
 }
@@ -168,9 +169,9 @@ function renderSession(s: ActiveSession | null): void {
   fillDl($('session'), [
     ['Path', code(s.path)],
     ['Scope', code(s.app.config.scopeId)],
-    ['create_session tx', txLink(s.createSessionTx)],
-    ['create_session gas', s.createSessionGas === null ? '…' : formatTgas(s.createSessionGas)],
-    ['Google / create_session', `${ms(s.googleMs)} ms / ${ms(s.createSessionMs)} ms`],
+    ['Login tx', txLink(s.loginTx)],
+    ['Login gas', s.loginGas === null ? '…' : formatTgas(s.loginGas)],
+    ['Google / login', `${ms(s.googleMs)} ms / ${ms(s.loginMs)} ms`],
     ['Used / max', `${s.used} / ${s.maxUses}${s.revoked ? ' (revoked)' : ''}`],
   ]);
 }
@@ -301,10 +302,10 @@ async function startSession(): Promise<void> {
     maxUses,
     revoked: false,
     googleMs: null,
-    createSessionMs: null,
-    createSessionTx: null,
-    createSessionGas: null,
-    lastCreateBody: null,
+    loginMs: null,
+    loginTx: null,
+    loginGas: null,
+    lastLoginBody: null,
     lastDeriveBody: null,
   };
   session = s;
@@ -322,7 +323,7 @@ async function startSession(): Promise<void> {
         if (session !== s || s.signIn !== signIn || s.path !== null) return;
         s.signIn = null;
         s.googleMs = performance.now() - googleStart;
-        void withBusy(() => openSessionAndDerive(s, jwt, runStart));
+        void withBusy(() => openSession(s, jwt, runStart));
       },
       (err: unknown) => {
         if (session === s && s.signIn === signIn) s.signIn = null;
@@ -334,7 +335,7 @@ async function startSession(): Promise<void> {
   logEvent(`Session key ready (key_index ${keyIndex}, max_uses ${maxUses}): sign in with Google`);
 }
 
-async function openSessionAndDerive(s: ActiveSession, jwt: string, runStart: number): Promise<void> {
+async function openSession(s: ActiveSession, jwt: string, runStart: number): Promise<void> {
   const claims = readClaims(jwt);
   if (claims.nonce !== s.pending.nonce) throw new Error('Google returned a token for a different nonce');
   if (claims.aud !== s.client.clientId) throw new Error(`Google returned a token for ${claims.aud}, not ${s.client.clientId}`);
@@ -343,39 +344,28 @@ async function openSessionAndDerive(s: ActiveSession, jwt: string, runStart: num
     throw new Error(`Google returned a token with the claim "${claims.disallowed.slice(0, 64)}", outside the allow-list (openid only): not sent`);
   }
   $('google-button').replaceChildren();
-  const body: CreateSessionBody = {
-    jwt,
-    sessionPublicKey: jsonBytes(s.pending.publicKey),
-    expiresAtMs: s.pending.expiresAtMs,
-    salt: jsonBytes(s.pending.salt),
-    keyIndex: s.pending.keyIndex,
-    maxUses: s.pending.maxUses,
-    // The session key's proof of possession (D137): required by contract v3, ignored by v2.
-    signature: jsonBytes(await signCreateProof(s.pending)),
-  };
-  s.lastCreateBody = body;
-  const t0 = performance.now();
-  const created = await s.app.api.createSession(body);
-  s.createSessionMs = performance.now() - t0;
-  s.path = created.result.path;
-  s.used = created.result.used;
-  s.createSessionTx = created.nearTx;
-  if (created.result.scope_id !== s.app.config.scopeId) logEvent(`Session scope ${created.result.scope_id} ≠ app scope ${s.app.config.scopeId}`, 'error');
-  logEvent(`create_session: ${s.path} in ${ms(s.createSessionMs)} ms, tx ${created.nearTx ?? '—'}`);
+  // Kept for the replay button, as the API got it.
+  const api = { login: (body: LoginBody) => s.app.api.login((s.lastLoginBody = body)) };
+  const outcome = await loginOnce({ api, ckdNetworkKey: env.ckdNetworkKey, pending: s.pending, jwt, readPath: () => readPath(s) });
+  s.path = outcome.path;
+  s.loginMs = outcome.deriveMs;
+  s.loginTx = outcome.nearTx;
+  logEvent(`login (create_session_and_derive): ${s.path} in ${ms(outcome.deriveMs)} ms, tx ${outcome.nearTx ?? '—'}`);
   render();
-  if (created.nearTx) {
-    void fetchGas(created.nearTx, (gas) => {
-      s.createSessionGas = gas;
-      for (const r of runs) if (r.createSessionTx === created.nearTx) r.createSessionGas = gas;
-      saveRuns();
-      renderRuns();
-      render();
-    });
-  }
-  await derive(s, runStart, true);
+  record(s, 1, outcome, runStart, true);
 }
 
-async function derive(s: ActiveSession, runStart: number, first: boolean): Promise<void> {
+/** The new session's path from NEAR; the node may be a block behind the API's. */
+async function readPath(s: ActiveSession): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    const chain = await rpc.getSession(env.signer, jsonBytes(s.pending.publicKey));
+    if (chain) return chain.path;
+    if (attempt === 4) throw new Error('The session is open, but NEAR doesn’t show it yet: start a new one');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+async function derive(s: ActiveSession, runStart: number): Promise<void> {
   if (!s.path) throw new Error('No session');
   if (envProblem) throw new Error(envProblem);
   const counter = s.used + 1;
@@ -396,16 +386,21 @@ async function derive(s: ActiveSession, runStart: number, first: boolean): Promi
     await syncCounter(s);
     throw err;
   }
+  record(s, counter, outcome, runStart, false);
+}
+
+/** Logs a derive that came back and verified; `first`: the login's. */
+function record(s: ActiveSession, counter: number, outcome: DeriveOutcome, runStart: number, first: boolean): void {
   s.used = counter;
   s.lastDeriveBody = outcome.body;
   const timings: StepTimings = {
     googleMs: first ? s.googleMs : null,
-    createSessionMs: first ? s.createSessionMs : null,
+    createSessionMs: null,
     deriveMs: outcome.deriveMs,
     decryptVerifyMs: outcome.decryptVerifyMs,
     totalMs: performance.now() - runStart,
   };
-  const record: RunRecord = {
+  const run: RunRecord = {
     run: (runs.at(-1)?.run ?? 0) + 1,
     at: new Date().toISOString(),
     env: env.name,
@@ -416,30 +411,32 @@ async function derive(s: ActiveSession, runStart: number, first: boolean): Promi
     clientMode: s.client.mode,
     clientId: s.client.clientId,
     keyIndex: s.pending.keyIndex,
-    path: s.path,
+    path: s.path ?? '',
     counter,
     sessionKeyPrefix: toHex(s.pending.publicKey.slice(0, 6)),
     appIdHex: outcome.appIdHex,
     derivation: 1,
     stellar: outcome.stellar,
     evm: outcome.evm,
-    createSessionTx: first ? s.createSessionTx : null,
+    createSessionTx: null,
     deriveTx: outcome.nearTx,
-    createSessionGas: first ? s.createSessionGas : null,
+    createSessionGas: null,
     deriveGas: null,
     timings,
   };
-  runs.push(record);
+  runs.push(run);
   saveRuns();
-  renderResult(record);
+  renderResult(run);
   renderRuns();
-  logEvent(`derive_key #${counter}: verified against the pinned CKD key in ${ms(outcome.deriveMs)} + ${ms(outcome.decryptVerifyMs)} ms, tx ${outcome.nearTx ?? '—'}`);
+  logEvent(`${first ? 'First key' : `derive_key #${counter}`}: verified against the pinned CKD key in ${ms(outcome.deriveMs)} + ${ms(outcome.decryptVerifyMs)} ms, tx ${outcome.nearTx ?? '—'}`);
   if (outcome.nearTx) {
     void fetchGas(outcome.nearTx, (gas) => {
-      record.deriveGas = gas;
+      run.deriveGas = gas;
+      if (first) s.loginGas = gas;
       saveRuns();
       renderRuns();
       renderResult(runs.at(-1) ?? null);
+      render();
     });
   }
 }
@@ -484,12 +481,12 @@ async function revoke(s: ActiveSession): Promise<void> {
 }
 
 /** Sends an earlier request again; it must be rejected. */
-async function replay(kind: 'create_session' | 'derive', s: ActiveSession): Promise<void> {
+async function replay(kind: 'login' | 'derive', s: ActiveSession): Promise<void> {
   try {
-    if (kind === 'create_session') {
-      if (!s.lastCreateBody) throw new Error('Nothing to replay');
-      const res = await s.app.api.createSession(s.lastCreateBody);
-      logEvent(`REPLAY ACCEPTED: create_session replay opened a session (${res.result.path}, tx ${res.nearTx ?? '—'}): replay protection FAILED`, 'error');
+    if (kind === 'login') {
+      if (!s.lastLoginBody) throw new Error('Nothing to replay');
+      const res = await s.app.api.login(s.lastLoginBody);
+      logEvent(`REPLAY ACCEPTED: login replay opened a session (tx ${res.nearTx ?? '—'}): replay protection FAILED`, 'error');
     } else {
       if (!s.lastDeriveBody) throw new Error('Nothing to replay');
       const res = await s.app.api.derive(s.lastDeriveBody);
@@ -528,7 +525,7 @@ function init(): void {
   $('start').addEventListener('click', () => void withBusy(startSession));
   $('derive-again').addEventListener('click', () => {
     const s = session;
-    if (s) void withBusy(() => derive(s, performance.now(), false));
+    if (s) void withBusy(() => derive(s, performance.now()));
   });
   $('revoke').addEventListener('click', () => {
     const s = session;
@@ -536,7 +533,7 @@ function init(): void {
   });
   $('replay-session').addEventListener('click', () => {
     const s = session;
-    if (s) void withBusy(() => replay('create_session', s));
+    if (s) void withBusy(() => replay('login', s));
   });
   $('replay-derive').addEventListener('click', () => {
     const s = session;

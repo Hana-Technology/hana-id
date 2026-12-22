@@ -81,6 +81,7 @@ import { statusTokenFromSecrets, watchdogExitPins, watchdogTestPage } from './li
 import { cloudflaredAccessToken, floorRefresh } from './lib/admin-floor.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
+import { ONE_WALLET_USAGE, type OneWalletDeps, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from './lib/admin-one-wallet.ts';
 import { USAGE_ROLLUP_USAGE, usageRollup } from './lib/admin-usage-rollup.ts';
 import { apiSecretNames, observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
@@ -247,6 +248,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                council.members in envs/<env>.json (without --yes: prints that edit)
 ${LABELS_CHECK_USAGE}
 ${USAGE_ROLLUP_USAGE}
+${ONE_WALLET_USAGE}
 
   --remote   act on the deployed D1 database (default: local, apps/api/.wrangler/state; user:*: the issuer's,
              apps/email-issuer/.wrangler/state, and the API's for the wallet directory)
@@ -315,6 +317,12 @@ const COMMANDS = [
   'instant-signin:stop-sending',
   'instant-signin:replay',
   'instant-signin:check-record',
+  'one-wallet:status',
+  'one-wallet:report',
+  'one-wallet:on',
+  'one-wallet:off',
+  'one-wallet:complete',
+  'one-wallet:reset',
   'early-close:on',
   'early-close:off',
   'passkey:stop:list',
@@ -569,6 +577,32 @@ async function main(): Promise<void> {
         },
         log: (line) => console.log(line),
       });
+      return;
+    }
+    case 'one-wallet:status':
+    case 'one-wallet:report':
+    case 'one-wallet:on':
+    case 'one-wallet:off':
+    case 'one-wallet:complete':
+    case 'one-wallet:reset': {
+      if (args.str('d1-name') !== undefined) throw new CliError('--d1-name is for the API database’s app commands; one-wallet:* works on both of the env’s databases');
+      const deps: OneWalletDeps = {
+        api: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+        issuer: m.emailIssuer ? (statement) => issuerD1Execute(m, statement, { remote }) : null,
+        signerConfig: () => new NearRpc(m.rpc).view<unknown>(m.signer, 'get_config', {}),
+        now: () => Date.now(),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        log: (line) => console.log(line),
+        actor: cliActor(),
+        newRequestId: cliIds.request,
+      };
+      if (command === 'one-wallet:status') return void (await oneWalletStatus(m, where, deps));
+      const o = { reason: parseReason(args.str('reason')), yes: args.flag('yes'), where };
+      if (command === 'one-wallet:report') await oneWalletReport(m, o, deps);
+      else if (command === 'one-wallet:on') await oneWalletOn(m, o, deps);
+      else if (command === 'one-wallet:off') await oneWalletOff(m, o, deps);
+      else if (command === 'one-wallet:complete') await oneWalletComplete(m, args.str('scope'), o, deps);
+      else await oneWalletReset(m, o, deps);
       return;
     }
     case 'early-close:on':

@@ -289,6 +289,70 @@ describe('the address', () => {
     expect(await ask(h, scope, ['email', newEmail()], { joins })).toEqual(refusal('google_unknown'));
     expect(await ask(h, scope, ['email', newEmail()], { joins, noGoogleHere: true })).toEqual(opened('first'));
   });
+
+  describe('a login that joins the wallet its own email sign-in has: no new wallet opens, so nobody is asked', () => {
+    /** Somebody's Google wallet without a known address, and a Google sign-in that joins this email sign-in. */
+    async function joining(h: Harness) {
+      const { scope, g, e } = await pair(h);
+      await putMark(scope, `google:${newGoogle()}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1, no_address: 1 });
+      return { scope, g, e, both: [['google', g], ['email', e]] as ['google' | 'email', string][], joins: { provider: 'email', sub: e } as const };
+    }
+
+    it('NEAR shows that wallet: passed, whether or not it was read for the judgement already', async () => {
+      const h = await harness();
+      for (const [complete, marked] of [[true, false], [true, true], [false, false]] as const) {
+        const { scope, e, both, joins } = await joining(h);
+        h.chain.open(scope, 'email', e);
+        if (marked) await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+        const before = h.chain.standingReads.length;
+        expect(await ask(h, scope, both, { joins, complete }), `${complete} ${marked}`).toMatchObject({ result: 'open', marked: true });
+        expect(h.chain.standingReads.length - before).toBe(1);
+      }
+    });
+
+    it('no wallet of its own on NEAR: asked, though a mark says "has a wallet" (it was in another one’s account and removed since)', async () => {
+      const h = await harness();
+      const { scope, e, both, joins } = await joining(h);
+      expect(await ask(h, scope, both, { joins })).toEqual(refusal('google_unknown'));
+      await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+      for (const complete of [true, false]) expect(await ask(h, scope, both, { joins, complete })).toEqual(refusal('google_unknown'));
+      expect((await names(scope)).filter((n) => n.startsWith('google:'))).toHaveLength(1);
+      expect(await ask(h, scope, both, { joins, noGoogleHere: true })).toMatchObject({ result: 'open' });
+    });
+
+    it('NEAR can’t be read, the providers disagree, or the answer is about another identity: no certain answer', async () => {
+      const h = await harness();
+      const { scope, e, both, joins } = await joining(h);
+      h.chain.open(scope, 'email', e);
+      h.chain.failViews = true;
+      expect(await ask(h, scope, both, { joins })).toEqual(refusal('unavailable'));
+      h.chain.failViews = false;
+      h.chain.disagree = true;
+      expect(await ask(h, scope, both, { joins })).toEqual(refusal('unavailable'));
+      h.chain.disagree = false;
+      const identity = h.chain.identity.bind(h.chain);
+      h.chain.identity = async (...a) => ({ ...(await identity(...a)), key: 'cd'.repeat(32) });
+      expect(await ask(h, scope, both, { joins })).toEqual(refusal('unavailable'));
+    });
+
+    it('joining anything else still asks: the Google sign-in’s own account, or a passkey’s new one', async () => {
+      const h = await harness();
+      const { scope, g, e, both } = await joining(h);
+      h.chain.open(scope, 'google', g);
+      expect(await ask(h, scope, both, { joins: { provider: 'google', sub: g } })).toEqual(refusal('google_unknown'));
+      expect(await ask(h, scope, ['email', e], { joins: { provider: 'passkey', sub: PASSKEY } })).toEqual(refusal('google_unknown'));
+    });
+
+    it('and what stands against the address still refuses: another Google account just used there', async () => {
+      const h = await harness();
+      const { scope, e, both, joins } = await joining(h);
+      h.chain.open(scope, 'email', e);
+      const third = newGoogle();
+      await confirm(third, e, h.clock.now);
+      await putMark(scope, `google:${third}`, { at_ms: h.clock.now, token_end_ms: h.clock.now + HOUR });
+      expect(await ask(h, scope, both, { joins })).toEqual(refusal('in_use', { method: 'google' }));
+    });
+  });
 });
 
 describe('links and removals', () => {

@@ -111,6 +111,21 @@ test('Google added to an email wallet: its address is given to the email service
   expect(await linksOf(g.sub)).toBe(1);
 });
 
+for (const added of ['google', 'email'] as const) {
+  test(`${added} of the wallet’s own address, added seconds after signing in: it is added, with nothing asked`, async ({ page, google: stub }, info) => {
+    const g = account(gmail(info));
+    stub.accounts = [g];
+    expect(await openPartner(page, await app())).toBe('ok');
+    if (added === 'google') await emailWallet(page, g.email);
+    else await googleWallet(page);
+    const popup = await start(page, 'link', 'linkAccount', added);
+    if (added === 'google') await chooseGoogle(popup);
+    await emailCode(popup, g.email);
+    expect(await okValue(page, 'link', 30_000)).toEqual(PENDING(added));
+    expect(await linksOf(g.sub)).toBe(1);
+  });
+}
+
 test('Google whose email has a wallet of its own: the window says so, nothing is added, and another account can be', async ({ page, google: stub }, info) => {
   const theirs = gmail(info);
   const g = account(theirs);

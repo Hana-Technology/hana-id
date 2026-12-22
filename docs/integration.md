@@ -888,9 +888,9 @@ mainnet demo"). It is off by default, you can't set it in the portal, and it doe
 Journear. Journear's hosted demo has it on, and Journear switches it on for the Sodax pilot's app. With it on, a Sodax swap, deposit or
 USDC bridge from those three networks completes with your test key.
 
-1. Journear sets up your **test app** on `sandbox-dev` and gives you its publishable key, `pk_test_…`. Send Journear each
-   exact origin your app runs on (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for
-   development.
+1. Get a **test app** on `sandbox-dev`: Journear sets it up. Send Journear each exact origin your app runs on
+   (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. You get the publishable
+   key `pk_test_…` from the app's page.
 2. Install the tarballs above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
 3. Allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, and your RPCs in
    `connect-src` ([section 5](#5-your-page-origins-csp-popups)).

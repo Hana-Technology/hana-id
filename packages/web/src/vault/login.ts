@@ -1520,6 +1520,22 @@ abstract class PopupTask<T> {
     }
   }
 
+  /**
+   * A pause before a request is sent again, with the window still open: a person who closes it meanwhile leaves, as at any
+   * of its screens (`popup_closed`), and nothing more is sent. The task is aborted then; the caller checks.
+   */
+  protected async pauseWithWindow(ms: number): Promise<void> {
+    this.popupWaits += 1;
+    this.armClose();
+    try {
+      await sleep(this.ctx.timers, ms, this.abortCtl.signal);
+    } finally {
+      this.popupWaits -= 1;
+    }
+    // Closed in the pause's last moments, before the grace was over.
+    if (this.closeTimer !== null && this.popupGone) this.abort(fail('login_cancelled', 'The sign-in window was closed', { reason: 'popup_closed' }));
+  }
+
   /** `hana:auth-progress` `google` or `relayed` from the popup (the sender checked): what the watch needs to know. */
   protected notePopup(stage: PopupSignal): void {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
@@ -5294,9 +5310,10 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   /** What every POST /v1/link of this task asks the window (`sendLink`). */
-  private linkAsks(app: AppConfig, follow: FollowChannel): Pick<LinkSend, 'on' | 'ask' | 'heard'> {
+  private linkAsks(app: AppConfig, follow: FollowChannel): Pick<LinkSend, 'on' | 'wait' | 'ask' | 'heard'> {
     return {
       on: () => this.oneWalletAt(app),
+      wait: (ms) => this.pauseWithWindow(ms),
       ask: async (n) => {
         if (!follow.hasQuestionRoom()) return null;
         const slot = await follow.notice(n, true).catch(() => null);
@@ -5479,7 +5496,6 @@ export class PendingLink extends PopupTask<MadeLink> {
         added: task.method,
         sub: newRef.sub,
         send: async (body) => (await ctx.api.link(body)).result,
-        wait: (ms) => sleep(ctx.timers, ms, this.abortCtl.signal),
         mayGoOn: () => !this.aborted,
         ...this.linkAsks(app, follow),
       });
@@ -5947,6 +5963,7 @@ class BackupAfterword {
         newIkHex,
         newJwt: answer.idToken,
         on,
+        wait: (ms) => sleep(ctx.timers, ms, this.signal.signal),
         ask: async (n) => {
           if (!follow.hasQuestionRoom()) return null;
           const at = await follow.notice(n, true).catch(() => null);
@@ -6010,6 +6027,7 @@ interface PasskeyLinkInput {
   removalWaiting: 'allow' | 'refuse';
   /** `sendLink`'s: whether the check of the added address is on, its questions, and its answers as they come. */
   on: LinkSend['on'];
+  wait: LinkSend['wait'];
   ask: LinkSend['ask'];
   heard?: LinkSend['heard'];
 }
@@ -6099,7 +6117,7 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
     on: i.on,
     send: async (body) => (await ctx.api.link(body)).result,
     ask: i.ask,
-    wait: (ms) => sleep(ctx.timers, ms, i.signal),
+    wait: i.wait,
     // A signing call that began to wait meanwhile, or the task's end: nothing more is sent.
     mayGoOn: () => !i.signal.aborted && !ctx.signingWaits?.(),
     ...(i.heard ? { heard: i.heard } : {}),

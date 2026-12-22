@@ -985,6 +985,10 @@ export class MockApi {
         if (r && r.in_force !== true) throw new HttpError(409, 'removal_waiting');
         if (r) throw new HttpError(409, 'sign_in_removed');
       }
+      // As apps/api's precheck: a sign-in that is in an account, or has a wallet of its own, can't be added.
+      const newIk = identityKeyHex(app.scope_id, n.provider, n.sub);
+      if (this.chain.opened.has(newIk)) throw new HttpError(422, 'link_refused', { reason: 'has_wallet' });
+      if (this.chain.accountOf(newIk)) throw new HttpError(422, 'link_refused', { reason: 'already_linked' });
       // The Worker's own check of the address being added (apps/api links.ts), where the app's test turned it on.
       const attempt = await this.addedSignInCheck(env, ctx, app, b, a, n);
       if (attempt instanceof Response) return attempt;
@@ -993,9 +997,6 @@ export class MockApi {
       if (root === 'pending') throw new HttpError(409, 'link_pending');
       const account = this.chain.accountOf(identityKeyHex(app.scope_id, root.provider, root.sub));
       if ((account?.account.epoch ?? 0) !== b.epoch) throw new HttpError(422, 'contract_rejected', { reason: 'wrong_epoch' });
-      if (this.chain.accountOf(identityKeyHex(app.scope_id, n.provider, n.sub)) || this.chain.opened.has(identityKeyHex(app.scope_id, n.provider, n.sub))) {
-        throw new HttpError(422, 'contract_rejected', { reason: 'already_linked' });
-      }
       const effectiveAtMs = Date.now() + CHANGE_DELAY_MS;
       this.chain.link(app.scope_id, root, n, { active: false, effectiveAtMs, auto: false });
       attempt?.sent(Promise.resolve({ ok: true }), (r) => r.ok);

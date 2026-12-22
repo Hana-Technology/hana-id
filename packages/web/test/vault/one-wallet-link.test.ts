@@ -29,7 +29,7 @@ import { PASSKEY_ALG_ES256, ordinaryChallenge, passkeyAud, passkeyChallengeText,
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { API_FAILED_MESSAGE } from '../../src/vault/errors.ts';
-import { type LinkSend, WALLET_CHECK_WAIT_MS, sendLink } from '../../src/vault/one-wallet.ts';
+import { IN_USE_WAIT_MS, type LinkSend, WALLET_CHECK_WAIT_MS, sendLink } from '../../src/vault/one-wallet.ts';
 import { Browser, EMAIL_ENV, EMAIL_SUB, ENV, type EmailIssuer, type Google, type LoginRun, RPC_FALLBACK, SCOPE, SUB, type Tab, apiError, deliverEmailToken, emailClaims, emailIssuer, enableEmail, google, login, persisted, popupHello, readyTab, tokenClaims } from './harness.ts';
 
 let g: Google;
@@ -136,6 +136,15 @@ async function closed(x: { run: LoginRun; pending: ReturnType<Tab['request']> })
   x.run.popup.close();
   return x.pending;
 }
+/** The wait after a sign-in used a moment ago, passed on the tab's clock: nothing is sent a moment before its end. */
+async function waitOut(x: { b: Browser; t: Tab }): Promise<void> {
+  await x.t.waitUntil(() => links(x.b).length === 1, 'the first request');
+  await soon();
+  x.b.timers.advance(IN_USE_WAIT_MS - 1);
+  await soon();
+  expect(links(x.b)).toHaveLength(1);
+  x.b.timers.advance(1);
+}
 const same = (bodies: LinkBody[], n: number): void => {
   expect(bodies).toHaveLength(n);
   for (const x of bodies) expect({ ...x, noGoogleHere: undefined }).toEqual({ ...bodies[0], noGoogleHere: undefined });
@@ -171,17 +180,12 @@ describe('POST /v1/link while each address may have one wallet only', () => {
     same(links(x.b), 1);
   });
 
-  it('that sign-in was used a moment ago, or this one waits to join a wallet: said in the window, a cancel for the page', async () => {
-    for (const [code, stop] of [
-      ['other_sign_in_in_use', 'link_try_later'],
-      ['link_pending', 'link_waits'],
-    ] as const) {
-      const x = await adding('email', { answers: [refuse(409, code, { method: 'google', effectiveAtMs: 1_800_000_000_000 })] });
-      await x.proveRoot();
-      expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: stop });
-      expect((await closed(x)).error).toEqual(CANCELLED);
-      same(links(x.b), 1);
-    }
+  it('this sign-in waits to join a wallet: said in the window, a cancel for the page', async () => {
+    const x = await adding('email', { answers: [refuse(409, 'link_pending', { effectiveAtMs: 1_800_000_000_000 })] });
+    await x.proveRoot();
+    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: 'link_waits' });
+    expect((await closed(x)).error).toEqual(CANCELLED);
+    same(links(x.b), 1);
   });
 
   it.each(['has_wallet', 'already_linked'])('link_refused (%s): the window says so and stays; the page hears the refusal it always heard', async (reason) => {
@@ -252,6 +256,47 @@ describe('sent once more', () => {
     expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: 'link_try_again' });
     await closed(x);
     same(links(x.b), 2);
+  });
+
+  const inUse = () => refuse(409, 'other_sign_in_in_use', { method: 'google' });
+  it('the other sign-in used a moment ago: the same body after 8 s, and it is added; no word of it in the window', async () => {
+    const x = await adding('email', { answers: [inUse()] });
+    x.waits.length = 0;
+    await x.proveRoot();
+    await waitOut(x);
+    expect((await x.pending).result).toMatchObject({ provider: 'email', status: 'pending' });
+    expect((await notice(x.t, x.run, 4)).t).toBe('done');
+    same(links(x.b), 2);
+    expect(x.waits).toContain(IN_USE_WAIT_MS);
+    expect(x.waits).not.toContain(WALLET_CHECK_WAIT_MS);
+  });
+
+  it('used a moment ago, twice: "try again later" in the window, a cancel for the page, never a third request', async () => {
+    const x = await adding('email', { answers: [inUse(), inUse()] });
+    await x.proveRoot();
+    await waitOut(x);
+    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'stop', code: 'link_try_later' });
+    expect((await closed(x)).error).toEqual(CANCELLED);
+    same(links(x.b), 2);
+  });
+
+  it.each([
+    ['during the wait', IN_USE_WAIT_MS, inUse],
+    ['during the short wait', WALLET_CHECK_WAIT_MS, () => refuse(409, 'wallet_not_open')],
+  ] as const)('the window closed %s: nothing more is sent, and the page hears what any closed window tells it', async (_, wait, refusal) => {
+    const x = await adding('email', { answers: [refusal()] });
+    // The wait never ends by itself: only the closed window can.
+    vi.mocked(x.b.timers.setTimeout).mockImplementation(((real) => (fn: () => void, ms: number) => real(ms === wait ? () => undefined : fn, ms))(vi.mocked(x.b.timers.setTimeout).getMockImplementation()!));
+    await x.proveRoot();
+    await x.t.waitUntil(() => links(x.b).length === 1, 'the first request');
+    x.run.popup.close();
+    const { error } = await x.pending;
+    const plain = await adding('email');
+    await notice(plain.t, plain.run, 2);
+    plain.run.popup.close();
+    expect(error).toEqual((await plain.pending).error);
+    await soon();
+    expect(links(x.b)).toHaveLength(1);
   });
 
   it('with the check off, near_unavailable ends the call at once, as before', async () => {
@@ -364,7 +409,7 @@ describe('"Used Google here before?" of an email being added', () => {
       [409, 'google_wallet_unknown', {}, 'link_try_again'],
       [422, 'link_refused', { reason: 'has_wallet' }, 'email_has_wallet'],
       [422, 'link_refused', { reason: 'link_mismatch' }, 'link_refused'],
-      [409, 'other_sign_in_in_use', { method: 'google' }, 'link_try_later'],
+      [409, 'link_pending', {}, 'link_waits'],
     ] as const) {
       const x = await adding('email', { answers: [unknown(), refuse(status, code, more)] });
       await x.proveRoot();
@@ -468,7 +513,6 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
   it.each([
     ['google', refuse.bind(null, 409, 'other_sign_in_has_wallet', { method: 'email' }), 'has_wallet', 'cancelled'],
     ['email', refuse.bind(null, 422, 'link_refused', { reason: 'has_wallet' }), 'has_wallet', 'link_refused'],
-    ['email', refuse.bind(null, 409, 'other_sign_in_in_use', { method: 'google' }), 'link_try_later', 'cancelled'],
     ['google', refuse.bind(null, 409, 'link_pending', {}), 'link_pending', 'cancelled'],
   ] as const)('%s %#: the window says why (%s after the refusal), and nothing is added', async (added, refusal, stop, page) => {
     const x = await backingUp(how, added, 'on', [refusal()]);
@@ -481,6 +525,22 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
     }
     expect(links(x.b)).toHaveLength(1);
     expect(x.b.backend.passkeyLinks).toEqual([]);
+  });
+
+  it('the other sign-in used a moment ago: sent once more; refused again, the window says try later', async () => {
+    const used = () => refuse(409, 'other_sign_in_in_use', { method: 'google' });
+    const once = await backingUp(how, 'email', 'on', [used()]);
+    await once.prove();
+    await waitOut(once);
+    expect(await notice(once.t, once.run, once.last)).toMatchObject({ t: 'done', banners: [{ provider: 'email', status: 'pending', fresh: true }] });
+    same(links(once.b), 2);
+    const twice = await backingUp(how, 'email', 'on', [used(), used()]);
+    await twice.prove();
+    await waitOut(twice);
+    expect(await notice(twice.t, twice.run, twice.last)).toEqual({ t: 'stop', code: 'link_try_later' });
+    if (twice.pending) expect((await closed({ run: twice.run, pending: twice.pending })).error).toEqual(CANCELLED);
+    same(links(twice.b), 2);
+    expect(twice.b.backend.passkeyLinks).toEqual([]);
   });
 
   it('"No" to the Google question: sent once more with it, and added; the last word comes one notice later', async () => {
@@ -553,13 +613,13 @@ describe('sendLink', () => {
     return { result, sent, heard };
   };
 
-  it('ends whatever it is answered, in at most three requests', async () => {
-    const codes = ['wallet_not_open', 'wallet_check_unavailable', 'near_unavailable', 'google_wallet_unknown', 'google_address_needed'];
+  it('ends whatever it is answered, in at most four requests', async () => {
+    const codes = ['other_sign_in_in_use', 'wallet_not_open', 'wallet_check_unavailable', 'near_unavailable', 'google_wallet_unknown', 'google_address_needed'];
     for (const added of ['google', 'email'] as const)
-      for (const a of codes) for (const b of codes) for (const c of codes) for (const d of codes) {
-        const x = run([a, b, c, d].map((code) => E(409, code)), { added, ask: async () => (added === 'google' ? { accessToken: 'x' } : { choice: 'no' }) });
-        expect(await x.result).toMatchObject({ kind: 'stopped', stop: 'try_again' });
-        expect(x.sent.length).toBeLessThanOrEqual(3);
+      for (const a of codes) for (const b of codes) for (const c of codes) for (const d of codes) for (const e of codes) {
+        const x = run([a, b, c, d, e].map((code) => E(409, code)), { added, ask: async () => (added === 'google' ? { accessToken: 'x' } : { choice: 'no' }) });
+        expect(await x.result).toMatchObject({ kind: 'stopped', stop: expect.stringMatching(/^try_(again|later)$/u) });
+        expect(x.sent.length).toBeLessThanOrEqual(4);
       }
   });
 

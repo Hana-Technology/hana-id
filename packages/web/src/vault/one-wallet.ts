@@ -37,6 +37,12 @@ export function refusalOf(e: unknown): Refusal | null {
 /** The check couldn't be made: asked once more after WALLET_CHECK_WAIT_MS, then the plain "try again". */
 export const walletCheckUnavailable = (e: unknown): boolean => e instanceof ApiError && e.code === 'wallet_check_unavailable';
 export const WALLET_CHECK_WAIT_MS = 2_000;
+/**
+ * An added sign-in whose other sign-in was used a moment ago (`other_sign_in_in_use`) is asked about once more after this.
+ * The email service lets one through once a final NEAR block is 5 s later than that use (its `CLOCK_MARGIN_MS`), and a
+ * block is final about 2 s after it was made: a person who adds a second sign-in right after the first waits it out.
+ */
+export const IN_USE_WAIT_MS = 8_000;
 
 /** Thrown by the chain step to the sign-in that runs it, and never past it. */
 export class NewWalletRefused extends Error {
@@ -102,12 +108,14 @@ const TELLS_NOTHING: ReadonlySet<string> = new Set(['wallet_not_open', 'wallet_c
 
 /**
  * Sends POST /v1/link, and the same body again where the check asks for it: once after a short wait (no certain answer, or
- * a wallet opened a moment ago), once after Google gave the address, and once with the person's "No" to "Used Google here
- * before?". Each at most once and only one of the two questions fits a sign-in, so at most three requests. A refusal by the check adds nothing and leaves the tokens usable.
+ * a wallet opened a moment ago), once after a longer one (the other sign-in was used a moment ago), once after Google gave
+ * the address, and once with the person's "No" to "Used Google here before?". Each at most once and only one of the two
+ * questions fits a sign-in, so at most four requests. A refusal by the check adds nothing and leaves the tokens usable.
  */
 export async function sendLink(x: LinkSend): Promise<LinkSent> {
   let { body } = x;
   let waited = false;
+  let inUse = false;
   let addressAsked = false;
   for (;;) {
     let e: ApiError;
@@ -151,7 +159,10 @@ export async function sendLink(x: LinkSend): Promise<LinkSent> {
       case 'other_sign_in_has_wallet':
         return stopped('has_wallet');
       case 'other_sign_in_in_use':
-        return stopped('try_later');
+        if (inUse) return stopped('try_later');
+        inUse = true;
+        await x.wait(IN_USE_WAIT_MS);
+        break;
       case 'link_pending':
         return stopped('link_pending');
       case 'link_refused':

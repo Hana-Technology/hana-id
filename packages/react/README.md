@@ -105,5 +105,6 @@ Your page's requirements (origins, CSP `frame-src`, popups, COOP), test-network 
 
 ## Licence
 
-This package is Apache-2.0 (see `LICENSE`). It depends on `@hana-id/core`, which is under the Business Source
-License 1.1: you may use it on test networks; production use needs an agreement with Hana Tech Pty Ltd.
+This package is Apache-2.0 (see `LICENSE`). It depends on `@hana-id/core`, which is under the Business Source License 1.1:
+free to build and test with on test networks; for real-money use, talk to Hana Tech Pty Ltd. Core's LICENSE file has the
+exact terms.

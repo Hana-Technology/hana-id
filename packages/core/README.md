@@ -85,8 +85,8 @@ supportIdFromSub('u1_ASNFZ4mrze8BI0VniavN7w'); // 'HANA-04HM-ASW9'; a TypeError 
 
 ## Licence
 
-Business Source License 1.1 (see `LICENSE`): you may use this package on test networks; production use needs an
-agreement with Hana Tech Pty Ltd. The other `@hana-id` packages are Apache-2.0.
+Business Source License 1.1. Free to build and test with on test networks. For real-money use, talk to Hana Tech Pty Ltd.
+The LICENSE file has the exact terms.
 
 ## Third-party code
 

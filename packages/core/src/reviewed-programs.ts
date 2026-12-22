@@ -158,7 +158,7 @@ export const SODAX_SONIC_INTENT_READING = Object.freeze({
     'IntentDataLib.sol': 'cb90a33a4a4c8ba67ca344a98f8a60678baeb3dfdb5d5013812635ee9dfc2fb3',
     'AddressLib.sol': '13a9064c046d3f3ada662a17cdae341b36078470e1af5190146b446815eddc7c',
   }),
-  /** The lines above, by file, as `first-last` (one line: `n-n`). */
+  /** The source lines the reading rests on, by file, as `first-last` (one line: `n-n`). */
   lines: Object.freeze({
     'AddressLib.sol': Object.freeze({ toAddress: '5-16', exactlyTwentyBytes: '6-6' }),
     'IntentDataLib.sol': Object.freeze({ getDataOfEmptyData: '58-61' }),
@@ -557,8 +557,8 @@ export function isSignedReview(review: ProgramReview | null | undefined, entry: 
   );
 }
 
-// PROGRAM_SIGNER is the Tech Lead.
-/** An entry counts only when signed by PROGRAM_SIGNER and waiting on nothing (SECURITY above). */
+// PROGRAM_SIGNER is the Tech Lead; SECURITY above.
+/** An entry counts only when signed by PROGRAM_SIGNER and waiting on nothing. */
 export const isLiveReviewedCall = (e: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): boolean => isSignedReview(e.review, e, notes) && e.waitsOn.length === 0;
 
 const sameChain = (a: ContractChain, b: ContractChain): boolean => {

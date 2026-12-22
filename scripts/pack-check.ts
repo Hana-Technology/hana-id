@@ -4,7 +4,7 @@
 //      `workspace:^` is rewritten and `publishConfig.exports` (dist/) replaces the workspace's src/ exports.
 //   2. Checks every tarball (lib/pack-check.ts): only dist JavaScript and declarations plus package.json, README.md
 //      and LICENSE; no tests, fixtures, sources, source maps, .secrets, env files, raw envs/*.json or page bundles; no
-//      internal wording in any file (the Tech Lead, decision numbers, plan references) and no comment in the
+//      internal wording in any file (the Tech Lead and staff names, decision and PR numbers, sign-offs, plan references) and no comment in the
 //      JavaScript but licence notices and bundler annotations; no local absolute path and nothing shaped like a secret in any file; the packed
 //      package.json's exports, version and @hana-id ranges; every bare import in a packed .js or .d.ts listed in the
 //      package's dependencies or peerDependencies; and that it can go to public npm (not private, public
@@ -33,7 +33,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from '@hana-id/env';
-import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, publishableProblems, scriptCommentProblems, secretProblems, typeCommentProblems } from './lib/pack-check.ts';
+import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, docPathProblems, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, publishableProblems, scriptCommentProblems, secretProblems, typeCommentProblems } from './lib/pack-check.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -126,6 +126,7 @@ try {
       problems.push(...bareImportProblems(pkg.name, f, text, manifest));
       problems.push(...typeCommentProblems(pkg.name, f, text));
       problems.push(...internalWordingProblems(pkg.name, f, text));
+      problems.push(...docPathProblems(pkg.name, f, text));
       problems.push(...scriptCommentProblems(pkg.name, f, text));
     }
     tarballs[pkg.name] = tarball;

@@ -2,8 +2,8 @@ import { sdkAtLeast } from '@hana-id/core';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
-import { buildPackage, outDirOf, publishedJs, rewriteDtsSpecifiers } from '../lib/sdk-build.ts';
+import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, docPathProblems, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
+import { buildPackage, outDirOf, publishedJs, rewriteDtsSpecifiers, sameCode } from '../lib/sdk-build.ts';
 import { UNRELEASED_SDK_MINIMUMS, checkSdkMinimums, checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
 
 const [core, web] = SDK_PACKAGES;
@@ -58,11 +58,30 @@ describe('publishedJs', () => {
     expect(publishedJs('function f() { return /* a\n b */ 1; }\n')).toContain('return \n');
   });
 
+  // Every line terminator ends a `return` (automatic semicolons), so a comment that holds one leaves one behind.
+  it.each([['\\n', '\n'], ['\\r', '\r'], ['\\r\\n', '\r\n'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])('keeps what a comment holding %s does to the code', (_name, br) => {
+    const js = `function f() { return /* a${br} b */ 1; }`;
+    const run = (code: string): unknown => (new Function(`${code}; return f();`) as () => unknown)();
+    expect(run(js)).toBeUndefined();
+    expect(run(publishedJs(js))).toBeUndefined();
+    expect(publishedJs(`a();${br}// b${br}c();${br}`)).toBe(`a();${br}c();${br}`);
+  });
+
+  it('compares line breaks between tokens as well as the tokens', () => {
+    for (const br of ['\n', '\r', '\u2028', '\u2029']) {
+      expect(sameCode(`function f() { return /* a${br} b */ 1; }`, 'function f() { return 1; }')).toBe(false);
+      expect(sameCode(`function f() { return /* a${br} b */ 1; }`, 'function f() { return \n1; }')).toBe(true);
+    }
+    expect(sameCode('f(1);', 'f(2);')).toBe(false);
+    expect(sameCode('// a\nf(1); // b\n', 'f(1);')).toBe(true);
+  });
+
   it('keeps licence notices and bundler annotations', () => {
     const js = [
       '/*! Header */',
-      '/* near/mpc, Copyright (c) 2025 NEAR One Limited */',
+      '/*\n * Copyright (c) 2025 NEAR One Limited; MIT licensed.\n */',
       '/** @license MIT */',
+      '/**\n * A port.\n * @preserve\n */',
       '// SPDX-License-Identifier: MIT',
       'export const a = /* @__PURE__ */ f();',
       'export const b = /*#__PURE__*/ f();',
@@ -72,6 +91,12 @@ describe('publishedJs', () => {
       '',
     ].join('\n');
     expect(publishedJs(js)).toBe(js);
+  });
+
+  it('takes out an ordinary comment that only mentions one', () => {
+    for (const c of ['// see the Copyright page', '/* the notice (Copyright (c) 2025 X) is elsewhere */', '/* webpackFoo is not set here */', '// why @license is missing', '/* add @__PURE__ here one day */', '/* no @vite-ignore: a note */', '// the SPDX-License-Identifier line']) {
+      expect(publishedJs(`${c}\nf();\n`), c).toBe('f();\n');
+    }
   });
 });
 
@@ -275,6 +300,16 @@ describe('internalWordingProblems', () => {
       ['question 13', 'a plan reference'],
       ["piece B's own", 'a plan reference'],
       ["on the plan's list", 'a plan reference'],
+      ['signed off by us', 'a sign-off'],
+      ['who signs off', 'a sign-off'],
+      ['read by a person', 'who checked it'],
+      ['TODO: tidy', 'a to-do'],
+      ['FIXME later', 'a to-do'],
+      ['since PR 691', 'a pull request'],
+      ['(PR #7)', 'a pull request'],
+      ['see decision 1112', 'a decision number'],
+      ['asked Mark Jones', 'a staff name'],
+      ['signer: Ting Tze Chuen', 'a staff name'],
     ] as const) {
       expect(found(text), text).toEqual([`@hana-id/core: dist/a.d.ts names ${what}: ${text}`]);
     }
@@ -284,6 +319,10 @@ describe('internalWordingProblems', () => {
     for (const file of ['dist/a.js', 'dist/a.d.ts', 'README.md', 'package.json', 'LICENSE']) expect(found('Checked by the Tech Lead.', file)).toHaveLength(1);
     expect(found('/**\n * off the list awaiting the Tech\n * Lead and on\n */')).toHaveLength(1);
     expect(found('// see Sui phase\n// 3\n')).toHaveLength(1);
+    expect(found('/**\n * as decided in D11\n * 12\n */')).toHaveLength(1);
+    expect(found('// as decided, D-\n// 1112\n')).toHaveLength(1);
+    expect(found('/**\n * awaiting sign-\n * off\n */')).toHaveLength(1);
+    expect(found('// signed\n// off\n')).toHaveLength(1);
     const map = JSON.stringify({ version: 3, sources: ['../src/a.ts'], sourcesContent: ['// checked by the Tech\n// Lead (D1172)\nexport const a = 1;\n'] });
     expect(found(map, 'dist/a.js.map').map((p) => p.split(': ')[1])).toEqual(['dist/a.js.map names the Tech Lead', 'dist/a.js.map names a decision number']);
   });
@@ -293,11 +332,22 @@ describe('internalWordingProblems', () => {
     expect(found("'0xD1234567890abcdefD123'; '6F9619FF-D123-D011-B42D-00C04FC964FF'")).toEqual([]);
     expect(found("KNOWN_TOKENS_AWAITING_TECH_LEAD; waitsOn: ['M5f']; type W = 'S5' | \"M5f\";")).toEqual([]);
     expect(found('the free plan; per-phase ms; pieces of text; a question; technical leads; design offset')).toEqual([]);
+    expect(found('Apple M1; signed off-chain; sign offline; raw signing off; a person approved it; the PR agency; your decision; PRs; 3D 1080')).toEqual([]);
+    expect(found("export const PROGRAM_SIGNER = 'Ting Tze Chuen'; export declare const PROGRAM_SIGNER: \"Ting Tze Chuen\";")).toEqual([]);
   });
 
   it('allows only the exact text: the same words in a note are still refused', () => {
     expect(found('KNOWN_TOKENS_AWAITING_TECH_LEAD: rows awaiting the Tech Lead')).toHaveLength(1);
     expect(found('the vault part (piece M5f)')).toHaveLength(1);
+  });
+});
+
+describe('docPathProblems', () => {
+  it('refuses a repo docs path in a README and package.json, but not in a web address', () => {
+    expect(docPathProblems('@hana-id/core', 'README.md', 'Read docs/security.md.\nFine.')).toEqual(['@hana-id/core: README.md names a path in our docs: Read docs/security.md.']);
+    expect(docPathProblems('@hana-id/core', 'package.json', '{\n  "x": "see docs/operations.md"\n}')).toHaveLength(1);
+    expect(docPathProblems('@hana-id/core', 'README.md', 'https://example.com/docs/start and @mysten/docs/a')).toEqual([]);
+    expect(docPathProblems('@hana-id/core', 'dist/a.js', "'docs/program-reviews/'")).toEqual([]);
   });
 });
 
@@ -347,6 +397,13 @@ describe('typeCommentProblems', () => {
     ]);
     expect(dts(' * (D1020, D1013)')).toHaveLength(1);
     expect(dts(' * D10000 is not a decision number')).toEqual([]);
+  });
+
+  it('finds one in a comment after code, and a pointer to a comment that is not published', () => {
+    expect(dts('export declare const a: 1; // see docs/security.md')).toEqual(['@hana-id/web: dist/a.d.ts has an internal reference in a comment: // see docs/security.md']);
+    expect(dts('export declare function f(/* as in docs/api.md */ a: 1): void;')).toHaveLength(1);
+    expect(dts("export declare const a: 'https://x.dev/docs/a'; // fine")).toEqual([]);
+    for (const c of ['(SECURITY above)', '(see the module comment)', '(see the top of this file)', "(see the file's head)", '(layout in the header)']) expect(dts(`/** Decodes ${c}. */`), c).toHaveLength(1);
   });
 
   it('leaves code, ordinary words and other files alone', () => {

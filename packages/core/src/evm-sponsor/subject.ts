@@ -119,7 +119,7 @@ function scalar(item: RlpDecoded | undefined, what: string, max: bigint): bigint
   return n;
 }
 
-/** Decodes subject bytes strictly (see the module comment). Throws DecodeError for anything it refuses. */
+/** Decodes subject bytes strictly: exactly one encoding of each subject. Throws DecodeError for anything it refuses. */
 export function decodeSponsorSubject(input: Uint8Array): EvmSponsorSubject {
   if (!(input instanceof Uint8Array)) fail('malformed', 'Subject must be bytes');
   if (input.length > EVM_SPONSOR_SUBJECT_MAX_BYTES) fail('too_large', 'Subject is too large');

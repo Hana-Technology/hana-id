@@ -15169,8 +15169,9 @@ dependencies first (`corepack pnpm --filter @hana-id/react... run build:lib`): i
 **The check.** `corepack pnpm run pack:check` (also the CI job `packages`) packs the four into a temp dir, checks
 each tarball (only dist JS / `.d.ts` plus `package.json`, `README.md` and `LICENSE`; no tests, fixtures, sources,
 source maps, `.secrets`, env files, raw `envs/*.json` or page bundles; no comment in the JavaScript but licence
-notices and bundler annotations; no internal wording in any file: the Tech Lead, a decision number, a sign-off, a plan's
-milestone, piece, phase or question; no local absolute path and
+notices and bundler annotations; no internal wording in any file: the Tech Lead or a staff name, "by a person", a
+decision or PR number, a sign-off, a TODO or FIXME, a plan's milestone, piece, phase or question, each also when broken
+over two lines; no path in our `docs/` in a README, `package.json` or `.d.ts` comment; no local absolute path and
 nothing shaped like a secret (a private key, an npm, GitHub, Google, Slack or AWS credential, a signed JWT) in any
 file; a packed `package.json` that can go to public npm: not private, `publishConfig.access` `public`, `repository`
 this repository at the package's directory (npm provenance checks it), no `workspace:` or `catalog:` specifier left;
@@ -15188,8 +15189,9 @@ before any pack. A sample may use only
 one-line `import { … } from '…';` imports, and may use what an earlier sample declared. `--keep` leaves the temp dir.
 
 When it refuses internal wording, move the note out of the JSDoc into a `//` comment. `ALLOWED_WORDING`
-(`scripts/lib/pack-check.ts`) lists the two exact texts that are code, not notes: the export
-`KNOWN_TOKENS_AWAITING_TECH_LEAD` and the value `'M5f'` of `ReviewedCallWait`. Decision numbers and milestones are
+(`scripts/lib/pack-check.ts`) lists the three exact texts that are code, not notes: the export
+`KNOWN_TOKENS_AWAITING_TECH_LEAD`, the value `'M5f'` of `ReviewedCallWait` and `PROGRAM_SIGNER`'s value (the name a
+signed review carries; the Tech Lead decided on 2026-12-22 that these exports stay as they are). Decision numbers and milestones are
 looked for with long base64, base58, hex and UUID text blanked, since random text can hold one.
 
 **Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag

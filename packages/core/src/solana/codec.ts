@@ -206,7 +206,7 @@ export function encodeSolanaTransaction(signatures: readonly Uint8Array[], messa
 }
 
 // Solana phase 1.
-/** Why a Solana transaction is refused (stable, the vault's error `reason`). */
+/** Why the plain-send rule refuses a Solana transaction (stable, the vault's error `reason`); a token send has its own reasons. */
 export type SolanaRefusalReason =
   | 'solana_lookup_tables'
   | 'solana_not_one_instruction'

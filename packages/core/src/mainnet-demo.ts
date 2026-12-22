@@ -179,7 +179,7 @@ export interface DemoPayoutListing extends SodaxPayoutListing {
   readonly tokens: Readonly<Record<string, PricedListedAsset>>;
 }
 
-// The Solana and Sui USDC identifiers are not yet checked against Circle's page by a person.
+// The Tech Lead checked the Solana and Sui USDC identifiers against Circle's page on 2026-12-18: both match (D1175).
 // Cleared: off the list awaiting the Tech Lead and on KNOWN_TOKENS.
 /**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
@@ -634,8 +634,8 @@ export type DemoNetwork =
 
 /** A decoded request with its `network` widened to `N` (each variant kept apart). */
 type WithNetwork<T, N> = T extends unknown ? Omit<T, 'network'> & { readonly network: N } : never;
-// Until plan piece M3d.
-/** A decoded Solana transaction on either network a check can name (the decoder's own type names devnet only). */
+// Both since plan piece M3d.
+/** A decoded Solana transaction on either network a check can name (the decoder's own type names both). */
 export type DemoSolanaTx = WithNetwork<Extract<DecodedApproval, { kind: 'solana_tx' }>, SolanaCheckNetwork>;
 // Both since plan piece M3e.
 /** A decoded Sui transaction on either network a check can name (the decoder's own type names both). */

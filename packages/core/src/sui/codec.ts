@@ -560,7 +560,7 @@ export function suiCoinReservationId(owner: string, chainIdentifier: string): st
 const fromHexAddress = (a: string): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => parseInt(a.slice(2 + 2 * i, 4 + 2 * i), 16));
 
 // Sui phase 1.
-/** Why a Sui transaction is refused (stable, the vault's error `reason`). */
+/** Why the plain-send rule refuses a Sui transaction (stable, the vault's error `reason`); a token send has its own reasons. */
 export type SuiRefusalReason =
   | 'sui_other_sender'
   | 'sui_sponsored'

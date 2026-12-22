@@ -38,7 +38,7 @@ export interface SodaxHubAsset {
 // The later networks: plan piece F4.
 /**
  * Base's and Stellar's read 2026-11-09 from @sodax/sdk 2.2.0's packaged config (each token's `hubAsset`), as the mainnet
- * demo pins them; Arbitrum's and the later networks' from the chain (below).
+ * demo pins them; Arbitrum's and the later networks' from the chain.
  */
 export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
   Object.freeze({ hubAsset: '0x70178089842Be7f8E4726b33F0D1569dB8021fAa', network: 'base', spoke: 'native', symbol: 'ETH', decimals: 18 }),

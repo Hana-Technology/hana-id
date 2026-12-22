@@ -27,18 +27,30 @@ export function rewriteDtsSpecifiers(text: string): string {
   );
 }
 
-/** Comments the published JavaScript keeps: licence notices, and annotations a bundler reads. */
-const KEPT_COMMENT = /^\/\*!|@license\b|@preserve\b|\bSPDX-|\bCopyright\b|[@#]__[A-Z_]+__|@vite-ignore\b|\b(?:webpack|turbopack|rspack)[A-Z]\w*/u;
+/**
+ * Comments the published JavaScript keeps: licence notices (a line that starts with one) and annotations a bundler
+ * reads (the whole comment is one). A comment that only mentions either goes.
+ */
+const KEPT_COMMENTS: readonly RegExp[] = [
+  /^\/\*!/u,
+  /^(?:\/\*+|\/\/|[ \t]*\*)?[ \t]*(?:@license\b|@preserve\b|SPDX-License-Identifier:|Copyright (?:\(c\)|©) \d{4}\b)/mu,
+  /^(?:\/\*+|\/\/)\s*[@#]__[A-Z_]+__\s*(?:\*\/)?$/u,
+  /^\/\*\s*@vite-ignore\s*\*\/$/u,
+  /^\/\*\s*(?:webpack|turbopack|rspack)[A-Z]\w*\s*:/u,
+];
+
+/** What ends a line in JavaScript, and so can end a statement: also inside a block comment. */
+const LINE_BREAK = /[\n\r\u2028\u2029]/u;
 
 interface Scan {
-  /** Every token's text, in order: what the file means, comments aside. */
+  /** Every token's text, in order, after a line break when one comes before it (`return` and `++` read those). */
   readonly tokens: readonly string[];
   readonly comments: readonly ts.CommentRange[];
 }
 
-/** A JavaScript file's tokens and comments, from its syntax tree (so a string, template or regex is never misread). */
-function scan(text: string): Scan {
-  const file = ts.createSourceFile('file.js', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+/** A JavaScript (or TypeScript) file's tokens and comments, from its syntax tree (so a string, template or regex is never misread). */
+function scan(text: string, kind = ts.ScriptKind.JS): Scan {
+  const file = ts.createSourceFile('file', text, ts.ScriptTarget.Latest, false, kind);
   const tokens: string[] = [];
   const comments = new Map<number, ts.CommentRange>();
   const visit = (node: ts.Node): void => {
@@ -49,16 +61,27 @@ function scan(text: string): Scan {
       return;
     }
     if (node.kind === ts.SyntaxKind.SyntaxList) return;
-    tokens.push(text.slice(node.getStart(file), node.end));
+    const start = node.getStart(file);
+    // Before the first token and the end of the file a line break means nothing.
+    const broken = tokens.length > 0 && node.kind !== ts.SyntaxKind.EndOfFileToken && LINE_BREAK.test(text.slice(node.pos, start));
+    tokens.push(`${broken ? '\n' : ''}${text.slice(start, node.end)}`);
     for (const c of [...(ts.getTrailingCommentRanges(text, node.pos) ?? []), ...(ts.getLeadingCommentRanges(text, node.pos) ?? [])]) comments.set(c.pos, c);
   };
   visit(file);
   return { tokens, comments: [...comments.values()].sort((a, b) => a.pos - b.pos) };
 }
 
+/** Every comment in a declaration file: its text and where it starts. */
+export const declarationComments = (text: string): readonly { readonly pos: number; readonly text: string }[] => scan(text, ts.ScriptKind.TS).comments.map((c) => ({ pos: c.pos, text: text.slice(c.pos, c.end) }));
+
+const sameTokens = (a: Scan, b: Scan): boolean => a.tokens.length === b.tokens.length && a.tokens.every((t, i) => t === b.tokens[i]);
+
+/** Whether two JavaScript texts are the same code: the same tokens with line breaks before the same ones. */
+export const sameCode = (a: string, b: string): boolean => sameTokens(scan(a), scan(b));
+
 /**
- * One emitted JavaScript file as it is published: without its comments, except KEPT_COMMENT's. A comment alone on its
- * lines goes with them. Throws if the code itself would change (its tokens are compared before and after).
+ * One emitted JavaScript file as it is published: without its comments, except KEPT_COMMENTS'. A comment alone on its
+ * lines goes with them. Throws if the code itself would change (sameCode).
  */
 export function publishedJs(text: string): string {
   const before = scan(text);
@@ -66,27 +89,27 @@ export function publishedJs(text: string): string {
   let at = 0;
   for (const c of before.comments) {
     const comment = text.slice(c.pos, c.end);
-    if (KEPT_COMMENT.test(comment)) continue;
-    const lineStart = text.lastIndexOf('\n', c.pos - 1) + 1;
-    const nextBreak = text.indexOf('\n', c.end);
-    const lineEnd = nextBreak < 0 ? text.length : nextBreak;
+    if (KEPT_COMMENTS.some((re) => re.test(comment))) continue;
+    let lineStart = c.pos;
+    while (lineStart > 0 && !LINE_BREAK.test(text.charAt(lineStart - 1))) lineStart -= 1;
+    let lineEnd = c.end;
+    while (lineEnd < text.length && !LINE_BREAK.test(text.charAt(lineEnd))) lineEnd += 1;
     const alone = lineStart >= at && text.slice(lineStart, c.pos).trim() === '' && text.slice(c.end, lineEnd).trim() === '';
     if (alone) {
       out += text.slice(at, lineStart);
-      at = Math.min(lineEnd + 1, text.length);
+      at = Math.min(lineEnd + (text.startsWith('\r\n', lineEnd) ? 2 : 1), text.length);
       continue;
     }
     out += text.slice(at, c.pos);
     at = c.end;
     if (at === lineEnd) out = out.replace(/[ \t]+$/u, '');
     // A comment separates the tokens around it, and one that spans lines also ends the line.
-    else if (comment.includes('\n')) out += '\n';
+    else if (LINE_BREAK.test(comment)) out += '\n';
     else if (/[\s([{]$/u.test(out)) while (text[at] === ' ') at += 1;
     else out += ' ';
   }
   out += text.slice(at);
-  const after = scan(out);
-  if (after.tokens.length !== before.tokens.length || after.tokens.some((t, i) => t !== before.tokens[i])) throw new Error('Taking the comments out changed the code');
+  if (!sameTokens(before, scan(out))) throw new Error('Taking the comments out changed the code');
   return out;
 }
 

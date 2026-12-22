@@ -1,7 +1,7 @@
 /*
  * Ported from near/mpc (https://github.com/near/mpc) at commit a7ae426ec6708969797c5ea9e5d4e5e84c3068f4:
  * crates/ckd-example-cli/src/ckd.rs, crates/near-mpc-crypto-types/src/kdf.rs, crates/contract/src/primitives/ckd.rs.
- * near/mpc is MIT licensed, Copyright (c) 2025 NEAR One Limited; the full notice is in this package's README,
+ * Copyright (c) 2025 NEAR One Limited. near/mpc is MIT licensed; the full notice is in this package's README,
  * "Third-party code".
  */
 // NEAR Confidential Key Derivation (CKD), client side. Moved from apps/smoke/src/ckd.ts (ported from

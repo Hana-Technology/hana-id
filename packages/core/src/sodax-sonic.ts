@@ -28,7 +28,7 @@ export const SODAX_SONIC = Object.freeze({
 });
 
 /**
- * The router's code the derivation below was read against (2026-12-21, Sonic Labs and PublicNode agreeing; its source
+ * The router's code sodaxSonicRouterWallet's derivation was read against (2026-12-21, Sonic Labs and PublicNode agreeing; its source
  * is not verified on an explorer we could read, so the derivation is pinned to the router's own answers, six addresses,
  * by test). `code` names the upgrade watch's record; test/sodax-sonic.test.ts holds the rest equal to it.
  */

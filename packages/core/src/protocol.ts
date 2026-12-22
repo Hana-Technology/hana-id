@@ -465,10 +465,11 @@ export interface PortParamsMap {
   near_signDelegateAction: { network: NearNetwork; delegateAction: string };
   /** 1 to EVM_SPONSOR_MAX_CALLS calls on `chainId`, each value `0x0` (sponsored calls carry no value) with a function. */
   evm_sendSponsored: { chainId: number; calls: SponsoredCallRequest[] };
-  // Solana phase 1.
+  // Solana phase 1; mainnet since plan piece M3d.
   /**
    * `transaction`: base64 of a Solana wire transaction (signature slots, then a legacy or v0 message) whose fee payer
-   * and only signer is the user's address. `network`: `devnet`, the only one signed for.
+   * and only signer is the user's address. `network`: `devnet`, or `mainnet`,
+   * which is signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
   /**
    * `sodaxData` (optional, sent only when the app gives it): the details of a Sodax deposit from Solana (the hub calls
@@ -476,10 +477,11 @@ export interface PortParamsMap {
    * only. The vault refuses it beside anything that isn't a call to Sodax's asset manager on mainnet.
    */
   solana_signTransaction: { network: SolanaNetwork; transaction: string; sodaxData?: SodaxDataHex };
-  // Sui phase 1.
+  // Sui phase 1; mainnet since plan piece M3e.
   /**
    * `transaction`: base64 of BCS `TransactionData` (unsigned, as `@mysten/sui` `tx.build()` makes it) whose sender
-   * and gas owner is the user's address. `network`: `testnet`, the only one signed for.
+   * and gas owner is the user's address. `network`: `testnet`, or `mainnet`, which is
+   * signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
   sui_signTransaction: { network: SuiNetwork; transaction: string };
   /**

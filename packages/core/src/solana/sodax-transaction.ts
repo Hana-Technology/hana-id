@@ -50,7 +50,7 @@ const otherProgram = (unread?: SodaxUnread): SolanaSodaxTransactionResult => ({ 
 export const solanaSodaxDataAllowed = (message: SolanaMessage, network: SolanaTokenNetwork): boolean => network === 'mainnet' && callsSodaxSolana(message);
 
 /**
- * solanaTransaction, plus the opt-in Sodax deposit on mainnet (see the file's head). Details given beside a message
+ * solanaTransaction, plus the opt-in Sodax deposit on mainnet, read only with the `sodax` option. Details given beside a message
  * that isn't a Sodax deposit are refused (`solana_other_program`): a field nothing reads is never accepted.
  */
 export function solanaSodaxTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork, options: SolanaTransactionOptions = {}): SolanaSodaxTransactionResult {

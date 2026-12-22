@@ -45,6 +45,8 @@ export interface RoundPlan {
   /** The base block N, as both providers reported it. */
   readonly base: BlockHeader;
   readonly blockSeconds: number;
+  /** Whether the simulated block must have the next slot's number (limits.ts `PreviewChain.slotNumbers`). */
+  readonly slotNumbers?: boolean;
   /** `0x` + 64 hex, chosen at random once per run and sent to both providers (not sent on Arbitrum). */
   readonly prevRandao: string;
   /**

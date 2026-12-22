@@ -41,6 +41,12 @@ const sub = async (h: Harness, email: string) => {
   if (!r.ok) throw new Error(email);
   return emailSub((await h.deps.keys()).sub, r.email);
 };
+const DAY = 86_400_000;
+type HintRow = { email_sub: string; google_sub: string; hosted: number; updated_at_ms: number };
+/** A match record written directly, so it can be older than a Google ID token may be. */
+const putHint = (app: TestApp, emailSub_: string, googleSub: string, hosted: 0 | 1, at: number) =>
+  env.DB.prepare('INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)').bind(app.scope, emailSub_, googleSub, hosted, at).run();
+const hintsOf = async (app: TestApp) => (await env.DB.prepare('SELECT email_sub, google_sub, hosted, updated_at_ms FROM email_hints WHERE scope_id = ?1 ORDER BY google_sub').bind(app.scope).all<HintRow>()).results;
 const gAccount = (email: string, over: Partial<GoogleAccount> = {}): GoogleAccount => ({ sub: `1${Math.floor(Math.random() * 1e15)}`, email, ...over });
 
 describe('Google checks', () => {
@@ -443,7 +449,7 @@ describe('the four cases', () => {
     expect(t.claims.nonce).toBe(nonceOf(autoLinkPreimage(env.SIGNER_ACCOUNT, app.scope, hash, gIk, { join: 2, joinerIk: eIk, targetRootIk: gIk, targetEpoch: 0, mode: 0 })));
     expect(h.sender.to(email).some((m) => m.kind === 'link_notice')).toBe(true);
   });
-  it('a non-hosted hint older than 180 days is ignored and pruned: E gets its own session (D199)', async () => {
+  it('a non-hosted hint older than 180 days is not offered, and the email login that ignores it keeps it: E gets its own session', async () => {
     const h = await harness();
     const app = await seedApp(h);
     const email = `st${uid()}@corp.example`;
@@ -451,11 +457,131 @@ describe('the four cases', () => {
     await match(h, app, acc);
     h.chain.open(app.scope, 'google', acc.sub);
     // 181 days without that Google identity logging in with the address.
-    h.clock.now += 181 * 86_400_000;
+    h.clock.now += 181 * DAY;
+    const writtenAt = h.clock.now - 181 * DAY;
+    // Every later login too: reading it neither renews nor removes it.
+    for (let i = 0; i < 2; i++) {
+      const login = await emailLogin(h, app, email);
+      expect(login.googleWallet).toBe(false);
+      expect(login.idToken).toBeDefined();
+      expect(login.linkTicket).toBeUndefined();
+      expect(await hintsOf(app)).toEqual([{ email_sub: await sub(h, email), google_sub: acc.sub, hosted: 0, updated_at_ms: writtenAt }]);
+    }
+  });
+
+  it('a Google login deletes no lapsed hint, of its own address or of others, and its own row is the only one written', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const elsewhere = await seedApp(h);
+    const email = `kw${uid()}@corp.example`;
+    const old = h.clock.now - 400 * DAY;
+    await putHint(app, await sub(h, email), '1001', 0, old);
+    await putHint(app, await sub(h, `ko${uid()}@corp.example`), '1002', 0, old);
+    await putHint(elsewhere, await sub(h, email), '1003', 0, old);
+    const lapsed = [...(await hintsOf(app)), ...(await hintsOf(elsewhere))];
+    expect(lapsed).toHaveLength(3);
+    const acc = gAccount(email, { hd: 'other.example' });
+    expect((await match(h, app, acc)).res.status).toBe(200);
+    const now = [...(await hintsOf(app)), ...(await hintsOf(elsewhere))];
+    expect(now).toHaveLength(4);
+    expect(now).toEqual(expect.arrayContaining([...lapsed, { email_sub: await sub(h, email), google_sub: acc.sub, hosted: 0, updated_at_ms: h.clock.now }]));
+  });
+
+  it('lapsed hints never hide or displace one that counts, and never join its ticket', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `kd${uid()}@corp.example`;
+    const eSub = await sub(h, email);
+    // Six lapsed ones (more than a verify reads), each Google identity with a wallet here and each newer than the hosted
+    // one that still counts: only that one may be found.
+    const stale = Array.from({ length: 6 }, (_, i) => `200${i}`);
+    for (const [i, g] of stale.entries()) {
+      await putHint(app, eSub, g, 0, h.clock.now - (181 + i) * DAY);
+      h.chain.open(app.scope, 'google', g);
+    }
+    const live = gAccount(email, { hd: 'corp.example' });
+    await putHint(app, eSub, live.sub, 1, h.clock.now - 300 * DAY);
+    h.chain.open(app.scope, 'google', live.sub);
+    const login = await emailLogin(h, app, email);
+    expect(login.googleWallet).toBe(true);
+    expect(login.idToken).toBeUndefined();
+    expect(await hintsOf(app)).toHaveLength(7);
+    // The ticket names the live identity only: a lapsed one that signs in with it gets no link token.
+    const lapsedAccount = gAccount(email, { sub: stale[0]!, hd: 'corp.example' });
+    expect((await match(h, app, lapsedAccount, { linkTicket: login.linkTicket! })).body.emailToken).toBeUndefined();
+  });
+
+  it('a hint that is no longer Google-hosted at a later login starts to lapse: not offered 181 days on', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `hn${uid()}@corp.example`;
+    const acc = gAccount(email, { hd: 'corp.example' });
+    await match(h, app, acc);
+    h.chain.open(app.scope, 'google', acc.sub);
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([1]);
+    await match(h, app, { ...acc, hd: 'other.example' });
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([0]);
+    h.clock.now += 181 * DAY;
     const login = await emailLogin(h, app, email);
     expect(login.googleWallet).toBe(false);
     expect(login.idToken).toBeDefined();
-    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM email_hints WHERE scope_id = ?1').bind(app.scope).first('n')).toBe(0);
+  });
+
+  it('a hint that becomes Google-hosted at a later login stops lapsing: still offered 181 days on', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `nh${uid()}@corp.example`;
+    const acc = gAccount(email, { hd: 'other.example' });
+    await match(h, app, acc);
+    h.chain.open(app.scope, 'google', acc.sub);
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([0]);
+    await match(h, app, { ...acc, hd: 'corp.example' });
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([1]);
+    h.clock.now += 181 * DAY;
+    const login = await emailLogin(h, app, email);
+    expect(login.googleWallet).toBe(true);
+    expect(login.idToken).toBeUndefined();
+  });
+
+  it('the exact limit: a non-hosted hint of 180 days is not offered, one of a millisecond less is', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    for (const [age, offered] of [[180 * DAY, false], [180 * DAY - 1, true]] as const) {
+      const email = `ex${uid()}@corp.example`;
+      const acc = gAccount(email, { hd: 'other.example' });
+      await putHint(app, await sub(h, email), acc.sub, 0, h.clock.now - age);
+      h.chain.open(app.scope, 'google', acc.sub);
+      expect((await emailLogin(h, app, email)).googleWallet, `${age} ms`).toBe(offered);
+    }
+  });
+
+  it('of five hints that count, the newest is always among those read', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    // Both ways round, so neither the table's own order (by Google sub) nor the order of writing can find it.
+    for (const newest of [0, 4]) {
+      const email = `or${uid()}@corp.example`;
+      const eSub = await sub(h, email);
+      const subs = Array.from({ length: 5 }, (_, i) => `30${newest}${i}`);
+      for (const [i, g] of subs.entries()) await putHint(app, eSub, g, 0, h.clock.now - (1 + Math.abs(i - newest)) * DAY);
+      // Only the newest one's Google identity has a wallet.
+      h.chain.open(app.scope, 'google', subs[newest]!);
+      expect((await emailLogin(h, app, email)).googleWallet, `newest ${newest}`).toBe(true);
+    }
+  });
+
+  it('a Google login with the address brings its own kept hint back, in the same row', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `kb${uid()}@corp.example`;
+    const acc = gAccount(email, { hd: 'other.example' });
+    await putHint(app, await sub(h, email), acc.sub, 0, h.clock.now - 400 * DAY);
+    h.chain.open(app.scope, 'google', acc.sub);
+    expect((await emailLogin(h, app, email)).googleWallet).toBe(false);
+    expect(await hintsOf(app)).toHaveLength(1);
+    await match(h, app, acc);
+    expect(await hintsOf(app)).toEqual([{ email_sub: await sub(h, email), google_sub: acc.sub, hosted: 0, updated_at_ms: h.clock.now }]);
+    expect((await emailLogin(h, app, email)).googleWallet).toBe(true);
   });
 
   it('a hosted hint doesn’t lapse; a fresh non-hosted login renews its hint', async () => {
@@ -578,7 +704,7 @@ describe('CORS on google-match', () => {
  * tokeninfo's outcome before userinfo's, `get_scope`'s before `get_config`'s, the hint write's before the judgement's.
  */
 describe('D979: side-by-side reads keep the sequential answers', () => {
-  /** An env whose D1 refuses any batch that writes `email_hints` (the hint's write), everything else as usual. */
+  /** An env whose D1 refuses the write of `email_hints` (alone or in a batch), everything else as usual. */
   const hintWriteFails = () => {
     const sqlOf = new WeakMap<object, string>();
     const db = new Proxy(env.DB, {
@@ -592,6 +718,7 @@ describe('D979: side-by-side reads keep the sequential answers', () => {
             st.bind = (...values: unknown[]) => {
               const bound = bind(...values);
               sqlOf.set(bound, sql);
+              if (sql.startsWith('INSERT INTO email_hints')) bound.run = () => Promise.reject(new Error('D1 down'));
               return bound;
             };
             return st;

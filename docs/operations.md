@@ -9447,6 +9447,9 @@ What isn't automatic, by design:
   binding, C8b, is `DirectoryRpc`: reads only), so its part of the purge (the `user_email_apps` rows of apps deleted 30 days ago, `email_admin_audit` past 60 months) is
   `admin <env> retention:issuer`, run after each month's job. Its `user_emails` rows have no expiry (D269); an erasure
   request removes them with `uid-erase`.
+- **The email issuer's match records** (`email_hints`: a scope, a keyed code of an address, a Google account's number;
+  no address): kept with no end date; nothing deletes them, not even when a scope has no app left (D122, D1227). That
+  includes the monthly job, `retention:issuer` and `uid-erase`.
 - **An end user's erasure request**: `uid-erase` (below), per scope. The plan also names scopes where the user has only a Hana Home derive (a `key_exported` row with no directory row, D543): run it for each. It can miss a member's Home derive under a different root in another scope if that scope's directory sync also failed (D543).
 - **D1 Time Travel and Neon point-in-time restore** keep deleted rows for their own windows (30 days and the plan's).
 
@@ -9542,6 +9545,9 @@ erasure; to confirm (the Tech Lead). `ops.erasures` records the consents' count 
 - An erasure made before `uid-erase` covered `user_events` (D433) left them: run it again. The user's own rows go by
   internal id; rows of other users that carry only an address from the (since deleted) wallet rows can't be found any
   more and age out after 24 months.
+- **The match records stay** (`email_hints` in the issuer's D1): `uid-erase` neither counts nor deletes the person's
+  rows, and its plan says so (the `matches` line); since D1227 none lapses out of the table by itself. Whether an erasure should remove them is open
+  (`docs/mainnet-readiness.md` 9.8): without them the same person can end up with a second wallet.
 - **Nothing on chain changes** (D366): the identities, the account and the paths stay, so the user's wallets are the
   same. If they log in through Hana again, new rows are written; a new request covers those.
 - Billing and counts don't change: the events stay, without their uid.
@@ -13429,7 +13435,9 @@ Checklist, in order (each check before the next):
 **Lifting D248 ("demo scopes only").** Since every Google login of an app with email now calls google-match, which
 writes the `email_hints` row for that Google account's verified address, a later email login with that address reaches
 case B instead of a second wallet. The remaining gap: a Google wallet opened **before** its app turned email on has no
-hint until its owner signs in with Google there again. So for a scope that already has Google users, either turn email
+hint until its owner signs in with Google there again. A hint for an address Google doesn't host stops counting 180 days
+after that Google account's last sign-in with it: the row stays (D1227), but an email login then opens its own wallet, as
+before. So for a scope that already has Google users, either turn email
 on and accept that window (an email login by such a user in it opens a separate email wallet, which can never merge,
 D122), or wait until those users have signed in with Google once since. Hana's own testers on the demo scope are fine
 either way. The readiness item is `docs/mainnet-readiness.md` row 7.1g.

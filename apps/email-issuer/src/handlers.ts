@@ -46,7 +46,6 @@ import { autoLinkPreimage, EMAIL_PROVIDER, identityKey, nonceOf, PASSKEY_PROVIDE
 import {
   CHALLENGE_TTL_MS,
   CONFIRM_TTL_MS,
-  HINT_PRUNE_BATCH,
   OWNER_AGED_TICKET_MS,
   NON_HOSTED_HINT_TTL_MS,
   IP_MATCH_LIMITS,
@@ -954,10 +953,11 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   };
 
   if (rec.purpose === 'session') {
-    // Case B lookup: a Google identity that reported this address as verified has the wallet here (D119). A hint for a
-    // non-Google-hosted address counts only if that Google identity logged in with it within 180 days (D199).
+    // Case B lookup: a Google identity that reported this address as verified has the wallet here. A hint for a
+    // non-Google-hosted address counts only if that Google identity logged in with it within 180 days. An older one
+    // stays in the table (the evidence that a wallet exists) but is never offered, and it is left out before the
+    // LIMIT, so it never takes the place of one that counts.
     const staleBefore = now - NON_HOSTED_HINT_TTL_MS;
-    await deps.env.DB.prepare('DELETE FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND hosted = 0 AND updated_at_ms <= ?3').bind(rec.scopeId, sub, staleBefore).run();
     const hints = await deps.env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND (hosted = 1 OR updated_at_ms > ?4) ORDER BY updated_at_ms DESC LIMIT ?3')
       .bind(rec.scopeId, sub, MAX_HINTS, staleBefore)
       .all<{ google_sub: string }>();
@@ -1493,17 +1493,18 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   const googleHosted = isGoogleHosted({ email: r.email, emailVerified: info.emailVerified, hd: info.hd });
   const keys = await deps.keys();
   const sub = await emailSub(keys.sub, r.email);
-  // The hint a Google login writes for every Google-verified address (D119, D122: a hosted one kept while the scope
-  // exists). A non-hosted one counts for 180 days after this login, then is pruned, and its case B links only after
-  // 24 h (mode 0 below), with link notices (D199's residual risk).
+  // The hint a Google login writes for every Google-verified address, never deleted here. A non-hosted one counts for
+  // 180 days after this login (it stays in the table after that), and its case B links only after 24 h (mode 0 below),
+  // with link notices.
   // D979: the hint's write and the chain's judgement run side by side (neither reads what the other does); both are
   // awaited before any answer, and the write's failure is the answer before the judgement's, as when it came first.
-  const hintWrite = settled(deps.env.DB.batch([
+  const hintWrite = settled(
     deps.env.DB.prepare(
       'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
-    ).bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now),
-    deps.env.DB.prepare('DELETE FROM email_hints WHERE rowid IN (SELECT rowid FROM email_hints WHERE hosted = 0 AND updated_at_ms <= ?1 LIMIT ?2)').bind(now - NON_HOSTED_HINT_TTL_MS, HINT_PRUNE_BATCH),
-  ]));
+    )
+      .bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now)
+      .run(),
+  );
   const judged = settled(judgeChain(deps, app.scopeId, googleSub, sub));
   valueOf(await hintWrite);
   const j = valueOf(await judged);

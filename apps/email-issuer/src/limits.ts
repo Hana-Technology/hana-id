@@ -213,12 +213,12 @@ export const LINK_TOKEN_LIMITS: Limit[] = [{ name: 'link:1h', windowMs: HOUR, ma
 export const LINK_TOMBSTONE_MS = 7 * DAY;
 /**
  * A hint for a non-Google-hosted address counts only while its Google identity logged in with that address within the
- * last 180 days (D199): a stale Google account still holding an old address can't steer the address's new owner for
- * ever. Older ones are pruned. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox, D158).
+ * last 180 days: a stale Google account still holding an old address can't steer the address's new owner for ever. An
+ * older one is kept, and never offered. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox).
+ * Lapsed rows are never deleted, so this limit is all that keeps them out: raising it, or adding a reader of the table
+ * without the filter, brings every old row back at once.
  */
 export const NON_HOSTED_HINT_TTL_MS = 180 * DAY;
-/** Rows of stale non-hosted hints pruned per hint write (the issuer has no cron). */
-export const HINT_PRUNE_BATCH = 50;
 
 /**
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a

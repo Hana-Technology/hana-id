@@ -12,6 +12,7 @@ import { summarizeApproval } from '../../src/decode/summary.ts';
 import { NATIVE_LOG_ADDRESS, SYSTEM_LOG_ADDRESS, TRANSFER_TOPIC, isCoinLog, nominateEmitters, nominateItems, nominatePermissions, nominateTokens, unmeasuredChange } from '../../src/evm-preview/discover.ts';
 import type { SimLog } from '../../src/evm-preview/parse.ts';
 import { PREVIEW_CHAINS } from '../../src/evm-preview/limits.ts';
+import { SLOT_READER_CODE } from '../../src/evm-preview/reader.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
 import { NO_PREVIEW, type PreviewView, previewKind, previewView } from '../../src/evm-preview/view.ts';
@@ -50,13 +51,37 @@ interface Rec { url: string; asked: 'before' | 'after' | 'both'; request: { id: 
 const RECORDS = (JSON.parse(readFileSync(new URL('./recordings-sepolia-coin-logs.json', import.meta.url), 'utf8')) as { records: Rec[] }).records;
 const URLS = [...new Set(RECORDS.map((r) => r.url))] as [string, string];
 
-/** A provider that answers exactly the recorded requests, byte for byte, and nothing else. */
+/**
+ * A provider that answers exactly the recorded requests, byte for byte, and nothing else. The recordings are from before
+ * the reads asked for the slot number too: that query is taken out of a simulation's request before the look-up, and its
+ * answer, the one part not recorded, added after: the slot the recorded simulated block itself says. (Real answers to
+ * that query: slot-number.test.ts.)
+ */
 const recorded = (url: string): PreviewTransport => ({
   name: url,
   async send(body) {
-    const hit = RECORDS.find((r) => r.url === url && JSON.stringify(r.request) === body);
+    const asked = JSON.parse(body) as { method: string; params: [{ blockStateCalls: { blockOverrides: { baseFeePerGas: string }; stateOverrides: Record<string, { code?: string; balance?: string }>; calls: { from: string; gas: string; input: string }[] }[] }] };
+    const block = asked.method === 'eth_simulateV1' ? asked.params[0].blockStateCalls[0] : undefined;
+    const slotReader = Object.entries(block?.stateOverrides ?? {}).find(([, o]) => o.code === SLOT_READER_CODE)?.[0];
+    if (block && slotReader !== undefined) {
+      delete block.stateOverrides[slotReader];
+      for (const i of [0, 2]) {
+        const read = block.calls[i] as { from: string; gas: string; input: string };
+        const sender = block.stateOverrides[read.from] as { balance: string };
+        expect(read.input.slice(-448, -384)).toBe(slotReader.slice(2).padStart(64, '0'));
+        read.input = read.input.slice(0, -448);
+        read.gas = `0x${(BigInt(read.gas) - 110_000n).toString(16)}`;
+        sender.balance = `0x${(BigInt(sender.balance) - 110_000n * BigInt(block.blockOverrides.baseFeePerGas)).toString(16)}`;
+      }
+    }
+    const hit = RECORDS.find((r) => r.url === url && JSON.stringify(r.request) === JSON.stringify(asked));
     if (!hit) throw new Error('not recorded');
-    return hit.answer;
+    if (slotReader === undefined) return hit.answer;
+    const answer = JSON.parse(hit.answer) as { result: { slotNumber: string; calls: { returnData: string }[] }[] };
+    const [sim] = answer.result;
+    if (!sim) throw new Error('no simulated block');
+    for (const i of [0, 2]) (sim.calls[i] as { returnData: string }).returnData += [1n, BigInt(sim.slotNumber), 0n, 0n].map(w).join('');
+    return JSON.stringify(answer);
   },
 });
 const replay = (s: Sent) => previewSource({ chainId: SEPOLIA, endpoints: [recorded(URLS[0]), recorded(URLS[1])], randomBytes: seededRandom(7708) }).run({ chainId: SEPOLIA, from: s.from, tx: decodedOf(s).tx }, new AbortController().signal);

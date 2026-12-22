@@ -955,18 +955,18 @@ after the claim and beside the account's and the app's limits, the check of `/v1
 the account's root the wallet it joins. The states mean what they mean there (`off` listed, `report` marked and never
 refused, `closing` 503); while the state isn't `on`, an account's side without a wallet is marked or listed too. A refusal
 of the limits is answered first. Every refusal below relays nothing and leaves the tokens unclaimed, so **the same body may
-be sent again**; one of the check still counts in the account's adds. A passkey's open-relay slot is taken after the check. A link that
+be sent again**; one of the check still counts in the account's own adds, and gives the app's and the global place back. A passkey's open-relay slot is taken after the check. A link that
 waits reports no result: the hourly job does once it has started. `not_sent` is reported as at `/v1/login`.
 
 | Status | Code | Extra | When, and what the page does |
 |---|---|---|---|
-| 409 | `wallet_not_open` | — | the account's side has no wallet yet: open it with `/v1/login` first |
+| 409 | `wallet_not_open` | — | the account's side has no wallet yet. A wallet opened 1 to 2 seconds ago gets it too (the final block is a little behind): send the same body once more after about 2 s before showing anything; then it has to be opened with `/v1/login` first |
 | 502 | `near_unavailable` | — | a provider didn't answer, or the two differ: try again |
 | 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` | this address already opens another wallet here by the other method |
 | 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known: try again later |
 | 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more |
 | 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?", and after a "No" send the same body with `noGoogleHere: true` |
-| 409 | `link_pending` | — | the address's other sign-in waits to be linked |
+| 409 | `link_pending` | — | the address's other sign-in waits to be linked **to another account**. Waiting for this same one it doesn't stand in the way ("The API's private calls") |
 | 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer, or the switch is `closing`: try again |
 
 An added sign-in that has a wallet **itself** stays `422 link_refused` (`has_wallet`, `already_linked`), and an app
@@ -4127,7 +4127,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `one_wallet_changes` (0062) | one line per change: `at`, `action`, `from_state`, `to_state`, `scope_id`, `actor`, `reason`, `request_id`. Append only (triggers) |
 | `one_wallet_scopes` (0062) | `scope_id` PK, `at`, `how` `created` (written with the scope while the state is `on`) or `staff`: every wallet of the scope is known to the check. No row: older, so NEAR is read too |
 | `one_wallet_unchecked` (0062) | the sign-ins relayed without a check: `mark_id` PK, `scope_id`, `provider`, `sub`, `at`, `token_end_ms`, `copied_at`. Deleted if the attempt certainly sent nothing; 400 days after its copy otherwise |
-| `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new`, `refused:<reason>`, `would:<reason>`) or a scope (`unknown`). 400 days |
+| `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new` logins sent, `link` sign-ins added with `/v1/link`, `refused:<reason>` and `would:<reason>` of both) or a scope (`unknown`; `link_waits`, the marks of links that went out and wait their day, under the hour the :31 job counts them in). 400 days |
 | `one_wallet_import` (0062) | `id` = 1 PK, the last directory row sent (`scope_id`, `identity_key`) and its time (`row_at`) |
 | `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `judge_next` (0/1: read, its judging waits for the next run's budget), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
@@ -4165,7 +4165,7 @@ a budget. Independent jobs (one failing doesn't skip the others):
   active Google and email sign-ins to the email issuer (`/v1/email/wallet-import`), oldest first, at most 5 calls of 200, the
   place kept in `one_wallet_import` at the end of the run (with the `unmarked_wallet` event in one transaction, and only if
   the switch hasn't changed since the run began); after the first pass only what is new, and a waiting link once it has started. Counts
-  the attempts with no known end (`unknown`), raises `one_wallet` security events (`operations.md` "One wallet per
+  the attempts with no known end (`unknown`, without the links that only wait their day: `link_waits`), raises `one_wallet` security events (`operations.md` "One wallet per
   person"), and drops counts and handed-over list entries after 400 days. It logs `one_wallet_import`.
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
@@ -5337,7 +5337,7 @@ answer and never changing it; errors and `409`s record nothing.
   the challenge record as `seal`; a challenge made before the deploy has none and gets no blob). The popup relays it
   beside the email token; only the API opens it. Never on case B, the link purposes or `auto_link`.
 - `session`, **a link that waits** (D1234; only while the wallet check is on): when no Google wallet was found, a Google
-  identity known at the address is a pending member, and the email identity has no wallet and waits for none itself: `409
+  identity known at the address is a pending member of an account other than the email identity's own, and the email identity has no wallet and waits for none itself: `409
   link_pending` and no token (the code is spent, no ticket). An email identity that is pending **itself** gets its token as
   before: it opens nothing, and with it the window offers "Cancel this link".
 - `link_new`, `link_account`, `link_change`: `googleWallet: false`. `409 links_unavailable` while
@@ -5471,10 +5471,14 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
   (none, for the usual new person), so of two sign-ins at the same moment one always sees the other. Two Google accounts
   never stop each other.
 - **Marks stand against it:** each other sign-in is read on NEAR from two providers, which must agree. In order:
-  unreadable, or more than 8 of them (the request's own two not counted): `unavailable`; waiting to be linked: `link_pending`; it opens a wallet that isn't
+  unreadable, or more than 8 of them (the request's own two not counted): `unavailable`; waiting to be linked: `link_pending`, unless it waits for the very account this attempt joins or opens (below); it opens a wallet that isn't
   the one being joined, and wasn't unlinked from this one: `has_wallet`; its token may still be used: `in_use`. A mark
   with no wallet (an account record without members counts as none) is replaced only when both providers' final blocks are later than its token's end and, **read at those
   blocks**, show nothing. The Worker's own clock can only say "not yet".
+- **Waiting for the same account** (D1234): Google and email of one address may be added to one wallet on the same day, and
+  an account without a wallet opens it while its added sign-in still waits. It passes (`joined`) only when no login of the
+  waiting sign-in can be under way. Its only mark is the link's own if both final blocks are later than that mark and
+  still show it waiting; with more marks, every token must have ended, as the blocks say. Otherwise `in_use`.
 - **At most 42 NEAR calls** a check: two providers, two calls per sign-in, one more each for the block. A second
   judgement that wouldn't fit isn't started: `unavailable`.
 - **`complete`** is the API's word that every wallet of the scope has a mark. Without it, every sign-in known at the
@@ -5485,7 +5489,9 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
   person is asked, and `noGoogleHere` is their "No". It never passes a real match, the Google wallet being joined
   doesn't count, and nobody is asked when the login joins the wallet its own email sign-in has (`own` and `opened` on
   both providers; not read in time: `unavailable`).
-- **`unread`** (the API couldn't read the sign-in on NEAR): only a mark that says "has a wallet" lets its owner in.
+- **`unread`** (the API couldn't read the sign-in on NEAR): a mark that says "has a wallet" lets its owner in without a read, if
+  no mark of the other method stands against it, and writes a mark for this login (`known`, `marked`). With one against it
+  the whole check runs, and lets in whoever has a wallet on NEAR: that mark also stays with a sign-in removed from a wallet (D1234).
 - **After it:** `not_sent` removes that attempt's own mark, never one with a wallet; `has_wallet` keeps it for good; a login
   of unknown result reports nothing and its mark stays.
 - **`report`** writes the mark whatever stands, refuses nobody, reads nothing on NEAR and says in `would` what the marks

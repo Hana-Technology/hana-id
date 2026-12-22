@@ -422,6 +422,28 @@ describe('a code at an address whose link still waits', () => {
     expect(await code(other.h, other.app, other.email)).toMatchObject({ status: 200, body: { googleWallet: true } });
   });
 
+  it('its Google sign-in waits to join this very email sign-in’s account: a token, since that is the wallet it opens', async () => {
+    const s = await at(ON);
+    s.h.chain.link(s.app.scope, ['email', s.sub], ['google', s.first], false);
+    expect(await code(s.h, s.app, s.email)).toMatchObject({ status: 200, body: { googleWallet: false, idToken: expect.any(String) as string } });
+    // Another Google account at the address waits elsewhere: refused all the same.
+    s.h.chain.link(s.app.scope, PASSKEY, ['google', s.latest], false);
+    expect(await code(s.h, s.app, s.email)).toMatchObject({ status: 409, body: { code: 'link_pending' } });
+  });
+
+  it('google-match tells a Google account whose own added email waits to go on, and one whose email waits elsewhere not to', async () => {
+    const h = await harness();
+    const app = await seedApp(h, { methods: 'google,email' });
+    setOneWallet(h, ON);
+    for (const [root, says] of [['google', 'clear'], ['passkey', 'pending']] as const) {
+      const acc = account(`own${uid()}@example.com`);
+      const e = await subOf(h, acc.email);
+      await putMark(app.scope, `email:${e}`, { at_ms: h.clock.now, token_end_ms: h.clock.now + HOUR });
+      h.chain.link(app.scope, root === 'google' ? ['google', acc.sub] : PASSKEY, ['email', e], false);
+      expect((await match(h, app, acc)).body).toMatchObject({ decision: 'pending', check: says });
+    }
+  });
+
   it('the email sign-in itself waits: its token as ever, which opens nothing and lets the window offer to cancel the link', async () => {
     const s = await at(ON);
     s.h.chain.link(s.app.scope, PASSKEY, ['email', s.sub], false);

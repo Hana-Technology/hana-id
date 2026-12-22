@@ -97,6 +97,8 @@ export interface NewWalletAsk {
   matchFirst: Promise<boolean>;
   /** The link starts later (a day's wait), so a success does not mean that the linked sign-in opens a wallet yet. */
   linkWaits: boolean;
+  /** A sign-in is added to a wallet (`/v1/link`): counted as `link`, not as `new`. */
+  adds?: true;
 }
 
 export type Verdict =
@@ -134,10 +136,12 @@ export class NewWalletAttempt {
   private readonly listed: string[] = [];
   private readonly counts: string[] = [];
   private relayed = false;
+  private linkIsWaiting = false;
   private ended = false;
   private readonly closed: Promise<void>;
   private close!: () => void;
 
+  private readonly startedAt = Date.now();
   private readonly env: Env;
   private readonly exec: Pick<ExecutionContext, 'waitUntil'> | undefined;
   private readonly at: CheckAt;
@@ -241,16 +245,18 @@ export class NewWalletAttempt {
    */
   sent(relayed: Promise<PoolRelayResult>, walletOpened: (r: PoolRelayResult) => boolean): void {
     this.relayed = true;
+    const metric = this.ask.adds ? 'link' : 'new';
     relayed.then(
       (r) => {
         const opened = walletOpened(r);
         const neverSent = !opened && r.neverSent === true;
-        if (!neverSent) this.counts.push('new');
+        if (!neverSent) this.counts.push(metric);
+        this.linkIsWaiting = opened && this.ask.linkWaits;
         // With a link that waits, one result would speak for both sign-ins, and the linked one opens no wallet yet.
         void this.finish(neverSent ? 'not_sent' : opened && !this.ask.linkWaits ? 'has_wallet' : null);
       },
       () => {
-        this.counts.push('new');
+        this.counts.push(metric);
         void this.finish(null);
       },
     );
@@ -272,7 +278,9 @@ export class NewWalletAttempt {
     try {
       const verdict = await this.verdict;
       if (!verdict.open && verdict.reason !== 'match_first') this.counts.push(`refused:${verdict.reason}`);
-      await Promise.all([this.tell(end), end === 'not_sent' ? this.unlist() : null, countOneWallet(this.env, this.at.appId, this.counts)]);
+      // Its marks have no result for a day, though nothing about them is unknown: the hourly job takes them off that count.
+      const waiting = this.linkIsWaiting && verdict.open && verdict.how === 'open' ? this.ask.signIns.map(() => LINK_WAITS) : [];
+      await Promise.all([this.tell(end), end === 'not_sent' ? this.unlist() : null, countOneWallet(this.env, this.at.appId, this.counts), countOneWallet(this.env, this.at.scopeId, waiting, jobHourOf(this.startedAt))]);
     } catch {
       log({ event: 'wallet_check_cleanup_failed', requestId: this.at.requestId, endpoint: this.at.endpoint, appId: this.at.appId, code: 'internal' }, 'error');
     } finally {
@@ -307,6 +315,10 @@ export class NewWalletAttempt {
 }
 
 const HOUR_MS = 3_600_000;
+/** Per scope: marks of links that went out and now wait their day. */
+export const LINK_WAITS = 'link_waits';
+/** The hour under which the job at :31 counts a mark of this time: it looks at the 60 minutes up to :29 (one-wallet-job.ts). */
+export const jobHourOf = (ms: number): number => hourOf(ms + 31 * 60_000);
 export const hourOf = (ms: number): number => ms - (ms % HOUR_MS);
 
 /** Adds one to each metric of `who` (an app id) for this hour. Counting never fails a sign-in. */

@@ -3327,7 +3327,11 @@ each reason and hour, with counts and scopes only:
 | `unmarked_wallet` | a wallet first seen while the check was on that it never saw |
 
 `unmarked_wallet` can also be a person whose wallet is older than the wallet directory, signing in for the first time since.
-It can come an hour late, when the job's call or its database failed.
+It can come an hour late, when the job's call or its database failed, and twice for one wallet when the switch changes in the
+seconds the job runs.
+
+**Reading the counts.** `new` is logins sent for a new wallet, `link` sign-ins added to one; `refused:` and `would:` cover both.
+`unknown` is attempts nobody knows the end of. A link that went out and waits its day isn't among them: `link_waits` counts those.
 
 **Reading `would:google_unknown` in `report`.** It counts the people `on` would ask "Used Google here before?". Somebody who
 joins the wallet their email sign-in already has is left out when a mark shows that wallet; `on` reads NEAR for it instead, so

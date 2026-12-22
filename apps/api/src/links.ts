@@ -347,17 +347,21 @@ export function linkRootWindow(scopeId: string, rootIk: string, add: boolean): O
   };
 }
 
+/** What an add takes from everybody: the app's adds, and all apps' together. */
+const sharedAddWindows = (app: App): OwnerActionWindow[] => [
+  { subject: `app:${app.id}:link-adds`, label: 'app links', limits: pair(LINK_ADDS_PER_APP_MINUTE, LINK_ADDS_PER_APP_DAY) },
+  { subject: 'link-global', label: 'links', limits: [{ name: 'day', windowMs: DAY, max: LINK_ADDS_GLOBAL_DAY }] },
+];
+
 /**
  * The link limits (see the constants), asked once every check has passed, narrowest first; a refusal takes the earlier
  * windows' hits back (handlers.ts `hitAll`). Null when the request may be relayed.
  */
-async function linkLimits(env: Env, ctx: Ctx, app: App, add: boolean, rootIk: string): Promise<Response | null> {
+async function linkLimits(env: Env, ctx: Ctx, app: App, add: boolean, rootIk: string, now: number): Promise<Response | null> {
   const root = linkRootWindow(app.scope_id, rootIk, add);
-  const windows: OwnerActionWindow[] = add
-    ? [root, { subject: `app:${app.id}:link-adds`, label: 'app links', limits: pair(LINK_ADDS_PER_APP_MINUTE, LINK_ADDS_PER_APP_DAY) }, { subject: 'link-global', label: 'links', limits: [{ name: 'day', windowMs: DAY, max: LINK_ADDS_GLOBAL_DAY }] }]
-    : [root];
+  const windows: OwnerActionWindow[] = add ? [root, ...sharedAddWindows(app)] : [root];
   try {
-    const refused = await hitAll(env, windows, ctx.requestId);
+    const refused = await hitAll(env, windows, ctx.requestId, undefined, now);
     if (refused) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (${refused.window.label} per ${refused.limit.replace(/^(add|change):/u, '')})`, { 'retry-after': String(refused.retryAfterS) });
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -372,6 +376,12 @@ async function linkLimits(env: Env, ctx: Ctx, app: App, add: boolean, rootIk: st
     }
   }
   return null;
+}
+
+/** An add the wallet check refused gives back the places it took from everybody; the account's own stay taken. */
+async function unhitShared(env: Env, ctx: Ctx, app: App, at: number): Promise<void> {
+  const back = await Promise.all(sharedAddWindows(app).map((w) => settle(limiter(env, w.subject).unhit(w.limits, at))));
+  if (back.some((b) => !b.ok)) log({ event: 'rate_limit_unhit_failed', requestId: ctx.requestId, appId: app.id, endpoint: ctx.endpoint }, 'warn');
 }
 
 export async function handleLinkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, requestId: string, exec?: ExecutionContext): Promise<Response> {
@@ -533,9 +543,11 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
         noGoogleHere: body.noGoogleHere,
         matchFirst: Promise.resolve(false),
         linkWaits: true,
+        adds: true,
       });
     }
-    const limitsRead = settle(linkLimits(env, ctx, app, add, rootIk));
+    const hitAt = Date.now();
+    const limitsRead = settle(linkLimits(env, ctx, app, add, rootIk, hitAt));
     const verdict = attempt ? await timed(ctx, 'walletCheck', attempt.verdict) : null;
     if (verdict) ctx.walletCheck = verdict.open ? verdict.how : verdict.reason;
     const limits = await limitsRead;
@@ -546,7 +558,7 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     }
     if (verdict && !verdict.open) {
       // The person may answer a question, or fetch the address, and send the same tokens again.
-      await unclaim();
+      await Promise.all([unclaim(), unhitShared(env, ctx, app, hitAt)]);
       const no = newWalletRefusal(verdict);
       return done(ctx, no.status, no.body, no.headers);
     }

@@ -14,12 +14,21 @@
   5. **A code at an address whose Google sign-in waits to be linked** gets no token while the check is on: `verify`
      answers `409 link_pending`. An email sign-in that waits **itself** still gets its token: it opens nothing (the API and the
      contract refuse it), and the window needs it to offer "Cancel this link".
+  6. **Both methods of one address may be added to one wallet on the same day.** A sign-in that waits for the very account
+     this attempt joins or opens doesn't stand in the way: whichever link is cancelled, the other's mark, link or wallet
+     stops a second one. An email or Google account without a wallet opens it while its added sign-in still waits. Only when no
+     login of the waiting sign-in can be under way: one mark, older than a final block that still shows it waiting, is the
+     link's own; with more, every token must have ended. This changes D1230, where any waiting sign-in refused.
+  7. **NEAR unread and a mark "has a wallet"**: its owner gets in without the check only if no mark stands against the
+     sign-in, and the login leaves a mark. The old mark stays when a sign-in is removed from a wallet. This changes D1230.
 - **Details settled while building.**
   - The page tells the email service a Google address with `google-seen`. `google-record` can't: it wants an ID token
     made for the session, and the token of a link is made for the link.
   - An app without Google refuses to add a Google sign-in as it refuses it at sign-in: `403 login_method_disabled`,
     before the check.
-  - A refused add still costs one of the account's adds (3 a minute, 20 a day), as a refused login costs one of the quota.
+  - A refused add costs one of the account's own adds (3 a minute, 20 a day) and gives back the app's and everybody's place.
+  - A wallet opened 1 to 2 seconds ago can get `wallet_not_open`: the page sends the same request once more after about 2 s.
+  - Counts: `link` instead of `new`, and a link that waits its day is not `unknown` (`link_waits`).
   - Cancel and unlink never read the switch: a hostile link can be cancelled whatever state the check is in.
 - **Why.** An added sign-in is another door to a wallet: unchecked, its address could already lead to another one. And a
   link to an account without a wallet leaves nothing that says the account's own sign-in was used, so the person's other
@@ -29,6 +38,8 @@
   sign-in out for good. Refusing the code of an email sign-in that waits itself: it takes the cancel offer away.
 - **Limits accepted.** A link made straight on the contract isn't checked, as in D1231. Adding an email to a passkey's
   wallet whose own Google sign-in has no known address asks about that very account; "No" goes on.
+  Somebody with both sign-ins in one wallet waits ("try again") while neither the API nor the email service can read NEAR. A
+  second sign-in added within seconds of the first, before its link is in a final block, is told `other_sign_in_in_use`.
 - Address impact: **none**.
 
 Amends: D1230, D1231

@@ -30,7 +30,7 @@ import {
   parseHomeRetireCommitment,
   parseSessionCommitment,
 } from './commitment.ts';
-import { type Judgement, type Side, judge, reaches } from './decide.ts';
+import { type Judgement, type Side, judge, reaches, rootIk } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { recordUserEmailLater } from './directory.ts';
 import { isExemptDomain, registrableDomain } from './domain.ts';
@@ -856,8 +856,8 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 /**
  * These Google accounts, the latest first, judged with the address; `opens`: it opens a wallet here, or waits to be
- * linked; `waits`: it waits to be linked, and the email sign-in has no wallet and waits for none itself. Two calls each and
- * two for the address, every one made again when the first NEAR provider is down, and a request may make 50 outside calls:
+ * linked; `waits`: it waits to be linked to another account than the address's own, and the email sign-in has no wallet and
+ * waits for none itself. Two calls each and two for the address, every one made again when the first NEAR provider is down, and a request may make 50 outside calls:
  * so only the latest ten are read, 44 calls at worst. A request that ran out of calls would keep
  * the owner of an email wallet out for good. Nobody gets a second wallet through the rest: the check right before a login
  * is sent looks at every account, and refuses if it can't read them all.
@@ -870,7 +870,7 @@ async function judgeGoogleAccounts({ deps, times }: Ctx, scopeId: string, known:
   const unopened = email.identity.status === 'own' && !email.identity.opened;
   return accounts.map((google) => {
     const pending = google.identity.status === 'pending';
-    return { googleSub: google.sub, judged: judge(scopeId, google, email), opens: reaches(google.identity) || pending, waits: pending && unopened };
+    return { googleSub: google.sub, judged: judge(scopeId, google, email), opens: reaches(google.identity) || pending, waits: pending && unopened && rootIk(scopeId, google) !== email.identity.key };
   });
 }
 
@@ -1586,7 +1586,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   let linkable = j.linkable && emailClient;
   if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)))) linkable = false;
   // Every answer from here carries the sealed address (D438), whatever the decision and the app's setting.
-  const base = { decision: j.decision, googleHosted, linkable, check: matchCheck(j.decision, marks, now), address: 'known', ...(await sealedGoogle(ctx, checked.value)) };
+  const base = { decision: j.decision, googleHosted, linkable, check: j.joinsGoogle ? 'clear' : matchCheck(j.decision, marks, now), address: 'known', ...(await sealedGoogle(ctx, checked.value)) };
   const sessionHash = sha256(sessionPreimage(deps.env.SIGNER_ACCOUNT, sc));
   const sessionIk = identityKey(app.scopeId, 'google', googleSub);
 

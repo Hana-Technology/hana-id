@@ -47,6 +47,8 @@ export interface Judgement {
    * Google or email root's answers are unchanged.
    */
   root?: 'passkey';
+  /** `pending` because the email sign-in waits to join this very Google account: both end in the same wallet. */
+  joinsGoogle?: true;
 }
 
 /** An active member reaches its root's wallet; a pending one none; an identity outside every account its own. */
@@ -69,6 +71,7 @@ const accountRootedAt = (scopeId: string, s: Side, ik: string): AccountView | nu
 
 export function judge(scopeId: string, google: Side, email: Side): Judgement {
   const none = (decision: Decision, linkable = false): Judgement => ({ decision, linkable, join: null });
+  if (google.identity.status === 'own' && email.identity.status === 'pending' && rootIk(scopeId, email) === google.identity.key) return { ...none('pending'), joinsGoogle: true };
   if (google.identity.status === 'pending' || email.identity.status === 'pending') return none('pending');
   const gRoot = rootIk(scopeId, google);
   const eRoot = rootIk(scopeId, email);

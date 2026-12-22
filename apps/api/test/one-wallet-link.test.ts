@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.ts';
 import { LINK_ADDS_PER_ROOT_MINUTE, linkRootWindow, toLinkBody } from '../src/links.ts';
 import { limiter } from '../src/handlers.ts';
+import { jobHourOf } from '../src/one-wallet.ts';
 import { clearLinkViewCaches } from '../src/link-views.ts';
 import { clearPanicCache } from '../src/panic-cache.ts';
 import type { PoolRelayResult } from '../src/relayer-pool.ts';
@@ -260,7 +261,7 @@ describe('while the check doesn’t decide', () => {
     const off = await run('off');
     expect(off.s.issuer.checks).toEqual([]);
     expect(await listed(off.s.app.scope)).toEqual([expect.objectContaining({ ...off.s.added, copied_at: null })]);
-    expect(await counted(off.s.app.id)).toEqual({ listed: 1, new: 1 });
+    expect(await counted(off.s.app.id)).toEqual({ listed: 1, link: 1 });
     const report = await run('report');
     expect(report.s.issuer.checks).toEqual([expect.objectContaining({ mode: 'report', joins: report.s.root })]);
     for (const x of [off, report]) {
@@ -278,7 +279,7 @@ describe('while the check doesn’t decide', () => {
     const s = await setup('google');
     s.issuer.onCheck = () => ({ v: 1, result: 'open', marked: true, how: 'first', would: 'has_wallet' });
     expect((await link(s, await request(s))).status).toBe(200);
-    expect(await counted(s.app.id)).toEqual({ new: 1, 'would:has_wallet': 1 });
+    expect(await counted(s.app.id)).toEqual({ link: 1, 'would:has_wallet': 1 });
     const t = await setup('google');
     t.issuer.onCheck = () => new Response(null, { status: 500 });
     expect((await link(t, await request(t))).status).toBe(200);
@@ -343,6 +344,59 @@ describe('how an attempt ends', () => {
     expect([s.issuer.checks.length, s.issuer.results.map((r) => r.outcome), s.issuer.marks, s.near.sent]).toEqual([1, ['not_sent'], [], []]);
     await limiter(env, w.subject).unhit(w.limits, Date.now());
     expect((await link(s, body)).status).toBe(200);
+  });
+});
+
+describe('what a refused add costs, and what is counted', () => {
+  /** Whether at least `max` places of a day window are taken. */
+  const used = async (subject: string, max: number): Promise<boolean> => {
+    const [day, now] = [[{ name: 'day', windowMs: DAY, max }], Date.now()];
+    if (!(await limiter(env, subject).hit(day, now)).ok) return true;
+    await limiter(env, subject).unhit(day, now);
+    return false;
+  };
+
+  it('the check says no: the places of the app and of everybody are given back, the account’s own stays taken', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
+    await minuteHeadroom(15_000);
+    const s = await setup('google');
+    const address = s.issuer.addresses.get(s.added.sub)!;
+    s.issuer.addresses.clear();
+    const body = await request(s);
+    const app = `app:${s.app.id}:link-adds`;
+    const everybody = async (): Promise<number> => {
+      let n = 0;
+      while (await used('link-global', n + 1)) n++;
+      return n;
+    };
+    const before = await everybody();
+    for (let i = 0; i < 2; i++) expect(await answered(await link(s, body))).toEqual([409, 'google_address_needed']);
+    expect([await used(app, 1), await everybody()]).toEqual([false, before]);
+    s.issuer.addresses.set(s.added.sub, address);
+    expect((await link(s, body)).status).toBe(200);
+    expect([await used(app, 1), await used(app, 2), await everybody()]).toEqual([true, false, before + 1]);
+    // Its three of this minute are gone, refused ones included.
+    expect(await answered(await link(s, await request(s)))).toEqual([429, 'rate_limited']);
+  });
+
+  it('a link is counted as one, and as waiting in its scope; one that nobody knows the end of isn’t waiting', async () => {
+    const s = await setup('email');
+    expect((await link(s, await request(s))).status).toBe(200);
+    expect([await counted(s.app.id), await counted(s.app.scope)]).toEqual([{ link: 1 }, { link_waits: 1 }]);
+    const lost = await setup('email');
+    lost.near.contract.link_identity = () => panic('Wrong epoch');
+    await link(lost, await request(lost));
+    expect([await counted(lost.app.id), await counted(lost.app.scope)]).toEqual([{ link: 1 }, {}]);
+    // Only marks are taken off the hourly count: a listed one isn't in it.
+    await setSwitch('off');
+    const off = await setup('email');
+    await link(off, await request(off));
+    expect(await counted(off.app.scope)).toEqual({});
+    // In report an account's side without a wallet is marked too: two marks wait.
+    await setSwitch('report');
+    const both = await setup('email', { opened: false });
+    await link(both, await request(both));
+    expect(await counted(both.app.scope)).toEqual({ link_waits: 2 });
+    expect((await env.DB.prepare("SELECT hour_ms FROM one_wallet_hours WHERE who = ?1").bind(both.app.scope).first<{ hour_ms: number }>())!.hour_ms).toBe(jobHourOf(Date.now()));
   });
 });
 

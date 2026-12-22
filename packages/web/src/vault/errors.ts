@@ -109,9 +109,12 @@ function apiErrorAsVault(e: ApiError): VaultError {
     }
     case 'no_google_client':
       return new VaultError('no_google_client', 'This app has no usable Google client');
+    // None of the app's sign-in methods can be used (an email app whose scope has no email client): trying again can't help.
+    case 'no_login_method':
+      return new VaultError('login_method_unavailable', 'This app has no sign-in method available', { api: status });
     case 'app_suspended':
       return new VaultError('app_suspended', 'This app is suspended');
-    // Email login (D231): the app turned email off between GET /v1/app and the login.
+    // The app doesn't list the token's sign-in method, email or Google: turned off since the vault read GET /v1/app.
     case 'login_method_disabled':
       return new VaultError('login_method_unavailable', 'This sign-in method is not available for this app', { api: status });
     // The email-login refusals (D232, D250), which batch 8a's plain login meets only once links exist: a pending
@@ -134,9 +137,9 @@ function apiErrorAsVault(e: ApiError): VaultError {
     case 'nonce_mismatch':
     case 'token_expired':
     case 'unsupported_issuer':
-      return new VaultError('token_invalid', 'The Google token was refused', { api: status });
+      return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
     default:
-      if (e.status === 401) return new VaultError('token_invalid', 'The Google token was refused', { api: status });
+      if (e.status === 401) return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
       if (e.status === 429) return new VaultError('rate_limited', 'Too many requests, try again later');
       return new VaultError('api_unavailable', 'The Journear API could not complete the request', { api: status });
   }

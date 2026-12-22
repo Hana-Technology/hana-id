@@ -5,7 +5,8 @@
 // `methods` in auth-params, sent only when the app's `loginMethods` include email), it shows a method chooser instead:
 // "Continue with Google" goes to Google as above, "Continue with email" stores the email context (email-storage.ts)
 // and navigates this window to /login/email, which runs the code step and relays the email token through the same
-// slot. A preselected `method` (`hana.login({method})`) skips the chooser. It makes no API call (D77): the app's facts it shows
+// slot. A preselected `method` (`hana.login({method})`) skips the chooser. An app without Google (`clientId` null, and
+// `methods` without it) goes straight to the email step, and no Google address is ever made for it. It makes no API call (D77): the app's facts it shows
 // and uses (name, parent origin, scope, Google client) are the authenticated preparer's, which read them from the API
 // itself, and the API checks them again on POST /v1/login before anything is relayed (docs/security.md "The login
 // popup trusts the vault's app facts"). The one exception is the passkey step (piece 6-2, passkey-page.ts): when the
@@ -380,20 +381,25 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       const googleNonce = task?.prove.method === 'google' ? task.prove.nonce : msg.nonce;
       // D1057: a browser that has signed in here before, for this Google client, signs in first (the marker is read
       // only with the switch on, and never for the export window or a task).
-      const returning = (deps.signinFirst ?? SIGNIN_FIRST_FOR_RETURNING) && mode !== 'export' && !task && isReturning(deps.markers === undefined ? markerStorage(win) : deps.markers, msg.clientId, now());
+      const clientId = msg.clientId;
+      const returning = clientId !== null && (deps.signinFirst ?? SIGNIN_FIRST_FOR_RETURNING) && mode !== 'export' && !task && isReturning(deps.markers === undefined ? markerStorage(win) : deps.markers, clientId, now());
       // The login's own Google request (auth/google.ts): token_first asks for the email access token first; on a
-      // returning browser (D1057) the openid ID token comes first and the email permission second.
-      const googleRequest = loginGoogleRequest({
-        flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW,
-        clientId: msg.clientId,
-        authOrigin: env.authOrigin,
-        nonce: googleNonce,
-        state: msg.relayId,
-        follow: !!follow,
-        task: !!task,
-        forceReauth: mode === 'export',
-        returning,
-      });
+      // returning browser (D1057) the openid ID token comes first and the email permission second. None for an app
+      // without Google (`clientId` null): this window then has no Google address to go to at all.
+      const googleRequest =
+        clientId === null
+          ? null
+          : loginGoogleRequest({
+              flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW,
+              clientId,
+              authOrigin: env.authOrigin,
+              nonce: googleNonce,
+              state: msg.relayId,
+              follow: !!follow,
+              task: !!task,
+              forceReauth: mode === 'export',
+              returning,
+            });
       // A record-only login under another flow (a popup built before the vault's switch) is batch B's openid login:
       // the callback then relays no access token, and the vault records nothing.
       /** The login entry's time: the passkey step's follow-up limit counts from it, as the email step's does. */
@@ -411,13 +417,13 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
           follow
             ? {
                 followKey: follow,
-                clientId: msg.clientId,
+                ...(clientId !== null ? { clientId } : {}),
                 ...(task ? { task: true } : {}),
                 // token_first: the callback makes the ID token request after the access token, with this nonce.
-                ...(googleRequest.tokenFirst ? { tokenFirst: true, nonce: googleNonce } : {}),
+                ...(googleRequest?.tokenFirst ? { tokenFirst: true, nonce: googleNonce } : {}),
                 // D1057: the callback asks for the email permission after the ID token (and a cancel goes back to the
                 // login's choices with this nonce, D341).
-                ...(googleRequest.signinFirst ? { signinFirst: true, nonce: googleNonce } : {}),
+                ...(googleRequest?.signinFirst ? { signinFirst: true, nonce: googleNonce } : {}),
                 ...(record ? { record: true } : {}),
               }
             : {},
@@ -435,7 +441,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
        * after "Use another way" on a passkey check, the switch leg's (`other` below).
        */
       let rid = msg.relayId;
-      let url = googleRequest.url;
+      let url = googleRequest?.url ?? null;
       /** D1035: the chooser came back after a passkey check: Google and email only. */
       let switched = false;
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
@@ -446,9 +452,11 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));
       // Email is offered only by the vault or the export window, only for an env with an email issuer. A passkey is not
-      // among these: it has its own two locks (`passkeyOn` above) and its own button.
+      // among these: it has its own two locks (`passkeyOn` above) and its own button. Google is here exactly when the
+      // message has its client: an app without Google never falls back to it.
       const offered = msg.methods?.filter((m) => m !== 'passkey');
-      const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : ['google'];
+      const methods: readonly LoginMethod[] = offered && offered.includes('email') && env.emailIssuerUrl ? offered : clientId !== null ? ['google'] : [];
+      if (methods.length === 0) throw new PageError('config_mismatch', safetyStop(FROM_APP));
       /**
        * Passkey linking piece 4: `hana.linkAccount()` on a passkey wallet: the new method is its backup, and the 6-4
        * screens show its outcome (the vault's first notice is at slot 2: `backup.at` 0).
@@ -478,7 +486,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
               keyIndex: msg.keyIndex,
               maxUses: msg.maxUses,
               nonce: msg.nonce,
-              clientId: methods.includes('google') ? msg.clientId : null,
+              clientId: methods.includes('google') ? clientId : null,
               methods: [...methods],
               // D348: a login the partner restricted to one method comes back to that method only after a cancel.
               ...(msg.method && methods.includes(msg.method) ? { method: msg.method } : {}),
@@ -500,6 +508,9 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         }
       };
       const toGoogle = (tell: boolean) => {
+        const target = url;
+        // No client: no Google address was made, and none of the ways here is offered.
+        if (target === null) return fail('config_mismatch', 'Sign-in stopped', safetyStop(FROM_APP));
         // The follow-up mode's context, and (D341) the screen a cancel on token_first's Google screen goes back to: a
         // record-only login has no follow-up mode, but its cancel returns to a chooser with Google only.
         if (follow && !storeContext()) return;
@@ -510,10 +521,10 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
         // when the navigation starts in the same task.
         if (tell || mode !== 'export') signals.post('google');
         d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, mode === 'export' ? 'Confirm it’s you' : backup ? BACKUP_TEXT.heading : 'Signing in'), intro(), shared(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
-        state = { stage: 'redirecting', mode, url };
+        state = { stage: 'redirecting', mode, url: target };
         void signals.leave(() => {
           finish(state);
-          win.location.assign(url);
+          win.location.assign(target);
         });
       };
       const toEmail = (proof: EmailContext['proof'] = null) => {
@@ -620,7 +631,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             // The email step's follow-up mode reads on from `next`, starting with the notice read here.
             if (!storeContext()) return false;
             try {
-              storeLoginEntry(win.sessionStorage, relayId, relayKey, now(), undefined, { followKey, clientId: msg.clientId, home: relayId, next, ahead });
+              storeLoginEntry(win.sessionStorage, relayId, relayKey, now(), undefined, { followKey, ...(clientId !== null ? { clientId } : {}), home: relayId, next, ahead });
             } catch {
               fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
               return false;
@@ -643,7 +654,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             }
             try {
               const legFollow = follow ? leg.followKey : null;
-              const request = loginGoogleRequest({ flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW, clientId: msg.clientId, authOrigin: env.authOrigin, nonce: msg.nonce, state: leg.id, follow: !!legFollow, task: false, forceReauth: false });
+              const request = clientId === null ? null : loginGoogleRequest({ flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW, clientId, authOrigin: env.authOrigin, nonce: msg.nonce, state: leg.id, follow: !!legFollow, task: false, forceReauth: false });
               storeLoginEntry(
                 win.sessionStorage,
                 leg.id,
@@ -651,13 +662,13 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
                 now(),
                 isTestPublishableKey(msg.pk) ? {} : undefined,
                 legFollow
-                  ? { followKey: legFollow, clientId: msg.clientId, ...(request.tokenFirst ? { tokenFirst: true, nonce: msg.nonce } : {}), ...(record ? { record: true } : {}) }
+                  ? { followKey: legFollow, ...(clientId !== null ? { clientId } : {}), ...(request?.tokenFirst ? { tokenFirst: true, nonce: msg.nonce } : {}), ...(record ? { record: true } : {}) }
                   : {},
                 enteredAt,
               );
               if (msg.emailShare === true) markEmailShare(win.sessionStorage, leg.id, now());
               rid = leg.id;
-              url = request.url;
+              url = request?.url ?? null;
             } catch {
               fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
               return false;

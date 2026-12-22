@@ -347,10 +347,15 @@ Browser steps: `packages/web/src/auth/login-page.ts`, `email-page.ts`, `email-ap
    bundle pins an email issuer (manifest `emailIssuer`: `emailIssuerUrl`, `emailIss`), does the vault add `methods:
    ["google", "email"]` (and `method`, `emailHint` from `hana.login(options)`) to `hana:auth-params`. A Google-only
    app's message is batch B's, key for key. `method: 'email'` for an app without email ends the login with
-   `login_method_unavailable`. In the background it reads `scope_for_client("email", "email:<scopeId>")`,
+   `login_method_unavailable`. **An app without Google** (`google: null`): the message has `clientId` and `mode` null
+   and `methods: ["email"]`, and `hana:auth-params` takes null only that way (`authGoogleFields`,
+   `packages/core/src/protocol.ts`). The scope is confirmed by its email client instead of a Google one;
+   `method: 'google'` and `linkAccount({method: 'google'})` end with `login_method_unavailable` before the window is
+   told anything; no Google key is fetched and a Google token is `token_invalid`. In the background it reads `scope_for_client("email", "email:<scopeId>")`,
    `get_issuer_keys("email")` and `get_self_issued("email")` from its own RPC.
 2. `/login` (still fetch-free, D77) shows "Continue with Google" (the primary provider) / "Continue with email" (or
-   skips to the preselected method; D765's login modal pattern, no passkey; the email step's fields are labelled above
+   skips to the preselected method, or straight to email for an app without Google, for which no Google address is
+   made; D765's login modal pattern, no passkey; the email step's fields are labelled above
    and checked on blur). Email: it stores the email context (public facts: app, parent origin, the session commitment, the Google
    client for case B; `hana.email.<relayId>` in `sessionStorage`, beside the relay key entry) and navigates the same
    window to `/login/email#<relayId>`.
@@ -368,7 +373,8 @@ Browser steps: `packages/web/src/auth/login-page.ts`, `email-page.ts`, `email-ap
    account opens a wallet here. Continue with Google." instead of the Google wallet's sentence (kept through a cancel
    on Google's screen, the entry's `pr`); both go to Google on the same slot, "Link and continue" with `caseB {linkTicket, emailSub}` stored in the
    relay key entry for the callback. Cancel relays `{error: "email_…"}`, which the vault maps (D245); a step that
-   can't go on relays `email_unavailable`, and the page stops at the vault's deadline. `/login` and case B post
+   can't go on relays `email_unavailable` (or `email_other_wallet`: an app without Google, and an email whose wallet
+   was made with Google; both end the login with `login_method_unavailable`), and the page stops at the vault's deadline. `/login` and case B post
    `hana:auth-progress` `google` when the user goes to Google. A staff unlock this browser's `/email/unlock` page
    pressed (`hana.ug` in `localStorage`, below) rides with every `start` as `unlockToken` while it lasts, and is
    dropped after a sign-in with its address.
@@ -3010,7 +3016,9 @@ Nothing here derives a key: that's H3. Layouts live in `packages/core/src/home.t
 page and the API, with Node vectors in `packages/core/test/vectors/home-v1.json`.
 
 **Hana Home: email and the exit client (H10, D463, D490, D491, D616–D627; live on sandbox-dev since 2026-11-10).** `/home` offers each sign-in
-method `GET /v1/home/config` says is open. *Google*: the shared client while one is in force, else the exit client, whose
+method `GET /v1/home/config` says is open: "Continue with Google" and directly below it "Continue with email", two equal
+buttons, neither the main one (the page serves every app, with Google or without; one of them alone is the main button).
+*Google*: the shared client while one is in force, else the exit client, whose
 answer Google sends to `{authOrigin}/home/callback` (that client's only redirect URI); the child `/login?mode=home` names
 the exit client with `exit: true` in its message, stores its entry marked for `/home/callback` with the client and nonce,
 and `/home/callback` relays only that client's ID token for that nonce to the login relay. *Email*: no child window; the
@@ -3411,7 +3419,8 @@ this tab holds; a logout or new login in `'session'` mode relies on the share's 
 
 | Change | Who / how | Code |
 |---|---|---|
-| Register a scope (pilot) | Hana: `admin scope:register` → `admin_register_scope` with the owner account's full-access key | `scripts/admin.ts`, `scripts/lib/admin-scope.ts` |
+| Register a scope (pilot) | Hana: `admin scope:register` → `admin_register_scope` with the owner account's full-access key. With `--email-only` the scope has our email client from the start and nothing else: no Google client, shared login off (D1228). The client's name holds the scope's id, so the command reads which id is next; if another scope takes it first the contract refuses and nothing is registered | `scripts/admin.ts`, `scripts/lib/admin-scope.ts`, `scripts/lib/admin-scope-id.ts` |
+| An app's sign-in methods | Google, email or both (`apps.login_methods`). A partner's owner through the console, Hana staff through `admin app:settings --login-methods` (every app on the scope together), and at creation from the scope's other apps or the chain; one set of rules for all of them (docs/api.md "Sign-in methods", D1228) | `packages/console-core/src/sign-in-methods.ts`, `apps/api/src/changes/settings.ts`, `scripts/lib/admin-sign-in.ts` |
 | A scope's email client (dev envs only) | Hana: `admin scope:add-email-client` mints the client proof locally with the issuer's code and key file, checks it against the contract's rules, then the scope's NEAR owner sends `propose_change(AddClient)` and `execute_change` (D253). Elsewhere: the issuer's staff route behind Access, then the scope's owner | `scripts/lib/admin-email-client.ts`, `apps/email-issuer/src/client-proof.ts` |
 | Register an app, origins, suspend/resume | Hana: `admin app:create --org` (writes the `scopes` row with the scope's environment, `pk_test_`/`pk_live_` by it, the first `app_keys` row), `app:origins:add` (a staff proposal: `guarded_changes` + an `app_origins` row with `active_from` NULL), `app:origins:remove` and `app:suspend/resume` (immediate; Hana's suspension bit 1), each with its `app_changes` row (D1 via `wrangler d1 execute`, compare-and-swap on the app's version) | `scripts/admin.ts`, `scripts/lib/admin-apps.ts`, `scripts/lib/admin-sql.ts`, migration 0006 |
 | RPC writes (batches C5 and C6, unbound until C7/C8) | The console's members through `ConsoleRpc` (removals, turn-offs, settings, logo pointer, keys, the partner suspension bit, cancels, the emailed-link cancel; with a step-up token the API verifies itself, origin adds and policy / raw-signing proposals; on-chain owner actions relayed like `/v1/owner-actions`, scope checked against the org) and Hana staff through `AdminRpc` (the same for any org, plus `createApp`, `assignScopeOrg`, `deleteApp`, every suspension bit, security contacts, staff proposals, `ackNotice` after the admin Worker's notice, expedite, the feeds). One D1 batch per write with its `app_changes` row first (compare-and-swap); destructive calls through `ConsoleRpc` capped by the breaker (5 per org, 20 overall per hour, each org's first 3 past the 20 while an overflow of 60 has room: at most 80 an hour, D937; an app's suspension and a publishable key's revocation outside it, each by its org's own 20 an hour, D935, D937), kill switches by a kill budget of their own (each org's bucket and a global one, each org's first 5 a minute past the global, D937) and every other call by a hot-DB budget | `apps/api/src/rpc/`, `apps/api/src/changes/` |

@@ -892,6 +892,19 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
    `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
 
+   **Pages that open an app without Google: the API and both page Workers before the first such app.** The usual order
+   (the API, then `deploy:pages`: the vault, then the sign-in pages) is safe for every app with Google, whose messages
+   are unchanged. For an app without Google each piece must be this build:
+   - *A sign-in window older than the vault* ignores a message without a Google client and stops after 15 s ("didn't
+     answer"). `deploy:pages` puts the vault out first, so this holds between its two deploys. Don't create an app
+     without Google, or switch one to email alone, before `deploy-check <env>` shows both page Workers on the build.
+   - *An older vault* refuses such an app (`api_unavailable`), as before.
+   - *An API older than the pages* answers an app that lists Google and lost its client as if it had none, and the
+     pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
+     these pages are out.
+   - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
+     together with the sign-in pages.
+
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
    network its name in `rpcFallbackSpareOperators` at the same place). Check first that the new endpoint answers a
@@ -9934,7 +9947,8 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 users (step 0), so partners give their testers **email sign-in** (step 8) and call `hana.login({ method: 'email' })`,
 which skips the chooser and so Google's "Access blocked" page. Add a partner's Google accounts as test users only for
 the people who sign in to the partner console and the few testers who must try Google. A partner's own Google client
-(guide section 6) is for later. `docs/partner-start-here.md` says this in the partner's words.
+(guide section 6) is for later. Section 6 of `docs/integration.md` says this in the partner's words;
+`docs/partner-start-here.md` is for email-only partners.
 
 | # | Who | Where | Do | They should see |
 |---|---|---|---|---|
@@ -9942,11 +9956,11 @@ the people who sign in to the partner console and the few testers who must try G
 | 1 | Staff | Admin console → Organisations → **Invite a new partner** | the organisation's name, the partner's first owner's Google address and its type (**Partner**; on testnet any number, on mainnet only one until passkeys ship, see below the table) | "Invite sent to … The email goes out within 5 minutes; follow it under Pending invites…", and the invite at once under **Pending invites** on the same page (D696): **Waiting for the email to go out**, then within 5 minutes **Email sent, waiting for them to accept** with the time under **Sent** (the link works from then; it expires 7 days after the invite was created in step 1, so the wait for the email counts against those 7 days). The organisation appears in the list when they accept, and the row says **Accepted**. A wrong address or name: **Revoke** on the row (confirmed in the page) and invite again. Ended invites stay listed 30 days |
 | 2 | Partner | the invite email ("You're invited to {org} on Journear Passport") → **Sign in with Google to accept** | sign in with that Google account (a test user, step 0) | the partner console with their organisation and "No apps yet" (during the pilot Hana creates their apps) |
 | 3 | Staff | Admin console → the organisation → **Security contacts**, **Members** | **Replace with** at least one security contact (the partner's choice; the owner's own address is fine), confirmed in the page; invite any further owners (up to 5 on chain in all) and wait for them to accept | the contacts listed and the "No security contact" warning gone: until then the Apps panel says "Add a security contact before creating an app" instead of offering **Create an app**, and the scope panel warns the same. Each owner in Members as **Owner** (an owner invited into an organisation that has one already is a viewer for `ownerGrantDelayMs` first: the panel below lists them under "Not included" until then). An owner who isn't a contact is named under "Owners who aren't security contacts": add them if they should hear about changes |
-| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope always gets Hana's shared login; never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
+| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope gets Hana's shared login, or with **Email only** our email client alone ("An email-only app" below); never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
 | 5 | Staff | a terminal at the repo root, on the machine with `.secrets/<env>/council/` (dev envs) | **Copy the dry run** (each Copy re-reads the members and refuses if a ticked owner left meanwhile) and run it: `pnpm --filter @hana-id/scripts run admin <env> scope:register --allow-shared --owner-google <sub> … --member <a> --approve-with <b>`; check the call it prints; then **Copy the command that sends** (the same with `--yes`) and run it | the dry run: the `admin_register_scope` call and "Dry run". The second: the call, `proposed #N`, both approvals, then **`Registered scope: sN`** (the contract's next id, such as `s5`) and the next step. On an env whose council votes with Ledgers the command (with `--member <you>`) prints each member's vote; the member whose vote passes it sees `Registered scope: s…` (`owner:vote` prints it), else read the `scope_registered` event of that vote on the explorer |
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
-| 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/partner-start-here.md` open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
+| 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/integration.md` section 6 ("Setting up with Google sign-in") open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
 | 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | Once 0.10.0 is on npm there is nothing to pack: the partner installs by name. Until then: `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them directly ([Tarballs for a partner](#releasing-the-sdk-packages)), with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). Send the sums again by a second channel (email or chat). The partner checks the files with `shasum -a 256 -c SHA256SUMS` and compares the sums with that copy |
 | 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
@@ -9990,10 +10004,102 @@ for both (D955).
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand
 from the members' `sub`s (`GET /api/orgs/:org` `members[].sub`).
 
+### An email-only app (D1228)
+
+For a partner whose users sign in by email and nothing else: no Google client, no shared login, nothing about Google for
+the partner to set up. Email works from the first minute, with no waiting change.
+
+**The first app without Google waits** until `deploy-check <env>` shows both page Workers (the vault and the sign-in
+pages) on the build that opens such an app (PR 726); from then on, never roll back the API alone. Why, and the order:
+"Pages that open an app without Google" under "Create an environment from scratch" above.
+
+Steps 0 to 3 of the checklist above come first. The partner's owners sign in to our console with Google; their users
+don't, so only the owners are added as test users. Then, for sandbox-dev, with the owner's Google account id from the
+panel:
+
+1. See what will be sent. Nothing is sent. The admin console's **Register a scope** panel writes this command and the
+   next with **Email only** chosen:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b>
+   ```
+
+2. Register it:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b> --yes
+   ```
+
+   It prints `Registered scope: sN`.
+
+3. Admin console → the organisation → **Create an app**, with that scope id. The app is email only by itself.
+4. Check: `sign-in methods: email`.
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
+   ```
+
+**To undo**
+
+| Step | Undo |
+|---|---|
+| 1 | Nothing to undo |
+| 2 | A registered scope can't be removed. With no app on it nobody can sign in there: leave it, and register another |
+| 3 | Stop the app at once with the first command below; bring it back with the second. To close it for good, delete it in the admin console |
+
+Suspending is also the emergency stop for one app: apps that share a wallet change their sign-in methods together, so
+email can't be turned off for one of them alone.
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:suspend --app <app id> --remote
+```
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:resume --app <app id> --remote
+```
+
+**If another scope is registered first.** The email client's name holds the new scope's id, which the command works out
+before the vote. If that id is taken meanwhile, the contract refuses and nothing is registered. The command says so: run it
+again. Where the members vote one by one (`scope:register` without `--approve-with`), `owner:vote` checks the id before
+each approval, casts no vote that could only fail, and prints the commands that reject the old proposal: one per member
+needed, since rejecting takes as many votes as approving and nobody votes twice. If too few members are left to reject it,
+leave it: it can't register anything. Then run `scope:register --email-only` again.
+
+**An existing app can become email only** while nobody has signed in on its scope, and once the scope has our email client
+and takes no Google. An owner sets that on the scope's **Wallet settings** page.
+
+1. Ask first, before the partner turns anything off. This writes nothing:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote
+   ```
+
+   - "Turn Google off in your wallet settings first." or "Add email sign-in to your wallet settings first.": go on with
+     step 2.
+   - "People may have used Google to sign in here, so Google stays on.": **stop**. Leave the wallet settings as they are:
+     turning Google off there isn't refused, only warned about, and locks those people out.
+   - "This app has passkeys, which need Google. …": **stop** until passkeys are off for the app
+     (`app:settings <app id> --passkey off`), then ask again.
+   - "Dry run: …": the wallet settings are ready. Go to step 4.
+2. The partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client, on the
+   scope's **Wallet settings** page. The page warns "This stops all sign-in, email too.": true until step 4 is done.
+3. Run the command of step 1 again. It must now say "Dry run: …". If it says "People may have used Google to sign in here,
+   so Google stays on.", someone signed in since step 1: **stop**. The owner turns Google back on in **Wallet settings**
+   (shared login, or the same Google client), which waits out the wallet settings' delay; until then nobody can sign in to
+   the app.
+4. Write it, for every app on that scope:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote --yes
+   ```
+
+**This can't be undone for now**: Google can't be added to an email-only app until the env's `addGoogleToEmailOnly` is on
+(`envs/README.md`), which waits for one wallet per person.
+
 ## Admin CLI (`scripts/admin.ts`)
 
 ```text
-admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--remote]
+admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--login-methods google|email|google,email] [--remote]
 admin <env> app:origins:add    --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:suspend        --app <app id | publishable key> [--remote]
@@ -10008,7 +10114,8 @@ admin <env> app:settings <app id | publishable key> [--persistence session|none]
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off]
              [--identity-email off|on_request|at_login] [--remote]
 admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<why>" [--yes] [--remote]   # alone, D1069
-admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
+admin <env> app:settings <app id | publishable key> --login-methods google|email|google,email --reason "<why>" [--yes] [--remote]
+admin <env> scope:register [--client <google client id> …] [--allow-shared | --email-only] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
 admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
@@ -10043,7 +10150,8 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   for an account owner, and on the council path from the `scope_registered` event the passing vote logged (with
   `--approve-with`, in the same run; otherwise `owner:vote` prints it for the member whose vote passes it). The admin
   console's "Register a scope for this organisation" panel writes this command for an organisation ("Onboarding a
-  partner on testnet").
+  partner on testnet"). `--email-only` (D1228; without `--client` and `--allow-shared`, in an env with an email issuer on
+  chain): the scope has our email client and nothing else. "An email-only app" below has the steps.
 - `scope:add-email-client --scope <id>` (dev envs only, D253): adds the scope's email client `("email",
   "email:<id>")` with a locally minted client proof, signed by the scope's NEAR owner; prints the plan without
   `--yes`. Steps and checks: "Email login demo on sandbox-dev (batch 8a)" step 3.
@@ -10083,6 +10191,12 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
   reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration
   0048.
+- `app:settings <app> --login-methods google|email|google,email --reason "<why>" [--yes]` (D1228): the sign-in methods of
+  every app on the app's scope, in one write (all or none); a passkey stays. Alone, a dry run without `--yes`, refused
+  without a one-line reason. The rules are the API's (docs/api.md "Sign-in methods"); `email` and `google` alone need the
+  scope read on chain, and are refused when it can't be. Each app gets a `settings.changed`
+  row with `{ loginMethods, reason }`, and its contacts the email about sign-in changes. `app:create --login-methods` only
+  states what the new app gets anyway, and is refused when it doesn't fit the scope.
 
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin <env> scope:register --client <id>.apps.googleusercontent.com --allow-shared --owner-near <account> --yes
@@ -11938,19 +12052,17 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    `origins:` lists `http://localhost:5176` and nothing else (the `pending` line may still show after that time). If
    `origins:` is still empty after 10 minutes, stop.
 
-3. **Turn email sign-in on.** No admin command sets sign-in methods, so on a dev env it is the direct D1 update, as
-   for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's own setting is
-   enough:
+3. **Turn email sign-in on.** `s2` already has the email client, so the app's own setting is enough. The command sets
+   every app on `s2` (they share wallets); run it without `--yes` first to see which:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings "$HANA_LIVE_SMOKE_PUBLISHABLE_KEY" --login-methods google,email --reason "live smoke signs in by email" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
-   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
-   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   Both, although the test signs in by email only: the scope is shared with apps that have Google, and a wallet page from
+   before "Pages that open an app without Google" (above) refuses the settings of an app without it. Trouble there: the sign-in window closes after about a second with
    "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
@@ -12534,20 +12646,17 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    that is only for an env without an admin Worker), and they are in force 60 s later (`appChangeDelayMs`); `app:list
    --remote` shows them in force.
 5. **Turn email login on for the app.** An app's sign-in methods are its `login_methods`; the email client is the
-   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). The supported tool
-   is the partner console's **Email login** tab ("Partners turn email on themselves"), but Legacy apps has no console
-   members (the console refuses invites to `org_legacy`) and no admin CLI command sets it, so for a Legacy app on a dev
-   env the docs' own step is the direct D1 update ("Email login demo on sandbox-dev (batch 8a)" step 2, which did the
-   same for the hosted demo's app; "Partners turn email on themselves": direct D1 updates stay for dev envs):
+   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). A partner uses the
+   console's **Email login** tab ("Partners turn email on themselves"); Legacy apps has no console members (the console
+   refuses invites to `org_legacy`), so staff set it, for every app on `s2` together (without `--yes`: a dry run):
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <the Stamp Trail pk_test_ key> --login-methods google,email --reason "email sign-in for Stamp Trail" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
-   Undo: the same with `'google'`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
+   Undo: the same with `google`, for every app on `s2`; for this app alone, `app:suspend`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
    can sign in with Google, so judges and reviewers sign in **by email**.
 6. **Give the app its email share** (D793, "Judging week on sandbox-dev" under "Email issuer"): without it the app has
    its plan's 100 sign-in mails a day. Find its `app_…` id, add it to `emailIssuer` in `envs/sandbox-dev.json` (on a
@@ -13181,8 +13290,8 @@ On 2026-11-26 the NEAR relay's D793 values go back ("NEAR relay" above); the ema
 An owner of an app in the partner console opens **Email login**: step 1 turns it on for the app (fresh sign-in), step 2 proposes
 the scope's email client on chain (an on-chain owner of the scope; the console gets the proof from the issuer), it unlocks after
 the scope's timelock and anyone executes it. Off is one confirm on the same page. The issuer mints the partner proof without
-Access; a partner never needs the staff route `admin/client-proof`. The CLI's `scope:add-email-client` and direct D1 updates
-stay for dev envs.
+Access; a partner never needs the staff route `admin/client-proof`. Staff use the CLI:
+`scope:add-email-client` and `app:settings --login-methods`.
 
 Deploy order for batch 9, after merging (`pnpm verify --full` first): **API** migration `0015_link_usage.sql` then the API Worker;
 **issuer** migration `0004_email_daily.sql` (`wrangler d1 migrations apply` on the issuer's D1) then `gen` and deploy the issuer
@@ -13201,7 +13310,9 @@ kind (25 across the five kinds). Past that only the counters and logs record it:
 
 When an owner (or staff) changes an app's login methods, the alias and the org's security contacts get a mail of their own within the next
 5-minute run: "Email login turned on/off for <app>", what changed, and how to undo it. To undo: the app's Email login page in the console
-(any owner, at once, no fresh sign-in).
+(any owner, at once, no fresh sign-in). With several apps on one wallet, their sign-in methods change together: the partner
+suspends the app, or asks Journear (`app:settings --login-methods`), and the mail says so. One CLI change is one mail per
+app; its reason stays in the app's history.
 
 The issuer also counts per app in `email_daily`; `admin <env> retention:issuer` now deletes those past 24 months, and
 `email_webhook_events` (the webhook's dedupe keys) past 7 days.
@@ -13668,11 +13779,11 @@ Checklist, in order (each check before the next):
    Outside dev envs, and for the other staff calls: `emailIssuer.access` in the manifest (the Cloudflare Access
    application in front of `{url}/v1/email/admin/*` and the staff allowlist, D88), `email-issuer gen`, issuer deploy.
    Check: `POST {url}/v1/email/admin/client-proof` without Access is refused.
-2. **`login_methods` for the demo app** (D1; no CLI command yet). Find its id with `admin sandbox-dev app:list
-   --remote`, then
+2. **`login_methods` for the demo app**, and any other app on its scope. Find its id with `admin sandbox-dev app:list
+   --remote`, then (without `--yes`: a dry run)
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE id = '<demo app id>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <demo app id> --login-methods google,email --reason "email sign-in for the demo" --remote --yes
    ```
 
    Nothing changes for users yet: `GET /v1/app` lists email only once the scope holds its email client (step 3).
@@ -13711,7 +13822,7 @@ Checklist, in order (each check before the next):
    deploy:pages`, `run deploy`, then the demo (`apps/demo`, its own deploy). Check: `curl -sI {authOrigin}/login/email` shows `connect-src
    https://hana-id-email-issuer-sandbox-dev.tingtc.workers.dev https://hana-id-api-sandbox-dev.tingtc.workers.dev`;
    on the demo, "Sign in with email" → address → the mailed code → the wallet; "Sign in with Google" is unchanged.
-5. **Undo**: `UPDATE apps SET login_methods = 'google' …` turns email off at once (`GET /v1/app`, the issuer's
+5. **Undo**: step 2's command with `--login-methods google` turns email off at once, for every app on the scope (`GET /v1/app`, the issuer's
    `start` and the API all read it; an email token is then `403 login_method_disabled`). The scope's email client
    can stay (it serves nothing without `login_methods`) or go through `remove_client`.
 
@@ -13803,7 +13914,8 @@ Checklist, in order (each check before the next):
 6. **Watch**: the watchdog's link alarms (`link_threshold_reached`, `link_volume_high`, D200) count these links; a
    demo's handful is far under the thresholds. The issuer's request log for `google-match` carries the decision only (never an
    address).
-7. **Undo**: `UPDATE apps SET login_methods = 'google' …` stops email and every new link for the app at once. Links
+7. **Undo**: `app:settings <app id> --login-methods google` (step 2 of the batch 8a checklist) stops email and every new
+   link at once, for every app on the scope. Links
    already made stay (they are chain state); a pending one can be cancelled from the popup's banner at its owner's
    next sign-in. A wrong link is removed by the root's **Remove** banner (unlink), or by `POST /v1/link/unlink`.
 
@@ -15516,7 +15628,7 @@ Nothing is switched on: the fields are there from the first issuer deploy that c
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
 | `vault_unavailable` on a partner page (`data.reason`) | `csp_frame_src`: the page's CSP; `no_answer` (after one retry, about 3 s; `data.origin` is the page's origin: compare it with the app's origins in force, D427): the vault page refused the frame (origin not in force, key unknown or suspended, wrong env build) or its script didn't run; `frame_timeout` / `ready_timeout`: network or cold Workers, often right after a deploy (D262) | fix the origin or CSP; for timeouts, reload, and check the `vault_page` and `/v1/vault/unlock` latencies in the request log |
 | A login's `app` stage takes seconds (`pk_test_` timings) | the `GET /v1/app` the vault asked after `ready` was still out: `appServer*` say whether the API (D1, the registry views) or the network took the time (D261) | look at the `/v1/app` request log line's `phases` and `colo`; a stalled RPC view now fails after 8 s (every view, logins included) and `/v1/app` is asked once more |
-| `409 no_google_client` on `/v1/app` | scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
+| `409 no_google_client` on `/v1/app` | the app lists Google (with email on or not), and its scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
 | `admin`: "No wrangler config in apps/api" | `wrangler.jsonc` missing | `corepack pnpm --filter @hana-id/api run gen <env>` |
 | `admin user:*`: "No wrangler config in apps/email-issuer" | the issuer's `wrangler.jsonc` missing (local D1 only) | `corepack pnpm --filter @hana-id/email-issuer gen <env> --d1-id <issuer uuid>` |
 | `admin user:* --remote`: "No Cloudflare credentials" | not logged in to wrangler, and no `CLOUDFLARE_API_TOKEN` | `corepack pnpm --dir apps/email-issuer exec wrangler login` |

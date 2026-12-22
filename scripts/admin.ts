@@ -48,6 +48,7 @@ import {
   withRehearsalD1,
 } from './lib/admin-apps.ts';
 import { LEAD_TIMES_SQL, type ObservationRow, leadTimesReport } from './lib/admin-lead-times.ts';
+import { signInScopeFrom } from './lib/admin-sign-in.ts';
 import { appSettings, defaultAppSettingsDeps, settingsAppArg } from './lib/admin-settings.ts';
 import {
   type InstantSigninDeps,
@@ -94,6 +95,7 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …]
                 [--shared-wallet]  (a new test scope created marked as shared by several partners' apps: no auto-approve)
              [--plan free]   (--environment is required for a scope with no app yet; the key is pk_test_/pk_live_ by it)
+             [--login-methods google|email|google,email]   (by default the scope's other apps', or what a new scope takes)
   app:origins:add    --app <app id | publishable key> --origin <origin> [--origin …]   (staff proposals)
   app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …]   (immediate)
   app:suspend        --app <app id | publishable key>   (sets Hana's suspension bit; immediate)
@@ -118,7 +120,11 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                on a demoScopes scope without --allow-demo-scope (printed and recorded in the row); off always; needs migration 0048;
                a dry run without --yes; the reason goes in its app_changes row, passkey.login_on / passkey.login_off,
                which the partner reads)
-  scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
+               [--login-methods google|email|google,email --reason "<why>" [--yes]]   (alone: every app on the app's scope
+               together; refused when it would take email away by adding Google, turn Google off where someone may have
+               signed in or the scope still takes Google on chain, or add Google to an email-only app before the env's
+               addGoogleToEmailOnly is on; a dry run without --yes; the reason goes in each app's app_changes row)
+  scope:register [--client <google client id> …] [--allow-shared | --email-only] (--owner-near <account> | --owner-google <sub>) […]
                  [--member <council member>] [--approve-with <council member>] [--yes]
   scope:add-email-client --scope <scope id> [--yes]
                dev envs (local*, sandbox*) only, D253: adds the scope's email client ("email", "email:<scope>"): mints
@@ -257,6 +263,8 @@ ${USAGE_ROLLUP_USAGE}
              only read and count)
   --allow-shared  scope:register only: the app may log in through Hana's shared Google client; with it, --client is
                   optional (an app with no Google client of its own)
+  --email-only    scope:register only: a scope with our email client and nothing else, so its apps are email only. Its id
+                  is worked out first; if another scope is registered before it, nothing is registered: run it again
 
   Proposals (app:create's origins, app:origins:add, app:settings --raw-sign approval and a new --auto-approve policy)
   and announcements are refused with --remote until the deployed API reports the batch C3 schema (GET /v1/health
@@ -329,7 +337,7 @@ type Command = (typeof COMMANDS)[number];
 function appDeps(m: Manifest, remote: boolean): AppCmdDeps {
   return {
     d1: (statement) => d1Execute(m, statement, { remote }),
-    scopeOnChain: (scopeId) => scopeExists(m, scopeId),
+    scopeOnChain: async (scopeId) => signInScopeFrom(await tryView<unknown>(new NearRpc(m.rpc), m.signer, 'get_scope', { scope_id: scopeId })),
     now: () => Date.now(),
     log: (line) => console.log(line),
     actor: cliActor(),
@@ -383,15 +391,11 @@ async function usageAdminLedger(env: string, command = 'support:lookup'): Promis
 
 const ownerDeps = (m: Manifest) => ({ rpc: new NearRpc(m.rpc), log: (line: string) => console.log(line) });
 
-async function scopeExists(m: Manifest, scopeId: string): Promise<boolean> {
-  return (await tryView<unknown>(new NearRpc(m.rpc), m.signer, 'get_scope', { scope_id: scopeId })) !== null;
-}
-
 async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
-    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out', 'from', 'to'],
+    strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'login-methods', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out', 'from', 'to'],
     multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add', 'retire-exit-client'],
-    booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
+    booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'email-only', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
   });
   if (args.flag('help')) return void console.log(USAGE);
   const [envName, command, ...rest] = args.positionals;

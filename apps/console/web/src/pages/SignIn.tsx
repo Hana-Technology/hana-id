@@ -71,6 +71,7 @@ export function SignIn() {
         </Callout>
       )}
       <SignInButton label="Sign in with Google" />
+      <p className="auth-foot">You use Google to sign in here. Your users don’t have to.</p>
       <p className="auth-foot">No account yet? Ask an owner of your organisation, or Journear, to invite your Google address. The invite email has the link to use.</p>
     </AuthCard>
   );

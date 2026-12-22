@@ -190,11 +190,11 @@ for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a p
 its bundler set up for that.
 
 **npm.** Only an empty `0.0.0` is on npm: `@hana-id/core`, `web`, `react` and `sodax` hold no code there
-(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
-`SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
-2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then).
+(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, from npm: there is no GitHub pre-release (D1225, the Tech Lead
+2026-12-22; it amends D1195 and D1202). 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then.
 0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
-eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
+eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. 0.10.0 is called released, tagged and published only after Sonic's
+hand tests pass (D1225). Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
 The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
@@ -626,7 +626,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK, needed before Sodax can depend on it: decided 2026-12-21 (D1195): a GitHub pre-release (SDK 0.10.0, held for Sonic, D1202; 0.9.0 gets its tag but no pre-release), public npm later; `@hana-id/core` stays BUSL-1.1.
+- Publishing the SDK, needed before Sodax can depend on it: public npm under `@hana-id` from SDK 0.10.0 (held for Sonic, D1202), with no GitHub pre-release (D1225, 2026-12-22); 0.9.0 has its tag only; `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

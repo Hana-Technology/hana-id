@@ -10,9 +10,8 @@
   <body>
     <h1>Journear Passport smoke test: direct flow</h1>
     <p>
-      The in-page flow from before the vault: Google (openid only) → <code>POST /v1/sessions</code> →
-      <code>POST /v1/derive</code> → CKD decryption in this page. Kept as the split-flow baseline for the ship gate and
-      for key_index, client choice, revoke and replay tests; the <a href="./index.html">vault page</a> is the main one.
+      The in-page flow from before the vault: Google (openid only) → <code>POST /v1/login</code> → CKD
+      decryption in this page. Opens wallets that exist: make one on the vault page first. Kept for key_index, client choice, revoke and replay tests; the <a href="./index.html">vault page</a> is the main one.
       Shows public data only: no Google token, CKD secret or private key is ever displayed, logged, stored or sent
       anywhere but the API.
     </p>
@@ -52,7 +51,7 @@
       <dl id="result"></dl>
       <button id="derive-again" disabled>Derive again (counter + 1)</button>
       <button id="revoke" disabled>Revoke session</button>
-      <button id="replay-session" disabled>Replay last create_session</button>
+      <button id="replay-session" disabled>Replay the login</button>
       <button id="replay-derive" disabled>Replay last derive</button>
       <button id="restart" disabled>New session (change key index / app)</button>
     </section>
@@ -62,7 +61,7 @@
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Run</th><th>Google</th><th>create_session</th><th>derive_key</th><th>decrypt+verify</th><th>Total</th><th>create_session gas</th><th>derive_key gas</th></tr>
+            <tr><th>Run</th><th>Google</th><th>create_session (older runs)</th><th>login or derive_key</th><th>decrypt+verify</th><th>Total</th><th>create_session gas (older runs)</th><th>login or derive_key gas</th></tr>
           </thead>
           <tbody id="timings"></tbody>
         </table>

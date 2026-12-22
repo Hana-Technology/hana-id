@@ -3,7 +3,7 @@
 // `mainnetDemoSonic` and this build's 146 block): a bridge from Sonic to Base (a `route` on Sodax's wallet router) and
 // from Base to Sonic (a deposit on Base) show the demo's bridge line and are previewed; the approval before a bridge
 // from Sonic names its spender "your Sodax wallet on Sonic". Sonic's USDC is moved here from the list awaiting the Tech
-// Lead to Journear's list (as its checked row will be); today's lists keep it out, so the window reads none of it.
+// Lead to Journear's list (as its checked row now is); while held, the window reads none of it.
 // Nothing here touches a network.
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
@@ -20,7 +20,7 @@ import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remote
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
   // The lists as before the Tech Lead's check of 2026-12-22 (the six rows awaiting again), so this file moves its rows itself.
   const original = (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>());
-  // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row will move it.
+  // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row did.
   const address = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
   const sonic = { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] };
   const row = sonic[address]!;
@@ -212,7 +212,7 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
   });
 });
 
-describe('USDT, its three rows still awaiting the Tech Lead (today’s lists), under the Sonic switch', () => {
+describe('USDT, its three rows held awaiting the Tech Lead, under the Sonic switch', () => {
   it('every USDT bridge, and the approval of Sonic’s USDT to the router wallet: no bridge line, no USDT line', async () => {
     const ids: Record<string, number> = { sonic: 146, base: 8453, arbitrum: 42161 };
     const usdtApproval = { ...approval(sodaxSonicRouterWallet(ME)), to: '0x6047828dc181963ba44974801FF68e538dA5eaF9' };

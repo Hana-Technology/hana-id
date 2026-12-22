@@ -104,7 +104,7 @@ const show = (chainId: number, tx: TxFields, extra: Record<string, unknown> = SO
   return pageText();
 };
 
-describe('the user’s own router wallet with today’s token list', () => {
+describe('the user’s own router wallet with the Sonic rows held', () => {
   it('named in its row, but the tag and the token’s red box stay, as for every spender', () => {
     for (const spender of [DERIVED, sodaxSonicRouterWallet(OTHER), INTENTS, OTHER]) {
       const text = show(146, approval(spender));

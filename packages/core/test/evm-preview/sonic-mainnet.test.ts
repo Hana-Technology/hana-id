@@ -5,8 +5,8 @@
 // left unused, so the fee is that charge at the price; the blocks' miner is the zero address; 2^24 gas a transaction,
 // and a whole round under Sonic Labs' 40,000,000 a simulated call. A scripted Sonic node (fake-node.ts `sonicWorld`, as
 // chain 146, with mainnet's 50 gwei base fee) lies about one thing at a time, and each lie fails closed. Nothing
-// switches it on: the test-network paths, the probe-candidate path and every checked-in manifest still refuse 146, and
-// its Permit2 pin still awaits the Tech Lead. Nothing here touches a network.
+// switches it on: the test-network paths, the probe-candidate path and every checked-in manifest still refuse 146
+// (its Permit2 pin is re-derived by the Tech Lead). Nothing here touches a network.
 import { describe, expect, it } from 'vitest';
 import { KNOWN_EVM_MAINNETS, TEST_EVM_CHAINS } from '../../src/networks.ts';
 import {

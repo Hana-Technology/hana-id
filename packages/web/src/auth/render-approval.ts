@@ -1803,9 +1803,9 @@ export interface ApprovalRenderContext extends NearRenderContext {
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list: readonly ReviewedProgramCall[]; readonly notes: Readonly<Record<string, string>> };
   /**
    * A spender the page names in its "Who gets the permission" row (the staff mainnet demo on Sonic: the user's own Sodax
-   * wallet there, derived from the user's address by the page itself, never taken from the request). A request on
-   * Sonic gets no "What changes" card while Sonic's tokens await the Tech Lead; once one is listed, the card's "Who can
-   * spend it" row shows the address only, as it does for a verified contract.
+   * wallet there, derived from the user's address by the page itself, never taken from the request). With a Sonic
+   * token listed, an approval of it on Sonic gets a "What changes" card, whose "Who can spend it" row shows the address only, as
+   * it does for a verified contract.
    * Display only: the summary, its warnings and the preview read the request as before (`ownSpender` is what the
    * summary reads).
    */

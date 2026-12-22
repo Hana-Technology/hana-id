@@ -5023,11 +5023,11 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
 ```
 
 For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
-simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
-awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`
+(the pin is re-derived), and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
-Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
+Nothing in any env switches the preview on for 8453 or 146: no manifest has `evm.mainnet.preview`, and the `evm.preview` list refuses both.
 
 #### Sonic mainnet (146), the staff mainnet demo's
 
@@ -5051,8 +5051,7 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --orig
 
 A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
 16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
-at least one real transfer charged for its unused gas; `Permit2: the pinned code (…), awaiting the Tech Lead's
-re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
+at least one real transfer charged for its unused gas; `Permit2: the known code (…)` (the pin is re-derived); and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
@@ -6525,7 +6524,8 @@ Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNO
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
 swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
 (Bridged)"), Base's and Arbitrum's from Sodax's published package `@sodax/types` 2.4.0, by the Tech Lead's exception for
-tokens used only in Sodax routes that no issuer's page lists (no Tether or Base page lists either). So with the switch
+tokens used only in Sodax routes (neither Tether nor Base publishes Base's address; Tether's page doesn't list
+Arbitrum's, and USDT0's page that does now redirects to a domain that couldn't be explained). So with the switch
 on, USDT requests are read; without it (today, in every env), refused.
 
 Before each demo session on Sonic:

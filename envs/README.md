@@ -453,7 +453,7 @@ moved, as an estimate (`docs/architecture.md` "EVM transaction preview: the appr
   anywhere in the block is refused.
 
 `evm.mainnet.preview` (optional, D1212; testnet `local*`/`sandbox*` envs only; **off in every env**: no checked-in
-manifest has it, and today's Permit2 pins refuse it). The same preview in the staff mainnet demo's window, on the demo's
+manifest has it). The same preview in the staff mainnet demo's window, on the demo's
 mainnets: the twin of `solana.mainnet.preview`, in `evm.preview`'s shape (`docs/architecture.md` "EVM transaction
 preview: the approval window", "The staff mainnet demo's mainnets"; switching it on: `docs/operations.md` "The preview
 in the staff mainnet demo's window").

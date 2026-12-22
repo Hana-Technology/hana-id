@@ -1451,7 +1451,8 @@ list. `parseLabelDocument` is the strict parser of a
 and its code or Wasm hash; enumerations and an address book; per method a call's constraints, a verb from
 `PARTNER_VERBS`, a checked object phrase, an ordered sentence and typed fields) with `LABEL_LIMITS` and a stable code,
 path and plain message per refusal; `partnerTextProblem` is the one text rule for every piece of partner text (a Latin
-allowlist, no claim words, no Journear or reviewed-list names, no address- or amount-like runs, no "you", no jargon);
+allowlist, no claim words, no Journear or reviewed-list names (every listed token's symbol and name counts, on every
+network and in every env, so a label holding the word "wS" or "Wrapped Sonic" is refused), no address- or amount-like runs, no "you", no jargon);
 `labelRequestOf` reads a request from `decodeApprovalRequest`'s output (a pure helper beside the decoders, which are
 unchanged); `matchLabel` takes the document, the request and, for NEAR, the code hash (the vault's read, D900; a
 Soroban transaction's is its own footprint's, `sorobanFootprintCode`; missing means no match) and returns either the format, structured sentence parts and each field's true value with
@@ -4907,7 +4908,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   After the PR's review it also runs fee-carrying swaps whose approval is one below the intent plus its fee (alone
   and with each other broken field), and the clock an hour and a second before each deadline, an hour before, a
   second before and at it. The chain-reads fixture records which tokens are upgradeable proxies: USDC by Circle's
-  older slots (its `implementation()` and admin), USDT's EIP-1967 admin; USDC's awaiting row says so.
+  older slots (its `implementation()` and admin), USDT's EIP-1967 admin; USDC's row in `known-tokens.ts` says so.
 - **The watch.** The router is a record of the upgrade watch, `sodax-sonic-wallet-router` (proxy, its code hash, the
   implementation and its code hash, owner Sodax's Safe, no admin or beacon); `check-reviewed-programs` names "the
   Sonic router wallet" when it differs. A core test holds `SODAX_SONIC_ROUTER_READING` equal to it.
@@ -5095,7 +5096,7 @@ chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET
   network an entry covers; W7 red, as for any chain the listing lacks), and `liveSodaxRoute` covers none.
 - **The demo's floor.** `mainnet-demo.ts` keeps the swap's output as the reader named it: a Sonic payout's terms carry
   `outputToken`, and `sonicSwapFloor` values the output from the listing's `hub` entry for that token (by its own
-  `tokens` only; none listed yet, so it is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
+  `tokens` only: the four listed in `known-tokens.ts`; any other is `unlisted` and refused), at the book's live price for the entry's price asset (wS at S's, WETH at
   ETH's), as `liveSwapFloor` does, never at the entry's own price; a refusal while valuing it is the request's.
 - **The route from another network.** The deposit and its two hub calls are today's; only the intent's destination
   fields differ (`dstChain` 146, `outputToken` the Sonic token, `dstAddress` the user's 20 bytes, as `@sodax/sdk` 2.4.0
@@ -5162,7 +5163,7 @@ single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differen
 built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
 only the bridges to Sonic differ, and only with it).
 
-### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch, its three USDT rows awaiting the Tech Lead)
+### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch, its three USDT rows listed)
 
 The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
 Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault

@@ -1112,6 +1112,8 @@ describe('deploy:env: refusals before anything runs', () => {
     const pinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock });
     expect(pinned.out).not.toMatch(/REFUSED: .*evm\.mainnet\.preview/u);
     expect(pinned.out).not.toContain('awaits the Tech Lead');
+    // The run went all the way through: nothing else refused it either.
+    expect(pinned.code).toBe(0);
     const unpinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock, pins: { 84532: `0x${'a'.repeat(64)}`, 11155111: `0x${'a'.repeat(64)}` } });
     expect(unpinned.code).toBe(1);
     expect(unpinned.out).toContain('REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453');

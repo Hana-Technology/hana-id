@@ -75,7 +75,7 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
     expect(problems({ chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://other.soniclabs.com' } } })).toEqual(['evm.mainnet.preview.chains.146.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are https://soniclabs.com): two companies must agree']);
     expect(problems({ chains: { '146': sonic } }, 'staging')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet dev env (local*, sandbox*) only: staging is not one"]);
     expect(problems({ chains: { '146': sonic } }, 'sandbox-dev', 'mainnet')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet env only (network mainnet)"]);
-    // The pin check: 146 awaits the Tech Lead today, so the build, `gen api` and deploy refuse the block.
+    // The pin check: while 146's pin awaits the Tech Lead (a list passed here), the build, `gen api` and deploy refuse the block.
     expect(evmMainnetPreviewPinProblems({ name: 'sandbox-dev', network: 'testnet', evm: { mainnet: { preview: { chains: { '146': sonic } } } } }, { 146: PIN }, [421614, 8453, 146])).toEqual([
       'envs/sandbox-dev.json evm.mainnet.preview.chains.146: the Permit2 pin for chain 146 awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can\'t be switched on for that chain until then',
     ]);

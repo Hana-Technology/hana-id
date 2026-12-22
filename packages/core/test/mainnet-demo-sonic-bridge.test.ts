@@ -178,7 +178,7 @@ describe('without the Sonic switch, all of it is refused', () => {
     for (const b of TO_SONIC) expect(assess(subject(depositTx(b), b.chain === 'base' ? 8453 : 42161), { demo: MAINNET_DEMO, now: TO_SONIC_NOW }).ok, b.name).toBe(false);
   });
 
-  it('the Sonic config of today (Sonic’s USDC still awaiting the Tech Lead) refuses both directions and the approval', () => {
+  it('the held Sonic config (Sonic’s USDC awaiting the Tech Lead) refuses both directions and the approval', () => {
     expect(MAINNET_DEMO_WITH_SONIC.evm[146]!.sodaxRouter).toBe(SODAX_SONIC.walletRouter);
     expect(refusal(onSonic(txOf(fromSonic('Base')), { demo: MAINNET_DEMO_WITH_SONIC }))[0]).toBe('mainnet_demo_unpriced');
     expect(refusal(onSonic(approve(USDC, ROUTER_WALLET, 1n), { demo: MAINNET_DEMO_WITH_SONIC }))).toEqual(unpriced(`the token ${USDC}`));

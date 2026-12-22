@@ -7,7 +7,8 @@
 // it was read beside the entry. An address a third party lists (an explorer label, an aggregator, a blog) is left out.
 // One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED). And one standing exception,
 // the Tech Lead's: a token used only in Sodax routes that no issuer's page lists may cite Sodax's published package
-// (@sodax/types) as its source, once the Tech Lead has checked it (SODAX_TYPES_SPOKE_USDT: Base's and Arbitrum's USDT).
+// (@sodax/types) as its source, once the Tech Lead has checked it (SODAX_TYPES_SPOKE_USDT: Base's and Arbitrum's USDT;
+// for Arbitrum's, USDT0's page lists it but isn't relied on, as its row says).
 // And two rows whose source is their network's own page, not an issuer's, accepted by the Tech Lead: Sonic's USDT and
 // WETH, from Sonic Labs' contract addresses page.
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
@@ -96,7 +97,7 @@ const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/co
 /**
  * Sodax's packaged Base and Arbitrum USDT (`BASE_MAINNET`, `ARBITRUM_MAINNET`: USDT with these addresses and 6 decimals),
  * which the Sodax hub names back for its USDT vault's two spoke members (test/fixtures/sodax-usdt-vault-reads.json). The
- * source for both rows by the Tech Lead's rule for tokens used only in Sodax routes that no issuer's page lists.
+ * source for both rows by the Tech Lead's rule for tokens used only in Sodax routes.
  */
 const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
 const signedOff = (symbol: string, name: string, decimals: number, sources: readonly string[]): KnownTokenEntry =>
@@ -155,7 +156,9 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     }),
     // Arbitrum One. Its USDT (checked by the Tech Lead 2026-12-22) is USDT0, owned by the Safe USDT0's docs list; its
     // contract calls itself "USD₮0" and the window says "USDT", as Sodax's SDK shows it (the Tech Lead's answer,
-    // 2026-12-21). Tether's own page doesn't list it, so Sodax's package.
+    // 2026-12-21). Tether's own page doesn't list it. USDT0's docs page (docs.usdt0.to/technical-documentation/deployments)
+    // lists this address, but that domain now redirects to docs.tenet.network, which couldn't be explained, so the Tech
+    // Lead chose Sodax's package.
     42161: Object.freeze({ '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': usdc(), '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9': spokeUsdt() }),
     // Circle's page read again 2026-12-17 for its Avalanche C-Chain row (Sodax piece F4).
     43114: Object.freeze({ '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E': Object.freeze({ ...usdc(), read: READ_AVALANCHE }) }), // Avalanche C-Chain
@@ -164,7 +167,8 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     146: Object.freeze({
       // wS: Sonic Labs' page (Sonic Labs issues it). The Tech Lead looked at its verified code on sonicscan.
       '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': signedOff('wS', 'Wrapped Sonic', 18, [SONIC_LABS_CONTRACTS]),
-      // USDC: Circle's page, row "Sonic". An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
+      // USDC: Circle's address page, row "Sonic", read 2026-12-22. The row's date is that page's: Circle's decimals page, also
+      // cited, was not read again that day. An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
       '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_SIGNOFF }),
       // USDT: Sonic Labs' page, "USDT (Bridged)"; no page names an issuer, and the Tech Lead accepts this one as the source.
       '0x6047828dc181963ba44974801FF68e538dA5eaF9': signedOff('USDT', 'Tether USD', 6, [SONIC_LABS_CONTRACTS]),

@@ -407,7 +407,7 @@ describe('a first Google sign-in', () => {
     const { leg, pending } = await start(t);
     await leg.google();
     const { error } = await pending;
-    expect(error?.code).toBe('login_cancelled');
+    expect(error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
     expect(JSON.stringify(error)).not.toMatch(/google_|verified|other_/u);
     expect(await leg.notice(2)).toEqual({ t: 'stop', code: 'google_email_unverified' });
     expect(logins(b)).toHaveLength(1);
@@ -827,7 +827,7 @@ describe('every sign-in', () => {
     type Row = [string, Opts & { match?: (body: Record<string, unknown>, l: Leg) => unknown; method?: 'email' }, (l: Leg) => Promise<unknown>, string | null, 'cancelled' | 'unavailable'];
     const codeFirst = (body: Record<string, unknown>) => (body.confirmed ? { ...caseA, challenge: CHALLENGE } : caseA);
     const rows: Row[] = [
-      ['Google hasn’t confirmed the address', { login: () => refuse('google_address_needed'), match: () => ({ ...base, check: 'unsure', address: 'not_verified' }) }, async () => undefined, 'google_email_unverified', 'cancelled'],
+      ['Google hasn’t confirmed the address', { login: () => refuse('google_address_needed'), match: () => ({ ...base, check: 'unsure', address: 'not_verified' }) }, async () => undefined, 'google_email_unverified', 'unavailable'],
       ['the address asked for twice', { login: () => refuse('google_address_needed'), match: () => ({ ...base, check: 'unsure' }) }, async () => undefined, 'api_unavailable', 'unavailable'],
       ['the other sign-in, refused with a link too', { login: () => refuse('other_sign_in_has_wallet', { method: 'email' }), match: async (_b, l) => ({ ...caseA, googleHosted: true, emailToken: await l.linkToken(), linkImmediate: true }) }, async () => undefined, 'link_refused', 'cancelled'],
       ['Google-only: email was just used', { emailOff: true, login: () => refuse('other_sign_in_in_use', { method: 'email' }), match: () => ({ ...base, check: 'in_use' }) }, async () => undefined, 'sign_in_not_offered', 'cancelled'],
@@ -836,6 +836,8 @@ describe('every sign-in', () => {
       ['Google-only: linked, refused by the chain', { emailOff: true, login: (b) => (b.linkJwt ? apiError(422, 'link_refused', { reason: 'both_wallets' }) : hasEmail(b)), match: async (body, l) => (body.confirmed ? { ...caseA, googleHosted: true, emailToken: await l.linkToken(), linkImmediate: true } : caseA) }, link, 'link_refused', 'cancelled'],
       ['Google-only: a link token for something else', { emailOff: true, login: hasEmail, match: async (body, l) => (body.confirmed ? { ...caseA, googleHosted: true, emailToken: await l.emailToken(), linkImmediate: true } : caseA) }, link, null, 'cancelled'],
       ...(['email_code_invalid', 'email_challenge_expired', 'email_rate_limited', 'email_other_wallet', 'email_cancelled'] as const).map((e): Row => [`Google-only: ${e}`, { emailOff: true, login: hasEmail, match: codeFirst }, code(e), null, 'cancelled']),
+      ['the other sign-in waits to be linked', { login: () => refuse('link_pending'), match: () => ({ ...base, decision: 'pending', check: 'pending' }) }, async () => undefined, 'link_pending', 'cancelled'],
+      ['Google-only: the email waits to be linked', { emailOff: true, login: () => refuse('link_pending'), match: () => ({ ...base, decision: 'pending', check: 'pending' }) }, async () => undefined, 'link_pending', 'cancelled'],
       ['email-only: a Google wallet', { googleOff: true, method: 'email', login: () => refuse('other_sign_in_has_wallet', { method: 'google' }) }, async () => undefined, 'sign_in_not_offered', 'cancelled'],
       ['email-only: Google was just used', { googleOff: true, method: 'email', login: () => refuse('other_sign_in_in_use', { method: 'google' }) }, async () => undefined, 'sign_in_not_offered', 'cancelled'],
       ['email-only: "Yes" to the Google question', { googleOff: true, method: 'email', login: () => refuse('google_wallet_unknown') }, async (l) => (await l.notice(2), await l.answer(2, { choice: 'yes' }), await l.notice(4), l.answer(4, { error: 'email_cancelled' })), 'login_cancelled', 'cancelled'],
@@ -862,6 +864,88 @@ describe('every sign-in', () => {
       expect(last).toMatchObject(stop ? { t: 'stop', code: stop } : { t: 'stop' });
     });
 
+    /** "Link and continue" in a Google-only app, whose linked login `answer` answers. */
+    const linked = async (answer?: () => Answer) => {
+      let leg!: Leg;
+      const b = browser({ emailOff: true, login: (body) => (body.linkJwt ? answer?.() : refuse('other_sign_in_has_wallet', { method: 'email' })) });
+      b.backend.opened.add(hex(E));
+      b.backend.googleMatch = (async (body: { confirmed?: true }) => (body.confirmed ? { ...caseA, googleHosted: true, emailToken: await leg.linkToken(), linkImmediate: true } : caseA)) as never;
+      const t = await tab(b);
+      const s = await start(t);
+      leg = s.leg;
+      await leg.google();
+      await link(leg);
+      const { error } = await s.pending;
+      expect(logins(b).at(-1)).toHaveProperty('linkJwt');
+      return { error, t };
+    };
+    const stages = (t: Tab) => t.events.filter((e) => e.event === 'loginProgress').map((e) => (e.data as { stage: string }).stage);
+
+    it('Google-only: a linked sign-in that was cut off says only that the key could not be made', async () => {
+      const { error } = await linked(() => apiError(504, 'timeout'));
+      expect(error).toEqual({ code: 'derive_failed', message: 'The key derivation did not complete' });
+    });
+
+    it.each([
+      ['a token the API refused', 401, 'invalid_token', 'token_invalid'],
+      ['a sign-in method the app turned off', 403, 'login_method_disabled', 'login_method_unavailable'],
+    ] as const)('Google-only: %s is the API’s own answer, not hidden', async (_what, status, code, page) => {
+      expect((await linked(() => apiError(status, code, { requestId: 'req-0001-abcd' }))).error?.code).toBe(page);
+    });
+
+    it('`linking`, and `chain` after it, are told only to an app with email login', async () => {
+      const only = await linked();
+      expect(only.error).toBeUndefined();
+      expect(stages(only.t).filter((x) => x === 'linking' || x === 'chain')).toEqual(['chain']);
+      let leg!: Leg;
+      const b = browser({ login: (body) => (body.linkJwt ? undefined : refuse('other_sign_in_has_wallet', { method: 'email' })) });
+      b.backend.opened.add(hex(E));
+      b.backend.googleMatch = async () => ({ ...caseA, googleHosted: true, emailToken: await leg.linkToken(), linkImmediate: true });
+      const t = await tab(b);
+      const s = await start(t);
+      leg = s.leg;
+      await leg.google();
+      expect((await s.pending).error).toBeUndefined();
+      expect(stages(t).filter((x) => x === 'linking' || x === 'chain')).toEqual(['chain', 'linking', 'chain']);
+    });
+
+    it.each(['google_address_needed', 'match_first'] as const)('%s says nothing about another sign-in: a failure after it is as it was', async (code) => {
+      const b = browser({ login: (_body, n) => (n === 1 ? refuse(code) : apiError(409, 'identity_linked')) });
+      const t = await tab(b);
+      const { leg, pending } = await start(t);
+      // The access token comes later, so the login goes out ahead of google-match.
+      await leg.google({ slot1: false });
+      await until(() => logins(b).length === 1, 'the first login');
+      await leg.slot1();
+      expect((await pending).error).toMatchObject({ code: 'login_method_unavailable', data: { reason: 'identity_linked' } });
+      expect(logins(b)).toHaveLength(2);
+    });
+
+    it.each([
+      ['the other sign-in was just used', { emailOff: true }, 'other_sign_in_in_use', { method: 'email' }, base],
+      ['the other sign-in waits to be linked', {}, 'link_pending', {}, base],
+      ['Google hasn’t confirmed the address', {}, 'google_address_needed', {}, { ...base, address: 'not_verified' }],
+    ] as const)('refused once the window had left (%s): the page and the card get a failure, never a cancel nobody made', async (_what, o, code, more, m) => {
+      const b = browser({ ...o, login: async () => (await gate, refuse(code, more)) });
+      let free!: () => void;
+      const gate = new Promise<void>((r) => (free = r));
+      b.backend.googleMatch = () => ({ ...m, check: 'clear' });
+      const t = await tab(b);
+      const { leg, pending } = await start(t);
+      const v = t.vault as unknown as { signinCards: { get(k: unknown): { failed: (c: string, r?: unknown) => void } | undefined }; pending: { windowReleased: boolean } };
+      const card = v.signinCards.get(v.pending)!;
+      const cards: string[] = [];
+      const real = card.failed.bind(card);
+      card.failed = (c, r) => (cards.push(c), real(c, r));
+      const signIn = v.pending;
+      await leg.google();
+      expect((await leg.notice(2)).t).toBe('leave');
+      expect(signIn.windowReleased).toBe(true);
+      free();
+      expect((await pending).error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
+      expect(cards).toEqual(['api_unavailable']);
+    });
+
     it('with the check off, a refused link keeps its code and reason, as before', async () => {
       let leg!: Leg;
       const b = browser({ on: false, login: () => apiError(422, 'link_refused', { reason: 'both_wallets' }) });
@@ -873,6 +957,14 @@ describe('every sign-in', () => {
       await leg.google();
       expect((await s.pending).error).toMatchObject({ code: 'link_refused', data: { reason: 'both_wallets' } });
       expect(logins(b)).toHaveLength(1);
+    });
+
+    it('with the check off, a waiting link keeps its code, as before', async () => {
+      const b = browser({ on: false, login: () => refuse('link_pending') });
+      const t = await tab(b);
+      const { leg, pending } = await start(t);
+      await leg.google();
+      expect((await pending).error).toMatchObject({ code: 'link_pending' });
     });
   });
 

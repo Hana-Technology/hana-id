@@ -988,11 +988,15 @@ type AuthParams = {
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
+/** The plain `derive_failed`. */
+const DERIVE_FAILED_MESSAGE = 'The key derivation did not complete';
 /** The plain cancel, as a person's own "Cancel" gives it. */
 const cancelled = () => fail('login_cancelled', 'The sign-in was cancelled');
 /** `forPage`: errors that say something about a person's other sign-in, and those only an email step can give. */
 const TELLS_OF_LINKS: ReadonlySet<unknown> = new Set(['link_refused', 'link_pending', 'login_method_unavailable']);
-const TELLS_OF_EMAIL: ReadonlySet<unknown> = new Set(['login_cancelled', 'token_invalid', 'code_invalid', 'challenge_expired']);
+const TELLS_OF_EMAIL: ReadonlySet<unknown> = new Set(['login_cancelled', 'code_invalid', 'challenge_expired']);
+/** The email step gives these too, but with the API's request ID they are the API's own answer, about nothing of the kind. */
+const TELLS_OF_EMAIL_UNLESS_API: ReadonlySet<unknown> = new Set(['token_invalid', 'rate_limited']);
 
 /** The app offers no Google (core `isAppConfig`: `google` is null only then), so nothing may go to Google for it. */
 const noGoogle = (): VaultError => fail('login_method_unavailable', 'Google sign-in is not available for this app');
@@ -2628,7 +2632,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       st.ahead = oneWallet && fresh && who.ref.provider === 'google' && st.ask !== null && !st.asked && st.ask.settled === null;
 
       // Step 9: the chain.
-      if (round === 1 || link) ctx.progress('chain');
+      // Again only after `linking`, which an app without email login never hears.
+      if (round === 1 || (link && this.emailOffered)) ctx.progress('chain');
       const linked = link !== null;
       const goOn = (inFlight: boolean): void => {
         if (letGo) return;
@@ -2698,6 +2703,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         break;
       } catch (e) {
         inFlight = false;
+        if (oneWallet) this.pendingTells(e);
         if (!(e instanceof NewWalletRefused)) throw e;
         const google = st.who;
         await this.refused(
@@ -3083,7 +3089,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       return { result: await chain.combined().finally(pairing.stop), appKey, chain, pairing };
     };
     const { result, appKey, chain, pairing } = await sendLogin(false).catch(async (e: unknown) => {
+      if (mayAsk) this.pendingTells(e);
       if (!(e instanceof NewWalletRefused)) throw e;
+      this.checked = true;
       this.told = true;
       const refused = (): VaultError => fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(e.refusal.from);
       // Only the backup's address can be refused here (nothing was sent to NEAR): never signed up without it.
@@ -4125,6 +4133,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * decides). Where linking can't be done the window points to the person's own wallet page, and the sign-in ends there.
    */
   private async linkAsk(google: Who, match: GoogleMatch, accessToken: string | null, commitment: MatchRequest['commitment']): Promise<LinkPlan | null> {
+    this.checked = true;
     this.told = true;
     if (!match.linkable || !accessToken) return this.cantLink();
     const asked = await this.askWindow({ t: 'link_ask', canLink: true });
@@ -4169,19 +4178,41 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return err && this.windowStop?.err === err ? this.windowStop.notice : super.stopFor(err);
   }
 
-  /** The check before a new wallet has said something about this person's other sign-in. */
+  /** The check before a new wallet stopped this sign-in at least once. */
+  private checked = false;
+  /** It has said something about this person's other sign-in. */
   private told = false;
+
+  /** `link_pending` from POST /v1/login while the check is on: it may be the other sign-in with this address that waits. */
+  private pendingTells(e: unknown): void {
+    if (!(e instanceof VaultError) || e.code !== 'link_pending') return;
+    this.checked = true;
+    this.told = true;
+  }
+
+  /** `forPage`: whether `e` would tell the page how else this person signs in. */
+  private tells(e: VaultError): boolean {
+    if (!this.told) return false;
+    // The app's own setting, not the person's: its sign-in method was turned off meanwhile.
+    if (e.data?.api === '403 login_method_disabled') return false;
+    if (TELLS_OF_LINKS.has(e.code)) return true;
+    return !this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (TELLS_OF_EMAIL_UNLESS_API.has(e.code) && e.requestId === null));
+  }
 
   /**
    * What the partner's page gets for a sign-in that failed. Once the check has said something about the person's other
    * sign-in, an error about links or methods would tell the page how else that person signs in (in an app without email
-   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason.
-   * Before that, and so always while the check is off, every error is as it was.
+   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason. A
+   * window already let go shows nothing, so the page (and the card in it) gets a failure it can show instead. Before the
+   * check stopped the sign-in, and so always while it is off, every error is as it was.
    */
   private forPage(e: unknown): unknown {
-    if (!this.told || !(e instanceof VaultError) || e === this.abortError) return e;
-    const hide = TELLS_OF_LINKS.has(e.code) || (!this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (e.code === 'rate_limited' && e.requestId === null)));
-    const plain = hide ? cancelled() : e.code === 'api_unavailable' ? fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId) : null;
+    if (!this.checked || !(e instanceof VaultError) || e === this.abortError) return e;
+    const tells = this.tells(e);
+    let plain: VaultError | null = null;
+    if (tells && !this.windowReleased) plain = cancelled();
+    else if (tells || e.code === 'api_unavailable') plain = fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId);
+    else if (this.told && e.data?.reason === 'link_restart') plain = fail('derive_failed', DERIVE_FAILED_MESSAGE).fromRequest(e.requestId);
     if (!plain) return e;
     this.windowStop = { notice: this.stopFor(e), err: plain };
     return plain;
@@ -4199,7 +4230,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    */
   private async refused(r: Refusal, st: TokenRound, askNow: () => MatchAsk | null, match: (ask: MatchAsk) => Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }>, emailAgain: (token: string) => Promise<Who>): Promise<void> {
     const tryAgain = () => fail('api_unavailable', 'The sign-in could not finish; try again').fromRequest(r.from);
-    this.told = true;
+    this.checked = true;
+    // Those two say nothing about another sign-in: only that Google's address, or google-match, was still missing.
+    if (r.code !== 'google_address_needed' && r.code !== 'match_first') this.told = true;
     const wasAhead = st.ahead;
     st.ahead = false;
     st.refusals += 1;
@@ -4220,7 +4253,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
     switch (r.code) {
       case 'google_address_needed':
-        if (this.matched?.address === 'not_verified') throw this.stopWith('google_email_unverified', fail('login_method_unavailable', 'Google has not confirmed this account’s email').fromRequest(r.from));
+        if (this.matched?.address === 'not_verified') throw this.stopWith('google_email_unverified', fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(r.from));
         if (!google || st.addressAgain) throw tryAgain();
         st.addressAgain = true;
         return;
@@ -6849,7 +6882,7 @@ export class LoginChain {
         if ((e.code === 'timeout' || e.code === 'near_error' || e.code === 'relayer_unavailable') && e.nearTx) {
           const result = ckdResultOf((await this.poll(e.nearTx, TX_POLL_FOR_MS)) ?? { kind: 'pending' });
           if (result) return result;
-          throw fail('derive_failed', 'The key derivation did not complete');
+          throw fail('derive_failed', DERIVE_FAILED_MESSAGE);
         }
         if (e.code === 'ckd_failed') throw fail('ckd_failed', 'The key derivation failed; sign in again');
         if (NOT_EXECUTED.has(e.code)) throw fail('api_unavailable', 'The Journear relayer is unavailable');

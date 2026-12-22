@@ -1541,7 +1541,9 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   if (!checked.ok) return checked.response;
   const { app, commitment: sc, googleSub, info, now, emailClient } = checked.value;
   // Written here, whatever becomes of the login: google-match runs before or beside it. "A refused or cancelled login is
-  // never recorded" holds for google-record only, which the wallet page sends after a login that succeeded.
+  // never recorded" holds for google-record only, which the wallet page sends after a login that succeeded. One exception:
+  // an issuer older than the wallet page refuses google-match in an app without email login, and the page then sends
+  // google-record at once, beside the login.
   recordGoogleSignIn(ctx, checked.value);
 
   // Only a Google-verified address can match (D119); the address lives in this call (and the directory) only.

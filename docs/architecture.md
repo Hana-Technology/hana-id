@@ -4503,8 +4503,10 @@ every screen are as before; the only new request is the head start (`google-seen
 
    A method the app doesn't offer is never named with a button: the window says that this email can't sign in here yet. The
    partner's page never learns the reason: once the check has said something about the person's other sign-in, an error
-   about links, methods or the email step reaches it as the plain `login_cancelled`, any other failure of the check as
-   `api_unavailable` with no reason (`forPage`). An app without email login doesn't hear `loginProgress` `linking` either.
+   about links, methods or the email step reaches it as the plain `login_cancelled` (`api_unavailable` when the window had
+   already left), any other failure of the check as `api_unavailable` with no reason (`forPage`). `google_address_needed`
+   and `match_first` say nothing about another sign-in: only their own failure is made plain. An app without email login
+   hears `loginProgress` `chain` once per attempt and never `linking`.
 4. **An app without email** never shows an email sign-in. "Link and continue" calls google-match again with
    `confirmed: true`, which may answer with a code to type; **No** goes back to the sign-in choices, with no wallet. Where
    the two can't be joined, the window points to Passport Home (`/home`).

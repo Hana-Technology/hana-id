@@ -178,7 +178,10 @@ describe('scope:register --email-only', () => {
     const sent = chain.sent.length;
     const err = await vote(0, ['--member', B, '--yes']).then(() => '', (e: Error) => e.message);
     expect(err).toContain('names scope sc, but the next scope is now sd');
+    // Rejecting takes two of the three members, and A may still vote.
+    expect(err).toContain('It takes 2 members, one command each:');
     expect(err).toContain(`owner:vote 0 --member ${B} --reject --yes`);
+    expect(err).toContain(`owner:vote 0 --member ${A} --reject --yes`);
     expect(err).toContain('Run scope:register --email-only again');
     expect(chain.sent).toHaveLength(sent);
     await vote(0, ['--member', B, '--reject', '--yes']);
@@ -187,6 +190,27 @@ describe('scope:register --email-only', () => {
     out = [];
     await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), deps());
     expect(text()).toContain('Registered scope: sd (proposal #1)');
+  });
+
+  it('stale after one approval: the two members who haven’t voted must reject it; with too few left, it is left alone', async () => {
+    const C = council.members[2]!;
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
+    await vote(0, ['--member', A, '--yes']);
+    fill(13);
+    const err = async (member: string) => vote(0, ['--member', member, '--yes']).then(() => '', (e: Error) => e.message);
+    const first = await err(B);
+    expect(first).toContain('It takes 2 members, one command each:');
+    for (const x of [B, C]) expect(first).toContain(`owner:vote 0 --member ${x} --reject --yes`);
+    expect(first).not.toContain(`--member ${A} --reject`);
+    await vote(0, ['--member', B, '--reject', '--yes']);
+    const second = await err(C);
+    expect(second).toContain('Reject this proposal:');
+    expect(second).toContain(`owner:vote 0 --member ${C} --reject --yes`);
+    expect(second).not.toContain(`--member ${B} --reject`);
+    // A 3-of-3 council with one approval in can't reject any more.
+    const dao = chain.daos.get(council.dao)!;
+    dao.policy = { ...dao.policy, default_vote_policy: { ...dao.policy.default_vote_policy, threshold: [5, 6] } };
+    expect(await err(C)).toContain('Too few members are left to reject this proposal. Leave it');
   });
 
   it('a vote in time passes, and prints the id', async () => {

@@ -101,8 +101,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   (plus 1 s) re-reads the app once (`useReloadAtNextEffect`); the answer sets the next timer, if any. No polling.
 - **Getting started**, step 4: the client snippet (and its Copy) names this console's environment, `GET /api/me`
   `envName` (the manifest's `name`, what `createHana({ environment })` takes, `docs/integration.md` section 3); without a
-  usable name, the placeholder and where to find it. Step 3 keeps `<version>` in the tarball names: the console is
-  deployed apart from SDK releases, so it can't know which release Journear sent (D703).
+  usable name, the placeholder and where to find it. Step 3 installs from npm by name, with no version: the console is
+  deployed apart from SDK releases.
 - **Email login** (`pages/app/EmailLogin.tsx`): a Status badge (**Off**, **One step left**, **Waiting period**,
   **Ready to execute**, **On**, or **Unknown** when the chain can't be read) and, until it is on, two steps. Step 1, "Turn email login on for
   this app", is the app's setting through a fresh sign-in (in force at once). Step 2, "Add email sign-in to your wallet

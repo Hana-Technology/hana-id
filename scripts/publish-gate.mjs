@@ -38,7 +38,7 @@ function coversReleaseTags(ruleset) {
  * Problems with the tag rulesets: together the active tag rulesets covering `sdk-v*` must hold creation, update and
  * deletion. A ruleset's bypass list is returned only to someone who can edit it, which this job's token can't be: when
  * present, every entry must be the repository admin role (5) or an organisation admin; when absent it can't be checked
- * here (release day step 1 checks it). The job's own token must not be able to bypass.
+ * here (the npm set-up checks it by hand). The job's own token must not be able to bypass.
  * @param {unknown} rulesets each GET …/rulesets/{id} for the repository's tag rulesets; null when unreadable.
  * @returns {string[]}
  */

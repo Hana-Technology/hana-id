@@ -9622,9 +9622,12 @@ Fixed:
   risk:** an admin credential defeats all three, since an admin can bypass the ruleset, edit the environment, and
   approve their own run (self-review is allowed, as the Tech Lead is the only reviewer). That includes the Tech Lead's
   local `gh` token, which the deploy console and agents use: anything running with it could push an `sdk-v*` tag and
-  approve the publish. The mitigations are the Tech Lead's own: approve only a run they started, for a tag they made. **Still to do
-  by a person before publishing**: the three settings and the trusted publishers (`docs/operations.md` "Releasing the
-  SDK packages", "Release day").
+  approve the publish. The mitigations are the Tech Lead's own: approve only a run they started, for a tag they made. **The names on
+  npm are created by hand** with an empty `0.0.0` of each package (`scripts/npm-placeholder.mjs` packs them; it never
+  publishes and reads no npm settings), so no version with code is ever published outside the workflow, and "disallow
+  tokens" is on from that day (D1221). A trusted publisher's link is made on the release day: npm drops one that
+  hasn't published within 2 days. **Still to do by a person before publishing**: the three settings, the names and the
+  trusted publishers (`docs/operations.md` "npm set-up, once" and "Publish a version to npm").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy
   checks the code hash on chain against the wasm it sent (upgrades already did). Outside dev envs new code must be a

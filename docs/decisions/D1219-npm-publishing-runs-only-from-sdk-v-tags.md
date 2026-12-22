@@ -26,3 +26,4 @@
 - Address impact: **none**.
 
 Amends: D1195
+Superseded by: D1221: the first publish of each package is an empty `0.0.0` by hand, and 0.10.0 comes from the workflow with provenance (was: the first version by hand from a checkout of the tag)

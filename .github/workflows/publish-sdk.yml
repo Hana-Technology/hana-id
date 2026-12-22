@@ -9,6 +9,8 @@ name: Publish SDK packages
 #     and the tag ruleset is active (the gate fails the run otherwise);
 #   - each package's trusted publisher on npmjs.com names this repository, this file and the npm-publish environment
 #     (npm trusted publishing: an OIDC identity, no token; an NPM_TOKEN repository or organisation secret fails the run).
+# The names exist on npm as empty 0.0.0 placeholders (scripts/npm-placeholder.mjs, published once by hand, since npm
+# links a trusted publisher only to a package that exists); every version with code is published from here.
 # Dry run is the default. Provenance (--provenance, signed through this job's OIDC token) needs a public source
 # repository; see docs/operations.md.
 on:
@@ -191,6 +193,12 @@ jobs:
             t="packs/hana-id-$p-$VERSION.tgz"
             inner=$(tar -xzOf "$t" package/package.json | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write(`${j.name}@${j.version}`)')
             [ "$inner" = "@hana-id/$p@$VERSION" ] || { echo "::error::$t holds $inner, not @hana-id/$p@$VERSION"; exit 1; }
+            # Only the empty 0.0.0 that created the name is on npm yet: the first real version must take latest from it.
+            case "$VERSION" in *-*) ;; *)
+              if [ "$DIST_TAG" != latest ] && [ "$(npm view "@hana-id/$p" dist-tags.latest 2>/dev/null || true)" = 0.0.0 ]; then
+                echo "::error::latest of @hana-id/$p is still the empty 0.0.0: run again with dist_tag latest"; exit 1
+              fi ;;
+            esac
             integrity="sha512-$(openssl dgst -sha512 -binary "$t" | base64 -w0)"
             published=$(npm view "@hana-id/$p@$VERSION" dist.integrity 2>/dev/null || true)
             if [ -n "$published" ]; then

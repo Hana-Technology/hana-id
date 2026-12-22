@@ -7,6 +7,7 @@ import { loadEnv, type Manifest } from '@hana-id/env';
 import { KeyPair } from '@near-js/crypto';
 import { ownerVoteCmd } from '../lib/admin-owner.ts';
 import { registeredScopeId, scopeRegister } from '../lib/admin-scope.ts';
+import { nextScopeId } from '../lib/admin-scope-id.ts';
 import { parseCli } from '../lib/cli.ts';
 import { sendOwnerCall } from '../lib/owner-tx.ts';
 import { writeCouncilKey } from '../lib/council.ts';
@@ -43,7 +44,7 @@ beforeEach(() => {
   chain.initV2({ owner: council.dao, governance_delay_ms: 60_000 });
 });
 
-const cli = (argv: string[]) => parseCli(argv, { strings: ['member', 'approve-with'], multiple: ['client', 'owner-near', 'owner-google'], booleans: ['yes', 'allow-shared', 'reject'] });
+const cli = (argv: string[]) => parseCli(argv, { strings: ['member', 'approve-with'], multiple: ['client', 'owner-near', 'owner-google'], booleans: ['yes', 'allow-shared', 'email-only', 'reject'] });
 const deps = () => ({ rpc: () => chain.rpc(), log: (l: string) => out.push(l), home: roots.home, secretsRoot: roots.secretsRoot });
 const text = () => out.join('\n');
 
@@ -128,5 +129,88 @@ describe('a foreign contract logging a look-alike event', () => {
     const id = Object.keys(chain.scopes)[0]!;
     expect(text()).toContain(`Registered scope: ${id}`);
     expect(text()).not.toContain('sfake');
+  });
+});
+
+describe('scope:register --email-only', () => {
+  const EMAIL_ARGS = ['--email-only', '--owner-google', SUB_1, '--member', A];
+  /** Scopes s1 … up to (not including) `next`, as the contract would have them, and the email issuer with a key. */
+  const fill = (next: number) => {
+    for (let n = 1; n < next; n++) chain.scopes[`s${n.toString(36)}`] ??= { id: `s${n.toString(36)}`, owners: [], clients: [], allow_shared: true };
+    chain.nextScope = next;
+  };
+  beforeEach(() => {
+    fill(12);
+    chain.issuersByProvider.email = { provider: 'email', iss_values: ['https://email.example'] } as never;
+    chain.selfIssued.email = { provider: 'email', signers: [], required: 1 };
+    chain.issuerKeys.email = [{ kid: 'k', n: 'n', e: 'AQAB' }];
+  });
+  const vote = (id: number, argv: string[]) =>
+    ownerVoteCmd(m, String(id), cli(argv), { rpc: { ...chain.rpc(), accessKeys: async () => [], account: async () => null }, log: (l: string) => out.push(l), home: roots.home, secretsRoot: roots.secretsRoot, now: () => chain.now } as never);
+
+  it('works the next id out, whatever it is, and registers our email client alone with shared login off', async () => {
+    for (const next of [1, 2, 3, 12, 36, 37, 200]) {
+      chain.scopes = {};
+      fill(next);
+      expect(await nextScopeId(chain.rpc(), m.signer), String(next)).toBe(`s${next.toString(36)}`);
+    }
+    chain.scopes = {};
+    fill(36);
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), deps());
+    expect(chain.scopes.s10).toEqual({ id: 's10', owners: [{ Oidc: { provider: 'google', sub: SUB_1 } }], clients: [['email', 'email:s10']], allow_shared: false });
+    expect(text()).toContain('Logins: by email only, from the first minute. The new scope is s10');
+    expect(text()).toContain('Registered scope: s10');
+  });
+
+  it('a dry run sends nothing; refused with a Google client or shared login, and where email isn’t set up', async () => {
+    await scopeRegister(m, cli(EMAIL_ARGS), deps());
+    expect(chain.sent).toEqual([]);
+    for (const extra of [['--allow-shared'], ['--client', CLIENT]]) await expect(scopeRegister(m, cli([...EMAIL_ARGS, ...extra]), deps())).rejects.toThrow('--email-only goes without');
+    await expect(scopeRegister({ ...m, emailIssuer: undefined } as Manifest, cli(EMAIL_ARGS), deps())).rejects.toThrow('no emailIssuer');
+    chain.issuerKeys = {};
+    await expect(scopeRegister(m, cli(EMAIL_ARGS), deps())).rejects.toThrow('The email issuer and its key are not on');
+  });
+
+  it('another scope registered before the votes: the vote isn’t cast, nothing is registered, and it says what to run', async () => {
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
+    expect(text()).toContain('Vote soon');
+    fill(13);
+    const sent = chain.sent.length;
+    const err = await vote(0, ['--member', B, '--yes']).then(() => '', (e: Error) => e.message);
+    expect(err).toContain('names scope sc, but the next scope is now sd');
+    expect(err).toContain(`owner:vote 0 --member ${B} --reject --yes`);
+    expect(err).toContain('Run scope:register --email-only again');
+    expect(chain.sent).toHaveLength(sent);
+    await vote(0, ['--member', B, '--reject', '--yes']);
+    expect(chain.sent).toHaveLength(sent + 1);
+    // Run again: a new proposal under the new id, not the old one.
+    out = [];
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), deps());
+    expect(text()).toContain('Registered scope: sd (proposal #1)');
+  });
+
+  it('a vote in time passes, and prints the id', async () => {
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
+    await vote(0, ['--member', A, '--yes']);
+    await vote(0, ['--member', B, '--yes']);
+    expect(text()).toContain('Registered scope: sc');
+  });
+
+  it('the id taken while the command runs: it fails cleanly and says to run it again', async () => {
+    const rpc = chain.rpc();
+    const racing = { ...rpc, sendTx: (async (...a: Parameters<typeof rpc.sendTx>) => (fill(13), rpc.sendTx(...a))) as typeof rpc.sendTx };
+    const err = await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), { ...deps(), rpc: () => racing }).then(() => '', (e: Error) => e.message);
+    expect(err).toContain('names scope sc, but the next scope is now sd');
+    expect(err).toContain('Run scope:register --email-only again');
+    expect(Object.values(chain.scopes).some((s) => JSON.stringify(s.clients).includes('email'))).toBe(false);
+  });
+
+  it('the last vote loses the race: the failed proposal says nothing was registered', async () => {
+    await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
+    await vote(0, ['--member', A, '--yes']);
+    const rpc = chain.rpc();
+    const racing = { ...rpc, accessKeys: async () => [], account: async () => null, sendTx: async (...a: Parameters<typeof rpc.sendTx>) => (fill(13), rpc.sendTx(...a)) };
+    await ownerVoteCmd(m, '0', cli(['--member', B, '--yes']), { rpc: racing, log: (l: string) => out.push(l), home: roots.home, secretsRoot: roots.secretsRoot, now: () => chain.now } as never);
+    expect(text()).toContain('its call failed (status Failed). Nothing was registered. Run scope:register --email-only again');
   });
 });

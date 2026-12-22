@@ -7,7 +7,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { policyId } from '@hana-id/core/policy';
-import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core';
+import { SHARED_WALLET_NO_AUTO_APPROVE, type SignInScope } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type AppCmdDeps, appChangesAnnounce } from '../lib/admin-apps.ts';

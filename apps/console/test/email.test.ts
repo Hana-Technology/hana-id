@@ -2,7 +2,7 @@
 // the deliverability, a viewer, another org's app, NEAR down), turning email on (a fresh sign-in, through updateSettings)
 // and off (the kill switch: a second click, a frozen org too), and the scope's email client as an owner action (the
 // issuer mints the proof, a fresh sign-in sends it; refused when it can't work).
-import { ownerActionNonce } from '@hana-id/console-core';
+import { SIGN_IN_EMAIL_STAYS, SIGN_IN_LAST_METHOD, SIGN_IN_NO_GOOGLE_YET, ownerActionNonce } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
@@ -104,6 +104,47 @@ describe('turning email on and off (D444)', () => {
     const off = await postAs(frozen, `/api/orgs/${frozen.org}/apps/${app2.id}/off`, { what: 'email', expectedVersion: v });
     expect(off.status).toBe(200);
     expect((await loginMethods(app2.id))!.m).toBe('google');
+  });
+});
+
+describe('an app that offers email alone', () => {
+  const params = (appId: string, loginMethods: string) => ({ kind: 'app.settings', params: { appId, loginMethods } });
+  const refusal = async (m: Awaited<ReturnType<typeof member>>, body: unknown) => {
+    const r = await postAs<{ error: { code: string; message: string } }>(m, `/api/orgs/${m.org}/actions`, body);
+    return [r.status, r.body.error?.message];
+  };
+  async function emailOnly() {
+    const { m, app } = await ownerWithApp();
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]], allow_shared: false });
+    await hot.prepare("UPDATE apps SET login_methods = 'email' WHERE id = ?").bind(app.id).run();
+    return { m, app };
+  }
+
+  it('Google turned off by a fresh sign-in, on a scope that takes no Google and nobody has used', async () => {
+    const { m, app } = await emailOnly();
+    await hot.prepare("UPDATE apps SET login_methods = 'google,email', first_login_at = NULL WHERE id = ?").bind(app.id).run();
+    await hot.prepare('UPDATE scopes SET first_session_at = NULL WHERE scope_id = ?').bind(app.scope).run();
+    const a = await createAction(m, 'app.settings', { appId: app.id, loginMethods: 'email' });
+    await stepUp(google, m, a.id);
+    expect((await actionOf(m, a.id)).body.status).not.toBe('failed');
+    expect((await loginMethods(app.id))!.m).toBe('email');
+  });
+
+  it('Google can’t be added, and email can’t be left out: refused before the sign-in', async () => {
+    const { m, app } = await emailOnly();
+    expect(await refusal(m, params(app.id, 'google,email'))).toEqual([409, SIGN_IN_NO_GOOGLE_YET]);
+    expect(await refusal(m, params(app.id, 'google'))).toEqual([409, SIGN_IN_EMAIL_STAYS]);
+    const owner = (change: object) => ({ kind: 'owner_action', params: { scopeId: app.scope, method: 'propose_change', change } });
+    expect(await refusal(m, owner({ kind: 'SetAllowShared' }))).toEqual([409, SIGN_IN_NO_GOOGLE_YET]);
+    await hot.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?").bind(app.id).run();
+    expect((await refusal(m, owner({ kind: 'SetAllowShared' })))[1]).not.toBe(SIGN_IN_NO_GOOGLE_YET);
+  });
+
+  it('its kill switch keeps the last way in', async () => {
+    const { m, app } = await emailOnly();
+    const off = await postAs<{ error: { message: string } }>(m, `/api/orgs/${m.org}/apps/${app.id}/off`, { what: 'email', expectedVersion: (await loginMethods(app.id))!.v });
+    expect([off.status, off.body.error.message]).toEqual([409, SIGN_IN_LAST_METHOD]);
+    expect((await loginMethods(app.id))!.m).toBe('email');
   });
 });
 

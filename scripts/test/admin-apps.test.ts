@@ -3,7 +3,7 @@
 // refused by the migrations' CHECKs and triggers. The rows they leave are the ones the API's gate reads
 // (apps/api/test/guarded.test.ts covers the gate on rows of this shape).
 import type { DatabaseSync } from 'node:sqlite';
-import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, type SignInScope } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {

@@ -250,7 +250,7 @@ describe('the slot number a contract reads', () => {
 
   it('a round read without one in its plan is refused too', () => {
     const { records } = JSON.parse(readFileSync(new URL('./recordings-sepolia-slot.json', import.meta.url), 'utf8')) as { records: { answer: string }[] };
-    const [base, , answer] = records.map((r) => (JSON.parse(r.answer) as { result: never }).result as never);
+    const [base, , answer] = records.map((r) => (JSON.parse(r.answer) as { result: never }).result) as [never, never, never];
     const { slotNumber, ...bare } = parseHeader(base);
     const sim = parseSimulation(answer, [30_000_000n, 30_000_000n, 30_000_000n]);
     const plan = { chainId: SEPOLIA, family: 'ethereum' as const, user: DEAD, tx: { ...txOf({ maxFeePerGas: 0n, maxPriorityFeePerGas: 0n }), to: DEAD }, base: bare, blockSeconds: 12, slotNumbers: true, prevRandao: `0x${'11'.repeat(32)}`, readers: [UNLISTED, USER] as const, helper: UNLISTED };

@@ -120,7 +120,8 @@ export interface GoogleTokenFirstRequest {
 }
 
 /**
- * token_first's first request: an access token for `openid email`, with the account chooser. No ID token is asked
+ * token_first's first request, and that of a Google sign-in being added while each address may have one wallet only
+ * (`FollowProve` `address`): an access token for `openid email`, with the account chooser. No ID token is asked
  * for (Google would put `email` in it, D270), so no nonce; the callback never relays an ID token answered to it.
  */
 export function googleTokenFirstUrl(r: GoogleTokenFirstRequest): string {

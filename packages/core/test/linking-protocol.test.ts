@@ -133,6 +133,9 @@ describe('follow-up notices', () => {
       { t: 'stop', code: 'link_pending', effectiveAtMs: 9 },
       { t: 'email_consent', reason: 'declined', loginHint: '110248495921238986420' },
       { t: 'email_consent', reason: 'account_mismatch', loginHint: '1' },
+      // A Google sign-in being added to a wallet: its address first, and asked for once more.
+      { t: 'email_consent', reason: 'declined', loginHint: '1', link: true },
+      { t: 'done', banners: [], backup: { deviceBound: false, google: { method: 'google', nonce: 'N'.repeat(43), loginHint: null, address: true } } },
       // D864: the email that waits to join an account, and what became of its cancel.
       { t: 'link_waiting', provider: 'google', effectiveAtMs: 9, prove: { method: 'email', purpose: 'link_change', commitment: { scopeId: 's1' } } },
       { t: 'link_cancel', outcome: 'cancelled' },
@@ -172,6 +175,11 @@ describe('follow-up notices', () => {
       { t: 'email_consent', reason: 'declined' },
       { t: 'email_consent', reason: 'declined', loginHint: 'a b' },
       { t: 'email_consent', reason: 'declined', loginHint: '1', extra: 1 },
+      { t: 'email_consent', reason: 'declined', loginHint: '1', link: false },
+      { t: 'email_consent', reason: 'account_mismatch', loginHint: '1', link: true },
+      // The address is asked for with the account chooser: never of a named account, and only as `true`.
+      { t: 'done', banners: [], backup: { deviceBound: false, google: { method: 'google', nonce: 'N'.repeat(43), loginHint: '1', address: true } } },
+      { t: 'done', banners: [], backup: { deviceBound: false, google: { method: 'google', nonce: 'N'.repeat(43), loginHint: null, address: false } } },
       { t: 'link_waiting', provider: 'apple', effectiveAtMs: 9, prove: { method: 'email', purpose: 'link_change', commitment: {} } },
       { t: 'link_waiting', provider: 'google', effectiveAtMs: -1, prove: { method: 'email', purpose: 'link_change', commitment: {} } },
       { t: 'link_waiting', provider: 'google', effectiveAtMs: 9 },

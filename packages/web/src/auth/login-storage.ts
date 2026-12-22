@@ -26,7 +26,7 @@
 // the client (`c`) and the nonce (`n`) its ID token must carry; `/login/callback` refuses it.
 //
 // SECURITY: relayKey and followKey are session secrets. They live here only between pages and are deleted on read.
-import { type CaseBProof, FOLLOW_KEY_BYTES, RELAY_ID_PATTERN, RELAY_KEY_BYTES, RELAY_TIMINGS_MAX_KEYS, base64UrlDecode, base64UrlEncode, followSlot, isTimings } from '@hana-id/core';
+import { type CaseBProof, FOLLOW_KEY_BYTES, FOLLOW_SLOTS, RELAY_ID_PATTERN, RELAY_KEY_BYTES, RELAY_TIMINGS_MAX_KEYS, base64UrlDecode, base64UrlEncode, followSlot, isTimings } from '@hana-id/core';
 
 export const LOGIN_ENTRY_PREFIX = 'hana.login.';
 /** Entries older than this are deleted unused (a login never takes that long). */
@@ -41,6 +41,11 @@ export interface FollowEntry {
   /** The vault's next notice slot, once this leg is relayed. */
   next?: number;
   leg?: 'access' | 'proof' | 'id';
+  /**
+   * A Google sign-in being added to a wallet, while each address may have one wallet only: `access`, Google was asked for
+   * the account's address first; `id`, for the ID token of `nonce` from that same account (`loginHint`) after it.
+   */
+  seen?: 'access' | 'id';
   caseB?: CaseBProof;
   clientId?: string;
   interactive?: boolean;
@@ -91,6 +96,7 @@ interface LoginEntry {
   home?: string;
   next?: number;
   leg?: 'access' | 'proof' | 'id';
+  sn?: 'a' | 'i';
   b?: CaseBProof;
   c?: string;
   i?: 1;
@@ -144,8 +150,9 @@ function readEntry(storage: Storage, key: string): LoginEntry | null {
       ...(isTimings(e.t) ? { t: e.t } : {}),
       ...(typeof e.f === 'string' ? { f: e.f } : {}),
       ...(typeof e.home === 'string' && RELAY_ID_PATTERN.test(e.home) ? { home: e.home } : {}),
-      ...(Number.isInteger(e.next) && (e.next as number) >= 2 && (e.next as number) <= 12 ? { next: e.next as number } : {}),
+      ...(Number.isInteger(e.next) && (e.next as number) >= 2 && (e.next as number) <= FOLLOW_SLOTS ? { next: e.next as number } : {}),
       ...(e.leg === 'access' || e.leg === 'proof' || e.leg === 'id' ? { leg: e.leg } : {}),
+      ...(e.sn === 'a' || e.sn === 'i' ? { sn: e.sn } : {}),
       ...(isCaseB(e.b) ? { b: { linkTicket: e.b.linkTicket, emailSub: e.b.emailSub } } : {}),
       ...(typeof e.c === 'string' && e.c.length <= 256 ? { c: e.c } : {}),
       ...(e.i === 1 ? { i: 1 as const } : {}),
@@ -227,6 +234,7 @@ export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uin
     ...(follow.home ? { home: follow.home } : {}),
     ...(follow.next !== undefined ? { next: follow.next } : {}),
     ...(follow.leg ? { leg: follow.leg } : {}),
+    ...(follow.seen ? { sn: follow.seen === 'access' ? ('a' as const) : ('i' as const) } : {}),
     ...(follow.caseB ? { b: follow.caseB } : {}),
     ...(follow.clientId ? { c: follow.clientId } : {}),
     ...(follow.interactive ? { i: 1 as const } : {}),
@@ -313,6 +321,7 @@ const toTaken = (e: LoginEntry): TakenLogin | null => {
     ...(e.home ? { home: e.home } : {}),
     ...(e.next !== undefined ? { next: e.next } : {}),
     ...(e.leg ? { leg: e.leg } : {}),
+    ...(e.sn ? { seen: e.sn === 'a' ? ('access' as const) : ('id' as const) } : {}),
     ...(e.b ? { caseB: e.b } : {}),
     ...(e.c ? { clientId: e.c } : {}),
     ...(e.i ? { interactive: true } : {}),

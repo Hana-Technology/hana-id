@@ -5,7 +5,10 @@
 //
 // The rule the pages keep: only POST /v1/login decides. google-match's `check` says when the window may leave early, and
 // never lets a sign-in through.
-import { ApiError } from '@hana-id/core';
+//
+// Adding a sign-in to a wallet (`sendLink`, below) asks the same question of POST /v1/link: an added sign-in is one more
+// door to a wallet, so its address may not already lead to another one.
+import { ApiError, type FollowNotice, type LinkBody, type RelayPayload } from '@hana-id/core';
 
 /** Every answer of the check, besides `link_pending` (an older code with its own words). */
 export const NEW_WALLET_CODES = ['other_sign_in_has_wallet', 'other_sign_in_in_use', 'google_address_needed', 'google_wallet_unknown', 'match_first', 'wallet_check_unavailable', 'wallet_not_open'] as const;
@@ -55,3 +58,107 @@ export class OtherSignIn extends Error {
 /** How many times one sign-in is asked again after a refusal, and how many times it may change to the other sign-in. */
 export const REFUSED_ROUNDS_MAX = 6;
 export const OTHER_LEGS_MAX = 3;
+
+// ---- adding a sign-in to a wallet (POST /v1/link) ----
+
+/**
+ * Why a sign-in can't be added, in the window's terms: its address already has a wallet here (`has_wallet`); its other
+ * sign-in waits to join one (`link_pending`); that other sign-in was used a moment ago (`try_later`); or there was no
+ * certain answer (`try_again`).
+ */
+export type LinkStop = 'has_wallet' | 'link_pending' | 'try_later' | 'try_again';
+
+export type LinkSent =
+  | { kind: 'added'; effectiveAtMs: number }
+  /** Nothing was added, for a reason the window says. */
+  | { kind: 'stopped'; stop: LinkStop; from: ApiError }
+  /** The person left a question without an answer that goes on, or refused it: nothing was added. */
+  | { kind: 'declined' }
+  /** `mayGoOn` said no before a request was sent again: nothing was added. */
+  | { kind: 'held' }
+  /** Every other end of the request, as it was before the check: the caller judges it. */
+  | { kind: 'failed'; error: unknown };
+
+export interface LinkSend {
+  body: LinkBody;
+  /** The sign-in being added. */
+  added: 'google' | 'email';
+  /** Its `sub`, for the Google account to ask the address of. */
+  sub: string;
+  /** Whether the check is on now, as the vault knows it. */
+  on: () => boolean;
+  send: (body: LinkBody) => Promise<{ effectiveAtMs: number }>;
+  /** Shows one screen; its answer, or null when no screen can be shown any more. */
+  ask: (n: FollowNotice) => Promise<RelayPayload | null>;
+  wait: (ms: number) => Promise<void>;
+  mayGoOn: () => boolean;
+  /** Every answer of the check, as it comes; `tells`: it says something about the person's other sign-in. */
+  heard?: (tells: boolean) => void;
+}
+
+/** Whether POST /v1/link's answer `e` is one of the check's own. */
+const isLinkCheck = (e: ApiError): boolean => e.code === 'link_pending' || (NEW_WALLET_CODES as readonly string[]).includes(e.code);
+const TELLS_NOTHING: ReadonlySet<string> = new Set(['wallet_not_open', 'wallet_check_unavailable', 'google_address_needed']);
+
+/**
+ * Sends POST /v1/link, and the same body again where the check asks for it: once after a short wait (no certain answer, or
+ * a wallet opened a moment ago), once after Google gave the address, and once with the person's "No" to "Used Google here
+ * before?". Each at most once and only one of the two questions fits a sign-in, so at most three requests. A refusal by the check adds nothing and leaves the tokens usable.
+ */
+export async function sendLink(x: LinkSend): Promise<LinkSent> {
+  let { body } = x;
+  let waited = false;
+  let addressAsked = false;
+  for (;;) {
+    let e: ApiError;
+    try {
+      return { kind: 'added', effectiveAtMs: (await x.send(body)).effectiveAtMs };
+    } catch (error) {
+      if (!(error instanceof ApiError)) return { kind: 'failed', error };
+      e = error;
+    }
+    if (isLinkCheck(e)) x.heard?.(!TELLS_NOTHING.has(e.code));
+    const stopped = (stop: LinkStop): LinkSent => ({ kind: 'stopped', stop, from: e });
+    switch (e.code) {
+      case 'near_unavailable':
+      case 'wallet_not_open':
+      case 'wallet_check_unavailable':
+        // Without the check a failed read of NEAR ends the request at once, as before.
+        if (e.code === 'near_unavailable' && !x.on()) return { kind: 'failed', error: e };
+        if (waited) return stopped('try_again');
+        waited = true;
+        await x.wait(WALLET_CHECK_WAIT_MS);
+        break;
+      case 'google_address_needed': {
+        if (x.added !== 'google' || addressAsked) return stopped('try_again');
+        addressAsked = true;
+        // The window gives the address to the email service as Google answers; its answer here only says that it did.
+        const reply = await x.ask({ t: 'email_consent', reason: 'declined', loginHint: x.sub, link: true });
+        if (reply === null) return stopped('try_again');
+        if (!('accessToken' in reply) || 'idToken' in reply) return { kind: 'declined' };
+        break;
+      }
+      case 'google_wallet_unknown': {
+        if (x.added !== 'email' || body.noGoogleHere) return stopped('try_again');
+        const reply = await x.ask({ t: 'google_before', backup: true });
+        if (reply === null) return stopped('try_again');
+        if ('choice' in reply && reply.choice === 'yes') return stopped('has_wallet');
+        // Only the person's own "No" says so.
+        if (!('choice' in reply) || reply.choice !== 'no') return { kind: 'declined' };
+        body = { ...body, noGoogleHere: true };
+        break;
+      }
+      case 'other_sign_in_has_wallet':
+        return stopped('has_wallet');
+      case 'other_sign_in_in_use':
+        return stopped('try_later');
+      case 'link_pending':
+        return stopped('link_pending');
+      case 'link_refused':
+        return x.on() && (e.details.reason === 'has_wallet' || e.details.reason === 'already_linked') ? stopped('has_wallet') : { kind: 'failed', error: e };
+      default:
+        return { kind: 'failed', error: e };
+    }
+    if (!x.mayGoOn()) return { kind: 'held' };
+  }
+}

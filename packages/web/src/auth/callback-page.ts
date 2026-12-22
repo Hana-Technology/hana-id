@@ -295,6 +295,7 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
     });
     return 'confirm';
   }
+  if (followKey && taken.seen) return addedGoogle(deps, fragment, taken, scriptStart);
   // token_first (D270): the login's first answer (an access token), then its ID token request's.
   if (followKey && taken.tokenFirst && !taken.leg && !taken.task) return tokenFirstAccess(deps, fragment, taken, scriptStart);
   if (followKey && taken.leg === 'id') return tokenFirstId(deps, fragment, taken, scriptStart);
@@ -586,6 +587,48 @@ async function tokenFirstId(deps: CallbackRun, fragment: Exclude<CallbackFragmen
     if (claims && disallowedClaim(claims) === null) keepMarker(deps, clientId, 'set');
   }
   return relayLeg(deps, { ...fragment, state: slot }, taken, scriptStart);
+}
+
+/**
+ * A Google sign-in being added to a wallet, while each address may have one wallet only (`FollowProve` `address`): the
+ * access token told the email service the account's address as it came (`googleSeen`); here it only names the account, and
+ * goes nowhere else. Then the openid-only ID token of the vault's nonce for that account, silently, and once more with
+ * Google's page when Google needs the person: that token alone is relayed. When tokeninfo can't name the account, the ID
+ * token is asked for with the account chooser, as without the check. Another account's token, or another client's, ends it.
+ */
+async function addedGoogle(deps: CallbackRun, fragment: Exclude<CallbackFragment, { kind: 'no_state' }>, taken: TakenLogin, scriptStart: number): Promise<CallbackOutcome> {
+  const { win } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const authOrigin = deps.authOrigin ?? (typeof location === 'undefined' ? '' : location.origin);
+  const { state } = fragment;
+  const { clientId, nonce } = taken;
+  const unusable = () => relayLeg(deps, { kind: 'error', state, error: 'invalid_response' }, taken, scriptStart);
+  if (!clientId || !nonce) return unusable();
+  /** Google once more for the ID token: of `sub`, or (null) of the account the person picks. */
+  const askId = async (sub: string | null, silent: boolean): Promise<CallbackOutcome> => {
+    const { seen: _seen, loginHint: _hint, interactive: _asked, relayKey, timings, ...kept } = taken;
+    try {
+      storeLoginEntry(win.sessionStorage, state, relayKey, now(), timings ?? undefined, sub === null ? kept : { ...kept, seen: 'id', loginHint: sub, ...(silent ? {} : { interactive: true }) });
+    } catch {
+      return relayLeg(deps, { kind: 'error', state, error: 'storage_unavailable' }, taken, scriptStart);
+    }
+    zeroTaken(taken);
+    await deps.signals.postThenLeave('google', () => win.location.assign(googleAuthUrl({ clientId, authOrigin, nonce, state, forceReauth: false, ...(sub === null ? {} : { loginHint: sub, silent }) })));
+    return 'relayed';
+  };
+  if (taken.seen === 'access') {
+    // An ID token was never asked for here: never relayed.
+    if (fragment.kind === 'token') return unusable();
+    if (fragment.kind !== 'access') return relayLeg(deps, fragment, taken, scriptStart);
+    const info = await (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, clientId);
+    if (info.ok) return askId(info.sub, true);
+    return info.reason === 'wrong_client' ? stopLogin(deps, taken, state, 'tokeninfo_client_mismatch') : askId(null, false);
+  }
+  const { loginHint } = taken;
+  if (!loginHint || fragment.kind === 'access') return unusable();
+  if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error) && !taken.interactive) return askId(loginHint, false);
+  if (fragment.kind === 'token' && unverifiedSub(fragment.idToken) !== loginHint) return stopLogin(deps, taken, state, 'google_account_mismatch');
+  return relayLeg(deps, fragment, taken, scriptStart);
 }
 
 /**

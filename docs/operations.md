@@ -10026,6 +10026,9 @@ panel:
 | 2 | A registered scope can't be removed. With no app on it nobody can sign in there: leave it, and register another |
 | 3 | Stop the app at once with the first command below; bring it back with the second. To close it for good, delete it in the admin console |
 
+Suspending is also the emergency stop for one app: apps that share a wallet change their sign-in methods together, so
+email can't be turned off for one of them alone.
+
 ```sh
 pnpm --filter @hana-id/scripts run admin sandbox-dev app:suspend --app <app id> --remote
 ```

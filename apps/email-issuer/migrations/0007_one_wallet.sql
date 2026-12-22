@@ -9,6 +9,7 @@
 CREATE TABLE google_addresses (
   google_sub TEXT NOT NULL CHECK (length(google_sub) BETWEEN 1 AND 255),
   email_sub  TEXT NOT NULL CHECK (email_sub GLOB 'e1.*'),
+  hosted     INTEGER NOT NULL CHECK (hosted IN (0, 1)),   -- Google hosted the address at the latest sighting (as email_hints.hosted)
   seen_ms    INTEGER NOT NULL,               -- when the request that asked Google started
   PRIMARY KEY (google_sub, email_sub)
 ) WITHOUT ROWID;
@@ -34,6 +35,8 @@ CREATE INDEX wallet_marks_no_address ON wallet_marks (scope_id) WHERE no_address
 CREATE INDEX wallet_marks_attempt ON wallet_marks (scope_id, mark_id);        -- one attempt's own marks
 CREATE INDEX wallet_marks_open ON wallet_marks (at_ms) WHERE has_wallet = 0;  -- the hourly count of unknown results
 
--- What today's match records already know.
-INSERT INTO google_addresses (google_sub, email_sub, seen_ms)
-  SELECT google_sub, email_sub, MAX(updated_at_ms) FROM email_hints GROUP BY google_sub, email_sub;
+-- What today's match records already know; hosted if any of a pair's records says so. Records older than the 180 days
+-- they count for come along too: nothing here lapses, and the code reads this table for a decision only while the wallet
+-- check is on. Until then it keeps to email_hints and its 180 days.
+INSERT INTO google_addresses (google_sub, email_sub, hosted, seen_ms)
+  SELECT google_sub, email_sub, MAX(hosted), MAX(updated_at_ms) FROM email_hints GROUP BY google_sub, email_sub;

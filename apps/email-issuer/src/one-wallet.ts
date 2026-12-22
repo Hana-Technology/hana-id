@@ -18,6 +18,7 @@ import { type Standing, ChainUnavailable } from './chain.ts';
 import { type Judgement, type Side, judge, reaches, rootIk } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { EMAIL_PROVIDER, PASSKEY_PROVIDER, identityKey } from './layouts.ts';
+import { NON_HOSTED_HINT_TTL_MS } from './limits.ts';
 import { log } from './log.ts';
 import { type StepTimes, timed } from './timing.ts';
 
@@ -60,32 +61,66 @@ SELECT ?1, 'google:' || ?2, ?3, 'check', ?4, ?6
 const WRITE_EMAIL = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms)
 SELECT ?1, 'email:' || ?2, ?3, 'check', ?4, ?6
  WHERE (?7 = 1 OR NOT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND no_address = 1 AND sign_in <> ?8)) AND ${setOf('email')} = ?5`;
+/**
+ * One attempt's marks. The index is named because SQLite, which has no statistics here, would rather walk every mark of
+ * the scope by the primary key.
+ */
+const BY_ATTEMPT = 'wallet_marks INDEXED BY wallet_marks_attempt';
 /** Right after the write, in the same batch: the marks judged over go, only if this attempt's own mark was written. */
-const DROP_OVER = `DELETE FROM wallet_marks WHERE scope_id = ?1 AND has_wallet = 0 AND mark_id IN (SELECT substr(value, -22) FROM json_each(?2))
-   AND sign_in || '/' || mark_id IN (SELECT value FROM json_each(?2)) AND EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND mark_id = ?3)`;
+const DROP_OVER = `DELETE FROM ${BY_ATTEMPT} WHERE scope_id = ?1 AND has_wallet = 0 AND mark_id IN (SELECT substr(value, -22) FROM json_each(?2))
+   AND sign_in || '/' || mark_id IN (SELECT value FROM json_each(?2)) AND EXISTS (SELECT 1 FROM ${BY_ATTEMPT} WHERE scope_id = ?1 AND mark_id = ?3)`;
 /** A mark with no condition: report mode here; staff's copy of the list uses the same rule for `no_address`. */
 const WRITE_REPORT = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms, no_address)
 SELECT ?1, ?2 || ':' || ?3, ?4, 'report', ?5, ?6,
        CASE WHEN ?2 = 'google' AND NOT EXISTS (SELECT 1 FROM google_addresses WHERE google_sub = ?3) THEN 1 ELSE 0 END`;
-const RESULT_WALLET = 'UPDATE wallet_marks SET has_wallet = 1 WHERE scope_id = ?1 AND mark_id = ?2';
-const RESULT_NOT_SENT = "DELETE FROM wallet_marks WHERE scope_id = ?1 AND mark_id = ?2 AND has_wallet = 0 AND how IN ('check', 'report')";
+const RESULT_WALLET = `UPDATE ${BY_ATTEMPT} SET has_wallet = 1 WHERE scope_id = ?1 AND mark_id = ?2`;
+const RESULT_NOT_SENT = `DELETE FROM ${BY_ATTEMPT} WHERE scope_id = ?1 AND mark_id = ?2 AND has_wallet = 0 AND how IN ('check', 'report')`;
+/** The first time marks of an unknown result, written before ?4, keep another sign-in waiting. */
+const FIRST_BLOCKED = `UPDATE wallet_marks SET blocked_ms = ?3
+ WHERE scope_id = ?1 AND sign_in IN (SELECT value FROM json_each(?2)) AND has_wallet = 0 AND blocked_ms IS NULL AND at_ms < ?4`;
+/** How many attempts of a span of time still have no known result, per scope. */
+const COUNT_UNKNOWN = `SELECT scope_id, COUNT(*) AS n FROM wallet_marks INDEXED BY wallet_marks_open
+ WHERE has_wallet = 0 AND at_ms >= ?1 AND at_ms < ?2 AND how IN ('check', 'report') GROUP BY scope_id ORDER BY scope_id`;
 
 /** The SQL as the tests run it, statement by statement. */
-export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT };
+export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT, FIRST_BLOCKED, COUNT_UNKNOWN };
 
 /**
  * Google confirmed `emailSubValue` for `googleSub`, asked by a request that started at `seenMs`. Both statements always
  * go together: once an account has an address, no mark of it may still say "address unknown". An older request that
  * lands later never makes the row look newer than it is, nor older.
  */
-export const addressStatements = (db: D1Database, googleSub: string, emailSubValue: string, seenMs: number): D1PreparedStatement[] => [
-  db.prepare('INSERT INTO google_addresses (google_sub, email_sub, seen_ms) VALUES (?1, ?2, ?3) ON CONFLICT (google_sub, email_sub) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)').bind(googleSub, emailSubValue, seenMs),
+export const addressStatements = (db: D1Database, googleSub: string, emailSubValue: string, hosted: boolean, seenMs: number): D1PreparedStatement[] => [
+  // The latest sighting says whether Google hosts the address, either way; an older request landing later changes nothing.
+  db
+    .prepare(
+      `INSERT INTO google_addresses (google_sub, email_sub, hosted, seen_ms) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (google_sub, email_sub) DO UPDATE SET
+         hosted = CASE WHEN excluded.seen_ms >= seen_ms THEN excluded.hosted ELSE hosted END,
+         seen_ms = MAX(seen_ms, excluded.seen_ms)`,
+    )
+    .bind(googleSub, emailSubValue, hosted ? 1 : 0, seenMs),
   db.prepare("UPDATE wallet_marks SET no_address = 0 WHERE sign_in = 'google:' || ?1 AND no_address = 1").bind(googleSub),
 ];
 
 /** Every Google account that ever showed the address, the latest first. */
 export async function googleAccountsAt(db: D1Database, emailSubValue: string): Promise<string[]> {
   const r = await db.prepare('SELECT google_sub FROM google_addresses WHERE email_sub = ?1 ORDER BY seen_ms DESC, google_sub').bind(emailSubValue).all<{ google_sub: string }>();
+  return r.results.map((x) => x.google_sub);
+}
+
+/** Match records read per verify while the wallet check is off. */
+const MAX_HINTS = 4;
+/**
+ * The Google accounts an email login is judged with while the wallet check isn't on: the scope's own match records, the
+ * latest four, and one for an address Google doesn't host only for 180 days. Without the check a wrong one costs its
+ * person more than it protects.
+ */
+export async function hintedAccounts(db: D1Database, scopeId: string, emailSubValue: string, now: number): Promise<string[]> {
+  const r = await db
+    .prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND (hosted = 1 OR updated_at_ms > ?4) ORDER BY updated_at_ms DESC LIMIT ?3')
+    .bind(scopeId, emailSubValue, MAX_HINTS, now - NON_HOSTED_HINT_TTL_MS)
+    .all<{ google_sub: string }>();
   return r.results.map((x) => x.google_sub);
 }
 
@@ -296,7 +331,7 @@ function othersOf(s: Seen, complete: boolean): Map<string, Mark[]> {
 async function firstTimeBlocked(deps: Deps, times: StepTimes | undefined, scopeId: string, signIns: readonly string[]): Promise<{ person?: true }> {
   const now = deps.now();
   const r = await timed(times, 'marks', () =>
-    deps.env.DB.prepare('UPDATE wallet_marks SET blocked_ms = ?3 WHERE scope_id = ?1 AND sign_in IN (SELECT value FROM json_each(?2)) AND has_wallet = 0 AND blocked_ms IS NULL AND at_ms < ?4')
+    deps.env.DB.prepare(FIRST_BLOCKED)
       .bind(scopeId, JSON.stringify(signIns), now, now - UNKNOWN_AFTER_MS)
       .run(),
   );
@@ -468,16 +503,16 @@ export async function walletImport(deps: Deps, req: WalletImportRequest): Promis
   if (googleSubs.length > 0) {
     const { results } = await db
       .prepare(
-        `SELECT sub, email, last_seen_ms FROM user_emails WHERE provider = 'google' AND email_verified = 1 AND sub IN (SELECT value FROM json_each(?1))
+        `SELECT sub, email, hosted, last_seen_ms FROM user_emails WHERE provider = 'google' AND email_verified = 1 AND sub IN (SELECT value FROM json_each(?1))
            AND NOT EXISTS (SELECT 1 FROM google_addresses a WHERE a.google_sub = user_emails.sub)`,
       )
       .bind(JSON.stringify(googleSubs))
-      .all<{ sub: string; email: string; last_seen_ms: number }>();
+      .all<{ sub: string; email: string; hosted: number; last_seen_ms: number }>();
     if (results.length > 0) {
       const keys = await deps.keys();
       for (const row of results) {
         const r = normalizeEmail(row.email);
-        if (r.ok) statements.push(...addressStatements(db, row.sub, await emailSub(keys.sub, r.email), row.last_seen_ms));
+        if (r.ok) statements.push(...addressStatements(db, row.sub, await emailSub(keys.sub, r.email), row.hosted === 1, row.last_seen_ms));
       }
     }
   }
@@ -496,9 +531,7 @@ export async function walletImport(deps: Deps, req: WalletImportRequest): Promis
       )
       .bind(list, now),
     db.prepare("UPDATE wallet_marks SET has_wallet = 1 WHERE has_wallet = 0 AND (scope_id, sign_in) IN (SELECT value ->> 'scope', value ->> 'signIn' FROM json_each(?1))").bind(list),
-    db
-      .prepare("SELECT scope_id, COUNT(*) AS n FROM wallet_marks WHERE has_wallet = 0 AND at_ms >= ?1 AND at_ms < ?2 AND how IN ('check', 'report') GROUP BY scope_id ORDER BY scope_id")
-      .bind(req.countFromMs, req.countToMs),
+    db.prepare(COUNT_UNKNOWN).bind(req.countFromMs, req.countToMs),
   );
   const r = await db.batch(statements);
   const fresh = new Set((r[added]!.results as { scope_id: string; sign_in: string }[]).map((x) => `${x.scope_id} ${x.sign_in}`));

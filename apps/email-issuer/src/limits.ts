@@ -217,6 +217,15 @@ export const LINK_TOKEN_LIMITS: Limit[] = [{ name: 'link:1h', windowMs: HOUR, ma
  */
 export const LINK_TOMBSTONE_MS = 7 * DAY;
 /**
+ * While the wallet check is off, a hint for a non-Google-hosted address counts only while its Google identity logged in
+ * with that address within the last 180 days: a stale Google account still holding an old address can't steer the
+ * address's new owner for ever. While it is on nothing lapses (`google_addresses`, one-wallet.ts). An older one is kept, and never offered. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox).
+ * Lapsed rows are never deleted, so this limit is all that keeps them out: raising it, or adding a reader of the table
+ * without the filter, brings every old row back at once.
+ */
+export const NON_HOSTED_HINT_TTL_MS = 180 * DAY;
+
+/**
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a
  * changed set applies to the counters already there: they are keyed by window name, never by max) and the per-IP
  * `start`, `resend` and `verify` limits, and a ticketed start's own allowance. Everything else (aggregate prefix,

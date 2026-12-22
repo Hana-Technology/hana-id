@@ -73,7 +73,7 @@ import {
   type TighterLimits,
 } from './limits.ts';
 import { log, type LogFields } from './log.ts';
-import { addressStatements, emailMarksStatement, googleAccountsAt, matchCheck, walletCheck, walletImport, walletResult } from './one-wallet.ts';
+import { addressStatements, emailMarksStatement, googleAccountsAt, hintedAccounts, matchCheck, walletCheck, walletImport, walletResult } from './one-wallet.ts';
 import { codeMail, confirmMail, linkNoticeMail, mailLook, removalNoticeMail, unlockMail } from './mail.ts';
 import type { BudgetKind, Limit, OwnerClaim, OwnerRef, Reservation } from './rate-limiter.ts';
 import { SignerUnavailable, verifyRs256 } from './signer.ts';
@@ -853,9 +853,8 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 // ---- verify ----
 
-/** Every Google account known at the address, judged with it; `opens`: it opens a wallet here, or waits to be linked. */
-async function judgeGoogleAccounts(ctx: Ctx, scopeId: string, emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
-  const known = await timed(ctx.times, 'hint', () => googleAccountsAt(ctx.deps.env.DB, emailSubValue));
+/** Every one of these Google accounts, judged with the address; `opens`: it opens a wallet here, or waits to be linked. */
+async function judgeGoogleAccounts(ctx: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
   const out: { googleSub: string; judged: Judgement; opens: boolean }[] = [];
   for (let i = 0; i < known.length; i += GOOGLE_ACCOUNTS_AT_ONCE) {
     out.push(
@@ -984,9 +983,12 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   };
 
   if (rec.purpose === 'session') {
-    // Case B lookup: a Google account that ever showed this address as its own, verified, has the wallet here. However
-    // long ago that was: a wallet doesn't go away, so the address still leads to it. Nobody known: nothing is read on NEAR.
-    const accounts = await judgeGoogleAccounts(ctx, rec.scopeId, sub);
+    // Case B lookup: a Google account that showed this address as its own, verified, has the wallet here. While the wallet
+    // check is on that counts however long ago it was and in whichever app: a wallet doesn't go away, so the address still
+    // leads to it. Otherwise the match records decide, with their 180 days. Nobody known: nothing is read on NEAR.
+    const { DB: db } = deps.env;
+    const known = await timed(ctx.times, 'hint', () => (app.oneWallet?.on === true ? googleAccountsAt(db, sub) : hintedAccounts(db, rec.scopeId, sub, now)));
+    const accounts = await judgeGoogleAccounts(ctx, rec.scopeId, known, sub);
     const caseB: string[] = [];
     let googleWallet = false;
     // D1061: a Google identity that is a backup of a wallet made with a passkey: never linkable (decide.ts), so no
@@ -1042,7 +1044,7 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (rec.purpose === 'signup_backup') {
     // One wallet per person: a Google account at this address that opens a wallet here, or waits to be linked to one,
     // would leave the address with two. No token, so no such backup; the window says to use another address.
-    if (app.oneWallet?.on === true && (await judgeGoogleAccounts(ctx, rec.scopeId, sub)).some((x) => x.opens)) {
+    if (app.oneWallet?.on === true && (await judgeGoogleAccounts(ctx, rec.scopeId, await timed(ctx.times, 'hint', () => googleAccountsAt(deps.env.DB, sub)), sub)).some((x) => x.opens)) {
       return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'google_wallet' }));
     }
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'signup_backup');
@@ -1544,7 +1546,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   const keys = await deps.keys();
   const sub = await emailSub(keys.sub, r.email);
   // The address is stored for the wallet check (`google_addresses`), and the match record beside it for one more release,
-  // so the version before can be deployed again; nothing reads that record any more. In the same trip: the marks of the
+  // so the version before can be deployed again, and because an email login goes by it until the check is on. In the same trip: the marks of the
   // email sign-in, which say whether it was just used here.
   // This write and the chain's judgement run side by side (neither reads what the other does); both are awaited
   // before any answer, and the write's failure is the answer before the judgement's, as when it came first.
@@ -1557,7 +1559,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
             'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
           )
           .bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now),
-        ...addressStatements(db, googleSub, sub, now),
+        ...addressStatements(db, googleSub, sub, googleHosted, now),
         emailMarksStatement(db, app.scopeId, sub),
       ]),
     ),
@@ -1704,7 +1706,7 @@ export async function handleGoogleRecord(request: Request, ctx: Ctx): Promise<Re
 async function storeAddress(deps: Deps, googleSub: string, info: UserInfo, askedAtMs: number): Promise<boolean> {
   const r = info.emailVerified ? normalizeEmail(info.email) : null;
   if (!r?.ok) return false;
-  await deps.env.DB.batch(addressStatements(deps.env.DB, googleSub, await emailSub((await deps.keys()).sub, r.email), askedAtMs));
+  await deps.env.DB.batch(addressStatements(deps.env.DB, googleSub, await emailSub((await deps.keys()).sub, r.email), isGoogleHosted({ email: r.email, emailVerified: true, hd: info.hd }), askedAtMs));
   return true;
 }
 

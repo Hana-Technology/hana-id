@@ -3655,6 +3655,8 @@ off" below). Core's pinned delegate table has **no Base Sepolia or Sonic testnet
 carries the block ("no pinned delegate for chain 84532", "… 14601") until the delegate is deployed and pinned: don't
 add it to a manifest yet.
 
+**Before switching it on on any chain:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) (required).
+
 What it will do: a user's EVM wallet, which holds no coins, sends calls to allowlisted contracts through Journear's own
 relayer, which pays the network fee within daily budgets. The user signs one batch (and, the first time, an EIP-7702
 authorization naming the pinned delegate); the relayer submits it.
@@ -3839,6 +3841,8 @@ many; the actual amount the other sender spent from the relayer wallet isn't kno
 been run against Base Sepolia. Testnet only, Base Sepolia (84532) first; the scripts refuse a mainnet chain id
 outright, whatever the RPC says.
 
+**Required before step 8 and after:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on), for each chain.
+
 **When:** steps 1 to 3 (the keystore, the faucet, the plan) change nothing anywhere and can be done at any time.
 Steps 4 onward run **only on the Tech Lead's explicit go-ahead for this deploy, and not before 2026-11-26**: the
 hackathon demos must stay exactly as they are until the end of 2026-11-25. The contract deploy (step 4) doesn't touch
@@ -4007,6 +4011,71 @@ the delegate keeps working for its own key, and the user's key can remove the de
    transactions of the old one are still in flight makes it stop with `key_mismatch`.)
 5. Signed batches name the old relayer, so the new one can't send them: users sign again.
 
+### Gas rules check (required before switching sponsorship on)
+
+**Required, on each chain, before sponsorship is switched on there, and again while it is on.** Ethereum's Glamsterdam
+upgrade changes what transactions cost (EIP-8037 and others). Sepolia has had it since 2026-10-06, Hoodi since
+2026-12-15. Ethereum mainnet had no date when checked on 2026-12-22. Any other chain can adopt it later, also after
+sponsorship is on. The relay's gas figures were worked out before it.
+
+**1. Has the chain upgraded, and has it upgraded since the last measurement?** Run these with the chain's public RPC
+URL (Base Sepolia shown; Sonic testnet is `https://rpc.testnet.soniclabs.com`). They read only.
+
+```sh
+R=https://sepolia.base.org
+D=0x000000000000000000000000000000000000dEaD
+N=$(cast block-number --rpc-url $R)
+cast estimate --rpc-url $R --from $D $D
+cast estimate --rpc-url $R --from $D 0x$(openssl rand -hex 20) --value 1
+cast logs --rpc-url $R --from-block $((N-9)) --to-block $N --address 0xfffffffffffffffffffffffffffffffffffffffe | grep -c transactionHash
+```
+
+| Line | Without the upgrade | On Sepolia, 2026-12-22 |
+|---|---|---|
+| A send of nothing to oneself | 21000 | 12000 |
+| 1 wei to a new address | 21000 | 207391 |
+| `Transfer` logs of the coin in the last 10 blocks (EIP-7708) | 0 | more than 0 |
+
+After the upgrade, a coin transfer of more than 0 between two different accounts writes a `Transfer` log from
+`0xfffffffffffffffffffffffffffffffffffffffe` (`docs/architecture.md`, the preview's `discover.ts`). A 0 means nothing
+if no coin moved in those blocks.
+
+The preview's provider probe ("The provider probe (by hand; sends a harmless call to two public endpoints)") takes
+Base Sepolia and Sonic testnet too. Its `gas cap` line gives the overhead a call of no value pays: 21,002 on Base
+Sepolia, 15,002 on Sepolia after the upgrade. Its `slot number` line says whether the chain's blocks have one
+(EIP-7843, part of the same upgrade on Sepolia). Its send of 1 wei passes with or without the coin's log, so it does
+not answer this question.
+
+No one of these signs proves the whole upgrade, or that nothing else changed. Also read the chain's announced network
+upgrades since the date in the table below.
+
+**2. If it has: do not switch sponsorship on yet.** First measure these again on that chain, then correct the code and
+the caps in a reviewed PR:
+
+- **The gas cost model:** `apps/api/src/evm/op-fee.ts` and `intrinsicGas` (`apps/api/src/evm-relayer.ts`): the
+  authorization, pre-loop and calldata floor figures. With the old numbers a first-time batch
+  could run short of gas (expected from the new prices, not measured).
+- **A cancelled transaction against the receipt check's 21,000 minimum** (`receiptCost` in `op-fee.ts`). A cancel is
+  the relayer sending nothing to itself, which costs 12,000 after the upgrade. Today's check would call that receipt
+  odd and bill the full reservation.
+- **The sample caps** (`minGas` 100,000, `maxGasPerTx` 300,000): too small for calls that write new storage. Measured
+  on Sepolia: a first WETH deposit 134,169, a first approve 139,776, a send to a new address about 207,000.
+
+**3. While sponsorship is on:** run step 1 again regularly, and before any announced hard fork of a sponsored chain.
+If a chain upgrades, switch sponsorship off for it until the figures are measured again: the "Off switch" above turns
+off every chain of the env; for one chain of several, see step 12 under "Sonic testnet (14601)" (the same way for
+any chain).
+
+**Last measurement.** Add a row, or fill one in, with every new measurement.
+
+| Chain | Date | What was measured | Figures |
+|---|---|---|---|
+| Local anvil, Prague rules (before the upgrade) | 2026-11-18 | The gas formula against the real delegate | The table in "The anvil lane: the relay on a real local node" |
+| Forge tests, Prague rules (before the upgrade) | 2026-11-17 | The delegate's own gas | `contracts/evm-delegate/README.md` "Gas" |
+| Ethereum Sepolia, upgraded (not a sponsored chain) | 2026-12-22 | Single transactions only | WETH first deposit 134,169; first approve 139,776; send to a new address about 207,000 |
+| Base Sepolia (84532) | not measured | Cost model, cancel cost, caps | not measured; no sign of the upgrade in step 1 on 2026-12-22 |
+| Sonic testnet (14601) | not measured | Cost model, cancel cost, caps | not measured; no sign of the upgrade in step 1 on 2026-12-22 |
+
 ### Sonic testnet (14601): supported, switched off
 
 **Off.** Sonic testnet is one of the chains sponsorship supports, and it stays switched off: core pins no delegate
@@ -4040,7 +4109,7 @@ it needs a balance on each chain it sponsors). What differs:
 (3 test S); 5 is comfortable.
 
 **Switching it on (sandbox-dev shown).** The order of the steps above, with Sonic's values. **TL** marks the Tech
-Lead's own step.
+Lead's own step. **First, and before step 8 again:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) (required).
 
 1. **TL. Deployer keystore** (once; skip if it exists from Base Sepolia):
    `cast wallet new ~/.foundry/keystores hana-evm-deployer`.
@@ -4159,7 +4228,8 @@ fixing). A `price above max fee: yes` on `evm_relay_receipt_odd` means the netwo
 relayer's own limit for a transaction: billing used the limit, so no money is lost (likely a misreporting node, D868).
 
 **Two checks owed before switching sponsorship on** (on Base Sepolia, with the read provider you put in
-`EVM_SPONSOR_RPC_84532`; an engineer can do them in a few minutes with `cast`):
+`EVM_SPONSOR_RPC_84532`; an engineer can do them in a few minutes with `cast`). The
+[gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) is required too.
 1. Send a test transaction with a very low tip (so it waits), and ask the provider for the sending address's pending
    transaction count (`eth_getTransactionCount` with `pending`) before and after: does the count go up while the
    transaction waits?

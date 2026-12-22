@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { repoRoot } from '@hana-id/env';
+import { testsOf, type FoundTest } from './tests-of.ts';
 
 /** Test titles (with their describes' titles) about concurrency. */
 export const RACE_TITLE = /concurren|interleav|\brac(?:e|es|ing)\b|simultaneous|at the same time|in parallel|atomic/iu;
@@ -56,6 +57,7 @@ const NOT_RACES: Record<string, string> = {
   'packages/web/test/vault/linking.test.ts > hana.account() calls within ACCOUNT_CACHE_MS share one get_account read; a later call reads again (W-L4)': 'read sharing: how many reads, not a security property',
   'scripts/test/anvil.test.ts > anvils started at once with the same chain id are each their own: own port, own state, own stop': 'the test tooling’s own nodes, not the product',
   'scripts/test/verify.test.ts > unit tests: the API\'s suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)': '"UNIT_CONCURRENCY" is verify’s own setting, not a race',
+  'scripts/test/vitest-slow.test.ts > names the two tests near their own limits (so vitest still gives a reporter each test’s limit) and leaves the exit code': 'three runs of a small suite side by side, each checked on its own',
   'apps/api/test/share-session-check.test.ts > a check whose share was ended meanwhile by something else leaves the first revoke time': 'the share is ended first, then checked in order; which revoke time stays, no two requests compete',
   'apps/api/test/passkey-late-outcomes.test.ts > one read of each transaction a run (no polling), and at most LATE_CALL_BUDGET calls a run: the rows that don’t fit wait, untouched': 'rows read back side by side; the cron runs in order (a call count, not a race)',
   'apps/api/test/passkey-late-outcomes.test.ts > with four RPC endpoints (sandbox-dev) a late address refusal fits whole as a run’s first row; five of them are recorded one a run, none starved, each run within its budget': 'rows read back side by side; the cron runs in order (a call budget, not a race)',
@@ -112,57 +114,6 @@ export function sendsCopiesAtOnce(body: string): boolean {
     }
   }
   return false;
-}
-
-export interface FoundTest {
-  file: string;
-  line: number;
-  title: string;
-  /** The test's title after its describes' titles. */
-  path: string;
-  body: string;
-  /** `retry: 0` on the test or one of its describes. */
-  noRetry: boolean;
-}
-
-const BLOCK = /^(\s*)(describe|it|test)((?:\.\w+(?:\([^)]*\))?)*)\(\s*(['"`])((?:\\.|(?!\4).)*)\4/u;
-/** A block whose title starts on the next line (`it(` then `'title',`). */
-const BLOCK_OPEN = /^(\s*)(describe|it|test)((?:\.\w+(?:\([^)]*\))?)*)\(\s*$/u;
-
-/** The vitest tests of a file's text, by indentation (each block ends at the first `})` at its own indentation). */
-export function testsOf(file: string, text: string): FoundTest[] {
-  const lines = text.split('\n');
-  const out: FoundTest[] = [];
-  const stack: { indent: number; end: number; title: string; noRetry: boolean }[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    while (stack.length && i > stack.at(-1)!.end) stack.pop();
-    let m = BLOCK.exec(lines[i]!);
-    // The header: up to the line that opens the test's function (its options may be on a line of their own).
-    let headEnd = i;
-    if (!m && BLOCK_OPEN.test(lines[i]!) && i + 1 < lines.length) {
-      m = BLOCK.exec(`${BLOCK_OPEN.exec(lines[i]!)![0]}${lines[i + 1]!.trim()}`);
-      headEnd = i + 1;
-    }
-    if (!m) continue;
-    while (headEnd < i + 4 && headEnd + 1 < lines.length && !/=>|function\b/u.test(lines[headEnd]!)) headEnd++;
-    const indent = m[1]!;
-    let end = headEnd + 1;
-    while (end < lines.length && !lines[end]!.startsWith(`${indent}})`) && !lines[end]!.startsWith(`${indent})`)) end++;
-    const noRetry = lines.slice(i, headEnd + 1).some((l) => /\bretry: 0\b/u.test(l));
-    if (m[2] === 'describe') {
-      stack.push({ indent: indent.length, end, title: m[5]!, noRetry });
-      continue;
-    }
-    out.push({
-      file,
-      line: i + 1,
-      title: m[5]!,
-      path: [...stack.map((d) => d.title), m[5]!].join(' > '),
-      body: lines.slice(headEnd + 1, end).join('\n'),
-      noRetry: noRetry || stack.some((d) => d.noRetry),
-    });
-  }
-  return out;
 }
 
 const looksLikeRace = (t: FoundTest) => RACE_TITLE.test(t.path) || sendsCopiesAtOnce(t.body);

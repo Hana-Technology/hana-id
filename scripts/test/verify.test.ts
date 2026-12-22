@@ -1282,7 +1282,7 @@ describe('a failing run shows more at once, and records no more than before', ()
     pkg('d', 'echo d-ran', { c: 'workspace:*' });
     // The unit step's own command, but for its package filter.
     const pkgs = V.workspacePackages();
-    const unit = V.plan({ mode: 'full', files: null, pkgs, reads: V.scanReads(pkgs), cpus: 8 }).steps.find((x) => x.id === 'unit')!.run[0]!;
+    const unit = V.plan({ mode: 'full', files: null, pkgs, reads: V.scanReads(pkgs), cpus: 8, portBase: 4830 }).steps.find((x) => x.id === 'unit')!.run[0]!;
     const args = unit.args.filter((x, i, all) => x !== '--filter' && all[i - 1] !== '--filter');
     expect(args).toEqual(['-r', '--no-bail', '--workspace-concurrency=3', '--reporter=append-only', 'test']);
     const go = () => {

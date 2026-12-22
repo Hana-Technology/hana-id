@@ -68,6 +68,15 @@ const WRITE_EMAIL = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, 
 SELECT ?1, 'email:' || ?2, ?3, 'check', ?4, ?6
  WHERE (?7 = 1 OR NOT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND no_address = 1 AND sign_in <> ?8)) AND ${setOf('email')} = ?5`;
 /**
+ * NEAR unread by the API, and this sign-in has a mark that says "has a wallet": its owner comes in, if nothing stands
+ * against it. A mark of its own is written all the same: the old one stays when a sign-in is removed from a wallet, and
+ * then it opens a new one, which the other sign-in has to see.
+ */
+const writeKnown = (p: Provider): string => `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms)
+SELECT ?1, '${p}:' || ?2, ?3, 'check', ?4, ?6
+ WHERE EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND sign_in = '${p}:' || ?2 AND has_wallet = 1) AND ${setOf(p)} = ?5`;
+const WRITE_KNOWN = { google: writeKnown('google'), email: writeKnown('email') };
+/**
  * One attempt's marks. The index is named because SQLite, which has no statistics here, would rather walk every mark of
  * the scope by the primary key.
  */
@@ -89,7 +98,7 @@ const COUNT_UNKNOWN = `SELECT scope_id, COUNT(*) AS n FROM wallet_marks INDEXED 
  WHERE has_wallet = 0 AND at_ms >= ?1 AND at_ms < ?2 AND how IN ('check', 'report') GROUP BY scope_id ORDER BY scope_id`;
 
 /** The SQL as the tests run it, statement by statement. */
-export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT, FIRST_BLOCKED, COUNT_UNKNOWN };
+export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT, FIRST_BLOCKED, COUNT_UNKNOWN, WRITE_KNOWN };
 
 /**
  * Google confirmed `emailSubValue` for `googleSub`, asked by a request that started at `seenMs`. Both statements always
@@ -264,12 +273,13 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
     return { passed: wrote === writes.length, after: snapshotOf(req, r.slice(writes.length + drop.length), now) };
   };
 
-  // NEAR couldn't be read by the API. Only a wallet we know of lets its owner in without the check: any other mark means
-  // "go through the check". A login that joins an account always goes through it, since it writes something new.
+  // NEAR couldn't be read by the API. Only a wallet we know of, with no mark of the other sign-in against it, lets its
+  // owner in without the check; the check itself lets in whoever has a wallet on NEAR. A login that joins an account always
+  // goes through it, since it writes something new.
   if (req.unread && !req.joins) {
-    const mine = signInOf(req.marks[0]!);
-    const known = await timed(times, 'marks', () => db.prepare('SELECT 1 AS x FROM wallet_marks WHERE scope_id = ?1 AND sign_in = ?2 AND has_wallet = 1 LIMIT 1').bind(req.scopeId, mine).first());
-    if (known) return open('known', false);
+    const m = req.marks[0]!;
+    const r = await timed(times, 'marks', () => db.prepare(WRITE_KNOWN[m.provider]).bind(req.scopeId, m.sub, req.markId, now, '', m.tokenEndMs).run());
+    if (r.meta.changes === 1) return open('known');
   }
 
   // The usual new person, in a scope where every wallet has a mark: one write, nothing read on NEAR.
@@ -471,9 +481,13 @@ async function judgeOnce(
 
 function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: string | null; inRequest: boolean; finalMs: number | null; now: number; scopeId: string; judged: () => Judgement }): One {
   const { own, them } = c;
-  // A link takes up to a day to become active: its login has ended long before, and there is no wallet to see yet.
-  if (them.identity.status === 'pending' || own.identity.status === 'pending') return 'link_pending';
   const root = rootIk(c.scopeId, them);
+  // A link takes up to a day to become active: its login has ended long before, and there is no wallet to see yet.
+  if (own.identity.status === 'pending') return 'link_pending';
+  if (them.identity.status === 'pending') {
+    const sameAccount = root === c.joinsKey || root === rootIk(c.scopeId, own);
+    return sameAccount && !c.inRequest ? waitsForSameAccount(c) : 'link_pending';
+  }
   const rootWithMembers = them.identity.status === 'own' && them.account !== null && them.account.members.length > 0;
   if (reaches(them.identity) || rootWithMembers) {
     // The same account: the one this login joins, or the one both sign-ins are in.
@@ -491,8 +505,24 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
   if (c.finalMs <= end) return 'in_use';
   // An account record without members and without a wallet (a link proposed, then cancelled) is as empty as none: only a
   // new token of that sign-in could make something of it. A login with one leaves a mark of its own; adding a sign-in to the
-  // account (`/v1/link`) leaves none for the account's side, so the API must refuse that while this side has no wallet.
+  // account (`/v1/link`) leaves none for the account's side, so the API refuses that while this side has no wallet.
   return root === c.joinsKey ? 'joined' : 'replaced';
+}
+
+/**
+ * The other sign-in waits to join the very account this attempt joins or opens: both end in one wallet. If its link is
+ * cancelled, it meets this attempt's mark, or what became of it. What must not be under way is a login of its own, checked
+ * before its link was there or right after it was cancelled (the final block may not show that yet). It would have left a
+ * mark. The link itself leaves one too, and which is which can't be told: a single mark is the link's if a block later than
+ * the mark still shows the sign-in waiting; with more, every token must have ended.
+ */
+function waitsForSameAccount(c: { marks: readonly Mark[]; finalMs: number | null; now: number }): One {
+  if (c.marks.length === 0) return 'joined';
+  const single = c.marks.length === 1;
+  const after = single ? c.marks[0]!.atMs : Math.max(...c.marks.map((m) => m.tokenEndMs));
+  if (!single && after > c.now) return 'in_use';
+  if (c.finalMs === null) return 'unproved';
+  return c.finalMs > after ? 'joined' : 'in_use';
 }
 
 // ---- report ----

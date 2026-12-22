@@ -8,6 +8,7 @@ import { CallBudget } from '../src/call-limit.ts';
 import { cronJobsAt } from '../src/cron-schedule.ts';
 import worker from '../src/index.ts';
 import { CLOSING_ALERT_MS, CLOSING_FIRST_ALERT_MS, IMPORT_LAG_MS, NO_ANSWER_ALERT, OFF_ALERT_MS, ONE_WALLET_IMPORT_CALLS, ONE_WALLET_KEEP_MS, UNAVAILABLE_ALERT, oneWalletJob } from '../src/one-wallet-job.ts';
+import { hourOf, jobHourOf } from '../src/one-wallet.ts';
 import { FakeIssuer, dbWith, emailSubOf, setSwitch } from './one-wallet-helpers.ts';
 
 const HOUR = 3_600_000;
@@ -191,6 +192,20 @@ describe('the attempts with no known end', () => {
     expect(issuer.imports.map((r) => [r.countFromMs, r.countToMs])).toEqual([[until - HOUR, until], [until - HOUR, until]]);
     expect((await env.DB.prepare("SELECT who, count FROM one_wallet_hours WHERE metric = 'unknown'").all()).results).toEqual([{ who: 's1', count: 3 }]);
   });
+
+  it('links that only wait their day are taken off, never below zero, and only those of the same 60 minutes', async () => {
+    const at = Date.UTC(2026, 11, 22, 9, 31);
+    const until = at - IMPORT_LAG_MS;
+    expect([until - HOUR - 1, until - HOUR, until - 1, until].map(jobHourOf)).toEqual([hourOf(until) - HOUR, hourOf(until), hourOf(until), hourOf(until) + HOUR]);
+    issuer.onImport = () => ({ v: 1, unmarked: [], unknown: [{ scopeId: 's1', count: 3 }, { scopeId: 's2', count: 1 }, { scopeId: 's3', count: 1 }] });
+    const hour = hourOf(NOW - IMPORT_LAG_MS);
+    await count(hour, 's1', 'link_waits', 2);
+    await count(hour, 's2', 'link_waits', 5);
+    await count(hour - HOUR, 's3', 'link_waits', 1);
+    await run();
+    await run();
+    expect((await env.DB.prepare("SELECT who, count FROM one_wallet_hours WHERE metric = 'unknown' ORDER BY who").all()).results).toEqual([{ who: 's1', count: 1 }, { who: 's2', count: 0 }, { who: 's3', count: 1 }]);
+  });
 });
 
 describe('alerts', () => {
@@ -241,7 +256,8 @@ describe('alerts', () => {
   it('too few answers with an address: at least 20, and more than a tenth of the new wallets asked for', async () => {
     const hour = NOW - (NOW % HOUR);
     await count(hour, 'app_a', 'refused:no_address', NO_ANSWER_ALERT.atLeast);
-    await count(hour, 'app_a', 'new', NO_ANSWER_ALERT.atLeast * 9);
+    await count(hour, 'app_a', 'new', NO_ANSWER_ALERT.atLeast * 5);
+    await count(hour, 'app_a', 'link', NO_ANSWER_ALERT.atLeast * 4);
     await run();
     expect(await events()).toEqual([]);
     await count(hour, 'app_b', 'refused:no_address', 1);

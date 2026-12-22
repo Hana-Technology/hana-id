@@ -29,7 +29,7 @@
 // counts the routes' answers per app for the tests and can hold an app's sends; it never answers them.
 //
 // Control endpoints for the tests (`/__e2e/*`, no CORS, so no page can call them):
-//   POST /__e2e/apps                  {name?, scopeId?, origins, status?, settings?, publishableKey?, live?, loginMethods?, launched?} → {appId, pk}
+//   POST /__e2e/apps                  {name?, scopeId?, origins, status?, settings?, publishableKey?, live?, loginMethods?, launched?, oneWallet?} → {appId, pk}
 //                                     (with publishableKey: created once, then the same app is returned, its
 //                                     early_addresses set to earlyAddresses when that is given (D1148: the demo's own
 //                                     app); live: a pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
@@ -122,16 +122,17 @@ import { FINGERPRINT_CHAINS, type FingerprintChain, isFingerprintChain, verifyWa
 import { PASSKEY_ALG_ES256, PASSKEY_PROOF_PREFIX, decodePasskeyProof, passkeyAud, passkeyCkdPayload, passkeySessionNonce, verifyPasskeyProofFor } from '@hana-id/core/passkey';
 import { ed25519 } from '@noble/curves/ed25519';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, WALLET_IMPORT_PATH } from '@hana-id/console-core';
 import { base58 } from '@scure/base';
 import { e2eRelayer } from '../relayer-key.ts';
 import { API_URL, AUTH_ORIGIN, DEMO_PK, E2E_DEMO_SPONSOR_TARGETS, E2E_ENV, E2E_SPONSOR_TARGETS, ENV_NAME, LIVE_SCOPE_ID, NEAR_RPC, VAULT_ORIGIN, e2eEvmSponsorVar } from '../stack.ts';
-import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
+import type { ApiApp, ApiCtx, ApiEnv, ApiModules, NewWalletAttempt } from './api-modules.ts';
 import { EMAIL_CONSENT_KEY, IDENTITY_SEAL_KEY } from './email-sharing-keys.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
 import { runClockOffsetMs } from '../clock-offset.ts';
+import { isOneWalletKey, oneWalletOnFor, oneWalletTable, readsOn } from './one-wallet.ts';
 import { pinnedClockOffset } from './stack-clock.ts';
 import { switchHolders } from './switch-holders.ts';
 import type { MockEvm } from './partner.ts';
@@ -158,14 +159,14 @@ const isInt = (v: unknown): v is number => Number.isSafeInteger(v);
 const bytes = (v: number[]): Uint8Array => Uint8Array.from(v);
 
 /** The identity, nonce and claim names a token carries (an email token's JWS JSON payload, or a Google JWT's), unverified. */
-function tokenIdentity(jwt: unknown): { provider: 'google' | 'email'; sub: string; nonce: unknown; claims: string[] } | null {
+function tokenIdentity(jwt: unknown): { provider: 'google' | 'email'; sub: string; nonce: unknown; claims: string[]; expMs: number } | null {
   if (typeof jwt !== 'string') return null;
   const email = jwt.startsWith('{');
   try {
     const payload = email ? (JSON.parse(jwt) as { payload?: unknown }).payload : jwt.split('.')[1];
-    const claims = JSON.parse(fromUtf8(base64UrlDecode(typeof payload === 'string' ? payload : ''))) as { sub?: unknown; nonce?: unknown };
+    const claims = JSON.parse(fromUtf8(base64UrlDecode(typeof payload === 'string' ? payload : ''))) as { sub?: unknown; nonce?: unknown; exp?: unknown };
     if (!isObj(claims)) return null;
-    return typeof claims.sub === 'string' ? { provider: email ? 'email' : 'google', sub: claims.sub, nonce: claims.nonce, claims: Object.keys(claims) } : null;
+    return typeof claims.sub === 'string' ? { provider: email ? 'email' : 'google', sub: claims.sub, nonce: claims.nonce, claims: Object.keys(claims), expMs: Number(claims.exp) * 1000 } : null;
   } catch {
     return null;
   }
@@ -261,6 +262,11 @@ export interface AppSpec {
   frameOnly?: string[];
   /** `apps.early_addresses` (migration 0040, D982): staff's setting for the app's own page to get early addresses. */
   earlyAddresses?: boolean;
+  /**
+   * "One wallet per person" on for this app's scope (one-wallet.ts): `'complete'`, every wallet of the scope is known to
+   * the check, as on a scope made since; `'older'`, some may not be, and one Google wallet there has no known address. Give the app a scope of its own.
+   */
+  oneWallet?: 'complete' | 'older';
 }
 
 export interface MockApiOptions {
@@ -315,6 +321,7 @@ export class MockApi {
     private readonly api: ApiModules,
     opts: MockApiOptions = {},
   ) {
+    oneWalletTable(d1);
     this.fingerprint = opts.fingerprint ?? '';
     this.control = opts.serves === undefined;
     this.googleKey = opts.googleKey ?? null;
@@ -521,6 +528,7 @@ export class MockApi {
     }
     if (spec.mainnetDemo) this.d1.db.prepare('UPDATE apps SET mainnet_demo = 1 WHERE id = ?').run(appId);
     if (spec.earlyAddresses) this.d1.db.prepare('UPDATE apps SET early_addresses = 1 WHERE id = ?').run(appId);
+    if (spec.oneWallet) oneWalletOnFor(this.d1, scopeId, spec.oneWallet === 'complete');
     if (spec.launched) this.d1.db.prepare('UPDATE apps SET first_login_at = ? WHERE id = ?').run(now, appId);
     this.d1.db.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (?, ?, ?, 'e2e', ?)").run(`key_${appId}`, appId, pk, now);
     const insert = this.d1.db.prepare('INSERT INTO app_origins (app_id, origin, active_from) VALUES (?, ?, 0)');
@@ -622,12 +630,17 @@ export class MockApi {
     if (url.pathname.startsWith('/__e2e/')) return this.control ? this.controlEndpoint(req, url) : json(404, { error: 'not_found' });
     if (req.method === 'POST' && MOCKED.has(url.pathname)) return this.mocked(req, url.pathname);
     if (SPONSOR_ROUTES.has(url.pathname)) return this.sponsorRoute(req, url);
-    const res = await this.api.worker.fetch(req, this.env, this.exec);
+    const res = await this.api.worker.fetch(req, this.envOf(req), this.exec);
     // A pinned test's GET /v1/app ahead of the run's time (stack-clock.ts) may have set the Worker's price refresh gate
     // to its time, which would hold every other test's refreshes off until then: forgotten, so the next request of any
     // other test refreshes at once (the stack's CoinGecko answers in-process). Its prices were the fixed table anyway.
     if (url.pathname === '/v1/app' && (pinnedClockOffset() ?? 0) > 0) await this.api.clearMainnetDemoPrices({ keepCache: true });
     return res;
+  }
+
+  /** The env as this request's app reads it: with "one wallet per person" on where its test asked for it. */
+  private envOf(req: Request): ApiEnv {
+    return isOneWalletKey(this.d1, req.headers.get('x-hana-key') ?? '') ? { ...this.env, DB: readsOn(this.d1) } : this.env;
   }
 
   /** A sponsorship route, answered by the Worker with this app's EVM_SPONSOR; counted, and held while the test asks. */
@@ -689,7 +702,7 @@ export class MockApi {
     if (endpoint === '/v1/login') ctx.exposeTimings = gate.app.environment === 'test';
     try {
       const b = await this.body(req);
-      if (endpoint === '/v1/login') return await this.login(ctx, gate.app, b);
+      if (endpoint === '/v1/login') return await this.login(ctx, gate.app, b, this.envOf(req));
       if (endpoint === '/v1/derive') return await this.derive(ctx, b);
       if (endpoint === '/v1/sessions/revoke') return await this.revoke(ctx, b);
       return await this.links(ctx, gate.app, endpoint, b);
@@ -712,7 +725,7 @@ export class MockApi {
 
   // ---- /v1/login, /v1/derive (the chain side is chain.ts) ----
 
-  private async login(ctx: ApiCtx, app: ApiApp, b: Body): Promise<Response> {
+  private async login(ctx: ApiCtx, app: ApiApp, b: Body, env: ApiEnv): Promise<Response> {
     if (
       typeof b.jwt !== 'string' ||
       !isBytes(b.sessionPublicKey, 32) ||
@@ -756,6 +769,10 @@ export class MockApi {
     if (who.provider === 'google' && this.chain.sharedLoginOff.has(app.scope_id)) throw new HttpError(403, 'shared_login_disabled');
     const self = { provider: who.provider, sub: who.sub };
     if (this.chain.pathIdentity(app.scope_id, self) === 'pending') throw new HttpError(409, 'link_pending');
+    // The Worker's own check before a login that would open a wallet, or links one (apps/api login.ts step 9), where the
+    // app's test turned it on: the real code, the issuer's real answer over the binding, the mocked chain's standings.
+    const attempt = await this.newWalletCheck(env, ctx, app, b, who, self, link?.jwt ?? null);
+    if (attempt instanceof Response) return attempt;
     // The relayer sends create_session_and_derive: what reached the chain (the contract may still refuse a link below).
     const linkWho = typeof b.linkJwt === 'string' ? tokenIdentity(b.linkJwt) : null;
     this.chain.relayed.push({ method: 'create_session_and_derive', tokens: [relayedToken(who), ...(linkWho ? [relayedToken(linkWho)] : [])] });
@@ -763,7 +780,10 @@ export class MockApi {
       const e = tokenIdentity(link.jwt);
       if (!e || e.provider !== 'email') throw new HttpError(400, 'bad_request');
       const refused = this.chain.autoLink(app.scope_id, self, { provider: 'email', sub: e.sub }, link.immediate);
-      if (refused) throw new HttpError(422, 'link_refused', { reason: refused });
+      if (refused) {
+        attempt?.abandon();
+        throw new HttpError(422, 'link_refused', { reason: refused });
+      }
     }
     const pi = this.chain.pathIdentity(app.scope_id, self);
     if (pi === 'pending') throw new HttpError(409, 'link_pending');
@@ -772,12 +792,47 @@ export class MockApi {
     this.chain.sessionOpened.set(toHex(sessionPublicKey), Date.now());
     // The path's identity has a wallet now (`opened`, D130).
     this.chain.opened.add(identityKeyHex(app.scope_id, pi.provider, pi.sub));
+    attempt?.sent(Promise.resolve({ ok: true }), (r) => r.ok);
     const result = mpcAnswer(b.pk1, session.path);
     const nearTx = this.chain.newTxHash();
     this.chain.txs.set(nearTx, result);
     // As the Worker's /v1/login (C15, D919): the Support ID this app gives the account root, by the Worker's own code.
     const supportId = await this.api.sessionSupportId(this.env, app, pi);
     return this.api.done(ctx, 200, { result, session: { scope_id: session.scope_id, expires_at_ms: session.expires_at_ms, max_uses: session.max_uses, used: 1 }, nearTx, ...(supportId ? { supportId } : {}) });
+  }
+
+  /** A Google wallet from before the check, sent as the hourly job sends it: no address is known for it. */
+  private async olderGoogleWallet(scopeId: string): Promise<void> {
+    const body = { v: 1, signIns: [{ scopeId, provider: 'google', sub: `9${String(Date.now()).padStart(20, '0')}` }], countFromMs: 0, countToMs: 1 };
+    const issuer = this.env.EMAIL_ISSUER as { fetch(url: string, init: RequestInit): Promise<Response> };
+    const res = await issuer.fetch(`https://email-issuer.internal${WALLET_IMPORT_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (res.status !== 200) throw new Error(`wallet-import: ${res.status}`);
+  }
+
+  private async newWalletCheck(env: ApiEnv, ctx: ApiCtx, app: ApiApp, b: Body, who: { provider: string; sub: string; expMs?: number }, self: { provider: string; sub: string }, linkJwt: string | null): Promise<NewWalletAttempt | Response | null> {
+    if (env === this.env) return null;
+    const pi = this.chain.pathIdentity(app.scope_id, self);
+    const opens = pi !== 'pending' && this.chain.opened.has(identityKeyHex(app.scope_id, pi.provider, pi.sub));
+    if (opens && !linkJwt) return null;
+    const linked = linkJwt ? tokenIdentity(linkJwt) : null;
+    const signIns = [who, linked].filter((x) => x !== null && (x.provider === 'google' || x.provider === 'email')).map((x) => ({ provider: x!.provider, sub: x!.sub, tokenEndMs: x!.expMs ?? 0 }));
+    // The account a link joins (apps/api link-check.ts): the side that has the wallet, else the one that signs in.
+    const theirs = linked ? this.chain.pathIdentity(app.scope_id, { provider: linked.provider, sub: linked.sub }) : null;
+    const theirsOpens = theirs !== null && theirs !== 'pending' && this.chain.opened.has(identityKeyHex(app.scope_id, theirs.provider, theirs.sub));
+    const joins = theirsOpens ? theirs : linked ? pi : null;
+    const attempt = new this.api.NewWalletAttempt(env, this.exec, { requestId: crypto.randomUUID(), endpoint: '/v1/login', appId: app.id, scopeId: app.scope_id }, this.api.readSwitch(env, app.scope_id).then((value) => ({ ok: true as const, value })), {
+      signIns,
+      joins: joins === 'pending' ? null : joins,
+      unread: false,
+      noGoogleHere: b.noGoogleHere === true,
+      matchFirst: Promise.resolve(b.ahead === true),
+      linkWaits: linkJwt !== null && b.linkImmediate !== true,
+    });
+    const verdict = await attempt.verdict;
+    if (verdict.open) return attempt;
+    attempt.abandon();
+    const no = this.api.newWalletRefusal(verdict);
+    return this.api.done(ctx, no.status, no.body);
   }
 
   /**
@@ -1058,7 +1113,12 @@ export class MockApi {
     if (p === '/__e2e/chain' && req.method === 'GET') return json(200, this.chainView(url.searchParams.get('sub')));
     if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
-    if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
+    if (p === '/__e2e/apps' && req.method === 'POST') {
+      const spec = (await req.json()) as AppSpec;
+      const app = this.createApp(spec);
+      if (spec.oneWallet === 'older') await this.olderGoogleWallet(spec.scopeId as string);
+      return json(201, app);
+    }
     if (p === '/__e2e/add-google' && req.method === 'POST') {
       this.addGoogle(((await req.json()) as { pk: string }).pk);
       return json(200, { ok: true });

@@ -108,6 +108,14 @@ export function lateMatchOn(app: unknown): boolean {
   return !(isObj(app) && app[LATE_MATCH_FIELD] === false);
 }
 
+/** GET /v1/app's field while a new wallet is checked against the person's other sign-in first ("one wallet per person"). */
+export const ONE_WALLET_FIELD = 'oneWallet';
+
+/** Whether that check is on: only an exact `oneWallet: true` (the API sends the field only then). */
+export function oneWalletOn(app: unknown): boolean {
+  return isObj(app) && app[ONE_WALLET_FIELD] === true;
+}
+
 // ---- POST /v1/wallets/lookup ----
 
 /** The lookup's body: the sign-in's own session parameters, as /v1/login takes them, and the session key's signature. */

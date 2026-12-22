@@ -31,6 +31,7 @@ import { AUTH_ORIGIN, E2E_ENV, EMAIL_ISS, ENV_NAME, ISSUER_URL, NEAR_RPC, VAULT_
 const ISSUER_ORIGIN = new URL(ISSUER_URL).origin;
 import { D1Shim } from './d1.ts';
 import { type Handler, json } from './http.ts';
+import { issuerReads } from './one-wallet.ts';
 import { ExecContext, MemoryNamespace, registerCloudflareModule } from './workers.ts';
 
 const ISSUER_SRC = new URL('../../../email-issuer/src/', import.meta.url);
@@ -150,7 +151,7 @@ export class LocalIssuer {
     registerCloudflareModule();
     const modules = (await import(new URL('index.ts', ISSUER_SRC).href)) as IssuerModules;
     const { IssuerRpc } = (await import(ISSUER_RPC.href)) as { IssuerRpc: IssuerRpcClass };
-    return new LocalIssuer(modules, new IssuerRpc(new ExecContext(), { DB: appDb }), key, access);
+    return new LocalIssuer(modules, new IssuerRpc(new ExecContext(), { DB: issuerReads(appDb) }), key, access);
   }
 
   /** Every mail the outbox holds, oldest first. */
@@ -164,6 +165,11 @@ export class LocalIssuer {
     const identities = await db.prepare('SELECT provider, sub, email, email_verified, hosted FROM user_emails WHERE sub = ?1 ORDER BY provider').bind(sub).all();
     const apps = await db.prepare('SELECT provider, sub, app_id, scope_id FROM user_email_apps WHERE sub = ?1 ORDER BY provider, app_id').bind(sub).all();
     return { identities: identities.results, apps: apps.results };
+  }
+
+  /** The API's service binding (`EMAIL_ISSUER`): the Worker itself, with no client address and no Origin. */
+  binding(): { fetch(url: string, init: RequestInit): Promise<Response> } {
+    return { fetch: (url, init) => this.modules.default.fetch(new Request(url, init), this.env, this.exec) };
   }
 
   handler(): Handler {

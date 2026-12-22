@@ -275,6 +275,7 @@ export const appDetail = (orgId: string, appId: string) => {
       settings: {
         rawSign: 'off',
         persistence: 'session',
+        loginMethods: live ? 'google,email' : 'email',
         policy: shared ? null : { v: 1, label: 'Small payments', maxConsentMs: 2_592_000_000, limits: { perDayCount: 20 }, stellar: { maxAmount: '50' } },
       },
       sharedScope: shared,

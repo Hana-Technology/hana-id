@@ -6,7 +6,7 @@
 // What a partner sees (D296): on-chain owners that are members of the org by their user id and address (the org's own
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
-import { clientProofNonce, googleRemovalWarning, scopeIdInput } from '@hana-id/console-core';
+import { clientProofNonce, emailOnlyScopeProblem, googleRemovalWarning, scopeIdInput } from '@hana-id/console-core';
 import type { Actor, GoogleRemovalWarning, ScopeSignIn } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
@@ -31,6 +31,13 @@ export async function scopeSignInOf(env: Env, ctx: RpcCtx, orgId: string, scopeI
   const r = await env.API.scopeSignIn({ ...ctx, orgId, scopeId }).catch(() => null);
   return r?.ok ? r : null;
 }
+
+/**
+ * Whether the scope is email only for its partner: the contract takes no Google sign-in for it and its apps offer email
+ * alone. An app that still offers Google on such a scope (its Google client removed, say) needs the Google controls to
+ * put one back, so it isn't; nor is it while the API doesn't say.
+ */
+const emailOnlyScope = (s: ScopeView, signIn: ScopeSignIn | null): boolean => emailOnlyScopeProblem(s.id, s) === null && signIn !== null && signIn.methods.every((m) => m === 'email');
 
 export interface OwnerSet {
   /** The Google subs of the org's usable owners now (not disabled, role or matured grant), for a SetOwners. */
@@ -93,6 +100,10 @@ export interface ScopeAnswer {
   drift: { hasDrift: boolean; missingOnChain: { userId: string; email: string }[]; notOrgOwners: { userId: string; email: string }[]; unknownOnChain: number };
   /** Whether the signed-in member is an on-chain owner (owner actions need it). */
   youAreOnChainOwner: boolean;
+  /** Email is the only way to sign in here (`emailOnlyScope`): the page then shows nothing about Google. */
+  emailOnly: boolean;
+  /** The API didn't say how users sign in: the page says so, and offers only what stops a way to sign in. */
+  signInUnread: boolean;
   /** The Worker's clock when it judged `executable` (the page measures its own clock against it, D701). */
   now: number;
 }
@@ -116,6 +127,8 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
     },
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
+    emailOnly: emailOnlyScope(s, signIn),
+    signInUnread: signIn === null,
     now,
   };
 }

@@ -16,7 +16,7 @@ import { Link } from 'react-router';
 import { durationWords } from '@hana-id/console-core/duration-words';
 import { sessionSpan, useStepUp, useTouched } from '../../lib.tsx';
 import { type Choice, ChoiceCards, Panel, SaveBar, SettingRow, StepUpHint, ToggleRow, Why, WriteNote } from '../../ui.tsx';
-import { useApp } from '../Apps.tsx';
+import { isEmailOnly, useApp } from '../Apps.tsx';
 import { SETTINGS_PAGE } from './ChainOwner.tsx';
 
 const H = 3_600_000;
@@ -62,6 +62,7 @@ export function Sessions() {
   const ctl = useApp();
   const { app, owner, frozen, org } = ctl;
   const s = app.settings;
+  const emailOnly = isEmailOnly(app);
   // D1008: the env's longest session length, as the API gives it (23 h 50 min from an API that doesn't).
   const TTL_MAX = s.sessionTtlMaxMs ?? TTL_MAX_DEFAULT;
   // An API before migration 0014's build omits the setting: it is off there.
@@ -127,7 +128,7 @@ export function Sessions() {
   };
   const scopeLine = (
     <p className="muted small">
-      The Google clients and on-chain owners of this app’s wallet settings are on the <Link to={`/orgs/${org}/scopes/${app.scopeId}`}>{SETTINGS_PAGE}</Link>.
+      The {emailOnly ? '' : 'Google clients and '}on-chain owners of this app’s wallet settings are on the <Link to={`/orgs/${org}/scopes/${app.scopeId}`}>{SETTINGS_PAGE}</Link>.
     </p>
   );
 
@@ -142,8 +143,12 @@ export function Sessions() {
             <dd>{sessionSpan(s.sessionTtlMs)}</dd>
             <dt>Idle timeout</dt>
             <dd>{sessionSpan(s.idleTtlMs)}</dd>
-            <dt>Google web client</dt>
-            <dd className="mono small">{s.googleWebClientId ?? 'Journear’s shared client'}</dd>
+            {!emailOnly && (
+              <>
+                <dt>Google web client</dt>
+                <dd className="mono small">{s.googleWebClientId ?? 'Journear’s shared client'}</dd>
+              </>
+            )}
             <dt>Email sharing</dt>
             <dd>{identityEmailLabel(shareNow)}</dd>
           </dl>
@@ -196,9 +201,11 @@ export function Sessions() {
               </>
             )}
           </SettingRow>
-          <SettingRow title="Google web client" optional description="Only when your wallet settings have several Google web clients: the one this app signs in with (partner guide, section 6). Empty: Journear’s shared client.">
-            {(c) => <input {...c} className="jp-input mono wide" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Journear’s shared client" />}
-          </SettingRow>
+          {!emailOnly && (
+            <SettingRow title="Google web client" optional description="Only when your wallet settings have several Google web clients: the one this app signs in with (partner guide, section 6). Empty: Journear’s shared client.">
+              {(c) => <input {...c} className="jp-input mono wide" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Journear’s shared client" />}
+            </SettingRow>
+          )}
           <div className="setting-block">
             <ChoiceCards
               legend="Email sharing"

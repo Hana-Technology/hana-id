@@ -5,10 +5,11 @@
 import { SIGN_IN_EMAIL_STAYS, SIGN_IN_LAST_METHOD, SIGN_IN_NO_GOOGLE_YET, newPublishableKey, ownerActionNonce } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scopeRoute } from '../src/scopes.ts';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
 import { MockGoogle } from './google.ts';
-import { auditRows, seedHotApp } from './helpers.ts';
+import { auditRows, member as asMember, seedHotApp } from './helpers.ts';
 
 let google: MockGoogle;
 beforeEach(async () => {
@@ -142,6 +143,35 @@ describe('an app that offers email alone', () => {
     expect(await refusal(m, owner({ kind: 'SetAllowShared' }))).toEqual([409, SIGN_IN_NO_GOOGLE_YET]);
     await hot.prepare('UPDATE apps SET deleted_at = 5 WHERE id = ?').bind(`${app.id}b`).run();
     expect((await refusal(m, owner({ kind: 'SetAllowShared' })))[1]).not.toBe(SIGN_IN_NO_GOOGLE_YET);
+  });
+
+  it('its wallet settings read as email only; not while one of the apps, or the chain, still has Google', async () => {
+    const { m, app } = await emailOnly();
+    const read = async () => (await getAs<{ emailOnly: boolean }>(m, `/api/orgs/${m.org}/scopes/${app.scope}`)).body.emailOnly;
+    const chain = { id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]] as [string, string][] };
+    expect(await read()).toBe(true);
+    // Its Google client was removed on chain, but the app offers Google: the partner needs the controls to add one.
+    for (const methods of ['google,email', 'google']) {
+      await hot.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').bind(methods, app.id).run();
+      expect(await read(), methods).toBe(false);
+    }
+    await hot.prepare("UPDATE apps SET login_methods = 'email' WHERE id = ?").bind(app.id).run();
+    await setScope({ ...chain, allow_shared: true });
+    expect(await read()).toBe(false);
+    await setScope({ ...chain, allow_shared: false });
+    expect(await read()).toBe(true);
+  });
+
+  it('when the API doesn’t say how users sign in, its wallet settings say so and never read as email only; owners and changes stay', async () => {
+    const { m, app } = await emailOnly();
+    const pending = [{ id: 4, change: { SetOwners: { owners: [oidc(m.sub)] } }, unlock_at_ms: 5 }];
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]], allow_shared: false, pending });
+    const listApps = (c: never) => env.API.listApps(c);
+    const read = async (scopeSignIn: (c: never) => Promise<unknown>) =>
+      (await scopeRoute({ ...env, API: { listApps, scopeSignIn } } as never, asMember(), m.org, app.scope, m.sub)).json<Record<string, unknown>>();
+    expect(await read((c) => env.API.scopeSignIn(c))).toMatchObject({ emailOnly: true, signInUnread: false });
+    for (const fails of [async () => Promise.reject(new Error('no such method')), async () => ({ ok: false, code: 'internal' })])
+      expect(await read(fails)).toMatchObject({ emailOnly: false, signInUnread: true, youAreOnChainOwner: true, scope: { owners: [{ kind: 'member' }], pending: [{ id: 4, executable: true }] } });
   });
 
   it('before a Google sign-in goes, the wallet settings (for each client, and shared login) and the action give the same one warning; it never blocks', async () => {

@@ -436,12 +436,13 @@ describe('control bullets keep the whole key; bullets merge only when their full
     for (const i of [4, 5]) expect(bullets).toContain(k(i));
   });
 
-  it('property: every signer and spender is named whole above the fold at least once', () => {
+  // 40 rounds, ten a test; a test makes the earlier rounds' operations too, so the numbers drawn are those of one run.
+  it.each([0, 10, 20, 30])('property: every signer and spender is named whole above the fold at least once: ten rounds from %i', (from) => {
     let seed = 31;
     const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
     const keys = Array.from({ length: 6 }, (_, i) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(100 + i) as never).publicKey());
     const token = 'CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ';
-    for (let round = 0; round < 40; round++) {
+    for (let round = 0; round < from + 10; round++) {
       const named: string[] = [];
       const ops = Array.from({ length: 2 + rnd(10) }, () => {
         const kind = rnd(4);
@@ -457,6 +458,7 @@ describe('control bullets keep the whole key; bullets merge only when their full
         if (kind === 2) return Operation.payment({ destination: keys[rnd(keys.length)]!, asset: Asset.native(), amount: String(1 + rnd(50)) });
         return Operation.bumpSequence({ bumpTo: String(rnd(3)) });
       });
+      if (round < from) continue;
       const el = render(decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes(ops) }), 'Partner App', USER);
       const above = aboveFold(el);
       for (const id of named) expect(above.includes(id), `${id} in round ${round}`).toBe(true);

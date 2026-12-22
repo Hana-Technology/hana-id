@@ -15724,6 +15724,11 @@ login on your machine and no token.
   each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a
   test whose time is a real wait or one process start gets its own commented limit, and no package's global
   `testTimeout` is raised for it.
+  What a test needs before its own checks (a domain's day filled by 102 requests, two sign-ins) goes in the hook, with
+  the hook's own limit. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
+  `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
+  usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
+  holds a file, so the package selection its tests ask for takes less than half the time it did.
 - **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
   that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
   render already shows the change in force (the clock has passed it) one step before its effect sends the request, so

@@ -3069,7 +3069,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       const refused = (): VaultError => fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(e.refusal.from);
       // Only the backup's address can be refused here (nothing was sent to NEAR): never signed up without it.
       if (e.refusal.code !== 'google_wallet_unknown' || signupBackup === null) throw signupBackup === null ? apiErrorToVault(e.refusal.from) : refused();
-      const { reply } = await this.askWindow({ t: 'google_before' });
+      const { reply } = await this.askWindow({ t: 'google_before', backup: true });
       if ('choice' in reply && reply.choice === 'no') {
         return sendLogin(true).catch((again: unknown) => {
           throw again instanceof NewWalletRefused ? refused() : again;

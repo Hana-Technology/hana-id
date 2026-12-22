@@ -404,7 +404,8 @@ export interface PasskeyChangeProve {
  *   that method was just used here (`in_use`), or already opens a wallet for this address (`has_wallet`; only Google,
  *   and `root: 'passkey'` when that wallet was made with a passkey).
  * - `google_before`: "Used Google here before?". `{choice: 'yes'}` goes on with Google in a fresh leg (an app without
- *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in.
+ *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in. `backup`:
+ *   asked of the backup a passkey's sign-up chose, where a "yes" opens no leg either: the vault's next notice is its end.
  *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
@@ -439,7 +440,7 @@ export type FollowNotice =
   | { t: 'removal_unchecked' }
   | { t: 'link_ask'; canLink: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } }
   | { t: 'use_other'; method: 'google' | 'email'; why: 'in_use' | 'has_wallet'; root?: 'passkey' }
-  | { t: 'google_before' };
+  | { t: 'google_before'; backup?: true };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -744,8 +745,9 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
         (v.outcome !== 'late' || v.effectiveAtMs !== undefined)
       );
     case 'removal_unchecked':
-    case 'google_before':
       return only('t');
+    case 'google_before':
+      return only('t', 'backup') && (v.backup === undefined || v.backup === true);
     case 'link_ask':
       // A code only where the two can be joined.
       return (

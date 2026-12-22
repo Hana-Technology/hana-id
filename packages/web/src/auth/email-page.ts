@@ -114,6 +114,7 @@ import {
   isFollowNotice,
   isRecentLink,
   isUnansweredNotice,
+  passkeySwitchLeg,
   passkeyRemovalFailure,
   sha256,
   shortAddressEnds,
@@ -135,7 +136,8 @@ import { type BackupStarted, type BannerAction, type RemovalKeep, EMAIL_STEP_LIM
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
 import { type PageWindow, childFrame, isFramed } from './page-window.ts';
-import { closeOrShare } from './share-handoff.ts';
+import { closeOrShare, markEmailShare, takeEmailShare } from './share-handoff.ts';
+import { ONE_WALLET_TEXT } from './one-wallet-text.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { vaultSignals } from './vault-signal.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -204,7 +206,7 @@ export type EmailStage =
   | 'choosing'
   /** Follow-up mode: waiting for the vault's next notice. */
   | 'following'
-  /** Follow-up mode: a screen that waits for the user (google-match's choice, banners, a stop). */
+  /** Follow-up mode: a screen that waits for the user (google-match's choice, the other sign-in's, banners, a stop). */
   | 'link_choice'
   | 'banners'
   | 'stopped'
@@ -284,7 +286,11 @@ const STOP_TEXT: Record<string, string> = {
   token_invalid: 'The sign-in couldn’t be checked. Start again from the app.',
   derive_failed: 'The sign-in couldn’t finish. Start again from the app.',
   wallet_check_failed: WALLET_CHECK_FAILED_TEXT,
+  sign_in_not_offered: ONE_WALLET_TEXT.notOffered,
+  google_email_unverified: ONE_WALLET_TEXT.unverified,
 };
+/** A stop with a heading of its own. */
+const STOP_TITLE: Record<string, string> = { google_email_unverified: ONE_WALLET_TEXT.unverifiedTitle };
 
 /**
  * Instant sign-in: the words of the wait while the wallet's key is on its way. The window is only ever sent the
@@ -514,7 +520,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   // D967 (extended 2026-12-04): the app's own name as every screen here shows it, `''` if it isn't shown (a wallet
   // address's shape): "Unnamed app" in the "Signing in to … at" line, "this app" in a sentence (D970).
   const ctx: EmailContext = { ...read.context, appName: shownAppName(read.context.appName) };
-  const rid: string = relayId;
+  /** The slot this window's sign-in answers: the login's, or (after a change to the other sign-in) its own leg's. */
+  let rid: string = relayId;
   const createdAt = read.createdAt;
   /** The vault ends its pending login 5 min after hana_login; this page stops by then too (EMAIL_STEP_LIMIT_MS). */
   const deadlineAt = createdAt + EMAIL_STEP_LIMIT_MS;
@@ -794,7 +801,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       field('email-code', 'Code', input, 'Find it in the mail we just sent.', (v) => (CODE_RE.test(v.replace(/\s+/gu, '')) ? null : TEXT.invalidCode)),
       message(problem, 'email-notice', retry === 'verify' ? submitCode : retry === 'resend' ? () => void resendCode() : undefined),
       d.h('div', { class: 'actions' }, cancelButton(), go),
-      d.h('p', { class: 'muted links' }, resend, ' · ', other),
+      // Another address is an email sign-in: not where the app has none.
+      startAs.kind === 'prepared' && !emailOffered ? d.h('p', { class: 'muted links' }, resend) : d.h('p', { class: 'muted links' }, resend, ' · ', other),
     );
     const retryResend = retry === 'resend' ? form.querySelector('#email-retry') : null;
     retryResend?.setAttribute('disabled', '');
@@ -845,9 +853,18 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
 
   /** The app offers Google beside email. Without it no sentence here may send the person to Google. */
   const googleOffered = ctx.methods.includes('google');
+  /** The app offers email sign-in. Without it no screen here may offer it, or go to the address step for it. */
+  const emailOffered = ctx.methods.includes('email');
 
   /** An app without Google, and an address whose wallet Google opened: the app hears that, not "email is off". */
-  const otherWallet = () => void abandon('email_other_wallet', 'Sign-in stopped', 'You can’t sign in to this app with this email yet.', 'login_method_unavailable');
+  const otherWallet = () => void abandon('email_other_wallet', 'Sign-in stopped', ONE_WALLET_TEXT.notOffered, 'login_method_unavailable');
+
+  /** A "Link and continue" code that can't be used any more, in an app without email sign-in: nothing else to offer. */
+  const codeOver = (): boolean => {
+    if (startAs.kind !== 'prepared' || emailOffered) return false;
+    void abandon(reason, 'Sign-in stopped', 'This code expired or can’t be used any more. Start again from the app.', 'challenge_expired');
+    return true;
+  };
 
   const unavailable = (err: unknown) => {
     // Piece 6-4: on the sign-up backup's step the sign-up goes on: the address screen says why (its code), and its
@@ -913,6 +930,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         notice = 'challenge_expired';
         reason = 'email_challenge_expired';
         remember({ challengeId: null });
+        if (codeOver()) return;
         if (startAs.kind === 'prepared') leavePrepared();
         showAddress(TEXT.expired);
         return;
@@ -947,6 +965,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         reason = 'email_code_invalid';
         if (left === 0) {
           remember({ challengeId: null });
+          if (codeOver()) return;
           if (startAs.kind === 'prepared') leavePrepared();
           showAddress('That code is wrong, and this attempt has no tries left. Send a new code.');
           return;
@@ -958,6 +977,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         notice = 'challenge_expired';
         reason = 'email_challenge_expired';
         remember({ challengeId: null });
+        if (codeOver()) return;
         if (startAs.kind === 'prepared') leavePrepared();
         showAddress(TEXT.expired);
         return;
@@ -966,6 +986,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         // Case A's code was right but the chain moved on (D133): only the email login remains.
         notice = err.code;
         remember({ challengeId: null });
+        if (!emailOffered && sink.kind === 'answer') return showHomeOnly(sink.slot);
         startAs = { kind: 'session' };
         if (sink.kind === 'answer') sink = { ...sink, as: 'session' };
         address = '';
@@ -1166,7 +1187,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /** D341: Hana's method chooser again, after the user cancelled Google's screen (the held keys wait for the choice). */
-  function showChooser(): void {
+  function showChooser(cancelled = true): void {
     enter(null);
     const buttons: HTMLElement[] = [];
     const disable = () => {
@@ -1195,11 +1216,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         { class: 'panel' },
         d.h('h1', {}, 'Sign in'),
         ...signInHeader(),
-        alert(d, 'info', { class: 'note', attrs: { role: 'status', id: 'google-cancelled' } }, GOOGLE_CANCELLED_TEXT),
+        cancelled ? alert(d, 'info', { class: 'note', attrs: { role: 'status', id: 'google-cancelled' } }, GOOGLE_CANCELLED_TEXT) : null,
         d.h('div', { class: 'providers' }, ...buttons),
       ),
     );
-    notice = 'google_cancelled';
+    notice = cancelled ? 'google_cancelled' : null;
     settle('choosing');
   }
 
@@ -1229,6 +1250,24 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       zeroTaken(taken);
     }
     showAddress();
+  }
+
+  /** The held keys wait for a choice: a closed window tells the vault at once, and the login's own limit still counts. */
+  function armHeld(relayKey: Uint8Array): void {
+    const slot = rid;
+    leaving = false;
+    closeValue = null;
+    win.addEventListener('pagehide', onPageHide);
+    void encryptRelayPayload(relayKey, slot, { error: GOOGLE_CANCELLED_RELAY_ERROR }).then(
+      (v) => {
+        if (rid === slot) closeValue = v;
+      },
+      () => undefined,
+    );
+    clearT(deadlineTimer);
+    deadlineTimer = setT(() => {
+      if (stage !== 'done' && stage !== 'error' && stage !== 'relaying' && !follow) pastDeadline();
+    }, Math.max(0, deadlineAt - now()));
   }
 
   /** D341: the window closed on the screen after a cancel: the vault hears it at once (`login_cancelled`). */
@@ -1517,6 +1556,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showMemberRemoved(n);
       case 'removal_waiting':
         return showRemovalWaiting(n, slot);
+      case 'link_ask':
+        return showLinkAsk(n, slot);
+      case 'use_other':
+        return showUseOther(n, slot);
+      case 'google_before':
+        return showGoogleBefore(n.backup === true, slot);
       case 'removal_unchecked':
         return showRemovalUnchecked(slot);
       case 'passkey_removal':
@@ -1654,9 +1699,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           { attrs: { id: 'consent-text' } },
           declined
             ? `${BRAND.company} checks whether your Google address already has a wallet. It keeps the address with your account and doesn’t share it with the app you’re signing in to. Without it you can’t open a new wallet with Google here.`
-            : 'You signed in with one Google account, then picked a different one when Google asked to share your email address. Try Google again and pick the account you signed in with, or sign in with email instead.',
+            : emailOffered
+              ? 'You signed in with one Google account, then picked a different one when Google asked to share your email address. Try Google again and pick the account you signed in with, or sign in with email instead.'
+              : ONE_WALLET_TEXT.otherAccount,
         ),
-        d.h('div', { class: 'actions stack' }, again, viaEmail, cancelB),
+        d.h('div', { class: 'actions stack' }, again, emailOffered ? viaEmail : null, cancelB),
       ),
     );
     notice = declined ? 'email_consent_declined' : 'google_account_mismatch';
@@ -1686,6 +1733,160 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Continuing to Google'), header(), d.h('p', { class: 'muted' }, 'Google will ask to share your email address.')));
     settle('done');
     tellVaultThen('google', () => win.location.assign(googleAccessUrl({ clientId, authOrigin: env.authOrigin, state, loginHint, silent: false })));
+  }
+
+  // ---- one wallet per person: a first sign-in whose other sign-in has, or may have, the wallet ----
+
+  /** One of these screens: its title, line and buttons, the first focused. */
+  function choiceScreen(title: string, line: string | null, buttons: HTMLElement[], code: string): void {
+    d.show(d.h('section', { class: 'panel', attrs: { id: 'one-wallet' } }, d.h('h1', {}, title), header(), line ? d.h('p', { attrs: { id: 'one-wallet-text' } }, line) : null, d.h('div', { class: 'actions stack' }, ...buttons)));
+    notice = code;
+    settle('link_choice');
+    try {
+      buttons[0]?.focus();
+    } catch {
+      // Not focusable in this document: nothing to do.
+    }
+  }
+  /** Buttons of one screen: the first press turns them all off. */
+  function choiceButtons(...of: { id: string; text: string; press: () => void }[]): HTMLElement[] {
+    const all = of.map(({ id, text }, i) => d.h('button', { class: `${i === 0 ? `primary ${BTN.primary}` : BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id } }, text));
+    all.forEach((b, i) =>
+      b.addEventListener('click', () => {
+        if (all.some((x) => x.hasAttribute('disabled'))) return;
+        for (const x of all) x.setAttribute('disabled', '');
+        of[i]!.press();
+      }),
+    );
+    return all;
+  }
+  const cancelAt = (slot: number) => ({
+    id: 'email-cancel',
+    text: 'Cancel',
+    press: () => {
+      sink = { kind: 'answer', slot, as: 'session' };
+      reason = 'email_cancelled';
+      void cancel();
+    },
+  });
+
+  /**
+   * An app without email sign-in, and a Google account whose email has a wallet: "Link and continue" (a second notice
+   * brings the code, when one is needed) or "No", back to the sign-in choices. Where the two can't be joined: the way to
+   * the person's own wallet page.
+   */
+  function showLinkAsk(n: Extract<FollowNotice, { t: 'link_ask' }>, slot: number): void {
+    if (!n.canLink) return showHomeOnly(slot);
+    if (n.challenge) {
+      // The person already said "Link and continue": the code goes out now.
+      startAs = { kind: 'prepared', challengeId: n.challenge.challengeId, to: n.challenge.to };
+      sink = { kind: 'answer', slot, as: 'link' };
+      codeLinkTo = n.challenge.to;
+      remember({ challengeId: n.challenge.challengeId });
+      void resendCode();
+      return;
+    }
+    const buttons = choiceButtons(
+      { id: 'link-continue', text: ONE_WALLET_TEXT.linkContinue, press: () => void answer(slot, { choice: 'link' }) },
+      { id: 'link-no', text: ONE_WALLET_TEXT.no, press: () => void otherLeg(slot, 'no', () => showChooser(false)) },
+    );
+    choiceScreen(ONE_WALLET_TEXT.hasWalletTitle, ONE_WALLET_TEXT.linkLine, buttons, 'link_ask');
+  }
+
+  /** The wallet opens on the person's own wallet page only: the sign-in here ends, and the button goes there. */
+  function showHomeOnly(slot: number): void {
+    const buttons = choiceButtons({
+      id: 'go-home',
+      text: BRAND.home,
+      press: () => {
+        const f = follow;
+        follow = null;
+        void (async () => {
+          if (!f) return;
+          const { id } = followSlot(f.followKey, slot + 1);
+          await api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, { error: 'email_cancelled' }));
+        })()
+          .catch(() => undefined)
+          .finally(() => {
+            if (f) zeroTaken({ relayKey: f.relayKey, followKey: f.followKey });
+            endFollow();
+            win.location.assign('/home');
+          });
+      },
+    });
+    choiceScreen(ONE_WALLET_TEXT.homeTitle, ONE_WALLET_TEXT.homeLine, buttons, 'link_home');
+  }
+
+  /** The other sign-in was just used here, or already opens this address's wallet: go on with it, in this window. */
+  function showUseOther(n: Extract<FollowNotice, { t: 'use_other' }>, slot: number): void {
+    const google = n.method === 'google';
+    const go = () => void otherLeg(slot, 'other', () => (google ? restartGoogle({ back: 'chooser' }) : chooseEmail()));
+    if (n.why === 'has_wallet') {
+      const buttons = choiceButtons({ id: 'other-continue', text: ONE_WALLET_TEXT.withGoogle, press: go }, cancelAt(slot));
+      return choiceScreen('Sign in with Google', n.root === 'passkey' && env.passkey ? PASSKEY_GOOGLE_WALLET_TEXT : GOOGLE_WALLET_TEXT, buttons, 'google_wallet');
+    }
+    const title = google ? ONE_WALLET_TEXT.withGoogle : ONE_WALLET_TEXT.withEmail;
+    choiceScreen(title, google ? ONE_WALLET_TEXT.usedGoogle : ONE_WALLET_TEXT.usedEmail, choiceButtons({ id: 'other-continue', text: title, press: go }, cancelAt(slot)), 'use_other');
+  }
+
+  /** "Used Google here before?" "Yes" goes on with Google where this sign-in can; else the vault says where to go. */
+  function showGoogleBefore(backup: boolean, slot: number): void {
+    const buttons = choiceButtons(
+      { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
+      { id: 'google-no', text: ONE_WALLET_TEXT.no, press: () => void answer(slot, { choice: 'no' }) },
+    );
+    choiceScreen(ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
+  }
+
+  /**
+   * Goes on with another sign-in in this window: tells the vault (`choice`, in the slot after its notice), then the
+   * leg both sides compute (core `passkeySwitchLeg`: a first slot and a follow-up key of its own), as after a passkey's
+   * "Use another way". The attempt's keys, code and answers are dropped; the login's time limit stays as it was.
+   */
+  async function otherLeg(slot: number, choice: 'other' | 'yes' | 'no', go: () => void): Promise<void> {
+    const f = follow;
+    if (!f || pastDeadline()) return;
+    busy('Signing in', 'One moment…', 'relaying');
+    const { id } = followSlot(f.followKey, slot + 1);
+    try {
+      await api.writeRelay(id, await encryptRelayPayload(f.relayKey, id, { choice }));
+    } catch (err) {
+      endFollow();
+      fatal('Sign-in couldn’t finish', `${BRAND.company} couldn’t be reached to finish the sign-in. Close this window and try again from the app.`, err instanceof ApiError ? err.code : 'api_unavailable');
+      return;
+    }
+    const leg = passkeySwitchLeg(f.followKey, slot);
+    leg.readKey.fill(0);
+    const relayKey = Uint8Array.from(f.relayKey);
+    const share = takeEmailShare(win.sessionStorage, rid, now());
+    endFollow();
+    rid = leg.id;
+    if (share) markEmailShare(win.sessionStorage, rid, now());
+    startAs = { kind: 'session' };
+    sink = { kind: 'first' };
+    codeLinkTo = null;
+    early = null;
+    backupChoice = null;
+    readAhead.clear();
+    address = '';
+    reason = 'email_cancelled';
+    held = { relayKey, followKey: leg.followKey, timings: null, tokenFirst: true, nonce: ctx.nonce, ...(ctx.clientId ? { clientId: ctx.clientId } : {}), ...(emailOffered ? {} : { record: true }) };
+    try {
+      Object.assign(ctx, { challengeId: null, proof: null, signup: null, backup: null, bannerAction: null, removalKeep: null });
+      storeEmailContext(win.sessionStorage, rid, ctx, now(), createdAt);
+    } catch {
+      // The way back from Google needs it.
+      dropHeld();
+      fatal('Sign-in stopped', STORAGE_BLOCKED, 'storage_unavailable');
+      void encryptRelayPayload(relayKey, rid, { error: 'storage_unavailable' })
+        .then((v) => api.writeRelay(rid, v))
+        .catch(() => undefined);
+      return;
+    }
+    // A reload of the address step finds this leg, not the login's used one.
+    win.history.replaceState(null, '', `${win.location.pathname}#${rid}`);
+    armHeld(relayKey);
+    go();
   }
 
   function toEmailLogin(slot: number): void {
@@ -2060,7 +2261,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return;
     }
     endFollow();
-    d.show(errorView(d, 'Sign-in stopped', text, n.code));
+    d.show(errorView(d, STOP_TITLE[n.code] ?? 'Sign-in stopped', text, n.code));
     settle('stopped');
   }
 
@@ -3055,17 +3256,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return page;
     }
     held = taken;
-    win.addEventListener('pagehide', onPageHide);
-    void encryptRelayPayload(taken.relayKey, rid, { error: GOOGLE_CANCELLED_RELAY_ERROR }).then(
-      (v) => {
-        closeValue = v;
-      },
-      () => undefined,
-    );
     if (pastDeadline()) return page;
-    deadlineTimer = setT(() => {
-      if (stage !== 'done' && stage !== 'error' && stage !== 'relaying' && !follow) pastDeadline();
-    }, Math.max(0, deadlineAt - now()));
+    armHeld(taken.relayKey);
     if (taken.back === 'case_b') showGoogleWallet(taken.offer ?? null, true, taken.passkeyRoot === true && !!env.passkey);
     else showChooser();
     return page;

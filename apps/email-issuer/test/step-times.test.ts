@@ -202,8 +202,9 @@ it('google-record: its own steps only', async () => {
   const app = await seedApp(h, { methods: 'google' });
   const r = await google(h, clock, app, account(), { path: 'record' });
   expect(r.body).toMatchObject({ accepted: true });
-  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130, scopeCached: false });
-  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, config: 200 });
+  // `hint`: the address is stored before the answer, so a link asked for right after it finds it.
+  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130 + 45, scopeCached: false });
+  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, hint: 45, config: 200 });
 });
 
 describe('verify', () => {

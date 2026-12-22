@@ -23,6 +23,7 @@ import {
   seedApp,
   sessionCommitment,
   uid,
+  setOneWallet,
 } from './helpers.ts';
 
 type Match = { decision: string; googleHosted: boolean; linkable: boolean; emailToken?: string; linkImmediate?: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } };
@@ -46,6 +47,8 @@ type HintRow = { email_sub: string; google_sub: string; hosted: number; updated_
 /** A match record written directly, so it can be older than a Google ID token may be. */
 const putHint = (app: TestApp, emailSub_: string, googleSub: string, hosted: 0 | 1, at: number) =>
   env.DB.prepare('INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)').bind(app.scope, emailSub_, googleSub, hosted, at).run();
+/** What Google said about an account's address, and when. */
+const putAddress = (googleSub: string, emailSub_: string, at: number, hosted: 0 | 1 = 0) => env.DB.prepare('INSERT INTO google_addresses (google_sub, email_sub, hosted, seen_ms) VALUES (?1, ?2, ?4, ?3)').bind(googleSub, emailSub_, at, hosted).run();
 const hintsOf = async (app: TestApp) => (await env.DB.prepare('SELECT email_sub, google_sub, hosted, updated_at_ms FROM email_hints WHERE scope_id = ?1 ORDER BY google_sub').bind(app.scope).all<HintRow>()).results;
 const gAccount = (email: string, over: Partial<GoogleAccount> = {}): GoogleAccount => ({ sub: `1${Math.floor(Math.random() * 1e15)}`, email, ...over });
 
@@ -112,7 +115,7 @@ describe('Google checks', () => {
     const email = `u${uid()}@gmail.com`;
     await emailLogin(h, app, email).then(async () => h.chain.open(app.scope, 'email', await sub(h, email)));
     const { body } = await match(h, app, gAccount(email, { emailVerified: false }));
-    expect(body).toEqual({ decision: 'none', googleHosted: false, linkable: false });
+    expect(body).toEqual({ decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_verified' });
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM email_hints WHERE scope_id = ?1').bind(app.scope).first('n')).toBe(0);
   });
 
@@ -147,7 +150,7 @@ describe('link: false (D995, sign-in step 4: the vault’s background match)', (
     const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
     expect(result.res.status).toBe(200);
     // The Google identity has a wallet and its address has none: `case_b` (never minted without a ticket and `link`).
-    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, check: 'clear', address: 'known', sealedEmail: SEALED });
     expect(await userRow(acc.sub)).toEqual({ email: acc.email, email_verified: 1, hosted: 1 });
     expect(await hintRow(h, app, acc)).toEqual({ google_sub: acc.sub, hosted: 1, updated_at_ms: h.clock.now });
     expect(await issued()).toBe(before);
@@ -174,7 +177,7 @@ describe('link: false (D995, sign-in step 4: the vault’s background match)', (
     const acc = gAccount(email);
     const before = await issued();
     const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
-    expect(result.body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(result.body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, check: 'match', address: 'known', sealedEmail: SEALED });
     expect(await issued()).toBe(before);
     expect(h.sender.sent).toEqual([]);
     const warns = lines.filter((l) => l.includes('late_match_disagrees')).map((l) => JSON.parse(l) as Record<string, unknown>);
@@ -195,7 +198,7 @@ describe('link: false (D995, sign-in step 4: the vault’s background match)', (
     h.chain.open(app.scope, 'email', await sub(h, email));
     const acc = gAccount(email);
     const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
-    expect(result.body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, sealedEmail: SEALED });
+    expect(result.body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, check: 'match', address: 'known', sealedEmail: SEALED });
     expect(result.body.challenge).toBeUndefined();
     expect(h.sender.sent).toEqual([]);
     expect(lines.filter((l) => l.includes('late_match_disagrees'))).toHaveLength(1);
@@ -224,7 +227,7 @@ describe('link: false (D995, sign-in step 4: the vault’s background match)', (
     const sentBefore = h.sender.sent.length;
     const before = await issued();
     const { result, lines } = await captureLogs(() => match(h, app, acc, { linkTicket: login.linkTicket!, link: false }));
-    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, sealedEmail: SEALED });
+    expect(result.body).toEqual({ decision: 'case_b', googleHosted: true, linkable: true, check: 'clear', address: 'known', sealedEmail: SEALED });
     expect(await issued()).toBe(before);
     expect(h.sender.sent.length).toBe(sentBefore);
     expect(lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
@@ -235,7 +238,7 @@ describe('link: false (D995, sign-in step 4: the vault’s background match)', (
     const app = await seedApp(h);
     const acc = gAccount(`lu${uid()}@example.com`, { emailVerified: false });
     const { result, lines } = await captureLogs(() => match(h, app, acc, { link: false }));
-    expect(result.body).toEqual({ decision: 'none', googleHosted: false, linkable: false });
+    expect(result.body).toEqual({ decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_verified' });
     expect(await userRow(acc.sub)).toMatchObject({ email_verified: 0 });
     expect(lines.some((l) => l.includes('late_match_disagrees'))).toBe(false);
   });
@@ -260,7 +263,7 @@ describe('the four cases', () => {
     const app = await seedApp(h);
     const acc = gAccount(`c${uid()}@gmail.com`);
     const { body } = await match(h, app, acc);
-    expect(body).toEqual({ decision: 'none', googleHosted: true, linkable: false, sealedEmail: expect.stringMatching(/^se1\./u) });
+    expect(body).toEqual({ decision: 'none', googleHosted: true, linkable: false, check: 'clear', address: 'known', sealedEmail: expect.stringMatching(/^se1\./u) });
     const row = await env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2').bind(app.scope, await sub(h, acc.email)).first<{ google_sub: string }>();
     expect(row?.google_sub).toBe(acc.sub);
   });
@@ -273,7 +276,7 @@ describe('the four cases', () => {
     h.chain.open(app.scope, 'email', eSub);
     const acc = gAccount(email);
     const none = await match(h, app, acc, { link: false });
-    expect(none.body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: expect.stringMatching(/^se1\./u) });
+    expect(none.body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, check: 'match', address: 'known', sealedEmail: expect.stringMatching(/^se1\./u) });
     const sentBefore = h.sender.sent.length;
     const { body, commitment } = await match(h, app, acc, { link: true });
     expect(body.decision).toBe('case_a');
@@ -359,7 +362,7 @@ describe('the four cases', () => {
       expect((await h.call('/v1/email/start', { pk: app.pk, email, purpose: 'session', commitment: c.json })).status).toBe(202);
     }
     const { body } = await match(h, app, gAccount(email));
-    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, sealedEmail: expect.stringMatching(/^se1\./u) });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, check: 'match', address: 'known', sealedEmail: expect.stringMatching(/^se1\./u) });
   });
 
   it('case A, not Google-hosted: if G got a wallet before the code, verify refuses (no second wallet, no wrong join)', async () => {
@@ -606,6 +609,102 @@ describe('the four cases', () => {
     expect((await emailLogin(h, app, hosted)).googleWallet).toBe(true);
     // 400 days after the renewal, the non-hosted one has lapsed.
     expect((await emailLogin(h, app, other)).googleWallet).toBe(false);
+  });
+
+  it('a record of 181 days: with the check off or in report a non-hosted one is not offered and a hosted one is, as ever; with it on both refuse', async () => {
+    for (const [state, oneWallet] of [['off', undefined], ['report', { on: false, complete: true }], ['on', { on: true, complete: true }]] as const) {
+      const h = await harness();
+      const app = await seedApp(h);
+      setOneWallet(h, oneWallet);
+      for (const hosted of [0, 1] as const) {
+        const email = `st${uid()}@corp.example`;
+        const eSub = await sub(h, email);
+        const google = `7${uid().replace(/\D/gu, '')}${hosted}`;
+        const at = h.clock.now - 181 * DAY;
+        await putHint(app, eSub, google, hosted, at);
+        await putAddress(google, eSub, at, hosted);
+        h.chain.open(app.scope, 'google', google);
+        const login = await emailLogin(h, app, email);
+        const refused = state === 'on' || hosted === 1;
+        expect([login.googleWallet === true, login.idToken === undefined, login.linkTicket !== undefined], `${state}, hosted ${hosted}`).toEqual([refused, refused, refused]);
+      }
+    }
+  });
+
+  it('with the check off or in report only the latest four match records are read; with it on, all', async () => {
+    for (const [oneWallet, refused] of [[undefined, false], [{ on: false, complete: true }, false], [{ on: true, complete: true }, true]] as const) {
+      const h = await harness();
+      const app = await seedApp(h);
+      setOneWallet(h, oneWallet);
+      const email = `lf${uid()}@corp.example`;
+      const eSub = await sub(h, email);
+      const accounts = Array.from({ length: 5 }, (_, i) => `6${i}${uid().replace(/\D/gu, '')}`);
+      for (const [i, g] of accounts.entries()) {
+        await putHint(app, eSub, g, 1, h.clock.now - (i + 1) * DAY);
+        await putAddress(g, eSub, h.clock.now - (i + 1) * DAY, 1);
+      }
+      h.chain.open(app.scope, 'google', accounts[4]!);
+      expect((await emailLogin(h, app, email)).googleWallet, JSON.stringify(oneWallet)).toBe(refused);
+    }
+  });
+
+  it('with the check off or in report, what only the new table knows changes nothing (another app’s sign-in, or google-record’s)', async () => {
+    for (const oneWallet of [undefined, { on: false, complete: true }]) {
+      const h = await harness();
+      const app = await seedApp(h);
+      setOneWallet(h, oneWallet);
+      const email = `ot${uid()}@corp.example`;
+      const google = `8${uid().replace(/\D/gu, '')}`;
+      await putAddress(google, await sub(h, email), h.clock.now, 1);
+      h.chain.open(app.scope, 'google', google);
+      expect((await emailLogin(h, app, email)).idToken).toBeDefined();
+    }
+  });
+
+  it('with the check on, a Google account with a wallet is found at the address however long ago Google confirmed it, hosted or not', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    setOneWallet(h, { on: true, complete: true });
+    for (const hd of ['corp.example', 'other.example']) {
+      const email = `old${uid()}@corp.example`;
+      const acc = gAccount(email, { hd });
+      await putAddress(acc.sub, await sub(h, email), h.clock.now - 900 * DAY);
+      h.chain.open(app.scope, 'google', acc.sub);
+      const login = await emailLogin(h, app, email);
+      expect(login.googleWallet, hd).toBe(true);
+      expect(login.idToken, hd).toBeUndefined();
+      expect(login.linkTicket, hd).toBeDefined();
+    }
+  });
+
+  it('with the check on, every account known at the address is read, not only the newest few; the ticket names only those that can link', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    setOneWallet(h, { on: true, complete: true });
+    const email = `ten${uid()}@corp.example`;
+    const eSub = await sub(h, email);
+    const accounts = Array.from({ length: 10 }, (_, i) => gAccount(email, { sub: `30${i}${uid()}`, hd: 'corp.example' }));
+    for (const [i, a] of accounts.entries()) await putAddress(a.sub, eSub, h.clock.now - (i + 1) * DAY);
+    // Only the one seen longest ago has a wallet.
+    h.chain.open(app.scope, 'google', accounts[9]!.sub);
+    const login = await emailLogin(h, app, email);
+    expect(login.googleWallet).toBe(true);
+    expect((await match(h, app, accounts[0]!, { linkTicket: login.linkTicket! })).body.emailToken).toBeUndefined();
+    const again = await emailLogin(h, app, email);
+    expect((await match(h, app, accounts[9]!, { linkTicket: again.linkTicket! })).body.emailToken).toBeDefined();
+  });
+
+  it('with the check on, nobody known at the address, or only in the old match records: a session, and nothing read on NEAR', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    setOneWallet(h, { on: true, complete: true });
+    const email = `no${uid()}@corp.example`;
+    await putHint(app, await sub(h, email), '5005', 1, h.clock.now);
+    h.chain.open(app.scope, 'google', '5005');
+    h.chain.calls.length = 0;
+    const login = await emailLogin(h, app, email);
+    expect(login.idToken).toBeDefined();
+    expect(h.chain.calls).toEqual(['get_scope']);
   });
 
   it('case B: a ticket for another address, or another app, mints nothing; link=false mints nothing', async () => {
@@ -909,6 +1008,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
       },
       appById: (input: { appId: string }) => api.appById(input),
       scopeHasEmailApp: (input: { scopeId: string }) => api.scopeHasEmailApp(input),
+      isGoogleClient: (input: { clientId: string }) => api.isGoogleClient(input),
     };
     return { binding, state };
   };
@@ -1059,7 +1159,6 @@ describe('D983: the scope read starts beside the app lookup', () => {
     const { h, state, reads } = await setup();
     const cases: [string, (app: TestApp) => Promise<unknown>, number, string][] = [
       ['suspended', (a) => env.API_TEST_DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(a.id).run(), 403, 'app_suspended'],
-      ['email off', (a) => env.API_TEST_DB.prepare("UPDATE apps SET login_methods = 'google' WHERE id = ?1").bind(a.id).run(), 403, 'email_not_enabled'],
       ['key revoked', (a) => env.API_TEST_DB.prepare('UPDATE app_keys SET revoked_at = ?2 WHERE key = ?1').bind(a.pk, Date.now() - 1).run(), 401, 'invalid_key'],
       ['lookup failing', async () => void (state.fail = true), 503, 'api_unavailable'],
     ];

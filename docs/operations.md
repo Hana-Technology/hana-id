@@ -9934,7 +9934,8 @@ erasure; to confirm (the Tech Lead). `ops.erasures` records the consents' count 
   internal id; rows of other users that carry only an address from the (since deleted) wallet rows can't be found any
   more and age out after 24 months.
 - **The match records stay** (`email_hints` in the issuer's D1): `uid-erase` neither counts nor deletes the person's
-  rows, and its plan says so (the `matches` line); since D1227 none lapses out of the table by itself. Whether an erasure should remove them is open
+  rows, and its plan says so (the `matches` line); since D1227 none lapses out of the table by itself. The same holds for `google_addresses` and `wallet_marks` (D1230; the
+  plan has no line for them). Whether an erasure should remove them is open
   (`docs/mainnet-readiness.md` 9.8): without them the same person can end up with a second wallet.
 - **Nothing on chain changes** (D366): the identities, the account and the paths stay, so the user's wallets are the
   same. If they log in through Hana again, new rows are written; a new request covers those.

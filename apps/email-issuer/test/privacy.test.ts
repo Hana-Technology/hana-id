@@ -19,7 +19,7 @@ const jwt = async (key: CryptoKey, claims: Record<string, unknown>): Promise<str
 /** Every row of the issuer's D1 tables other than the directory, as one string (the address must be in none of them). */
 const otherTables = async (): Promise<string> => {
   const out: unknown[] = [];
-  for (const t of ['email_issuance', 'email_hints', 'email_suppressions', 'email_admin_audit']) out.push((await env.DB.prepare(`SELECT * FROM ${t}`).all()).results);
+  for (const t of ['email_issuance', 'email_hints', 'email_suppressions', 'email_admin_audit', 'google_addresses', 'wallet_marks']) out.push((await env.DB.prepare(`SELECT * FROM ${t}`).all()).results);
   return JSON.stringify(out).toLowerCase();
 };
 const directoryEmail = async (provider: string, sub: string): Promise<string | null> =>

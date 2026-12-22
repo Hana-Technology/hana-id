@@ -9,9 +9,9 @@ import { BRAND } from '@hana-id/brand';
 import { base64UrlDecode, base64UrlEncode, sha256, toHex, utf8 } from './bytes.ts';
 import { BUILD_ID_RE } from '@hana-id/env/build-id';
 import { emailSub, isDisposableDomain, isGoogleHosted, normalizeEmail, sealEmail, type SealedEmailSource } from '@hana-id/email';
-import type { PartnerClientProof } from '@hana-id/console-core';
+import { WALLET_CHECK_PATH, WALLET_IMPORT_PATH, WALLET_RESULT_PATH, type PartnerClientProof, parseWalletCheckRequest, parseWalletImportRequest, parseWalletResultRequest } from '@hana-id/console-core';
 import { HOME_EMAIL_AUDIENCE, HOME_RETIRE_JTI_PREFIX } from '@hana-id/core/home';
-import { ApiUnavailable, type IssuerApp, appById, appByKey, isPublishableKey, scopeHasEmailApp } from './apps.ts';
+import { ApiUnavailable, type IssuerApp, appById, appByKey, isGoogleClient, isPublishableKey, scopeHasEmailApp } from './apps.ts';
 import { forgetScope, rememberScope, rememberedScope, startEarly, useEarly } from './early-scope.ts';
 import type { ChallengeRecord, TicketRecord } from './challenge.ts';
 import { type ChallengeId, decryptEmail, encryptEmail, newChallengeId, parseChallengeId } from './challenge-id.ts';
@@ -30,13 +30,13 @@ import {
   parseHomeRetireCommitment,
   parseSessionCommitment,
 } from './commitment.ts';
-import { type Judgement, type Side, judge } from './decide.ts';
+import { type Judgement, type Side, judge, reaches } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { recordUserEmailLater } from './directory.ts';
 import { isExemptDomain, registrableDomain } from './domain.ts';
 import { countDaily, countRefusal, dayOf, raiseAlert, webhookCountStatements } from './daily.ts';
 import { dailySendBudget } from './env.ts';
-import { GoogleUnavailable, type UserInfo } from './google.ts';
+import { EMAIL_NOT_SHARED, GoogleUnavailable, type UserInfo } from './google.ts';
 import { corsHeaders, error, isObj, json, onlyKeys, readJson } from './http.ts';
 import { ipAggregates, ipSubject, isClientIp } from './ip.ts';
 import { type EmailClaims, TOKEN_LIFETIME_S, mintJws } from './jws.ts';
@@ -47,10 +47,10 @@ import {
   CHALLENGE_TTL_MS,
   CONFIRM_TTL_MS,
   OWNER_AGED_TICKET_MS,
-  NON_HOSTED_HINT_TTL_MS,
   IP_MATCH_LIMITS,
   IP_RECORD_LIMITS,
   IP_RESEND_LIMITS,
+  IP_SEEN_LIMITS,
   IP_WEBHOOK_LIMITS,
   IP_LINK_LIMITS,
   LINK_TICKET_TTL_MS,
@@ -73,6 +73,7 @@ import {
   type TighterLimits,
 } from './limits.ts';
 import { log, type LogFields } from './log.ts';
+import { addressStatements, emailMarksStatement, googleAccountsAt, hintedAccounts, matchCheck, walletCheck, walletImport, walletResult } from './one-wallet.ts';
 import { codeMail, confirmMail, linkNoticeMail, mailLook, removalNoticeMail, unlockMail } from './mail.ts';
 import type { BudgetKind, Limit, OwnerClaim, OwnerRef, Reservation } from './rate-limiter.ts';
 import { SignerUnavailable, verifyRs256 } from './signer.ts';
@@ -86,8 +87,10 @@ export const PARTNER_PROOF_STAFF = 'partner-console';
 const PARTNER_PROOF_LIMITS: Limit[] = [{ name: 'partner-proof:1d', windowMs: 86_400_000, max: 20 }];
 /** The `sub` of a staff client proof (client-proof.ts): not an `e1.` sub, so it can never be an email user's identity. */
 export { CLIENT_PROOF_SUB } from './client-proof.ts';
-/** Hints read per verify (one address can be reported by a few Google accounts). */
-const MAX_HINTS = 4;
+/** Google accounts of one address judged at a time by verify (each takes four reads on NEAR). */
+const GOOGLE_ACCOUNTS_AT_ONCE = 8;
+/** A wallet-import body: 200 sign-ins of at most 255 characters each, with their scopes. */
+const MAX_IMPORT_BODY = 128 * 1024;
 /** A bounce suppresses for 30 days; a complaint until a staff unsuppress (M3). */
 export const BOUNCE_SUPPRESSION_MS = 30 * 86_400_000;
 /** `email_complaint_rate` is logged when the complaints of the last 24 h pass this (M4). */
@@ -210,8 +213,9 @@ const valueOf = <T>(r: Settled<T>): T => {
  * `("email", "email:" + scope_id)` on chain (cached 60 s). `earlyScope` (google-match only, D983): the scope read may
  * start beside the lookup, for the scope id remembered for `pk` (early-scope.ts); the checks, their order and their
  * answers are the same, and a failing early read is never slower to fail than the read made after the lookup.
+ * `emailOptional` (google-match only): an app without email login passes too, with no word about its scope's email client.
  */
-async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
+async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; emailOptional?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   // D983 (google-match only): the scope this key's app had when its gate last passed here starts reading beside the
   // lookup. The lookup still decides everything; the early answer is used only for the very scope id the lookup names.
@@ -228,10 +232,10 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = 
     const failedBefore = early?.read.failedYet() ?? false;
     if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
     if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
-    if (!app.emailOn) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
+    if (!app.emailOn && !opts.emailOptional) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
     const scope =
       early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => readScope(app.scopeId)) : await readScope(app.scopeId);
-    if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === `email:${app.scopeId}`)) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
+    if (app.emailOn && !scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(app.scopeId))) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
     passed = app.scopeId;
     return { ok: true, app };
   } finally {
@@ -849,8 +853,25 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 // ---- verify ----
 
+/** Every one of these Google accounts, judged with the address; `opens`: it opens a wallet here, or waits to be linked. */
+async function judgeGoogleAccounts(ctx: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
+  const out: { googleSub: string; judged: Judgement; opens: boolean }[] = [];
+  for (let i = 0; i < known.length; i += GOOGLE_ACCOUNTS_AT_ONCE) {
+    out.push(
+      ...(await Promise.all(
+        known.slice(i, i + GOOGLE_ACCOUNTS_AT_ONCE).map(async (googleSub) => {
+          const { judged, google } = await judgeSides(ctx, scopeId, googleSub, emailSubValue);
+          return { googleSub, judged, opens: reaches(google.identity) || google.identity.status === 'pending' };
+        }),
+      )),
+    );
+  }
+  return out;
+}
+
 /** Reads G, E and their accounts and judges the case (spec "The four cases"). */
-async function judgeChain({ deps, times }: Ctx, scopeId: string, googleSub: string, emailSubValue: string): Promise<Judgement> {
+const judgeChain = async (...args: Parameters<typeof judgeSides>): Promise<Judgement> => (await judgeSides(...args)).judged;
+async function judgeSides({ deps, times }: Ctx, scopeId: string, googleSub: string, emailSubValue: string): Promise<{ judged: Judgement; google: Side }> {
   const [gi, ei, ga, ea] = await timed(times, 'identities', () =>
     Promise.all([
       deps.chain.identity(scopeId, 'google', googleSub, times),
@@ -867,7 +888,7 @@ async function judgeChain({ deps, times }: Ctx, scopeId: string, googleSub: stri
   }
   const google: Side = { sub: googleSub, identity: gi, account: ga };
   const email: Side = { sub: emailSubValue, identity: ei, account: ea };
-  return judge(scopeId, google, email);
+  return { judged: judge(scopeId, google, email), google };
 }
 
 export async function handleVerify(request: Request, ctx: Ctx): Promise<Response> {
@@ -935,7 +956,9 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   // Passport Home's removal code (D1046): no app either; one token, marked as Home's.
   if (fromHomeRetire(rec)) return homeRetireVerified(ctx, cid, rec);
   const app = await timed(ctx.times, 'app', () => appById(deps.env.API, rec.appId));
-  if (!app?.active || !app.emailOn || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
+  // A link that a Google sign-in of an app without email login started needs its code read here, whatever the app's own
+  // methods are: it joins that Google sign-in to the wallet and signs nobody in with email.
+  if (!app?.active || !(app.emailOn || (rec.purpose === 'auto_link' && rec.autoLink?.emailOff === true)) || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
   // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
   if (rec.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   const email = await decryptEmail(cid, rec.emailEnc);
@@ -960,26 +983,21 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   };
 
   if (rec.purpose === 'session') {
-    // Case B lookup: a Google identity that reported this address as verified has the wallet here. A hint for a
-    // non-Google-hosted address counts only if that Google identity logged in with it within 180 days. An older one
-    // stays in the table (the evidence that a wallet exists) but is never offered, and it is left out before the
-    // LIMIT, so it never takes the place of one that counts.
-    const staleBefore = now - NON_HOSTED_HINT_TTL_MS;
-    const hints = await timed(ctx.times, 'hint', () =>
-      deps.env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND (hosted = 1 OR updated_at_ms > ?4) ORDER BY updated_at_ms DESC LIMIT ?3')
-        .bind(rec.scopeId, sub, MAX_HINTS, staleBefore)
-        .all<{ google_sub: string }>(),
-    );
+    // Case B lookup: a Google account that showed this address as its own, verified, has the wallet here. While the wallet
+    // check is on that counts however long ago it was and in whichever app: a wallet doesn't go away, so the address still
+    // leads to it. Otherwise the match records decide, with their 180 days. Nobody known: nothing is read on NEAR.
+    const { DB: db } = deps.env;
+    const known = await timed(ctx.times, 'hint', () => (app.oneWallet?.on === true ? googleAccountsAt(db, sub) : hintedAccounts(db, rec.scopeId, sub, now)));
+    const accounts = await judgeGoogleAccounts(ctx, rec.scopeId, known, sub);
     const caseB: string[] = [];
     let googleWallet = false;
     // D1061: a Google identity that is a backup of a wallet made with a passkey: never linkable (decide.ts), so no
     // ticket for it; the answer says `root: 'passkey'` so the window draws that wallet's own sentence.
     let passkeyRoot = false;
-    for (const h of hints.results) {
-      const j = await judgeChain(ctx, rec.scopeId, h.google_sub, sub);
+    for (const { googleSub, judged: j } of accounts) {
       if (j.decision === 'case_b') {
         googleWallet = true;
-        if (j.linkable) caseB.push(h.google_sub);
+        if (j.linkable) caseB.push(googleSub);
         if (j.root === 'passkey') passkeyRoot = true;
       }
     }
@@ -1024,6 +1042,11 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   // minting, as the automatic link's notice is (the Tech Lead's choice, 2026-12-11): the backup is active the moment
   // the sign-up lands, with no wait to cancel in. Only this verified address is mailed.
   if (rec.purpose === 'signup_backup') {
+    // One wallet per person: a Google account at this address that opens a wallet here, or waits to be linked to one,
+    // would leave the address with two. No token, so no such backup; the window says to use another address.
+    if (app.oneWallet?.on === true && (await judgeGoogleAccounts(ctx, rec.scopeId, await timed(ctx.times, 'hint', () => googleAccountsAt(deps.env.DB, sub)), sub)).some((x) => x.opens)) {
+      return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'google_wallet' }));
+    }
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'signup_backup');
     deps.waitUntil(notify(ctx, email, app.name, false, app.id, rec.budgetShare, 'passkey'));
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose }));
@@ -1390,6 +1413,8 @@ interface GoogleSignIn {
   googleSub: string;
   info: UserInfo;
   now: number;
+  /** The scope lists its email client on chain now, so an email token can be used there. */
+  emailClient: boolean;
 }
 
 /**
@@ -1407,6 +1432,8 @@ async function checkGoogleSignIn(
   accessToken: string,
   limits: readonly Limit[],
   gate: (ctx: Ctx, pk: unknown) => Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }>,
+  /** The answer when everything holds but Google doesn't share the address; null: refused as any other missing address. */
+  notShared: (app: IssuerApp) => Response | null = () => null,
 ): Promise<{ ok: true; value: GoogleSignIn } | { ok: false; response: Response }> {
   const { deps } = ctx;
   const refuse = (response: Response) => ({ ok: false as const, response });
@@ -1447,8 +1474,11 @@ async function checkGoogleSignIn(
   if (!ti.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'The Google access token is not for this sign-in'));
   const ui = valueOf(uiRead);
   if (!ui.ok && ui.reason === 'userinfo_sub') return refuse(fail(ctx, 400, 'google_account_mismatch', 'The Google access token is another Google account’s'));
+  const unshared = !ui.ok && ui.reason === EMAIL_NOT_SHARED ? notShared(app) : null;
+  if (unshared) return refuse(unshared);
   if (!ui.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'Google did not return the account’s address'));
-  return { ok: true, value: { app, commitment: sc.value, googleSub: id.value.sub, info: ui.value, now } };
+  const emailClient = scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(app.scopeId)) === true;
+  return { ok: true, value: { app, commitment: sc.value, googleSub: id.value.sub, info: ui.value, now, emailClient } };
 }
 
 /** The access token of a google-match or google-record body, or null when it is missing or oversized. */
@@ -1486,41 +1516,62 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   const parsed = await readJson(request, MAX_BODY);
   if (!parsed.ok) return fail(ctx, parsed.status, 'bad_request', parsed.message);
   const b = parsed.body;
-  if (!isObj(b) || !onlyKeys(b, ['pk', 'accessToken', 'googleIdToken', 'commitment', 'link'], ['linkTicket'])) {
-    return fail(ctx, 400, 'bad_request', 'Body must be {pk, accessToken, googleIdToken, commitment, linkTicket?, link}');
+  if (!isObj(b) || !onlyKeys(b, ['pk', 'accessToken', 'googleIdToken', 'commitment', 'link'], ['linkTicket', 'confirmed'])) {
+    return fail(ctx, 400, 'bad_request', 'Body must be {pk, accessToken, googleIdToken, commitment, linkTicket?, link, confirmed?}');
   }
   const accessToken = accessTokenOf(b);
-  if (!accessToken || typeof b.googleIdToken !== 'string' || typeof b.link !== 'boolean' || (b.linkTicket !== undefined && !isId(b.linkTicket))) {
+  if (!accessToken || typeof b.googleIdToken !== 'string' || typeof b.link !== 'boolean' || (b.linkTicket !== undefined && !isId(b.linkTicket)) || (b.confirmed !== undefined && b.confirmed !== true)) {
     return fail(ctx, 400, 'bad_request', 'Malformed google-match request');
   }
   // D983: the gate's scope read may start beside the app lookup (after the per-IP limit, as the lookup does).
-  const checked = await checkGoogleSignIn(ctx, request, b, accessToken, IP_MATCH_LIMITS, (c, pk) => emailApp(c, pk, { earlyScope: true }));
+  // An address Google doesn't share is told as such only while the API refuses a new wallet without one. Otherwise it stays
+  // the refusal it always was: the wallet page reads "no match" as leave to open a wallet.
+  const checked = await checkGoogleSignIn(
+    ctx,
+    request,
+    b,
+    accessToken,
+    IP_MATCH_LIMITS,
+    (c, pk) => emailApp(c, pk, { earlyScope: true, emailOptional: true }),
+    (a) => (a.oneWallet?.on === true ? ok(ctx, 200, { decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_shared' }, { appId: a.id, decision: 'none' }) : null),
+  );
   if (!checked.ok) return checked.response;
-  const { app, commitment: sc, googleSub, info, now } = checked.value;
+  const { app, commitment: sc, googleSub, info, now, emailClient } = checked.value;
   recordGoogleSignIn(ctx, checked.value);
 
   // Only a Google-verified address can match (D119); the address lives in this call (and the directory) only.
   const r = info.emailVerified ? normalizeEmail(info.email) : null;
-  if (!r?.ok) return ok(ctx, 200, { decision: 'none', googleHosted: false, linkable: false }, { appId: app.id, decision: 'none' });
+  if (!r?.ok) return ok(ctx, 200, { decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_verified' }, { appId: app.id, decision: 'none' });
   const googleHosted = isGoogleHosted({ email: r.email, emailVerified: info.emailVerified, hd: info.hd });
   const keys = await deps.keys();
   const sub = await emailSub(keys.sub, r.email);
-  // The hint a Google login writes for every Google-verified address, never deleted here. A non-hosted one counts for
-  // 180 days after this login (it stays in the table after that), and its case B links only after 24 h (mode 0 below),
-  // with link notices.
-  // D979: the hint's write and the chain's judgement run side by side (neither reads what the other does); both are
-  // awaited before any answer, and the write's failure is the answer before the judgement's, as when it came first.
-  const hintWrite = settled(
+  // The address is stored for the wallet check (`google_addresses`), and the match record beside it for one more release,
+  // so the version before can be deployed again, and because an email login goes by it until the check is on. In the same trip: the marks of the
+  // email sign-in, which say whether it was just used here.
+  // This write and the chain's judgement run side by side (neither reads what the other does); both are awaited
+  // before any answer, and the write's failure is the answer before the judgement's, as when it came first.
+  const { DB: db } = deps.env;
+  const written = settled(
     timed(ctx.times, 'hint', () =>
-      deps.env.DB.prepare(
-        'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
-      )
-        .bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now)
-        .run(),
+      db.batch([
+        db
+          .prepare(
+            'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
+          )
+          .bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now),
+        ...addressStatements(db, googleSub, sub, googleHosted, now),
+        emailMarksStatement(db, app.scopeId, sub),
+      ]),
     ),
   );
+  // Where every wallet has a mark, no mark means the address has no other wallet here, and NEAR has nothing to add.
+  // Not for a sign-in that comes from the email step (its ticket names a wallet), nor for the background match, whose
+  // reads are also staff's check that the two views of the chain agree.
+  if (app.oneWallet?.on === true && app.oneWallet.complete && b.link && b.linkTicket === undefined && valueOf(await written).at(-1)!.results.length === 0) {
+    return ok(ctx, 200, { decision: 'none', googleHosted, linkable: false, check: 'clear', address: 'known', ...(await sealedGoogle(ctx, checked.value)) }, { appId: app.id, decision: 'none' });
+  }
   const judged = settled(judgeChain(ctx, app.scopeId, googleSub, sub));
-  valueOf(await hintWrite);
+  const marks = valueOf(await written).at(-1)!.results;
   const j = valueOf(await judged);
   // A ticket is single use: any google-match that presents it spends it. It counts only for this address and for one
   // of the Google identities the email step found (tokens review L2).
@@ -1529,10 +1580,10 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     const t = await challengeStub(deps, ticketName(b.linkTicket)).takeTicket(app.id, now);
     ticketValid = !!t && t.scopeId === app.scopeId && t.sub === sub && t.googleSubs.includes(googleSub);
   }
-  let linkable = j.linkable;
+  let linkable = j.linkable && emailClient;
   if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)))) linkable = false;
   // Every answer from here carries the sealed address (D438), whatever the decision and the app's setting.
-  const base = { decision: j.decision, googleHosted, linkable, ...(await sealedGoogle(ctx, checked.value)) };
+  const base = { decision: j.decision, googleHosted, linkable, check: matchCheck(j.decision, marks, now), address: 'known', ...(await sealedGoogle(ctx, checked.value)) };
   const sessionHash = sha256(sessionPreimage(deps.env.SIGNER_ACCOUNT, sc));
   const sessionIk = identityKey(app.scopeId, 'google', googleSub);
 
@@ -1548,6 +1599,10 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     if (j.decision === 'case_a') log({ event: 'late_match_disagrees', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', appId: app.id, decision: j.decision }, 'warn');
     return ok(ctx, 200, base, { appId: app.id, decision: j.decision });
   }
+
+  // An app without email login never showed an email step, so its person is asked first: no token, no code and no mail
+  // until the window sends `confirmed`, after "Link and continue".
+  if (!app.emailOn && b.confirmed !== true) return ok(ctx, 200, base, { appId: app.id, decision: j.decision });
 
   if (j.decision === 'case_a' && linkable && j.join) {
     if (googleHosted) {
@@ -1570,7 +1625,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
       scopeId: app.scopeId,
       purpose: 'auto_link',
       nonce: null,
-      autoLink: { googleSub, sessionHash: base64UrlEncode(sessionHash) },
+      autoLink: { googleSub, sessionHash: base64UrlEncode(sessionHash), ...(app.emailOn ? {} : { emailOff: true as const }) },
       seal: null,
       silent: false,
       emailEnc: await encryptEmail(cid, r.email),
@@ -1622,8 +1677,8 @@ async function activeApp(ctx: Ctx, pk: unknown): Promise<{ ok: true; app: Issuer
  * google-match (checkGoogleSignIn: the ID token, its nonce over the session commitment, tokeninfo, userinfo) and the
  * same CORS (the vault's origin); its own per-IP limit (IP_RECORD_LIMITS). It answers `{accepted: true}`, with no
  * match data (no decision, no hint, no token; only `sealedEmail` for a Google-verified address, D438), then records
- * after the answer. Nothing is matched, minted, mailed or written besides the directory; the access token is never
- * revoked or stored (D265).
+ * after the answer. The address is stored before the answer too (`google_addresses`), because the page may ask for a link
+ * right after it. Nothing is matched, minted or mailed; the access token is never revoked or stored (D265).
  */
 export async function handleGoogleRecord(request: Request, ctx: Ctx): Promise<Response> {
   const parsed = await readJson(request, MAX_BODY);
@@ -1635,7 +1690,105 @@ export async function handleGoogleRecord(request: Request, ctx: Ctx): Promise<Re
   const checked = await checkGoogleSignIn(ctx, request, b, accessToken, IP_RECORD_LIMITS, activeApp);
   if (!checked.ok) return checked.response;
   recordGoogleSignIn(ctx, checked.value);
+  const { info, googleSub, now, app } = checked.value;
+  try {
+    await timed(ctx.times, 'hint', () => storeAddress(ctx.deps, googleSub, info, now));
+  } catch {
+    log({ event: 'address_write_failed', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', appId: app.id }, 'warn');
+  }
   return ok(ctx, 200, { accepted: true, ...(await sealedGoogle(ctx, checked.value)) }, { appId: checked.value.app.id });
+}
+
+/**
+ * Stores Google's own word about an account's address, as `google_addresses` keeps it: verified and valid, or nothing is
+ * written. Anything else must leave what is known alone, or a token without the email permission could wipe it.
+ */
+async function storeAddress(deps: Deps, googleSub: string, info: UserInfo, askedAtMs: number): Promise<boolean> {
+  const r = info.emailVerified ? normalizeEmail(info.email) : null;
+  if (!r?.ok) return false;
+  await deps.env.DB.batch(addressStatements(deps.env.DB, googleSub, await emailSub((await deps.keys()).sub, r.email), isGoogleHosted({ email: r.email, emailVerified: true, hd: info.hd }), askedAtMs));
+  return true;
+}
+
+// ---- google-seen ----
+
+/**
+ * `POST /v1/email/google-seen` `{accessToken}`: the sign-in window's head start. Google's first answer reaches the window
+ * a second before the wallet page signs in, so the address can be known by the time a new wallet needs it. Nobody waits
+ * for this and nobody is told anything: once the shape and the limit pass the answer is always the same, and the work
+ * runs after it. Google itself says whose token it is and for which client; only a client in force on chain as shared, or
+ * one an app of ours set as its own, is believed. Nothing goes into the user directory: this person hasn't signed in yet.
+ */
+export async function handleGoogleSeen(request: Request, ctx: Ctx): Promise<Response> {
+  const startedAtMs = ctx.deps.now();
+  const parsed = await readJson(request, MAX_BODY);
+  if (!parsed.ok) return fail(ctx, parsed.status, 'bad_request', parsed.message);
+  const b = parsed.body;
+  const accessToken = isObj(b) && onlyKeys(b, ['accessToken']) ? accessTokenOf(b) : null;
+  if (!accessToken) return fail(ctx, 400, 'bad_request', 'Body must be {accessToken}');
+  const limited = await ipLimit(ctx, request, IP_SEEN_LIMITS);
+  if (limited) return limited;
+  ctx.deps.waitUntil(googleSeen(ctx, accessToken, startedAtMs));
+  return ok(ctx, 202, { accepted: true });
+}
+
+/** google-seen's work. Never throws; its own log line says how it ended in one word, and how long each step took. */
+async function googleSeen(ctx: Ctx, accessToken: string, startedAtMs: number): Promise<void> {
+  const { deps } = ctx;
+  const done = (outcome: 'ok' | 'rejected' | 'error', decision: string): void =>
+    log({ event: 'google_seen', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome, decision, ...ctx.times?.fields() }, outcome === 'error' ? 'warn' : 'info');
+  try {
+    const owner = await timed(ctx.times, 'tokeninfo', () => deps.google.tokenOwner(accessToken));
+    if (!owner.ok) return done('rejected', 'token');
+    const { sub, aud } = owner.value;
+    const shared = await settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times)));
+    if (!(shared.ok && shared.value.includes(aud)) && !(await timed(ctx.times, 'app', () => isGoogleClient(deps.env.API, aud)))) return done('rejected', 'client');
+    const info = await timed(ctx.times, 'userinfo', () => deps.google.userInfo(accessToken, sub));
+    if (!info.ok) return done('rejected', info.reason === EMAIL_NOT_SHARED ? 'not_shared' : 'account');
+    const stored = await timed(ctx.times, 'hint', () => storeAddress(deps, sub, info.value, startedAtMs));
+    done(stored ? 'ok' : 'rejected', stored ? 'stored' : 'not_verified');
+  } catch {
+    done('error', 'unavailable');
+  }
+}
+
+// ---- one wallet per person: the API's private calls ----
+
+/**
+ * The three calls the API makes over its service binding, never a page: a request with a client address or an `Origin`
+ * came from outside and is answered as an unknown path. No limit per IP (there is none) and none for the environment: a
+ * refused check would refuse a person's wallet. What they do is in one-wallet.ts; the lines here log the scope and the
+ * answer's own words only.
+ */
+const fromOutside = (request: Request): boolean => rawIp(request) !== null || request.headers.get('origin') !== null;
+
+export async function handleWalletCheck(request: Request, ctx: Ctx): Promise<Response> {
+  if (fromOutside(request)) return fail(ctx, 404, 'not_found', 'Not found');
+  const parsed = await readJson(request, MAX_BODY);
+  const req = parsed.ok ? parseWalletCheckRequest(parsed.body) : null;
+  if (!req) return fail(ctx, 400, 'bad_request', 'Malformed wallet-check request');
+  const answer = await walletCheck(ctx.deps, ctx.times, req);
+  const code = answer.result === 'refused' ? answer.reason : answer.would;
+  return ok(ctx, 200, answer, { scopeId: req.scopeId, decision: answer.result, ...(code ? { code } : {}) });
+}
+
+export async function handleWalletResult(request: Request, ctx: Ctx): Promise<Response> {
+  if (fromOutside(request)) return fail(ctx, 404, 'not_found', 'Not found');
+  const parsed = await readJson(request, MAX_BODY);
+  const req = parsed.ok ? parseWalletResultRequest(parsed.body) : null;
+  if (!req) return fail(ctx, 400, 'bad_request', 'Malformed wallet-result request');
+  await walletResult(ctx.deps, req);
+  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', status: 204, scopeId: req.scopeId, decision: req.outcome });
+  return respond(ctx, new Response(null, { status: 204 }));
+}
+
+export async function handleWalletImport(request: Request, ctx: Ctx): Promise<Response> {
+  if (fromOutside(request)) return fail(ctx, 404, 'not_found', 'Not found');
+  const parsed = await readJson(request, MAX_IMPORT_BODY);
+  const req = parsed.ok ? parseWalletImportRequest(parsed.body) : null;
+  if (!req) return fail(ctx, 400, 'bad_request', 'Malformed wallet-import request');
+  const answer = await walletImport(ctx.deps, req);
+  return ok(ctx, 200, answer, { count: answer.unmarked.length });
 }
 
 // ---- staff (admin/*) ----
@@ -2053,6 +2206,7 @@ export const ROUTES = {
   homeStart: '/v1/email/home/start',
   googleMatch: '/v1/email/google-match',
   googleRecord: '/v1/email/google-record',
+  googleSeen: '/v1/email/google-seen',
   clientProof: '/v1/email/admin/client-proof',
   unlock: '/v1/email/admin/unlock',
   unsuppress: '/v1/email/admin/unsuppress',
@@ -2064,17 +2218,20 @@ export const ROUTES = {
   health: '/v1/email/health',
   sendgridWebhook: '/v1/email/webhooks/sendgrid',
   removalNotice: '/v1/email/removal-notice',
+  walletCheck: WALLET_CHECK_PATH,
+  walletResult: WALLET_RESULT_PATH,
+  walletImport: WALLET_IMPORT_PATH,
 } as const;
 
 /** Routes whose limits key on the client's IP: refused without a usable `cf-connecting-ip` (L4). */
-const IP_ROUTES: ReadonlySet<string> = new Set([ROUTES.start, ROUTES.homeStart, ROUTES.resend, ROUTES.verify, ROUTES.unlockLink, ROUTES.confirm, ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.sendgridWebhook]);
+const IP_ROUTES: ReadonlySet<string> = new Set([ROUTES.start, ROUTES.homeStart, ROUTES.resend, ROUTES.verify, ROUTES.unlockLink, ROUTES.confirm, ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.googleSeen, ROUTES.sendgridWebhook]);
 /** Routes whose `request` line carries step times (timing.ts). */
-const TIMED_ROUTES: ReadonlySet<string> = new Set([ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.verify]);
+const TIMED_ROUTES: ReadonlySet<string> = new Set([ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.verify, ROUTES.googleSeen, ROUTES.walletCheck]);
 const isStaffRoute = (path: string): boolean => path.startsWith('/v1/email/admin/');
 
 /** Which browser origin may call a POST route (null: no browser caller, no CORS). */
 function allowedOrigin(deps: Deps, path: string): string | null {
-  if (path === ROUTES.start || path === ROUTES.homeStart || path === ROUTES.resend || path === ROUTES.verify || path === ROUTES.unlockLink || path === ROUTES.confirm) return deps.env.AUTH_ORIGIN;
+  if (path === ROUTES.start || path === ROUTES.homeStart || path === ROUTES.resend || path === ROUTES.verify || path === ROUTES.unlockLink || path === ROUTES.confirm || path === ROUTES.googleSeen) return deps.env.AUTH_ORIGIN;
   if (path === ROUTES.googleMatch || path === ROUTES.googleRecord) return deps.env.VAULT_ORIGIN;
   return null;
 }
@@ -2102,6 +2259,7 @@ export async function route(request: Request, deps: Deps): Promise<Response> {
       [ROUTES.homeStart]: handleHomeStart,
       [ROUTES.googleMatch]: handleGoogleMatch,
       [ROUTES.googleRecord]: handleGoogleRecord,
+      [ROUTES.googleSeen]: handleGoogleSeen,
       [ROUTES.clientProof]: handleClientProof,
       [ROUTES.unlock]: handleUnlock,
       [ROUTES.unsuppress]: handleUnsuppress,
@@ -2110,6 +2268,9 @@ export async function route(request: Request, deps: Deps): Promise<Response> {
       [ROUTES.confirm]: handleConfirm,
       [ROUTES.sendgridWebhook]: handleSendgridWebhook,
       [ROUTES.removalNotice]: handleRemovalNotice,
+      [ROUTES.walletCheck]: handleWalletCheck,
+      [ROUTES.walletResult]: handleWalletResult,
+      [ROUTES.walletImport]: handleWalletImport,
     };
     const handler = handlers[path];
     if (!handler) return fail(base, 404, 'not_found', 'Not found');

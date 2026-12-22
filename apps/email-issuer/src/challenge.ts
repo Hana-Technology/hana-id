@@ -24,7 +24,8 @@ export interface ChallengeRecord {
   /** The token's nonce (every purpose but auto_link). */
   nonce: string | null;
   /** auto_link (created by google-match, D195): the Google identity and sha256(session nonce preimage), b64url. */
-  autoLink: { googleSub: string; sessionHash: string } | null;
+  /** `emailOff`: started by a Google sign-in of an app without email login, for this one link only. */
+  autoLink: { googleSub: string; sessionHash: string; emailOff?: true } | null;
   /**
    * `session` purpose only (D438): the session commitment's public key and expiry, which the verified address is sealed
    * for (`sealedEmail`); null for every other purpose. Absent in a record created before it existed: read as null (that

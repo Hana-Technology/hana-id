@@ -80,13 +80,14 @@ export function adminPlacement(m: Manifest): Record<string, unknown> {
 }
 
 /** SCOPE_REGISTRATION: the manifest's owner, council and shared clients (public values; src/routes.ts reads them). */
-export function scopeRegistrationVar(m: Manifest): { ownerKind: string; owner: string; councilMembers: string[]; devCouncilKeys: boolean; sharedClientIds: string[] } {
+export function scopeRegistrationVar(m: Manifest): { ownerKind: string; owner: string; councilMembers: string[]; devCouncilKeys: boolean; sharedClientIds: string[]; emailLogin: boolean } {
   return {
     ownerKind: m.ownerKind ?? 'account',
     owner: m.owner,
     councilMembers: m.council?.members ?? [],
     devCouncilKeys: m.network === 'testnet' && isDevEnv(m.name) && !!m.council,
     sharedClientIds: m.sharedGoogleClientIds,
+    emailLogin: !!m.emailIssuer,
   };
 }
 

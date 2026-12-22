@@ -48,6 +48,8 @@ interface H {
   out: string[];
   now: number;
   onChain: Set<string>;
+  /** A scope's clients, shared login and waiting changes; one with a Google client by default. */
+  scopes: Record<string, SignInScope>;
   apiChecks: number;
   deps: AppCmdDeps;
 }
@@ -55,10 +57,10 @@ let h: H;
 
 beforeEach(() => {
   const db = newHotDb();
-  const state = { db, out: [] as string[], now: NOW, onChain: new Set(['s1', 's7', 's8', 'global']), apiChecks: 0 } as H;
+  const state = { db, out: [] as string[], now: NOW, onChain: new Set(['s1', 's7', 's8', 'global']), scopes: {}, apiChecks: 0 } as H;
   state.deps = {
     d1: d1Of(db),
-    scopeOnChain: async (s) => state.onChain.has(s),
+    scopeOnChain: async (s) => (state.onChain.has(s) ? (state.scopes[s] ?? { clients: [['google', 'web.apps.googleusercontent.com']], allow_shared: false, pending: [] }) : null),
     now: () => state.now,
     log: (l) => state.out.push(l),
     actor: { id: 'cli:tester' },

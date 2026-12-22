@@ -23,7 +23,8 @@ import { checkFunctionKey, signerFullAccessAllowed } from './deploy-plan.ts';
 import { fetchGoogleJwks, usableKeys } from './jwks.ts';
 import { type AccessKeyListEntry, describePermission, type NearRpc, TGAS } from './near.ts';
 import { registeredScopeId } from './admin-scope.ts';
-import { castVoteTx, describeOwnerCall, isOwnerMethod, type OwnerCall, type OwnerTxDeps, type OwnerTxOptions, sendOwnerCall } from './owner-tx.ts';
+import { RUN_REGISTER_AGAIN, namedScopeId, nextScopeId, staleScopeLine } from './admin-scope-id.ts';
+import { castVoteTx, describeOwnerCall, isOwnerMethod, type OwnerCall, type OwnerTxDeps, type OwnerTxOptions, sendOwnerCall, voteCommands } from './owner-tx.ts';
 import { approvers, type DaoProposal, decodeFunctionCall, decodeMemberChange, isOpen, policyProblems, recentProposals, type SputnikPolicy, votesNeeded } from './sputnik.ts';
 
 export const OWNER_DRY_RUN_LINE = 'Dry run: re-run with --yes to send.';
@@ -493,6 +494,13 @@ export async function ownerVoteCmd(m: Manifest, idText: string, args: Args, deps
   // rejection is always allowed.
   if (action === 'VoteApprove') {
     for (const c of decodeFunctionCall(p.kind) ?? []) {
+      // A scope registered with its email client names its own id: once another scope took that id, the vote would only
+      // fail, so it isn't cast and the proposal is to be rejected.
+      if (c.receiver === m.signer && c.method === 'admin_register_scope') {
+        const named = namedScopeId((c.args as { clients?: unknown } | null)?.clients);
+        const next = named === null ? null : await nextScopeId(deps.rpc, m.signer);
+        if (named !== next) throw new Error([staleScopeLine(named!, next!), 'Reject this proposal:', ...voteCommands(m, dao, id, [member], 'VoteReject'), RUN_REGISTER_AGAIN].join('\n'));
+      }
       if (c.receiver === m.signer && c.method === 'set_exit_clients') await assertExitListKeeps(m, (c.args as { clients?: unknown } | null)?.clients, args.list('retire-exit-client'), deps);
     }
   }
@@ -510,7 +518,7 @@ export async function ownerVoteCmd(m: Manifest, idText: string, args: Args, deps
     status === 'Approved'
       ? `#${id} approved and executed.`
       : status === 'Failed'
-        ? `#${id} reached the threshold but its call failed (status Failed).`
+        ? `#${id} reached the threshold but its call failed (status Failed).${reg && namedScopeId((reg as { clients?: unknown }).clients) ? ` Nothing was registered. ${RUN_REGISTER_AGAIN}` : ''}`
         : status === 'Rejected'
           ? `#${id} rejected: it will not execute (the proposer's bond is refunded).`
           : `#${id} is ${status}.`,

@@ -3,6 +3,7 @@
 // migration tests compare them.
 import { urlString, z } from '@hana-id/env/zod';
 import { APP_CREATOR_KINDS } from './shared-scope.ts';
+import { SIGN_IN_METHODS } from './sign-in-methods.ts';
 
 // ---- enums shared with the migrations ----
 
@@ -285,7 +286,9 @@ export const appDetail = appSummary
         /** D411: `identity_email` (an API before migration 0014's build omits it). */
         identityEmail: z.enum(['off', 'on_request', 'at_login']).optional(),
         /** `apps.login_methods` (an API before batch 9's build omits it): who may sign in. */
-        loginMethods: z.enum(['google', 'email', 'google,email']).optional(),
+        loginMethods: z.enum(SIGN_IN_METHODS).optional(),
+        /** Only for an email-only app: whether Google can be added to it here (the env's `addGoogleToEmailOnly` switch). */
+        canAddGoogle: z.boolean().optional(),
         /**
          * D1008: the longest `sessionTtlMs` this env takes (23 h 50 min, or 7 days less 10 minutes where the env's longer
          * sessions are on). An API before that build omits it: the forms then use 23 h 50 min.

@@ -5,6 +5,9 @@
 // the gate, never in it (apps.ts getAppByKey is the hot path every relay shares): only GET /v1/app and requests that
 // carry an email token read it. The email issuer parses the same column the same way (apps/email-issuer/src/apps.ts).
 
+import type { SignInMethods } from '@hana-id/console-core';
+import type { Env } from './env.ts';
+
 export type LoginMethod = 'google' | 'email' | 'passkey';
 export const LOGIN_METHODS: readonly LoginMethod[] = ['google', 'email', 'passkey'];
 
@@ -19,7 +22,7 @@ export function parseLoginMethods(raw: string | null | undefined): LoginMethod[]
 }
 
 /** What the partner's settings set (the console's `loginMethods`): the column's token methods, passkey left out. */
-export type TokenMethodsSetting = 'google' | 'email' | 'google,email';
+export type TokenMethodsSetting = SignInMethods;
 
 /**
  * The column as the console shows and sets it: its Google and email part only (`passkey` is staff's, piece 7). A value
@@ -34,12 +37,15 @@ export function tokenMethodsSetting(raw: string | null | undefined): TokenMethod
 
 /**
  * The column's new value when the partner's settings set its token part to `setting`: a `passkey` the column has is
- * kept (a partner turning email on or off never turns passkeys off with it). Only `google` and `google,email` are ever
- * written by the settings, so the result is always one the column's CHECK takes.
+ * kept (a partner turning email on or off never turns passkeys off with it). A passkey needs Google beside it, so the
+ * settings refuse `email` alone for an app with one before they come here: the column's CHECK would refuse it too.
  */
-export function withTokenMethods(raw: string | null | undefined, setting: 'google' | 'google,email'): string {
+export function withTokenMethods(raw: string | null | undefined, setting: TokenMethodsSetting): string {
   return parseLoginMethods(raw).includes('passkey') ? `${setting},passkey` : setting;
 }
+
+/** Whether Google may be added to an email-only app in this env (manifest `addGoogleToEmailOnly`). */
+export const addGoogleOn = (env: Pick<Env, 'ADD_GOOGLE_TO_EMAIL_ONLY'>): boolean => env.ADD_GOOGLE_TO_EMAIL_ONLY === 'on';
 
 /**
  * The app's login methods. Before migration 0010 the column doesn't exist: every app is Google-only, as the default

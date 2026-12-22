@@ -1396,10 +1396,13 @@ const OPS_IMPORTS: Record<string, string[]> = {
     'NO_ANYWHERE_ORIGIN',
     'PLATFORM_OPS_LIMITS',
     'SUSPENSION_BITS',
+    // The new app offers the same ways to sign in as the scope's other apps.
+    'SignInMethods',
     'appIdInput',
     'b64url',
     'hex',
     'namesLookAlike',
+    'newAppSignIn',
     'newId',
     'newPublishableKey',
     'originDisplay',
@@ -1408,6 +1411,7 @@ const OPS_IMPORTS: Record<string, string[]> = {
     'platformRemoveOriginsBody',
     'scopeIdInput',
     'sha256',
+    'signInMethodsOf',
     // D934: the per-address `frameOnly` entries, split into the web addresses and those marked.
     'splitOriginEntries',
     'utf8',

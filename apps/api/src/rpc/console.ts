@@ -56,6 +56,7 @@ import { cancelChange, cancelChangeByLink } from '../changes/lifecycle.ts';
 import { changeOrigins, frameOnlyOrigins, removeOrigins } from '../changes/origins.ts';
 import { proposeSettingByMember, setLogo, turnOff, updateSettings } from '../changes/settings.ts';
 import { sessionTtlMaxMs } from '../vault/settings.ts';
+import { addGoogleOn } from '../login-methods.ts';
 import { setSuspensionBit } from '../changes/suspension.ts';
 import { governanceSnapshot } from '../governance-status.ts';
 import { SAFETY_METHODS, newCtx, runOwnerAction } from '../handlers.ts';
@@ -100,8 +101,8 @@ export const CONSOLE_COSTS = {
   /** Plan read, a batch of up to six (commit, version, guarded changes, origin rows, and for removes two more), one diagnostic read. */
   changeOrigins: 8,
   proposeChange: 5,
-  /** The scope-in-org read and, when a cap refuses, its `owner_cap` event. */
-  ownerAction: 2,
+  /** The scope-in-org read, for a change that would let Google in the scope's apps, and, when a cap refuses, its `owner_cap` event. */
+  ownerAction: 3,
   /** The governance snapshot's one D1 batch of two reads (the JWKS cron's state), when the 10 s snapshot is stale (C14). */
   pendingUpgrades: 2,
   /** One SELECT each (directory/read.ts). */
@@ -168,6 +169,7 @@ export const OWNER_ACTION_CODES: Readonly<Record<string, RpcCode>> = {
   last_client: 'conflict',
   shared_login_disabled: 'conflict',
   shared_login_enabled: 'conflict',
+  google_not_available: 'conflict',
   client_registered: 'conflict',
   shared_client: 'conflict',
   issuer_keys_unavailable: 'near_unavailable',
@@ -183,7 +185,7 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   getApp(c: unknown) {
     return runRpc(this.env, 'getApp', getAppInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.getApp }, async ({ input, db, w }) => ({
-      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env) }),
+      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env), canAddGoogle: addGoogleOn(this.env) }),
     }));
   }
 
@@ -223,7 +225,7 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   /** A kill switch (policy removed, raw signing off): immediate, not counted by the breaker. */
   turnOff(c: unknown) {
-    return runRpc(this.env, 'turnOff', turnOffInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.turnOff, killSwitch: true }, ({ input, db, w }) => turnOff(db, w, input));
+    return runRpc(this.env, 'turnOff', turnOffInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.turnOff, killSwitch: true }, ({ input, db, w }) => turnOff(db, this.env, w, input));
   }
 
   /**

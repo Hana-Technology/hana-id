@@ -28,11 +28,14 @@
 // (`demoScopeOverride: true`); `off` always works. Its `app_changes` row is
 // `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`: not `settings.changed`, whose
 // `loginMethods` the admin feed reads as email turned on or off.
+//
+// `--login-methods google|email|google,email --reason "<why>" [--yes]`: the ways to sign in of every app on the app's
+// scope, together (admin-sign-in.ts has its rules).
 import { readFileSync, statSync } from 'node:fs';
 import { isDevEnv } from '@hana-id/env';
 import { isAbsolute, resolve } from 'node:path';
 import { canonicalJson, parseAutoApprovePolicy, policyId } from '@hana-id/core/policy';
-import { SHARED_WALLET_NO_AUTO_APPROVE, autoApproveRefused } from '@hana-id/console-core';
+import { SHARED_WALLET_NO_AUTO_APPROVE, type SignInScope, autoApproveRefused } from '@hana-id/console-core';
 import type { Manifest } from '@hana-id/env';
 import {
   type ChangeRow,
@@ -47,6 +50,7 @@ import {
 } from './admin-sql.ts';
 import { type Args, CliError } from './cli.ts';
 import { parseReason } from './admin-instant-signin.ts';
+import { type SignInRow, parseLoginMethodsArg, planLoginMethods, signInRowsSql, signInScopeFrom } from './admin-sign-in.ts';
 import { GOOGLE_PROVIDER, tryView } from './contract.ts';
 import { PASSKEY_PROVIDER, passkeyAud } from '@hana-id/core/passkey';
 import { d1Execute } from './d1.ts';
@@ -755,6 +759,8 @@ export interface AppSettingsDeps {
   d1: (statement: string) => Record<string, unknown>[];
   /** The scope's [provider, aud] clients on chain, or null for an unregistered scope. */
   scopeClients: (scopeId: string) => Promise<[string, string][] | null>;
+  /** The scope as the sign-in rules read it (clients, shared login, waiting changes), or null for an unregistered scope. */
+  scopeSignIn: (scopeId: string) => Promise<SignInScope | null>;
   readFile: (path: string) => string;
   /** The directory relative `--auto-approve` paths are resolved against (default: invocationDir()). */
   baseDir?: string;
@@ -802,6 +808,7 @@ export function defaultAppSettingsDeps(m: Manifest, remote: boolean): AppSetting
   return {
     d1: (statement) => d1Execute(m, statement, { remote }),
     scopeClients: async (scopeId) => scopeClientsFrom(await tryView<unknown>(new NearRpc(m.rpc), m.signer, 'get_scope', { scope_id: scopeId })),
+    scopeSignIn: async (scopeId) => signInScopeFrom(await tryView<unknown>(new NearRpc(m.rpc), m.signer, 'get_scope', { scope_id: scopeId })),
     readFile: readPolicyFile,
     now: () => Date.now(),
     log: (line) => console.log(line),
@@ -822,6 +829,31 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
   const earlyAddresses = parseEarlyAddressesArg(args);
   const mainnetDemo = parseMainnetDemoArg(args);
   const passkey = parsePasskeyArg(args);
+  const loginMethods = parseLoginMethodsArg(args);
+  if (loginMethods !== undefined) {
+    if (Object.keys(change).length || mainnetDemo !== undefined || earlyAddresses !== undefined || passkey !== undefined) throw new CliError('--login-methods goes alone: set the other settings in another call');
+    if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);
+    const reason = parseReason(args.str('reason'));
+    const apps = deps.d1(signInRowsSql(row.scope_id)) as unknown as (SignInRow & { google_maybe_used: number })[];
+    const plan = planLoginMethods(m, apps, loginMethods, {
+      googleMaybeUsed: apps[0]?.google_maybe_used !== 0,
+      scope: loginMethods === 'email' ? await deps.scopeSignIn(row.scope_id) : null,
+      now,
+      actor: deps.actor ?? { id: 'cli' },
+      requestId: deps.newRequestId?.() ?? `cli_${now}`,
+      reason,
+    });
+    const dry = plan.write !== null && !args.flag('yes');
+    if (plan.write && !dry) {
+      const result = deps.d1(writeCommand(plan.write));
+      if (Number(result[result.length - 1]?.committed ?? 0) !== 1) throw new Error(SETTINGS_CHANGED);
+    }
+    deps.log(dry ? `Dry run: app:settings ${header}, reason: ${reason}` : `${at(now)} app:settings ${header}${plan.write ? '' : ': no change'}`);
+    for (const line of plan.lines) deps.log(`  ${line}`);
+    if (apps.length > 1) deps.log(`  Apps on scope ${row.scope_id} change together: they share wallets.`);
+    if (dry) deps.log('Run again with --yes to write it.');
+    return;
+  }
   if (passkey !== undefined) {
     if (Object.keys(change).length || mainnetDemo !== undefined || earlyAddresses !== undefined) throw new CliError('--passkey goes alone: set the other settings in another call');
     if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);

@@ -6,6 +6,7 @@ import { z } from '@hana-id/env/zod';
 import { ctx, environment, ownerActionBody } from './types.ts';
 import { APP_NAME_MAX } from './names.ts';
 import { MAX_APP_ORIGINS } from './origins.ts';
+import { SIGN_IN_METHODS } from './sign-in-methods.ts';
 import { APP_ID_RE, CHANGE_ID_RE, GUARDED_CHANGE_ID_RE, ORG_ID_RE, SCOPE_ID_RE } from './id-patterns.ts';
 
 // ---- ids at the RPC boundary ----
@@ -79,8 +80,8 @@ export const updateSettingsInput = ctx
     name: appName.optional(),
     /** D411: when Hana asks users to share their email with the app (immediate, like the other settings). */
     identityEmail: z.enum(['off', 'on_request', 'at_login']).optional(),
-    /** Batch 9: the app's sign-in methods (`apps.login_methods`); email is turned off by turnOff (immediate, a kill switch). */
-    loginMethods: z.enum(['google', 'google,email']).optional(),
+    /** The app's sign-in methods (`apps.login_methods`), by the rules of sign-in-methods.ts; turnOff turns email off (immediate, a kill switch). */
+    loginMethods: z.enum(SIGN_IN_METHODS).optional(),
   })
   .strict();
 export const setLogoInput = ctx.extend({ ...app, logoKey: z.string().regex(LOGO_KEY_RE).nullable(), expectedVersion: version }).strict();

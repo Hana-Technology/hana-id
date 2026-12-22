@@ -30,6 +30,11 @@
     wallet yet. The hourly job reports it once it has started.
   - A check that said no still costs one of the app's quota: both are asked at once, so nobody waits for one after the other.
   - The job runs at :31, the only minute with room for its 5 calls.
+  - The job keeps its place and raises `unmarked_wallet` in one transaction, and the email service names such a wallet again
+    as long as the directory is all that told of it. A lost answer or a database outage delays that alert an hour. It is
+    lost only if that person's sign-in goes through the check before then, or a reset comes in between.
+  - A reset wins over whatever runs beside it: `one-wallet:on` and the job write only while the switch is the one they
+    read or set themselves.
   - "Used Google here before?" can come up in every login with an email token, so its "No" is taken with one in either
     place. It isn't asked when the login joins the wallet that email sign-in already has: no new wallet opens then. NEAR
     has to show that wallet; a mark isn't enough, as it stays when a sign-in is removed from another one's account.
@@ -42,7 +47,9 @@
   closing first: a login sent a moment earlier would be on no list.
 - **Limits accepted.** A wallet or a link made straight on the contract, without the API, isn't checked. Two wallets opened while
   the switch is off stay two. Wallets from before contract v3 that never signed in again stay invisible: NEAR has no record
-  of them, and neither has the directory. A directory row that had no `sub` when the hourly job passed it (a member only the
+  of them, and neither has the directory. So do Google wallets opened after v3 but before the wallet directory began (on
+  sandbox-dev 2026-11-03 to 2026-11-05; it was never filled in backwards) and not used since: NEAR has them, but
+  nothing tells the email service which Google account to look for, so it can't even ask "Used Google here before?". A directory row that had no `sub` when the hourly job passed it (a member only the
   chain had named) is not sent when a later sign-in fills it in: that person has a wallet, and NEAR is still read for it
   wherever Google's address is known; only the question "Used Google here before?" can be missed.
 - Address impact: **none**.

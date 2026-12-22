@@ -628,6 +628,16 @@ describe('report: the mark is always written and nobody is refused', () => {
     expect(await ask(h, b, ['google', newGoogle()], report)).toEqual({ ...opened('first'), would: 'no_address' });
     expect(await ask(h, b, ['email', newEmail()], report)).toEqual({ ...opened('first'), would: 'google_unknown' });
     expect((await marksOf(b)).map((m) => [m.how, m.no_address])).toEqual([['report', 0], ['report', 1]]);
+    // Nobody is asked who joins the wallet their email sign-in has: not counted then. Without such a wallet it is.
+    const p = await pair(h);
+    await putMark(p.scope, `google:${newGoogle()}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1, no_address: 1 });
+    const joins = { ...report, joins: { provider: 'email', sub: p.e } as const };
+    const both: ['google' | 'email', string][] = [['google', p.g], ['email', p.e]];
+    expect(await ask(h, p.scope, both, joins)).toEqual({ ...opened('first'), would: 'google_unknown' });
+    await putMark(p.scope, `email:${p.e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+    expect(await ask(h, p.scope, both, joins)).toEqual(opened('first'));
+    // Another email sign-in's wallet says nothing about this one.
+    expect(await ask(h, p.scope, ['email', newEmail()], report)).toEqual({ ...opened('first'), would: 'google_unknown' });
     // A mark whose token has ended, with no wallet known: it would have been replaced.
     const c = await pair(h);
     await putMark(c.scope, `google:${c.g}`, { at_ms: 1, token_end_ms: 1 });
@@ -762,7 +772,7 @@ describe('wallet-import', () => {
     return (await res.json()) as { unmarked: number[]; unknown: { scopeId: string; count: number }[] };
   };
 
-  it('a sign-in without a mark gets one, a known one is marked as having a wallet; again adds nothing', async () => {
+  it('a sign-in without a mark gets one, a known one is marked as having a wallet; again adds nothing, and names it again', async () => {
     const h = await harness();
     const { scope, g, e } = await pair(h);
     const own = await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1 });
@@ -772,8 +782,11 @@ describe('wallet-import', () => {
       expect.objectContaining({ sign_in: `email:${e}`, mark_id: own, how: 'check', has_wallet: 1 }),
       expect.objectContaining({ sign_in: `google:${g}`, mark_id: directoryMarkId(`google:${g}`), how: 'directory', has_wallet: 1, token_end_ms: 0, no_address: 0 }),
     ]);
-    expect((await importing(h, list)).unmarked).toEqual([]);
+    // The first answer may never have arrived. Named as long as the directory alone ever told of it.
+    expect((await importing(h, list)).unmarked).toEqual([0]);
     expect(await marksOf(scope)).toHaveLength(2);
+    await putMark(scope, `google:${g}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+    expect((await importing(h, list)).unmarked).toEqual([]);
     expect(directoryMarkId(`google:${g}`)).toMatch(/^[A-Za-z0-9_-]{22}$/u);
     expect(await importing(h, [])).toEqual({ v: 1, unmarked: [], unknown: [] });
   });

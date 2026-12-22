@@ -101,7 +101,7 @@ export interface WalletImportRequest {
 
 export interface WalletImportAnswer {
   v: 1;
-  /** Indexes into `signIns` that had no mark before this call. */
+  /** Indexes into `signIns` whose only mark is the directory's own, from this call or an earlier one: nothing else ever knew of them. */
   unmarked: number[];
   unknown: { scopeId: string; count: number }[];
 }

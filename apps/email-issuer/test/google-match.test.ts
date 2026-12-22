@@ -631,6 +631,23 @@ describe('the four cases', () => {
     }
   });
 
+  it('with the check off or in report only the latest four match records are read; with it on, all', async () => {
+    for (const [oneWallet, refused] of [[undefined, false], [{ on: false, complete: true }, false], [{ on: true, complete: true }, true]] as const) {
+      const h = await harness();
+      const app = await seedApp(h);
+      setOneWallet(h, oneWallet);
+      const email = `lf${uid()}@corp.example`;
+      const eSub = await sub(h, email);
+      const accounts = Array.from({ length: 5 }, (_, i) => `6${i}${uid().replace(/\D/gu, '')}`);
+      for (const [i, g] of accounts.entries()) {
+        await putHint(app, eSub, g, 1, h.clock.now - (i + 1) * DAY);
+        await putAddress(g, eSub, h.clock.now - (i + 1) * DAY, 1);
+      }
+      h.chain.open(app.scope, 'google', accounts[4]!);
+      expect((await emailLogin(h, app, email)).googleWallet, JSON.stringify(oneWallet)).toBe(refused);
+    }
+  });
+
   it('with the check off or in report, what only the new table knows changes nothing (another app’s sign-in, or google-record’s)', async () => {
     for (const oneWallet of [undefined, { on: false, complete: true }]) {
       const h = await harness();

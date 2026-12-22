@@ -321,6 +321,23 @@ describe('links and removals', () => {
     expect((await marksOf(scope)).some((m) => m.mark_id === next.markId)).toBe(false);
   });
 
+  it('a login with a link where only one of its two marks could be written: refused, and that one is taken back', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    h.chain.open(scope, 'email', e);
+    await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+    const third = newGoogle();
+    await confirm(third, e, h.clock.now);
+    // Used between the judgement and the write: against the email sign-in only, so the Google mark alone goes in.
+    h.chain.duringStandings = async () => {
+      h.chain.duringStandings = null;
+      await putMark(scope, `google:${third}`, { at_ms: h.clock.now, token_end_ms: h.clock.now + HOUR });
+    };
+    const req = request(h, scope, [['google', g], ['email', e]], { joins: { provider: 'email', sub: e } });
+    expect(await check(h, req)).toEqual(refusal('in_use', { method: 'google' }));
+    expect(await names(scope)).toEqual([`email:${e}`, `google:${third}`]);
+  });
+
   it('removed on purpose: opens its own wallet, written on the judged marks; the other wallet’s mark stays', async () => {
     const h = await harness();
     const { scope, g, e } = await pair(h);

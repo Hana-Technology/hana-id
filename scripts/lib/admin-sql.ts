@@ -318,7 +318,7 @@ export interface NewApp {
  * only on a scope this call creates, granted or not at the announcement), and the ledger. The 0006 triggers refuse
  * another org or environment for an existing scope. Nothing to guard: every row is new.
  */
-export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string; sharedWallet?: boolean; userIds?: 'scope' | 'app' }): HotWrite {
+export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string; sharedWallet?: boolean; userIds?: 'scope' | 'app'; beforeOneWallet?: boolean }): HotWrite {
   const { now, actor, requestId } = opts;
   const s: string[] = [];
   if (opts.createScope && opts.sharedWallet) {
@@ -331,7 +331,8 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
     s.push(sql`INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (${app.scopeId}, ${app.orgId}, ${app.environment}, ${null}, ${now}, ${now})`);
   }
   // As AdminRpc.createApp: a scope made while the check before a new wallet decides is known to it from its first wallet.
-  if (opts.createScope) s.push(sql`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${app.scopeId}, ${now}, ${'created'} FROM one_wallet WHERE id = 1 AND state = 'on'`);
+  // Before 0062 there is no such check and no table to write (`beforeOneWallet`, only when the database was seen without it).
+  if (opts.createScope && !opts.beforeOneWallet) s.push(sql`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${app.scopeId}, ${now}, ${'created'} FROM one_wallet WHERE id = 1 AND state = 'on'`);
   s.push(
     // D919 (migration 0030): the app's User ID mode from its scope's mark as the write sees it, as AdminRpc.createApp
     // writes it: 'app' on a marked scope, 'scope' otherwise (0030's trigger refuses any other), and only while the mark

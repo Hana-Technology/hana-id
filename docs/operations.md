@@ -3275,8 +3275,7 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
-API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`. A new scope made with
-the CLI (`app:create`) needs 0062 too.
+API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`.
 
 **Switching it on, the first time.**
 

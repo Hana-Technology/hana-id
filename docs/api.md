@@ -5363,7 +5363,7 @@ the request came in. Anything else writes nothing. No directory row, app or scop
 it was. One more log line, `google_seen`, with a word (`stored`, `client`, `token`, `account`, `not_shared`,
 `not_verified`, `unavailable`) and the step times.
 
-### One wallet per person: the API's private calls · E · built, nothing calls them yet (D1230)
+### One wallet per person: the API's private calls · E · built, called by `POST /v1/login` and the :31 job once the switch is not `off` (D1230, D1231)
 
 One person, one scope: Google and email with the same address must open the same wallet. Right before `POST /v1/login`
 sends a login that would open a **new** wallet, the API asks the issuer. Three `POST` JSON routes, called only through

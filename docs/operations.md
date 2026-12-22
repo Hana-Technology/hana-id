@@ -10060,10 +10060,15 @@ and takes no Google. An owner sets that on the scope's **Wallet settings** page.
      step 2.
    - "People may have used Google to sign in here, so Google stays on.": **stop**. Leave the wallet settings as they are:
      turning Google off there isn't refused, only warned about, and locks those people out.
+   - "This app has passkeys, which need Google. …": **stop** until passkeys are off for the app
+     (`app:settings <app id> --passkey off`), then ask again.
    - "Dry run: …": the wallet settings are ready. Go to step 4.
 2. The partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client, on the
-   scope's **Wallet settings** page.
-3. Run the command of step 1 again. It must now say "Dry run: …".
+   scope's **Wallet settings** page. The page warns "This stops all sign-in, email too.": true until step 4 is done.
+3. Run the command of step 1 again. It must now say "Dry run: …". If it says "People may have used Google to sign in here,
+   so Google stays on.", someone signed in since step 1: **stop**. The owner turns Google back on in **Wallet settings**
+   (shared login, or the same Google client), which waits out the wallet settings' delay; until then nobody can sign in to
+   the app.
 4. Write it, for every app on that scope:
 
    ```sh

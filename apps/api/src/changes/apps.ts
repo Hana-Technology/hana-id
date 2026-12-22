@@ -2,7 +2,7 @@
 // and the plan read every app write starts with. Every org-facing query has `WHERE org_id = ?`: org A asking for org
 // B's app is `not_found`, exactly like an app that doesn't exist.
 import type { AppDetail, AppSummary, GuardedChange } from '@hana-id/console-core';
-import { type ScopeSignIn, type SignInMethods, autoApproveRefused, googleMaybeUsedSql, originDisplay, scopeLoginMethods, scopeLoginMethodsSql } from '@hana-id/console-core';
+import { type ScopeSignIn, type SignInMethods, autoApproveRefused, googleMaybeUsedSql, originDisplay, scopeLoginMethods, scopeLoginMethodsSql, signInMethodsOf } from '@hana-id/console-core';
 import { NOT_YET, type Writer, refuse, refuseReplay, replayRow } from './cas.ts';
 import type { HotDb } from './db.ts';
 import { tokenMethodsSetting } from '../login-methods.ts';
@@ -169,14 +169,19 @@ export async function listChanges(db: HotDb, orgId: string, beforeSeq: number | 
   return rows.map(appChangeView);
 }
 
+/** Scope `s`'s apps that are on (as `appSuspended` reads it): what each offers and the Google client it is pinned to. */
+const ACTIVE_APPS = `(SELECT json_group_array(json_object('methods', login_methods, 'client', google_web_client_id)) FROM
+  (SELECT aa.login_methods, aa.google_web_client_id FROM apps aa WHERE aa.scope_id = s.scope_id AND aa.deleted_at IS NULL AND aa.suspended_by = 0 AND aa.status = 'active' ORDER BY aa.id))`;
+
 /** What the console needs to know before Google is let into, or taken from, one of the org's scopes: one read, no chain. */
 export async function scopeSignIn(db: HotDb, orgId: string, scopeId: string, addGoogle: boolean): Promise<ScopeSignIn> {
-  const r = await db.first<{ methods: string; used: number }>(
-    q`SELECT ${raw(scopeLoginMethodsSql('s.scope_id'))} AS methods, ${raw(googleMaybeUsedSql('s.scope_id'))} AS used FROM scopes s WHERE s.scope_id = ${scopeId} AND s.org_id = ${orgId}`,
+  const r = await db.first<{ methods: string; active: string; used: number }>(
+    q`SELECT ${raw(scopeLoginMethodsSql('s.scope_id'))} AS methods, ${raw(ACTIVE_APPS)} AS active, ${raw(googleMaybeUsedSql('s.scope_id'))} AS used FROM scopes s WHERE s.scope_id = ${scopeId} AND s.org_id = ${orgId}`,
   );
   if (!r) return refuse('not_found', 'No such scope');
   const methods = scopeLoginMethods(r.methods);
-  return { methods, googleMaybeUsed: r.used !== 0, canAddGoogle: addGoogle || !methods.includes('email') };
+  const activeApps = (JSON.parse(r.active) as { methods: string; client: string | null }[]).map((a) => ({ methods: signInMethodsOf(a.methods), googleClient: a.client }));
+  return { methods, activeApps, googleMaybeUsed: r.used !== 0, canAddGoogle: addGoogle || !methods.includes('email') };
 }
 
 /** App `a`'s scope: the other apps' `login_methods` as a JSON array, and 1 unless nobody has ever signed in there. */

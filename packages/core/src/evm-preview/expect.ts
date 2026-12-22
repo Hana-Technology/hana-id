@@ -131,6 +131,11 @@ function pairs(m: SummaryMovement, p: CardPromise): boolean {
  * an "and maybe more" card, a reviewed program's card, any shape not modelled): no double-check.
  */
 export function cardPromise(summary: ApprovalSummary, decoded: DecodedApproval): readonly CardPromise[] | null {
+  // A Sodax call in the mainnet demo: its card says exactly what leaves.
+  if (summary.takes !== undefined && decoded.kind === 'evm_tx' && decoded.tx.to !== null) {
+    const to = lower(decoded.tx.to);
+    return summary.takes.map((t) => (t.token === null ? { kind: 'coin_out', units: t.units, to } : { kind: 'token_out', token: lower(t.token), units: t.units, to }));
+  }
   const rows = summary.movements;
   if (rows === undefined || rows.length === 0 || summary.reviewed === true) return null;
   const promised = cardPromises(decoded);

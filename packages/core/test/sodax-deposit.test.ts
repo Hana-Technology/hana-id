@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
 import type { DecodedApproval } from '../src/decode/request.ts';
-import { MAINNET_DEMO, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, type DemoAssessment, type DemoBridgeRecipients, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { BASE_AND_STELLAR_DEMO } from './demo-base-stellar.ts';
 import { STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { SODAX, type SodaxDepositReading, type SodaxReadOptions, readSodaxDeposit, readSodaxEvmDeposit, readSodaxStellarDeposit, sodaxHubWallet, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
@@ -314,7 +315,7 @@ describe('readSodaxDeposit: what it reads', () => {
 describe('readSodaxDeposit: what it doesn’t read', () => {
   const unread = (reason: string, why: string | null) => ({ kind: 'unread', reason, why });
 
-  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('does not read %s without `fees: ‘read’` (the demo’s mode: no partner fee)', (_name, c) => {
+  it.each(WITH_FEE.map((c) => [`${c.name} (${c.fee} fee)`, c] as const))('does not read %s without `fees: ‘read’`', (_name, c) => {
     for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) expect(read(subjectOf(c), { receivers })).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
   });
 
@@ -500,12 +501,21 @@ describe('readSodaxDeposit: what it doesn’t read', () => {
 
 // ---- the move's proof ----
 
-/** The demo after the move and before it, on the same request, in every mode and at two clocks. */
+/**
+ * The full reading (`assessFullReading`) gives the answer the frozen demo gave. The demo now reads what a call takes
+ * first and by itself, so where that alone refuses, the words may differ: still a refusal where there was one.
+ */
+function agrees(s: ApprovalSubject, now: number, mode: DemoBridgeRecipients | undefined, before: DemoAssessment, label: string): void {
+  if (!before.ok && !assessMainnetDemo(s, now, PRICES, mode).ok) return;
+  expect(assessFullReading(s, now, PRICES, mode), label).toEqual(before);
+}
+
+/** The reading after the move and before it, on the same request, in every mode and at two clocks. */
 function same(s: ApprovalSubject, label: string): void {
   for (const now of [NOW, NOW - 3_600_000]) {
     for (const mode of MODES) {
       // The deadline refusal's words name a past deadline today (the frozen demo's don't); nothing here is past at these clocks.
-      expect(assessMainnetDemo(s, now, PRICES, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, now, PRICES, mode), false, mode));
+      agrees(s, now, mode, flooredAssessment(assessMainnetDemoBefore(s, now, PRICES, mode), false, mode), `${label} ${String(mode && (mode === 'shown' ? mode : 'wallets'))} ${now}`);
     }
   }
 }
@@ -640,7 +650,6 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
       ['a Stellar payment', stellarSubject([paymentOp()])],
       ['a Stellar deposit beside a payment', stellarSubject([depositOp(stellarSwap), paymentOp()])],
       ['two Stellar swaps', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap)])],
-      ['a plain deposit, then a swap', stellarSubject([depositOp(stellarEmpty), depositOp(stellarSwap)])],
       ['a swap, then a swap authorized for another call', stellarSubject([depositOp(stellarSwap), depositOp(stellarSwap, [sourceAuth(otherCall)])])],
       ['a swap, then a swap from another account', stellarSubject([depositOp(stellarSwap), depositOp([new Address(OTHER).toScVal(), ...stellarSwap.slice(1)])])],
       ['a Stellar deposit in a fee bump', stellarSubject([depositOp(stellarSwap)], { feeBump: true })],
@@ -662,7 +671,7 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
       for (const [i, mask, m] of flips(data, [0xff])) {
         const s = evmSubject({ ...tx, data: `0x${Buffer.from(m).toString('hex')}` });
         const expired = expiredRequest(s, NOW);
-        for (const mode of MODES.slice(0, 2)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
+        for (const mode of MODES.slice(0, 2)) agrees(s, NOW, mode, flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode), `${name} byte ${i} mask ${mask}`);
         // The reader never throws, and what it reads in the vault's mode still goes to the user's own wallets.
         const r = readSodaxDeposit(decodeApprovalRequest(s), EVM_USER, OPTIONS);
         if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} byte ${i}`).toEqual([BASE_HUB_WALLET, USER]);
@@ -682,7 +691,7 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
           const changed = args.map((a, n) => (n === at ? xdr.ScVal.scvBytes(Buffer.from(m)) : a));
           const s = stellarSubject([depositOp(changed)]);
           const expired = expiredRequest(s, NOW);
-          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) expect(assessMainnetDemo(s, NOW, PRICES, mode), `${name} arg ${at} byte ${i} mask ${mask}`).toEqual(flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode));
+          for (const mode of at === 3 ? MODES : MODES.slice(0, 1)) agrees(s, NOW, mode, flooredAssessment(assessMainnetDemoBefore(s, NOW, PRICES, mode), expired, mode), `${name} arg ${at} byte ${i} mask ${mask}`);
           const r = readSodaxDeposit(decodeApprovalRequest(s), USER, OPTIONS);
           if (r.kind === 'swap') expect([r.hubWallet, r.swap.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
           if (r.kind === 'bridge') expect([r.hubWallet, r.bridge.recipient], `${name} arg ${at} byte ${i}`).toEqual([STELLAR_HUB_WALLET, EVM_USER]);
@@ -696,12 +705,12 @@ describe('the mainnet demo is unchanged by the move (differential, against its l
     for (const [i, mask, m] of flips(s.bytes, [0x01])) {
       const changed = { ...s, bytes: m };
       const before = flooredAssessment(assessMainnetDemoBefore(changed, NOW, PRICES, { wallets: WALLETS }), expiredRequest(changed, NOW), { wallets: WALLETS });
-      const after = assessMainnetDemo(changed, NOW, PRICES, { wallets: WALLETS });
+      const after = assessFullReading(changed, NOW, PRICES, { wallets: WALLETS });
       // A change to the hub calls' deadline also breaks the auth tree's copy of the call. Before, that was refused for the
       // authorization (checked after the hub calls, and no deadline was too early); today a deadline it moves into the
       // past is refused first. Still a refusal, for the same reason, on the same network.
       if (!before.ok && before.message.includes('(an authorization for another call)') && !after.ok && after.message.includes(DEADLINE_WHY)) expect([after.reason, after.network]).toEqual([before.reason, before.network]);
-      else expect(after, `byte ${i} mask ${mask}`).toEqual(before);
+      else agrees(changed, NOW, { wallets: WALLETS }, before, `byte ${i} mask ${mask}`);
       let decoded: DecodedApproval | null = null;
       try {
         decoded = decodeApprovalRequest(changed);

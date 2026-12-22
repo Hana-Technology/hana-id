@@ -16,12 +16,12 @@ import {
   MAINNET_DEMO_WITH_SONIC,
   type MainnetDemoConfig,
   type MainnetDemoPriceBook,
-  assessMainnetDemo,
   fixedMainnetDemoPrices,
   mainnetDemoSonicListing,
   mainnetDemoWithSonic,
   usdOf,
 } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { MAINNET_DEMO_PRICE_BOUNDS } from '../src/mainnet-demo-prices.ts';
 import { SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from '../src/sodax-networks.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
@@ -127,7 +127,7 @@ interface Options {
   gas?: Gas;
   address?: string;
 }
-const assess = (s: ApprovalSubject, o: Options = {}): DemoAssessment => assessMainnetDemo(s, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, o.demo ?? ON);
+const assess = (s: ApprovalSubject, o: Options = {}): DemoAssessment => assessFullReading(s, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, o.demo ?? ON);
 const CHAIN_IDS: Readonly<Record<string, number>> = { sonic: 146, base: 8453, arbitrum: 42161 };
 const NAMES: Readonly<Record<string, string>> = { sonic: 'Sonic', base: 'Base', arbitrum: 'Arbitrum' };
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
@@ -220,7 +220,7 @@ function spendingBaseUsdt(c: Captured): { to: Hex; value: string; data: Hex } {
 }
 
 describe('the USDT data', () => {
-  it('Base’s and Arbitrum’s USDT: 6 decimals, USDT’s price asset at its ceiling, the vault’s hub assets, bridge-only, named "USDT"', () => {
+  it('Base’s and Arbitrum’s USDT: 6 decimals, USDT’s price asset at its ceiling, the vault’s hub assets, named "USDT"', () => {
     expect(MAINNET_DEMO_PRICE_BOUNDS.USDT).toEqual({ floorUsdMicros: 950_000n, ceilingUsdMicros: 1_050_000n });
     for (const [id, address, network] of [
       [8453, BASE_USDT, 'base'],
@@ -233,7 +233,6 @@ describe('the USDT data', () => {
         decimals: 6,
         priceUsdMicros: 1_050_000n,
         sodaxHubAsset: SODAX_USDT_VAULT_MEMBERS.find((m) => m.network === network)!.hubAsset,
-        bridgeOnly: true,
       });
     }
     expect(Object.isFrozen(MAINNET_DEMO_SPOKE_USDT) && Object.isFrozen(MAINNET_DEMO_SPOKE_USDT[8453]) && Object.isFrozen(USDT)).toBe(true);
@@ -307,14 +306,14 @@ describe('the USDT bridge, all three rows cleared, under the Sonic switch', () =
     for (const c of USDT_BRIDGES.crossings as Built[]) expect(run(c, { demo: ALL }).ok, c.name).toBe(false);
   });
 
-  it('bridge-only: a swap that pays out Arbitrum’s USDT, or spends Base’s, is refused; the same swaps in USDC are read', () => {
-    const assessSwap = (tx: { to: Hex; value: string; data: Hex }) => assessMainnetDemo(evmSubject(tx, 8453), SWAP_NOW, fixedMainnetDemoPrices(), { wallets: SWAP_WALLETS }, undefined, undefined, ON);
+  it('a swap that pays out Arbitrum’s USDT, or spends Base’s, is read, as the same swaps in USDC are', () => {
+    const assessSwap = (tx: { to: Hex; value: string; data: Hex }) => assessFullReading(evmSubject(tx, 8453), SWAP_NOW, fixedMainnetDemoPrices(), { wallets: SWAP_WALLETS }, undefined, undefined, ON);
     const toArbitrum = (outputToken: Hex) => baseSwapWith(named('Base ETH → Arbitrum USDC'), (i) => ({ ...i, dstChain: 23n, dstAddress: EVM_USER.toLowerCase() as Hex, outputToken }));
     expect(assessSwap(toArbitrum(ARB_USDC_HUB)).ok).toBe(true);
-    expect(refusal(assessSwap(toArbitrum(ARB_USDT_HUB)))).toEqual(NOT_A_BRIDGE);
+    expect(assessSwap(toArbitrum(ARB_USDT_HUB))).toMatchObject({ ok: true, swap: { toChain: 'Arbitrum', outputSymbol: 'USDT' } });
     const fromUsdc = named('Base USDC → Arbitrum ETH');
     expect(assessSwap(fromUsdc.tx as never).ok).toBe(true);
-    expect(refusal(assessSwap(spendingBaseUsdt(fromUsdc)))).toEqual(NOT_A_BRIDGE);
+    expect(assessSwap(spendingBaseUsdt(fromUsdc))).toMatchObject({ ok: true, movements: [{ what: 'fee' }, { what: 'deposit', symbol: 'USDT' }] });
   });
 });
 
@@ -334,12 +333,12 @@ const plainDeposit = (chainId: number, token: string): Tx => ({
 const transfer = (token: string, to: string, amount: bigint): Tx => ({ to: token as Hex, value: 0n, data: encodeFunctionData({ abi: parseAbi(['function transfer(address to, uint256 amount)']), functionName: 'transfer', args: [to as Hex, amount] }) });
 
 describe('every USDT waits for all three USDT rows, at the time of the request, whatever the config lists', () => {
-  it.each(DIRECTIONS)('%s → %s: refused while any one of the three rows awaits, even when the config lists every USDT', (from, to) => {
+  it.each(DIRECTIONS)('%s → %s: no price for the USDT it spends while any one of the three rows awaits, even when the config lists every USDT', (from, to) => {
     const b = built(from, to);
     expect(run(b, { demo: ALL }).ok, 'all cleared').toBe(true);
     for (const still of [146, 8453, 42161]) {
       awaitingUsdtOn(still);
-      expect(refusal(run(b, { demo: ALL })), `${b.name}, ${still} awaiting`).toEqual(unknownCall('a bridge of an asset other than USDC'));
+      expect(refusal(run(b, { demo: ALL })), `${b.name}, ${still} awaiting`).toEqual(unpriced(USDT_ROWS[CHAIN_IDS[from]]!));
     }
   });
 
@@ -380,13 +379,13 @@ describe('every USDT waits for all three USDT rows, at the time of the request, 
   });
 });
 
-/** Every price live, at the table's: a Sonic swap is refused while a price it needs is fixed (mainnet-demo-sonic-fixed-s.test.ts). */
+/** Every price live, at the table's. */
 const TABLE = fixedMainnetDemoPrices();
 const ALL_LIVE = { ...TABLE, assets: Object.fromEntries(Object.entries(TABLE.assets).map(([k, v]) => [k, { ...v, source: 'live' as const }])) } as MainnetDemoPriceBook;
 
-describe('Sonic’s USDT as a swap’s input or payout also waits for all three rows', () => {
+describe('Sonic’s USDT as a swap’s input also waits for all three rows', () => {
   const PAYOUT = (PAYOUTS.evm as unknown as Captured[]).find((c) => c.name === 'Base ETH → Sonic USDT')!;
-  const payout = () => assessMainnetDemo(fairSubjectOf(PAYOUT), Number(PAYOUTS.nowSeconds.evm) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ALL);
+  const payout = () => assessFullReading(fairSubjectOf(PAYOUT), Number(PAYOUTS.nowSeconds.evm) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ALL);
   /** Sonic's built USDT → Solana swap, 1 USDT in, paying out Base's USDC to the user instead. */
   const spend = (): Tx => {
     const usdt = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic USDT → Solana SOL')!;
@@ -395,16 +394,16 @@ describe('Sonic’s USDT as a swap’s input or payout also waits for all three 
     const intent = { ...i, inputAmount: 1_000_000n, minOutputAmount: 1_000_000n, dstChain: base.dstChain, dstAddress: base.dstAddress, outputToken: base.outputToken };
     return { to: usdt.tx.to as Hex, value: 0n, data: encodeFunctionData({ abi: SONIC_INTENT, functionName: 'createIntent', args: [intent as never] }) };
   };
-  const swapFromSonic = () => assessMainnetDemo(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ALL);
+  const swapFromSonic = () => assessFullReading(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ALL);
 
   it('all three cleared: a payout of Sonic’s USDT and a swap spending it are read', () => {
     expect(refusal(payout())).toEqual(['ok']);
     expect(refusal(swapFromSonic())).toEqual(['ok']);
   });
 
-  it.each([146, 8453, 42161])('the row on %s back on the list: both refused, no price, whatever the config lists', (still) => {
+  it.each([146, 8453, 42161])('the row on %s back on the list: the swap that spends it refused, no price, whatever the config lists; the payout signs', (still) => {
     awaitingUsdtOn(still);
-    expect(refusal(payout())).toEqual(unpriced(SONIC_USDT));
+    expect(refusal(payout())).toEqual(['ok']);
     expect(refusal(swapFromSonic())).toEqual(unpriced(SONIC_USDT));
   });
 
@@ -413,7 +412,7 @@ describe('Sonic’s USDT as a swap’s input or payout also waits for all three 
     const tokens = Object.fromEntries(Object.entries(chain.tokens).map(([a, t]) => [a, { ...t }]));
     const split = { ...ALL, evm: { ...ALL.evm, 146: { ...chain, tokens } } } as MainnetDemoConfig;
     expect(split.evm[146]!.tokens[SONIC_USDT]).not.toBe(split.hub!.tokens[SONIC_USDT]);
-    const swap = () => assessMainnetDemo(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, split);
+    const swap = () => assessFullReading(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, split);
     expect(refusal(swap()), 'all cleared').toEqual(['ok']);
     awaitingUsdtOn(146);
     expect(refusal(swap()), 'Sonic’s row awaiting').toEqual(unpriced(SONIC_USDT));
@@ -425,22 +424,22 @@ describe('Sonic’s USDT as a swap’s input or payout also waits for all three 
     const omitted = { ...ALL, evm: { ...ALL.evm, 146: { ...chain, tokens } } } as MainnetDemoConfig;
     expect(Object.keys(omitted.evm[146]!.tokens).some((a) => a.toLowerCase() === SONIC_USDT.toLowerCase())).toBe(false);
     expect(Object.keys(omitted.hub!.tokens).some((a) => a.toLowerCase() === SONIC_USDT.toLowerCase())).toBe(true);
-    const swap = () => assessMainnetDemo(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, omitted);
+    const swap = () => assessFullReading(subject(spend(), 146), Number(SONIC_SWAPS.nowSeconds) * 1000, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, omitted);
     awaitingUsdtOn(146);
     expect(refusal(swap()), 'Sonic’s row awaiting').toEqual(unpriced(SONIC_USDT));
   });
 });
 
-describe('a plain deposit of a bridge-only USDT (no hub calls: it would stay in the hub wallet)', () => {
-  it('refused with only Base’s row cleared, and with all three cleared; USDC and ETH plain deposits as today', () => {
+describe('a plain deposit (no hub calls)', () => {
+  it('USDT: no price with only Base’s row cleared; with all three cleared valued as any deposit, as USDC and ETH are', () => {
     awaitingUsdtOn(146, 42161);
-    expect(refusal(assess(subject(plainDeposit(8453, BASE_USDT), 8453), { demo: ALL }))).toEqual(NOT_A_BRIDGE);
+    expect(refusal(assess(subject(plainDeposit(8453, BASE_USDT), 8453), { demo: ALL }))).toEqual(unpriced(BASE_USDT));
     awaitingUsdtOn();
     for (const [id, token] of [
       [8453, BASE_USDT],
       [42161, ARB_USDT],
     ] as const) {
-      expect(refusal(assess(subject(plainDeposit(id, token), id))), String(id)).toEqual(NOT_A_BRIDGE);
+      expect(assess(subject(plainDeposit(id, token), id)), String(id)).toMatchObject({ ok: true, movements: [{ what: 'fee' }, { what: 'deposit', symbol: 'USDT', amount: 1_000_000n }] });
     }
     const usdc = assess(subject(plainDeposit(8453, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'), 8453));
     expect(usdc).toMatchObject({ ok: true, movements: [{ what: 'fee' }, { what: 'deposit', symbol: 'USDC', amount: 1_000_000n }] });
@@ -449,8 +448,8 @@ describe('a plain deposit of a bridge-only USDT (no hub calls: it would stay in 
   });
 });
 
-describe('a swap from Sonic (the intents contract) never pays out Base’s or Arbitrum’s USDT', () => {
-  it('Sonic S → Base USDC is read; the same swap paying out Base’s or Arbitrum’s USDT is refused', () => {
+describe('a swap from Sonic (the intents contract) may pay out Base’s or Arbitrum’s USDT', () => {
+  it('Sonic S → Base USDC is read, and so is the same swap paying out Base’s or Arbitrum’s USDT', () => {
     const swap = (change: (i: SonicIntent) => SonicIntent): Tx => {
       const s = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
       // 1 S in, so the swap is under the cap whatever it pays out.
@@ -458,11 +457,11 @@ describe('a swap from Sonic (the intents contract) never pays out Base’s or Ar
       return { to: s.tx.to as Hex, value: intent.inputAmount, data: encodeFunctionData({ abi: SONIC_INTENT, functionName: 'createIntent', args: [intent as never] }) };
     };
     const at = Number(SONIC_SWAPS.nowSeconds) * 1000;
-    const onSonic = (tx: Tx) => assessMainnetDemo(subject(tx, 146), at, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ON);
+    const onSonic = (tx: Tx) => assessFullReading(subject(tx, 146), at, ALL_LIVE, { wallets: WALLETS }, undefined, undefined, ON);
     expect(refusal(onSonic(swap((i) => i)))).toEqual(['ok']);
-    expect(refusal(onSonic(swap((i) => ({ ...i, outputToken: BASE_USDT_HUB }))))).toEqual(NOT_A_BRIDGE);
+    expect(refusal(onSonic(swap((i) => ({ ...i, outputToken: BASE_USDT_HUB }))))).toEqual(['ok']);
     const arb = decodeFunctionData({ abi: SONIC_INTENT, data: SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic USDC → Arbitrum ETH')!.tx.data as Hex }).args[0] as SonicIntent;
-    expect(refusal(onSonic(swap((i) => ({ ...i, dstChain: arb.dstChain, dstAddress: arb.dstAddress, outputToken: ARB_USDT_HUB }))))).toEqual(NOT_A_BRIDGE);
+    expect(refusal(onSonic(swap((i) => ({ ...i, dstChain: arb.dstChain, dstAddress: arb.dstAddress, outputToken: ARB_USDT_HUB }))))).toEqual(['ok']);
   });
 });
 
@@ -539,7 +538,7 @@ describe('the approvals before a USDT bridge', () => {
           }),
         ),
       };
-      const r = assessMainnetDemo(typed, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ALL);
+      const r = assessFullReading(typed, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, ALL);
       expect(r.ok, primaryType).toBe(false);
       if (!r.ok) expect(r.reason, primaryType).toBe('mainnet_demo_unknown_call');
     }

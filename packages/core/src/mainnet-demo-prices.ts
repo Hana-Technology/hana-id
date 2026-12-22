@@ -158,6 +158,18 @@ export function parseMainnetDemoPrices(raw: unknown, nowMs: number | null): Main
 }
 
 /**
+ * `next` with each asset it has only on the fixed table kept at `held`'s live price while that book is still within
+ * MAINNET_DEMO_LIVE_MAX_AGE_MS: the API answers with the whole fixed table while it has just started, and the table's
+ * price for S is several times the market. The book's time is the older of the two. Both are parsed books.
+ */
+export function keepLiveMainnetDemoPrices(next: MainnetDemoPriceBook, held: MainnetDemoPriceBook, nowMs: number): MainnetDemoPriceBook {
+  const kept = MAINNET_DEMO_ASSETS.filter((a) => next.assets[a].source === 'fixed' && held.assets[a].source === 'live');
+  if (kept.length === 0 || parseMainnetDemoPrices(held, nowMs) === null) return next;
+  const atMs = Math.min(held.atMs as number, next.atMs ?? Number.POSITIVE_INFINITY);
+  return Object.freeze({ atMs, assets: Object.freeze({ ...next.assets, ...Object.fromEntries(kept.map((a) => [a, held.assets[a]])) }) });
+}
+
+/**
  * The page's four-asset view, exactly as it may be, or null: parseMainnetDemoPrices' rules over MAINNET_DEMO_PAGE_ASSETS
  * (so a whole book is refused). What the `mainnetDemoPrices` port event's check runs.
  */

@@ -103,7 +103,8 @@ function start(env: HanaEnv, mainnet: PreviewSource): void {
   win.dispatch('focus');
 }
 const send = (m: unknown) => win.message(m, ENV.vaultOrigin, vault);
-const bridgeLine = () => document.querySelector('.demo-bridge')?.textContent ?? null;
+const heading = () => document.querySelector('.summary-headline')?.textContent ?? '';
+const card = () => document.querySelector('.moves')?.textContent ?? '';
 const named = () => document.querySelector('.spender-named')?.textContent ?? null;
 
 beforeEach(() => {
@@ -125,12 +126,13 @@ describe('the USDT bridge in the window, its three rows cleared, under the Sonic
     ['arbitrum', 'sonic'],
     ['base', 'arbitrum'],
     ['arbitrum', 'base'],
-  ])('%s → %s: the bridge line with "USDT", previewed on Sonic and Base (Arbitrum has no mainnet preview)', async (from, to) => {
+  ])('%s → %s: the short view with "USDT", previewed on Sonic and Base (Arbitrum has no mainnet preview)', async (from, to) => {
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
     start(WITH_SONIC, mainnet);
     send(request(IDS[from]!, SONIC_ON, bridge(from, to)));
-    expect(pageText()).toContain('Real money, test system');
-    expect(bridgeLine()).toBe(`Moves 1 USDT from ${NAMES[from]} to ${NAMES[to]}. The same amount arrives. Receiver on ${NAMES[to]}: ${ME}`);
+    expect(heading()).toContain(`Move USDT to ${NAMES[to]}`);
+    expect(card()).toContain('−1');
+    expect(card()).toContain(`+1On ${NAMES[to]}`);
     expect(pageText()).not.toContain('USD₮0');
     await vi.advanceTimersByTimeAsync(0);
     const previewed = from === 'arbitrum' ? [] : [IDS[from]];
@@ -171,7 +173,7 @@ describe('without the Sonic switch, the rows cleared', () => {
         asked = [];
         start(env, scripted({ kind: 'unavailable', why: 'network' }));
         send(request(IDS[from]!, extra, bridge(from, to)));
-        expect(bridgeLine(), `${from} → ${to}`).toBeNull();
+        expect(heading(), `${from} → ${to}`).not.toContain('Move USDT');
         await vi.advanceTimersByTimeAsync(0);
         expect(asked).not.toContain(146);
         page.stop();

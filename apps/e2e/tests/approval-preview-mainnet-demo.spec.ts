@@ -7,7 +7,6 @@
 // The guard checks here are timing-dependent: never retried.
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { type World, answer, header, transferLog, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
 import { MAINNET_PREVIEW_RPCS, PARTNER_ORIGIN, PREVIEW_AUTH_ORIGIN, PREVIEW_ORIGINS, PREVIEW_RPCS, VAULT_ORIGIN } from '../src/stack.ts';
 import { expect, test } from './fixtures.ts';
@@ -49,8 +48,6 @@ async function provide(context: BrowserContext): Promise<Providers> {
       await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, r.postData() ?? '')) }).catch(() => undefined);
     },
   );
-  // The balance line's pinned mainnet providers: refused here ("Couldn't read the balance"), never reached.
-  await context.route((url) => MAINNET_DEMO_BALANCE_ORIGINS.includes(url.origin), (route) => route.abort());
   return p;
 }
 

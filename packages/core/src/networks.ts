@@ -121,7 +121,7 @@ export function evmNativeUnits(chainId: number): EvmNativeUnits {
 
 export interface EvmChainInfo {
   /**
-   * Hana's own name for the network as a user reads it: "Base Sepolia (test network)", "Base (real money)",
+   * Hana's own name for the network as a user reads it: "Base Sepolia (test network)", "Base (mainnet)",
    * "Local test network" (one name for both local chains; which tool runs it is no help to a user). The chain's
    * number is never in it (it lives in the folded details).
    */
@@ -144,7 +144,7 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
   if (name === undefined) return null;
   const local = name.startsWith('Local');
   const plain = local ? 'the local test network' : name.replace(/\s+testnet$/iu, '');
-  const label = local ? 'Local test network' : testnet ? `${plain} (test network)` : `${plain} (real money)`;
+  const label = local ? 'Local test network' : testnet ? `${plain} (test network)` : /\bmainnet\b/iu.test(plain) ? plain : `${plain} (mainnet)`;
   return { label, name: plain, testnet, nativeSymbol: Object.hasOwn(EVM_NATIVE_SYMBOLS, chainId) ? (EVM_NATIVE_SYMBOLS[chainId] as string) : 'ETH' };
 }
 
@@ -153,7 +153,7 @@ export function evmChainInfo(chainId: number): EvmChainInfo | null {
 // decides with the app's setting and the per-transaction cap (`@hana-id/core/mainnet-demo`); the partner client lets
 // the vault's chains through its own early check only while its vault says the demo is on (the `mainnetDemo` port
 // event), and the vault's answer is the one that counts. The constants live in demo-config.ts (no imports) for the API Worker.
-export { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_BALANCE_ORIGINS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS } from './demo-config.ts';
+export { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS } from './demo-config.ts';
 
 export const isTestPublishableKey = (pk: string): boolean => pk.startsWith('pk_test_');
 

@@ -1057,18 +1057,27 @@ export function readSodaxEvmDeposit<A extends SodaxListedAsset>(tx: DecodedEvmTx
   const network = sodaxEvmNetwork(chainId);
   if (!network || tx.to === null || !eq(tx.to, network.assetManager)) return { kind: 'not_sodax' };
   return reading(() => {
-    const chain = options.listing.evm[chainId] ?? unknownCall('a Sodax deposit on a chain Journear doesn’t list');
-    if (tx.selector !== SODAX_SPOKE_TRANSFER.selector) unknownCall('a Sodax call other than a deposit');
-    const [token, spokeTo, amountV, hubData] = decodeOr(SODAX_SPOKE_TRANSFER, from0xHex(tx.data), 'a Sodax deposit that doesn’t decode');
-    const amount = uintOf(amountV);
-    const tokenAddress = addressOf(token);
-    const native = eq(tokenAddress, ZERO_ADDRESS);
-    if (native && tx.value !== amount) unknownCall('a native deposit whose value differs from its amount');
-    const asset = native ? chain.native : tokenOf(chain.tokens, tokenAddress);
-    const to = bytesOf(spokeTo);
-    const route = hubCalls(bytesOf(hubData), asset.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
-    return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue: native ? 0n : tx.value, maxFee: tx.maxFeeWei }, route);
+    const { asset, native, amount, extraNativeValue, to, data } = evmDepositSpend(tx, chainId, options.listing);
+    const route = hubCalls(data, asset.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
+    return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue, maxFee: tx.maxFeeWei }, route);
   });
+}
+
+/**
+ * What an EVM deposit (`transfer(token, to, amount, data)` on the asset manager) takes from the signer, and its `to` and
+ * `data` unread. The caller has checked the contract and the network. Throws Unread when the asset or the amount can't
+ * be read.
+ */
+function evmDepositSpend<A extends SodaxListedAsset>(tx: DecodedEvmTx, chainId: number, listing: SodaxAssetListing<A, A>): { asset: A; native: boolean; token: string; amount: bigint; extraNativeValue: bigint; to: string; data: string } {
+  const chain = listing.evm[chainId] ?? unknownCall('a Sodax deposit on a chain Journear doesn’t list');
+  if (tx.selector !== SODAX_SPOKE_TRANSFER.selector) unknownCall('a Sodax call other than a deposit');
+  const [token, spokeTo, amountV, hubData] = decodeOr(SODAX_SPOKE_TRANSFER, from0xHex(tx.data), 'a Sodax deposit that doesn’t decode');
+  const amount = uintOf(amountV);
+  const tokenAddress = addressOf(token);
+  const native = eq(tokenAddress, ZERO_ADDRESS);
+  if (native && tx.value !== amount) unknownCall('a native deposit whose value differs from its amount');
+  const asset = native ? chain.native : tokenOf(chain.tokens, tokenAddress);
+  return { asset, native, token: tokenAddress, amount, extraNativeValue: native ? 0n : tx.value, to: bytesOf(spokeTo), data: bytesOf(hubData) };
 }
 
 function tokenOf<A>(tokens: Readonly<Record<string, A>>, address: string): A {
@@ -1117,23 +1126,31 @@ export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarT
   const call = op.hostFunction as StellarContractCall;
   const auth = op.auth;
   return reading(() => {
-    if (call.function !== 'transfer' || call.args.length !== 5) unknownCall('a Sodax call other than a deposit');
-    const from = scAddress(call.args[0], 'account');
-    if (from !== signer) unknownCall('a Sodax deposit from another account');
-    const tokenContract = scAddress(call.args[1], 'contract');
-    const token = stellarAssetByContract(options.listing.stellar, tokenContract);
-    const amount = scAmount(call.args[2], 'u128');
-    const data = scBytes(call.args[4]);
-    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { network, to: scBytes(call.args[3]), signer, nowMs: options.nowMs }, options.fees);
+    const { asset: token, contract: tokenContract, amount, to, data } = stellarDepositSpend(call, signer, options.listing);
+    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
     if (route && options.anotherRoute) unknownCall('more than one bridge or swap in a request');
-    if (auth.length === 0) unknownCall('a Sodax deposit without its authorization');
-    for (const entry of auth) {
-      if (entry.credentials.type === 'address' && entry.credentials.address !== signer) unknownCall('an authorization for another account');
-      checkInvocation(entry.rootInvocation, call, tokenContract, from, assetManager, amount);
-    }
+    checkDepositAuth(auth, call, tokenContract, signer, assetManager, amount);
     if (!/^\d{1,20}$/u.test(tx.fee)) unknownCall('a malformed amount');
     return depositReading({ chain: 'stellar', asset: token, native: tokenContract === options.listing.stellar.native.assetContract, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue: 0n, maxFee: BigInt(tx.fee) }, route);
   });
+}
+
+/** What a Stellar deposit takes from the signer, and its `to` and `data` unread (evmDepositSpend's twin). */
+function stellarDepositSpend<A extends SodaxListedAsset>(call: StellarContractCall, signer: string, listing: SodaxAssetListing<A, A>): { asset: A; contract: string; amount: bigint; to: string; data: string } {
+  if (call.function !== 'transfer' || call.args.length !== 5) unknownCall('a Sodax call other than a deposit');
+  if (scAddress(call.args[0], 'account') !== signer) unknownCall('a Sodax deposit from another account');
+  const contract = scAddress(call.args[1], 'contract');
+  const asset = stellarAssetByContract(listing.stellar, contract);
+  return { asset, contract, amount: scAmount(call.args[2], 'u128'), data: scBytes(call.args[4]), to: scBytes(call.args[3]) };
+}
+
+/** Every auth entry is the signer's, for exactly this deposit and at most its own token transfer: nothing more can move. */
+function checkDepositAuth(auth: Extract<StellarTransaction['operations'][number], { type: 'invokeHostFunction' }>['auth'], call: StellarContractCall, tokenContract: string, signer: string, assetManager: string, amount: bigint): void {
+  if (auth.length === 0) unknownCall('a Sodax deposit without its authorization');
+  for (const entry of auth) {
+    if (entry.credentials.type === 'address' && entry.credentials.address !== signer) unknownCall('an authorization for another account');
+    checkInvocation(entry.rootInvocation, call, tokenContract, signer, assetManager, amount);
+  }
 }
 
 function checkInvocation(root: StellarInvocation, call: StellarContractCall, tokenContract: string, from: string, assetManager: string, amount: bigint): void {
@@ -1605,4 +1622,9 @@ export function readSodaxDeposit<A extends SodaxListedAsset>(decoded: DecodedApp
 
 // Core-internal: no package entry exports these (test/sodax-sonic-intent.test.ts checks), so nothing outside core can
 // run the destination or terms check without a reader's own contract, network and source checks before it.
-export { SODAX_CREATE_INTENT, addressOf, bytesOf, checkSwapDestination, checkSwapTerms, decodeOr, reading, tokenOf, uintOf, unknownCall, wrongDestination };
+export { SODAX_CREATE_INTENT, addressOf, bytesOf, checkSwapDestination, checkSwapTerms, decodeOr, reading, swapFeeEntry, tokenOf, uintOf, unknownCall, wrongDestination };
+
+// ---- shared with the reader of what a Sodax call takes from the signer (sodax-spend.ts) ----
+
+// Core-internal, as above. checkDepositAuth stays part of what a Stellar deposit takes.
+export { checkDepositAuth, evmDepositSpend, stellarDepositSpend };

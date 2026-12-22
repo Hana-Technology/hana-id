@@ -145,7 +145,7 @@ import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSh
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
 import { type ActivitySession, ActivityReporter } from './activity.ts';
-import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses } from './approvals.ts';
+import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses, demoOwnAddresses } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -235,7 +235,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, demoSodaxView, fixedMainnetDemoPrices, keepLiveMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -1620,7 +1620,9 @@ export class Vault {
       // would then stop).
       if (this.appSettled === null || seq > this.appSettled.seq) this.appSettled = { p, at, sent, seq };
       // The vault's own check, whatever the API sent: anything it refuses (or a missing value) means the fixed table.
-      this.mainnetDemoPrices = parseMainnetDemoPrices(app.mainnetDemoPrices, this.clock.now()) ?? fixedMainnetDemoPrices();
+      // An answer without a live price doesn't replace one still in date.
+      const nowMs = this.clock.now();
+      this.mainnetDemoPrices = keepLiveMainnetDemoPrices(parseMainnetDemoPrices(app.mainnetDemoPrices, nowMs) ?? fixedMainnetDemoPrices(), this.mainnetDemoPrices, nowMs);
       this.announceMainnetDemo();
       this.scheduleDemoPriceRefresh();
       return app;
@@ -5264,7 +5266,11 @@ export class Vault {
     // M5f: beside that, the wide form (the session's Sui and Solana addresses where the SDK takes them), only for a
     // request that needs it (signed on Sui, or paying out on Sui or Solana), and only to a window that said it takes
     // it (approvals.ts); a Sodax deposit from Sui is never shown in a window that didn't (`reload`).
-    const ownAddresses = this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
+    // The mainnet demo signs a Sodax swap or bridge whoever it pays, so its window gets them for every one: it says
+    // when the receiver isn't the user's own wallet.
+    const demoRead = demo && mainnetDemo && (subject.chain === 'evm' || subject.chain === 'stellar') ? assessMainnetDemo(subject, mainnetDemo.nowMs, mainnetDemo.prices, { wallets: signingAddresses }, undefined, undefined, mainnetDemoConfig(mainnetDemo.sonic)) : null;
+    const demoRoute = demoRead && demoSodaxView(demoRead, subject.address, null)?.route;
+    const ownAddresses = demoRoute ? demoOwnAddresses(signingAddresses, demoRoute.chain) : this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
     // M6g: a Solana deposit is shown only with the wide form and its details: without the wide form (the window's own
     // reading couldn't bind the receivers) it is refused here, before any popup.
     if (solanaDeposit && (ownAddresses.wide === null || ownAddresses.sodaxData === undefined)) throw solanaReload();

@@ -86,7 +86,7 @@ afterAll(() => {
 });
 it('the jargon check (the one shared list) catches the brief’s words and spares network names (D853)', () => {
   for (const w of ['the relayer pays gas', 'a full-access key', 'your allowance', 'on testnet', 'EVM chain 1', 'burns NEAR', 'the NFT', 'verified by Journear', 'Technical details are below']) expect(jargonWords(w).length, w).toBeGreaterThan(0);
-  for (const w of ['BNB Smart Chain (test network)', 'Avalanche C-Chain (real money)', 'checked by Journear', 'someone else pays the fee']) expect(jargonWords(w), w).toEqual([]);
+  for (const w of ['BNB Smart Chain (test network)', 'Avalanche C-Chain (mainnet)', 'checked by Journear', 'someone else pays the fee']) expect(jargonWords(w), w).toEqual([]);
 });
 it('the zero-cost check catches any claim that a request costs nothing (D858 as corrected); a fee statement passes', () => {
   for (const w of ['Cost to you: nothing.', 'This costs you nothing.', 'nothing. Someone else pays the fee.'.replace('nothing.', 'It costs nothing.'), 'It doesn’t move any money.']) expect(ZERO_COST.test(w), w).toBe(true);
@@ -184,7 +184,7 @@ describe('EVM transactions', () => {
       const send = evmSummary({}, id);
       expect(headline(send)).toBe(`${APP} wants to send 1 ${coin} to ${TO}`);
       expect(text(send.fee!)).toBe(`Up to 0.000042 ${coin}`);
-      expect(text(send.network!)).toBe(`${name} (real money)`);
+      expect(text(send.network!)).toBe(`${name} (mainnet)`);
       expect(jargonWords(text(send.network!)), name).toEqual([]);
       // A named chain says no more about an unknown call, token or spender than an unnamed one does.
       const unknown = tokenCall('0xdeadbeef0000', id);
@@ -594,7 +594,7 @@ describe('Stellar', () => {
     const s = summarizeApproval(decodeApprovalRequest({ kind: 'stellar_auth_entry', chain: 'stellar', address: USER, context: { networkPassphrase: STELLAR_MAINNET_PASSPHRASE }, bytes }), { address: USER });
     expect(headline(s)).toBe(`${APP} wants to approve sending 1.5 USDC to ${OTHER}`);
     expect(s.lines.map(text)).toEqual([`This is the real USDC token (${usdc}).`]);
-    expect(text(s.network!)).toBe('Stellar (real money)');
+    expect(text(s.network!)).toBe('Stellar (mainnet)');
     expect(s.fee).toBeNull();
     expect(s.explainable).toBe(true);
   });

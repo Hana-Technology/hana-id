@@ -51,7 +51,7 @@ describe('the amount first (amountHeadline)', () => {
     expect(nativeAmount(8217, '1000000000000000000')).toBe('1 KAIA (1000000000000000000 wei)');
     expect(nativeAmount(8453, '100000')).toBe('0.0000000000001 ETH (100000 wei)');
     const h2 = evmChainHeading(dom(document), 999);
-    expect(h2.firstChild?.textContent).toBe('HyperEVM (real money)');
+    expect(h2.firstChild?.textContent).toBe('HyperEVM (mainnet)');
     expect(h2.querySelector('span.chain-id')?.textContent).toBe('network no. 999');
     expect(evmChainHeading(dom(document), 998).textContent).toBe('Ethereum-style network no. 998');
   });

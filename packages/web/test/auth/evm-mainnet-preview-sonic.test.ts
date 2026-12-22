@@ -136,17 +136,17 @@ afterEach(() => {
 });
 
 describe('Sonic in the window: only with the vault’s switch and the build’s 146 block', () => {
-  it('a swap through the intents contract under the switch, in a build whose block names 146: the demo’s banner, and the mainnet source asked for 146', async () => {
+  it('a swap through the intents contract under the switch, in a build whose block names 146: the mainnet source asked for 146', async () => {
     const mainnet = scripted({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
     start(WITH_SONIC, { mainnet });
     send(request(146, SONIC_ON_LIVE, sonicSwap()));
-    expect(pageText()).toContain('Real money, test system');
+    expect(document.querySelector('details p.test-app-details')?.textContent).toContain('test keys');
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
     expect(mainnet.calls).toBe(1);
   });
 
-  it('without the vault’s flag, or in a build whose block lacks 146: no Sonic source, no fetch for it, no demo banner', async () => {
+  it('without the vault’s flag, or in a build whose block lacks 146: no Sonic source, no fetch for it, no Sodax reading', async () => {
     for (const [env, extra] of [
       [WITH_SONIC, DEMO],
       [BASE_ONLY, SONIC_ON],
@@ -160,19 +160,19 @@ describe('Sonic in the window: only with the vault’s switch and the build’s 
       await vi.advanceTimersByTimeAsync(0);
       expect(asked, JSON.stringify(extra)).toEqual([]);
       expect(mainnet.calls).toBe(0);
-      expect(pageText()).not.toContain('Real money, test system');
+      expect(pageText()).not.toContain('Swap on Sodax');
       page.stop();
     }
   });
 
-  it('a plain S send on 146 (no data): the demo’s banner, but no preview, since the address may run code the window can’t see', async () => {
+  it('a plain S send on 146 (no data): no preview, since the address may run code the window can’t see', async () => {
     for (const to of [OTHER, ME]) {
       resetDom();
       asked = [];
       const mainnet = scripted({ kind: 'unavailable', why: 'network' });
       start(WITH_SONIC, { mainnet });
       send(request(146, SONIC_ON, { to }));
-      expect(pageText()).toContain('Real money, test system');
+      expect(document.querySelector('details p.test-app-details')?.textContent).toContain('test keys');
       await vi.advanceTimersByTimeAsync(0);
       expect(asked, to).toEqual([]);
       expect(mainnet.calls).toBe(0);

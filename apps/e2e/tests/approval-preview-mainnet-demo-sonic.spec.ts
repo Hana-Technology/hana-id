@@ -10,7 +10,6 @@
 // The guard checks here are timing-dependent: never retried.
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 import { sodaxSonicRouterWallet } from '../../../packages/core/src/sodax-sonic.ts';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
@@ -71,7 +70,6 @@ async function provide(context: BrowserContext): Promise<Providers> {
       await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, r.postData() ?? '')) }).catch(() => undefined);
     },
   );
-  await context.route((url) => MAINNET_DEMO_BALANCE_ORIGINS.includes(url.origin), (route) => route.abort());
   return p;
 }
 

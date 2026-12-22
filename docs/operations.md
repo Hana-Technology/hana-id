@@ -15685,6 +15685,23 @@ login on your machine and no token.
   `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
   usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
   holds a file, so the package selection its tests ask for takes less than half the time it did.
+- **CI names the tests close to their time limit** (2026-12-22, `scripts/vitest-slow.mjs`): a test that uses most of
+  its limit passes until a runner is slow, then fails as "Test timed out". On GitHub Actions (`GITHUB_ACTIONS=true`,
+  set by GitHub; nothing in `ci.yml`), every vitest config's `verifyRetry()` adds a reporter that compares each finished
+  test's time with its own limit. At 60% or more the test gets a warning on the run's page (the 5 nearest to their
+  limit of each vitest run; GitHub shows ten a step) and a line in its job's summary ("Slow tests: <package>", at most
+  50 a vitest run, the nearest to its limit first). It never fails a run, and local runs and `pnpm verify` print
+  nothing new. What to do with a named test: split it, move its set-up into a hook, or, when its time is one real wait
+  or process start, give it a longer limit with the reason beside it (the bullet above).
+  - vitest counts a test's `beforeEach` and `afterEach` in its time, though each hook has its own limit, so a test
+    with a long hook can be named while its own part is short. Hooks themselves are not checked: vitest gives a
+    reporter no hook times.
+  - A test that waits on purpose for 60% or more of its limit goes in `WAITS_ON_PURPOSE` in that file, with why; the
+    list is empty today. `scripts/test/vitest-slow.test.ts` fails when an entry names no test, and when a vitest
+    upgrade no longer gives a reporter each test's limit (it reads vitest's internal `task.timeout`).
+  - The warning is written `##[warning …]`, not `::warning …::`: GitHub's runner reads `::` only at the start of a
+    line, and `pnpm -r` puts the package's name before each line when packages run side by side. For the same reason
+    vitest's own `::error` lines from such a step are in the log only, not on the run's page.
 - **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
   that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
   render already shows the change in force (the clock has passed it) one step before its effect sends the request, so

@@ -16034,7 +16034,7 @@ login on your machine and no token.
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-3. **Approve it and read it.** When the build is done (up to 30 minutes), open the run → **Review deployments** → tick
+3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run → **Review deployments** → tick
    `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
    four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
    whether the trusted publishers are linked.

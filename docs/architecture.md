@@ -2823,7 +2823,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    coin beside it) plus the largest fee, and refuses it only when that can't be read or is over the cap; on Stellar the
    call must be the only operation. No minimum, receiver, deadline, solver, fee or output refuses it. The readers above
    run too, in `'shown'` mode with the partner fee read, for the window alone (`assessment.sodax.route`, null when the
-   call isn't read in full). Deposits signed on Solana or Sui keep the strict reading, without a price floor.
+   call isn't read in full). Beside it `assessment.sodax.pays` (`sodax-payees.ts`) lists everyone the call names as paid
+   or credited, each part read on its own, so a stranger is named even in a call that isn't read in full (D1235).
+   Deposits signed on Solana or Sui keep the strict reading, without a price floor.
 3. The approval popup decodes the bytes itself and runs the same assessment. For a Sodax call `demoSodaxView` gives its
    card: the title, what goes in, what comes out and on which network, compared with the user's own addresses the vault
    sent (`receiverIs`: `user`, `someone_else`, `unknown`). `demoSodaxSummary` (`decode/summary.ts`) draws it with at most

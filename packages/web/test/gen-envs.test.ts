@@ -302,7 +302,7 @@ describe('the EVM transaction preview’s switch in the build (D976 phase 2)', (
     // Core's table has both chains (re-derived by the Tech Lead, 2026-12-15), and candidates' (Arbitrum Sepolia and
     // Sonic testnet, probe only: the manifest's list refuses them, so no build can switch them on).
     for (const id of Object.keys(PREVIEW_CHAINS)) expect(Object.hasOwn(PERMIT2_CODE_HASHES, id), id).toBe(true);
-    // And the staff mainnet demo's Base and Sonic mainnet (awaiting the Tech Lead; never in a manifest's `evm.preview`).
+    // And the staff mainnet demo's Base and Sonic mainnet (never in a manifest's `evm.preview`).
     expect(Object.keys(PERMIT2_CODE_HASHES).filter((id) => !Object.hasOwn(PREVIEW_CHAINS, id))).toEqual(['146', '8453', '14601', '421614']);
     expect(previewProblems(both)).toEqual([]);
     const missing = (id: number) => `envs/sandbox-preview.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain.`;

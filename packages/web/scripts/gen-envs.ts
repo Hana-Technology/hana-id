@@ -224,8 +224,8 @@ export function mainnetCheckProblems(m: Manifest): string[] {
  * (`previewChains`, default core's PREVIEW_CHAINS) whose pin the Tech Lead hasn't re-derived (`awaiting`, default core's
  * PERMIT2_PINS_AWAITING_TECH_LEAD), checked on every build whatever the manifests say; and a chain of the staff mainnet
  * demo's table (`mainnetDemoChains`, default core's PREVIEW_MAINNET_DEMO_CHAINS) still awaiting that any of `manifests`
- * names in `evm.mainnet.preview` (any manifest, with pages or not). The demo's chains await by default, so that part is
- * checked against what the manifests ask for.
+ * names in `evm.mainnet.preview` (any manifest, with pages or not): that part is checked only against what the manifests
+ * ask for.
  */
 export function awaitingPinProblems(
   previewChains: readonly number[] = Object.keys(PREVIEW_CHAINS).map(Number),

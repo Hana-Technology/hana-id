@@ -454,7 +454,7 @@ export function sonicOwnRouterWalletSpender(signer: string, demo: MainnetDemoCon
  * Whether a Sonic request's target is one the demo names, for the window's preview there: Sodax's intents contract
  * and Sodax's wallet router (a bridge from Sonic), whose code is reviewed and pinned (reviewed-programs.ts, the
  * upgrade watch), or a token the config lists on 146, which is pinned by address only (USDC, USDT and WETH are
- * upgradeable proxies whose code their admin can replace: docs/security.md). Only these: Sonic's test run is always 12 s after its base block while
+ * upgradeable proxies whose code their admin can replace). Only these: Sonic's test run is always 12 s after its base block while
  * its real blocks come far faster, so any other contract could tell a run from the real send. A send with no data is
  * not among them: sent to a contract (or to an address with delegate code) it runs that code's receive or fallback,
  * and the window can't tell from the request whether the address has code. Such a send gets no preview on 146; the

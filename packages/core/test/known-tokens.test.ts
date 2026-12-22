@@ -202,7 +202,8 @@ describe('the USDT the demo bridges: three rows, listed since the Tech Lead’s 
       expect(knownEvmToken(Number(id), address)?.symbol, address).toBe('USDT');
       expect(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[Number(id)]?.[address], address).toBeUndefined();
     }
-    // Sonic's cites Sonic Labs' page; Base's and Arbitrum's, which no issuer's page lists, Sodax's package alone.
+    // Sonic's cites Sonic Labs' page; Base's (neither Tether nor Base publishes it) and Arbitrum's (USDT0's page isn't
+    // relied on) cite Sodax's package alone.
     expect(KNOWN_TOKENS.evm[146]?.[USDT_ROWS[146]]?.sources).toEqual(['https://docs.soniclabs.com/sonic/build-on-sonic/contract-addresses']);
     for (const id of [8453, 42161] as const) {
       const sources = KNOWN_TOKENS.evm[id]?.[USDT_ROWS[id]]?.sources ?? [];

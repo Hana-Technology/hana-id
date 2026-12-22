@@ -191,7 +191,7 @@ describe('the one Sonic switch', () => {
     }
   });
 
-  it('the `hub` member (and the 146 chain’s tokens) hold only reviewed tokens: today all four await the Tech Lead, so S alone', () => {
+  it('the `hub` member (and the 146 chain’s tokens) hold only reviewed tokens: with all four rows held, S alone', () => {
     const awaiting = Object.keys(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] ?? {});
     expect(awaiting.sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).sort());
     expect(MAINNET_DEMO_WITH_SONIC.hub?.tokens).toEqual({});
@@ -418,7 +418,7 @@ describe('the approval rule on Sonic', () => {
   it('an approval with S beside it: refused', () => {
     expect(refusal(assess(approve(USDC, INTENTS, 1n, 1n)))).toEqual(['mainnet_demo_unknown_call', 'Journear can’t tell how much this moves, so the mainnet demo won’t sign it']);
   });
-  it('an unlisted token (and today every token, until its review): no price', () => {
+  it('an unlisted token (and every held token): no price', () => {
     expect(assess(approve(OTHER, INTENTS, 1n))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
     expect(assess(approve(USDC, INTENTS, 1n), { demo: MAINNET_DEMO_WITH_SONIC })).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
   });

@@ -6632,7 +6632,8 @@ Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNO
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
 swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
 (Bridged)"), Base's and Arbitrum's from Sodax's published package `@sodax/types` 2.4.0, by the Tech Lead's exception for
-tokens used only in Sodax routes that no issuer's page lists (no Tether or Base page lists either). So with the switch
+tokens used only in Sodax routes (neither Tether nor Base publishes Base's address; Tether's page doesn't list
+Arbitrum's, and USDT0's page that does now redirects to a domain that couldn't be explained). So with the switch
 on, USDT requests are read; without it, refused.
 
 Before each demo session on Sonic:

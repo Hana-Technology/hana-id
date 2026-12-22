@@ -124,7 +124,7 @@ describe('the Sonic tokens (SODAX_SONIC_TOKENS) and their rows on the token list
     for (const t of [SODAX_SONIC_TOKENS.native, ...Object.values(SODAX_SONIC_TOKENS.tokens)]) expect(Object.hasOwn(t, 'sodaxHubAsset')).toBe(false);
   });
 
-  it('every Sonic row is listed since the Tech Lead’s check (2026-12-22), none awaits, each citing the issuer’s https page', () => {
+  it('every Sonic row is listed since the Tech Lead’s check (2026-12-22), none awaits, each citing an https page (Sonic Labs’ or Circle’s)', () => {
     const listed = KNOWN_TOKENS.evm[146] ?? {};
     expect(Object.keys(rows)).toEqual([]);
     expect(Object.keys(listed).length).toBe(Object.keys(SODAX_SONIC_TOKENS.tokens).length);

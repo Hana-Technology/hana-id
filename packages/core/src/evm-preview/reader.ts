@@ -31,7 +31,7 @@
 // The slot number (SLOTNUM, EIP-7843) is one more query, not a header word: on a chain without the opcode a program that
 // had it would fail whole. The engine places SLOT_READER_CODE (a contract that answers SLOTNUM) at a random address of
 // its own, and the reader calls it as it calls a token: where the opcode is missing, only that query fails. Asked only on
-// a chain marked `slotNumbers` whose base block has one (source.ts): every other request is the same without it.
+// a chain marked `slotNumbers` (limits.ts): every other request is the same without it.
 //
 // On an Arbitrum chain (limits.ts `ChainFamily`) a second program, ARBITRUM_READER_CODE: the same queries, the same 10
 // header words, but three of them read otherwise, because Nitro defines them otherwise (`NUMBER` is the L1 block

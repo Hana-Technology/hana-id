@@ -275,6 +275,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     // The slot number from whichever provider reports it: one leaving it out can't switch its check off (measure.ts).
     const slotNumber = ha.slotNumber ?? hb.slotNumber;
     const base: BlockHeader = slotNumber === undefined ? ha : { ...ha, slotNumber };
+    // Neither reports it on a chain whose blocks have one: there would be nothing to check a run's slot against.
+    if (slotNumbers && slotNumber === undefined) return { kind: 'unavailable', why: 'malformed' };
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
     // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4;
@@ -295,8 +297,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const readers = [fresh(20), fresh(20)] as const;
     const helper = fresh(20);
     const prevRandao = fresh(32);
-    // Where the slot number is read. Drawn last, and only when it is: every other run is the same without it.
-    const slotReader = slotNumbers && slotNumber !== undefined ? fresh(20) : undefined;
+    // Where the slot number is read. Drawn last, and only where it is: every other chain's run is the same without it.
+    const slotReader = slotNumbers ? fresh(20) : undefined;
     // These random addresses can't be the user, the callee, the fee recipient or each other (a 2^-160 chance,
     // refused anyway).
     const ours = [...readers, helper, ...(slotReader === undefined ? [] : [slotReader])];

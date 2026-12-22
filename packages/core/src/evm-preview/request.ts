@@ -45,7 +45,7 @@ export interface RoundPlan {
   /** The base block N, as both providers reported it. */
   readonly base: BlockHeader;
   readonly blockSeconds: number;
-  /** Whether the simulated block must have the next slot's number (limits.ts `PreviewChain.slotNumbers`). */
+  /** Whether the base block must have a slot number and the simulated block the next (limits.ts `PreviewChain.slotNumbers`). */
   readonly slotNumbers?: boolean;
   /** `0x` + 64 hex, chosen at random once per run and sent to both providers (not sent on Arbitrum). */
   readonly prevRandao: string;
@@ -57,9 +57,8 @@ export interface RoundPlan {
   readonly readers: readonly [string, string];
   readonly helper: string;
   /**
-   * One more fresh random address, for the contract that reads SLOTNUM (reader.ts SLOT_READER_CODE): there exactly when
-   * the slot number is checked (a chain marked `slotNumbers`, its base block with one). Without it the request holds
-   * nothing about slots.
+   * One more fresh random address, for the contract that reads SLOTNUM (reader.ts SLOT_READER_CODE): there exactly on a
+   * chain marked `slotNumbers`. Without it the request holds nothing about slots.
    */
   readonly slotReader?: string;
 }

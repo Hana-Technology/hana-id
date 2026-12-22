@@ -1066,6 +1066,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
   });
 
   it('a slot number on one endpoint only, a wrong one, and a coin send that loses more: each fails the probe, named', async () => {
+    // The coin send is only tried when the burn address holds coin (on these local nodes only).
+    for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
     const stand = async (change: (url: string, req: { method: string; params: [{ blockStateCalls?: { calls: { to: string; value: string }[] }[] }] }, answer: { result?: Record<string, unknown> & { calls?: unknown }[] }) => void) => {
       const lines: string[] = [];
       const fetchImpl: typeof fetch = async (url, init) => {

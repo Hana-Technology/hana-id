@@ -183,12 +183,11 @@ export function readRound(
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
   }
-  // SLOTNUM (EIP-7843) can't be overridden. On a chain marked as having slot numbers (limits.ts), where the base block
-  // has one (either provider's word: source.ts), the simulated block must have the next slot's: a node that left it out,
-  // at zero or at the base block's is refused, here in the block the provider returned and below in what a contract
-  // read. A base block without one (the last block before the upgrade, or both providers leaving it out): nothing to
-  // compare with.
-  const slot = plan.slotNumbers === true && plan.base.slotNumber !== undefined ? plan.base.slotNumber + 1n : null;
+  // SLOTNUM (EIP-7843) can't be overridden. On a chain marked as having slot numbers (limits.ts), the simulated block
+  // must have the slot after the base block's (either provider's word: source.ts): a node that left it out, at zero or at
+  // the base block's is refused, here in the block the provider returned and below in what a contract read. So is a base
+  // block without one: there is nothing to check against (source.ts doesn't even start such a run).
+  const slot = plan.slotNumbers === true ? (plan.base.slotNumber ?? malformed('no slot number')) + 1n : null;
   if (slot !== null && sim.slotNumber !== slot) malformed('simulated slot number');
   const [first, user, last] = sim.calls;
   if (!first || !user || !last) return malformed('calls');

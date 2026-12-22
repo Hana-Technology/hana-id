@@ -28,7 +28,13 @@ export interface Header {
   baseFee: bigint;
   /** Arbitrum (Nitro) headers only: the L1 block number (`l1BlockNumber`). */
   l1BlockNumber?: bigint;
+  /** The block's slot number (EIP-7843). Missing: on Sepolia `sepoliaSlot`'s, elsewhere none. */
+  slotNumber?: bigint;
 }
+
+const SEPOLIA_CHAIN = 11155111;
+/** The slot of the scripted Sepolia's block `n`: its blocks have slot numbers, as the real one's, and no slot is missed. */
+export const sepoliaSlot = (n: bigint): bigint => 11_847_260n + n;
 
 export const header = (n: bigint, salt = 'a'): Header => ({
   number: n,
@@ -80,8 +86,9 @@ export interface World {
    */
   honoursTime?: boolean;
   /**
-   * What SLOTNUM (EIP-7843) reads in a contract the simulated block runs, before and after the user's call. Missing, or
-   * null on a side: the node has no such opcode, so the call that uses it fails (and only that call).
+   * What SLOTNUM (EIP-7843) reads in a contract the simulated block runs, before and after the user's call. Missing: on
+   * Sepolia the simulated block's own slot, elsewhere no such opcode. Null on a side: no such opcode there. The call that
+   * uses a missing one fails (and only that call).
    */
   slotnum?: { before: bigint | null; after: bigint | null };
   /** Changes a reading's 10 header words (64 hex each, no `0x`) before they are sent: one test, one lie. */
@@ -207,6 +214,7 @@ function headerJson(h: Header): Json {
     miner: h.miner,
     baseFeePerGas: q(h.baseFee),
     ...(h.l1BlockNumber === undefined ? {} : { l1BlockNumber: q(h.l1BlockNumber) }),
+    ...(h.slotNumber === undefined ? {} : { slotNumber: q(h.slotNumber) }),
     mixHash: `0x${'11'.repeat(32)}`,
     extraData: '0x',
     transactions: [],
@@ -219,10 +227,12 @@ export function answer(world: World, body: string): Json {
   const req = JSON.parse(body) as { id: number; method: string; params: unknown[] };
   const reply = (result: unknown): Json => ({ jsonrpc: '2.0', id: req.id, result });
   const error = (code: number, message: string): Json => ({ jsonrpc: '2.0', id: req.id, error: { code, message } });
+  // Sepolia's blocks have slot numbers.
+  const slotted = (h: Header): Header => (world.chainId === SEPOLIA_CHAIN && h.slotNumber === undefined ? { ...h, slotNumber: sepoliaSlot(h.number) } : h);
   if (req.method === 'eth_getBlockByNumber') {
     const tag = req.params[0] as string;
     const h = world.headers.get(tag === 'latest' ? world.latest : BigInt(tag));
-    return reply(h ? headerJson(h) : null);
+    return reply(h ? headerJson(slotted(h)) : null);
   }
   if (req.method === 'eth_getBalance') return reply(q(world.before.native ?? 0n));
   if (req.method !== 'eth_simulateV1') return error(-32601, 'Method not found');
@@ -230,6 +240,7 @@ export function answer(world: World, body: string): Json {
   const [payload, baseTag] = req.params as [{ blockStateCalls: { blockOverrides: Record<string, string>; calls: Record<string, string>[] }[] }, string];
   const base = world.headers.get(BigInt(baseTag));
   if (!base) return error(-32000, 'header not found');
+  const nextSlot = world.chainId === SEPOLIA_CHAIN ? (slotted(base).slotNumber as bigint) + 1n : undefined;
   const block = payload.blockStateCalls[0] as { blockOverrides: Record<string, string>; stateOverrides: Record<string, { code?: string }>; calls: Record<string, string>[] };
   const o = block.blockOverrides;
   const baseFee = BigInt(o.baseFeePerGas as string);
@@ -292,7 +303,7 @@ export function answer(world: World, body: string): Json {
       ...headerWords(after),
       ...queries.flatMap((qy) => {
         if (qy.kind === 'slot') {
-          const v = (after ? world.slotnum?.after : world.slotnum?.before) ?? null;
+          const v = (world.slotnum === undefined ? nextSlot : after ? world.slotnum.after : world.slotnum.before) ?? null;
           return v === null ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(v), w(0n), w(0n)];
         }
         if (qy.kind === 'balance') return qy.token === SYSTEM || world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
@@ -320,7 +331,7 @@ export function answer(world: World, body: string): Json {
   void r2;
   return reply([
     {
-      ...headerJson({ number: BigInt(o.number as string), hash: `0x${'ab'.repeat(32)}`, timestamp: time, gasLimit: BigInt(o.gasLimit as string), miner: o.feeRecipient as string, baseFee }),
+      ...headerJson({ number: BigInt(o.number as string), hash: `0x${'ab'.repeat(32)}`, timestamp: time, gasLimit: BigInt(o.gasLimit as string), miner: o.feeRecipient as string, baseFee, ...(nextSlot === undefined ? {} : { slotNumber: nextSlot }) }),
       calls: [readCall(false), userResult, readCall(true)],
     },
   ]);

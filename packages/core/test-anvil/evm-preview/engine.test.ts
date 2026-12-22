@@ -9,10 +9,11 @@ import type { DecodedEvmTx } from '../../src/decode/evm.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../../src/known-tokens.ts';
 import { PERMIT2_ADDRESS, READ_GAS } from '../../src/evm-preview/limits.ts';
 import { READER_HEADER_WORDS, SLOT_READER_CODE } from '../../src/evm-preview/reader.ts';
+import { fetchTransport } from '../../src/evm-preview/transport.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
 import { previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
-import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain } from './lane.ts';
+import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain, withSlots } from './lane.ts';
 
 const ROUTER = at('router');
 const TOKEN_B = at('token-b');
@@ -361,39 +362,24 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
   });
 
   describe('the slot number a contract reads (SLOTNUM), on a chain whose blocks have one', () => {
-    // This anvil has neither. The node below writes its blocks' own number as their slot (so the next block's is + 1),
-    // and runs the engine's code with `opcode` in place of SLOTNUM: a real nested call in a real EVM.
-    const NUMBER = '43';
-    const slotted = (t: PreviewTransport, opcode: string, seen: { last?: { calls: { status: string; gasUsed: string; returnData: string }[] } } = {}): PreviewTransport => ({
-      name: t.name,
-      send: async (body, s) => {
-        const j = JSON.parse(await t.send(body.replace(SLOT_READER_CODE, `0x${opcode}${SLOT_READER_CODE.slice(4)}`), s)) as { result: unknown };
-        const block = (Array.isArray(j.result) ? j.result[0] : j.result) as { number: string; slotNumber?: string };
-        block.slotNumber = block.number;
-        if (Array.isArray(j.result)) seen.last = block as unknown as NonNullable<typeof seen.last>;
-        return JSON.stringify(j);
-      },
-    });
+    /** This node, reading `opcode` where the engine's code has SLOTNUM (lane.ts `withSlots`; the lane's own is NUMBER, right). */
+    const reading = (opcode: string, seen?: Parameters<typeof withSlots>[2]) => withSlots({ ...fetchTransport(chain.anvil.url), name: `local-${opcode}` }, opcode, seen);
     const swap = () => chain.tx(ROUTER, data('Router', 'swap', [LISTED_USDC, 1_000n, TOKEN_B, 2_000n]));
 
-    it('the right one: the same result as without slot numbers, in both rounds', async () => {
-      const [a, b] = chain.transports();
-      const tx = await swap();
-      const run = await preview(tx, USER, [slotted(a, NUMBER), slotted(b, NUMBER)]);
+    it('the right one: the run every other test here has, in both rounds', async () => {
+      const run = await preview(await swap());
       expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -1_000n, [lc(TOKEN_B)]: 2_000n });
-      expect(run).toEqual(await preview(tx));
     });
 
     it.each([['zero', '5f'], ['another number (the time)', '42']])('a wrong one from one provider is refused: %s', async (_, opcode) => {
-      const [a, b] = chain.transports();
-      expect(await preview(await swap(), USER, [slotted(a, NUMBER), slotted(b, opcode)])).toEqual({ kind: 'unavailable', why: 'malformed' });
+      const [a] = chain.transports();
+      expect(await preview(await swap(), USER, [a, reading(opcode)])).toEqual({ kind: 'unavailable', why: 'malformed' });
     });
 
     it('no such opcode (this anvil\'s own SLOTNUM): refused, and only that one call is lost, at no more than its gas', async () => {
-      const [a, b] = chain.transports();
-      const good: Parameters<typeof slotted>[2] = {};
-      const bad: Parameters<typeof slotted>[2] = {};
-      expect(await preview(await swap(), USER, [slotted(a, NUMBER, good), slotted(b, SLOT_READER_CODE.slice(2, 4), bad)])).toEqual({ kind: 'unavailable', why: 'malformed' });
+      const good: NonNullable<Parameters<typeof withSlots>[2]> = {};
+      const bad: NonNullable<Parameters<typeof withSlots>[2]> = {};
+      expect(await preview(await swap(), USER, [reading('43', good), reading(SLOT_READER_CODE.slice(2, 4), bad)])).toEqual({ kind: 'unavailable', why: 'malformed' });
       for (const i of [0, 2]) {
         const [g, x] = [good.last?.calls[i], bad.last?.calls[i]];
         expect([g?.status, x?.status]).toEqual(['0x1', '0x1']);

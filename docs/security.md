@@ -8196,20 +8196,19 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   `BLOBBASEFEE` can't be overridden (anvil refuses it): it is checked non-zero and the same in both reads, not
   against the real next block's. **SLOTNUM** (the slot number, EIP-7843; on Sepolia since the Glamsterdam upgrade of
   2026-10-06, on no other chain the preview or its probe runs on) has no override every client takes either. On every chain a `slotNumber` a provider gives must be readable, and two different ones for one base
-  block are `stale`. On Sepolia only (`slotNumbers` in `limits.ts`, set by hand for each chain), where either
-  provider's base block has one, both simulated blocks must carry that + 1 (`measure.ts`), and both readings of each
-  provider, before and after the user's call, must read it too: the reader calls a 9-byte contract that answers SLOTNUM
+  block are `stale`. On Sepolia only (`slotNumbers` in `limits.ts`, set by hand for each chain), at least one
+  provider's base block must have one (neither: no result, and nothing is run), both simulated blocks must carry that + 1
+  (`measure.ts`), and both readings of each provider, before and after the user's call, must read it too: the reader calls a 9-byte contract that answers SLOTNUM
   (`SLOT_READER_CODE`), placed by the same state override at its own fresh random address, as one more query of at most
   100,000 gas. Zero, a stale or any other number, and a failed read (no such opcode) are refused (`malformed`). So a node
   whose returned block looks right while its EVM reads something else is caught, on every run. It isn't asked on a chain
-  without the mark, nor when neither base block has a slot number: those requests are what they were. Its cost: a Sepolia
-  provider that stops giving it in simulated blocks, or whose simulation reads it wrong, stops every Sepolia preview (no
+  without the mark: those requests are what they were. Its cost: a Sepolia provider that stops giving it in simulated
+  blocks, or whose simulation reads it wrong, or both leaving it out of the base block, stops every Sepolia preview (no
   result: the quiet line, or nothing on an exact card; Approve is never blocked), and nothing alerts us (a probe run
   shows it: `operations.md`). + 1 is exact with missed slots too: a block's time is its
   slot's, and the simulated block is 12 s on. Left open: a provider that lies on purpose (it can write any reading into
-  its answer; the second provider's run is the check on that, as for every value here); both providers leaving it out of
-  the base block; and, on the day a chain upgrades, a run on the last block before it (that block has no slot number, so
-  nothing is compared: about one slot long). The user as the
+  its answer; the second provider's run is the check on that, as for every value here). A chain is
+  marked only after its upgrade: before it, its blocks have no slot number and there would be no previews. The user as the
   base block's fee recipient is refused (their tip would come back as a false coin row). On an Arbitrum chain (D1107;
   Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
   constant 1 (checked to be 1), the fee recipient is always the sequencer (Nitro charges the L1 data fee only for it;

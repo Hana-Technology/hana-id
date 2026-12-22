@@ -105,7 +105,9 @@ export interface PreviewChain {
    * The chain's blocks have a slot number (EIP-7843) and `blockSeconds` is one slot: the simulated block's is then the
    * base block's + 1, missed slots or not, since a block's time is its slot's. Set by hand for each chain, never worked
    * out from the block time (a Sonic run is 12 s on too, and has no slots). It is checked in the block the provider
-   * returns and as a contract reads it (SLOTNUM, one more query of each read). Absent: neither is asked or checked.
+   * returns and as a contract reads it (SLOTNUM, one more query of each read), and a base block without one gives no
+   * result: mark a chain only once its upgrade is live, or it has no previews until then. Absent: neither is asked or
+   * checked.
    */
   readonly slotNumbers?: true;
 }
@@ -246,7 +248,11 @@ export function blockGapFrom(table: Readonly<Record<number, unknown>>, chainId: 
 export const READ_GAS = 100_000;
 /** The reader call's gas: its own work plus one read per query (a balance, a permission or an item). */
 export const readerGas = (queries: number): bigint => BigInt(100_000 + queries * (READ_GAS + 10_000));
-/** The reader call's gas at every cap full: 6.7 million, what each of a round's two reads may ask for at most (13.4 million together). */
+/**
+ * The reader call's gas at every cap full, on a chain with nothing more to read: 6.7 million (13.4 million for a round's
+ * two reads). The most a read may ask for on a given chain is `maxReaderGas`'s: more on Arbitrum and where the slot number
+ * is read.
+ */
 export const MAX_READER_GAS = readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
 /**
  * On an Arbitrum chain, the reader's two ArbSys calls (`arbBlockNumber()`, `arbBlockHash(n)`): the most gas each may

@@ -993,24 +993,6 @@ async fn a_failing_migrate_rolls_the_upgrade_back() -> Result<()> {
     Ok(())
 }
 
-/// `before` (a `get_config` answer) as the same state reads in the UTC hour of `after`'s exit window. `get_config`
-/// shows the exit window rolled to the block's hour (`ExitWindow::at`), so unchanged state read across a fast-forward
-/// that crosses an hour boundary reads differently: this rolls the earlier answer the contract's way (the hour just
-/// after keeps its count as `previous`, a later one starts empty) and leaves every other field as it was. An `after`
-/// whose window is not later leaves `before` as it is, so any other difference still fails the comparison.
-fn rolled_to_hour_of(before: &Value, after: &Value) -> Value {
-    const HOUR_MS: u64 = 3_600_000;
-    let mut out = before.clone();
-    let (Some(from), Some(to)) = (before["exit_window"]["window_start_ms"].as_u64(), after["exit_window"]["window_start_ms"].as_u64()) else {
-        return out;
-    };
-    if to > from {
-        let previous = if to == from + HOUR_MS { before["exit_window"]["current"].clone() } else { json!(0) };
-        out["exit_window"] = json!({"window_start_ms": to, "current": 0, "previous": previous});
-    }
-    out
-}
-
 #[test]
 fn rolled_to_hour_of_rolls_only_the_exit_window_as_the_contract_does() {
     let at = |start: u64, current: u32, previous: u32| json!({"paused": false, "exit_window": {"window_start_ms": start, "current": current, "previous": previous}});

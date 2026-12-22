@@ -100,7 +100,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
   app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …]   (immediate)
   app:suspend        --app <app id | publishable key>   (sets Hana's suspension bit; immediate)
   app:resume         --app <app id | publishable key>   (clears Hana's bit only)
-  app:list           apps with their org, keys, origins in force, suspension bits and pending changes
+  app:list [--email-only]   apps with their org, keys, origins in force, sign-in methods, suspension bits and pending
+               changes (--email-only: only the apps with email sign-in and nothing else)
   app:changes:announce <change id>
                only in an env with no admin Worker, never on a production network: announces a pending staff
                proposal (it goes live appChangeDelayMs later; nobody is emailed)
@@ -471,7 +472,7 @@ async function main(): Promise<void> {
       appSuspension(command === 'app:suspend', args, where, appDeps(m, remote));
       return;
     case 'app:list':
-      appList(where, appDeps(m, remote));
+      appList(args, where, appDeps(m, remote));
       return;
     case 'app:changes:announce':
       await appChangesAnnounce(m, rest[0]!, where, appDeps(m, remote));

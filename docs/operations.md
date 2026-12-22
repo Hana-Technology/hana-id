@@ -924,7 +924,7 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
      pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
      these pages are out.
    - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
-     together with the sign-in pages.
+     together with the sign-in pages. `admin <env> app:list --email-only --remote` lists these apps.
 
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
@@ -10029,11 +10029,17 @@ panel:
    It prints `Registered scope: sN`.
 
 3. Admin console → the organisation → **Create an app**, with that scope id. The app is email only by itself.
-4. Check: `sign-in methods: email`.
+4. Check: `sign-in methods: Email only`.
 
    ```sh
    pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
    ```
+
+To see every email-only app (this only reads):
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --email-only --remote
+```
 
 **To undo**
 
@@ -10100,7 +10106,7 @@ admin <env> app:origins:add    --app <app id | publishable key> --origin <origin
 admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:suspend        --app <app id | publishable key> [--remote]
 admin <env> app:resume         --app <app id | publishable key> [--remote]
-admin <env> app:list [--remote]
+admin <env> app:list [--email-only] [--remote]
 admin <env> app:changes:announce <change id> [--remote]
 admin <env> app:origins:park [--yes] [--remote]      # before running an API from before batch C3 (rollback floor)
 admin <env> app:origins:unpark [--yes] [--remote]    # after redeploying batch C3 or later
@@ -10255,8 +10261,11 @@ above.
   Logins, relays, `GET /v1/app` and new vault page loads see a suspension or an origin removal at once; the vault
   endpoints (unlock, touch, revoke, share creation) cache the app per Worker isolate, so there it takes up to 30 s
   (D78).
-- `app:list`: each app's org, environment, suspension bits, keys (revoked ones marked), origins in force and pending
-  changes.
+- `app:list`: each app's org, environment, suspension bits, keys (revoked ones marked), origins in force, sign-in methods and
+  pending changes. The sign-in methods read as in the admin portal ("Google", "Email only", "Google and email", with
+  "and passkey" where the app has it), here and in `app:settings <app>`; "unknown" on a database from before migration
+  0048. `--email-only` lists only the apps with email sign-in and nothing else, deleted ones included (marked). Whether
+  an app's scope has its own Google client or shared login is on chain, not in this database, so the list doesn't show it.
 - `app:*` need `apps/api/wrangler.jsonc` for the env (`gen <env>` first) and run `wrangler d1 execute` from `apps/api`.
 - `app:settings` (app positionally or with `--app`, not both; no setting flags: show them, with any proposals): ranges
   as the migration's CHECKs; `--raw-sign approval` (refused for a test app: test apps never sign raw, D39 as amended 2026-10-28) and a new

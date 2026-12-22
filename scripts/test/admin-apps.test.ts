@@ -35,7 +35,7 @@ const NOW = Date.UTC(2026, 10, 2, 9);
 // the acknowledged notice (sandbox-dev itself has one since M4; see the refusal test).
 const { console: _console, files: _files, admin: _admin, usage: _usage, email: _email, ownerGrantDelayMs: _ownerGrant, ...sandbox } = loadEnv('sandbox-dev');
 const DELAY = sandbox.appChangeDelayMs;
-const SPEC = { strings: ['org', 'name', 'scope', 'environment', 'plan', 'app'], multiple: ['origin'], booleans: ['shared-wallet'] };
+const SPEC = { strings: ['org', 'name', 'scope', 'environment', 'plan', 'app'], multiple: ['origin'], booleans: ['shared-wallet', 'email-only'] };
 /** Fixture publishable keys (public by design; low-entropy so they read as fixtures). */
 const fixtureKey = (word: string) => `pk_test_${word.repeat(6)}`;
 const APP_KEY = fixtureKey('App');
@@ -487,11 +487,56 @@ describe('app:list', () => {
     await appOriginsAdd(sandbox, args(['--app', 'app_a', '--origin', 'https://new.example.com']), 'local D1 test', h.deps);
     h.db.prepare("INSERT INTO app_keys (id, app_id, key, created_by, created_at, revoked_at) VALUES ('key_r', 'app_a', ?, 't', 2, 3)").run(REVOKED_KEY);
     h.db.exec("UPDATE apps SET suspended_by = 2 WHERE id = 'app_a'");
-    appList('local D1 test', h.deps);
+    appList(args([]), 'local D1 test', h.deps);
     expect(out()).toContain('app_a  suspended(org) org=org_legacy test scope=s1 plan=free  "Settings test"');
     expect(out()).toContain(`keys: ${APP_KEY} ${REVOKED_KEY} (revoked)`);
     expect(out()).toContain('origins: https://old.example.com');
     expect(out()).toContain('pending gc_1 origin_add https://new.example.com: not announced');
+  });
+
+  const METHODS = { app_a: 'google', app_b: 'email', app_c: 'google,email', app_d: 'google,passkey', app_e: 'google,email,passkey' };
+  const seedMethods = (methods: Record<string, string>) =>
+    Object.entries(methods).forEach(([id, m], i) => {
+      seedHotApp(h.db, { id, key: fixtureKey(`Li${i}`), scope: `list${i}` });
+      h.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(m, id);
+    });
+  const list = (...argv: string[]) => {
+    h.out.length = 0;
+    appList(args(argv), 'local D1 test', h.deps);
+    return h.out;
+  };
+  /** The listed apps, each with its sign-in line. */
+  const shown = (lines: string[]) => lines.filter((l) => /^app_|sign-in methods/u.test(l)).map((l) => (l.startsWith('app_') ? l.split(' ')[0] : l.trim()));
+
+  it('shows how people sign in to each app, and writes nothing', () => {
+    seedMethods(METHODS);
+    const changes = () => h.db.prepare('SELECT total_changes() AS n').get();
+    const before = changes();
+    expect(shown(list())).toEqual([
+      'app_a', 'sign-in methods: Google',
+      'app_b', 'sign-in methods: Email only',
+      'app_c', 'sign-in methods: Google and email',
+      'app_d', 'sign-in methods: Google and passkey',
+      'app_e', 'sign-in methods: Google, email and passkey',
+    ]);
+    list('--email-only');
+    expect(changes()).toEqual(before);
+  });
+
+  it('--email-only lists only the apps with email and nothing else, and says so when there are none', () => {
+    expect(list('--email-only')).toEqual(['No apps in local D1 test.']);
+    seedMethods(METHODS);
+    expect(shown(list('--email-only'))).toEqual(['app_b', 'sign-in methods: Email only']);
+    h.db.exec("UPDATE apps SET login_methods = 'google,email' WHERE id = 'app_b'");
+    expect(list('--email-only')).toEqual(['No email-only apps in local D1 test.']);
+  });
+
+  it.each(['0048', '0010'])('a database from before migration %s: unknown, and --email-only says it can’t tell', (before) => {
+    h.db = newHotDb({ before });
+    h.deps.d1 = d1Of(h.db);
+    seedHotApp(h.db, { id: 'app_a', key: APP_KEY, scope: 's1' });
+    expect(shown(list())).toEqual(['app_a', 'sign-in methods: unknown (migration 0048 not applied)']);
+    expect(list('--email-only')).toEqual(["Can't tell which apps are email only in local D1 test: sign-in methods unknown (migration 0048 not applied)."]);
   });
 });
 

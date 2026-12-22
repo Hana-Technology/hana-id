@@ -14,7 +14,7 @@ import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem
 import { describe, expect, it } from 'vitest';
 import { base64Decode, from0xHex, toHex } from '../src/bytes.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { DEMO_CANT_VALUE_WORDS, type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, sonicSwapFloor } from '../src/mainnet-demo.ts';
+import { DEMO_CANT_VALUE_WORDS, type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
 import type { MainnetDemoPriceBook } from '../src/mainnet-demo-prices.ts';
 import { SOLANA_MAINNET_GENESIS_HASH, decodeSolanaTransaction } from '../src/solana/codec.ts';
 import {

@@ -338,7 +338,7 @@ describe('every USDT waits for all three USDT rows, at the time of the request, 
     expect(run(b, { demo: ALL }).ok, 'all cleared').toBe(true);
     for (const still of [146, 8453, 42161]) {
       awaitingUsdtOn(still);
-      expect(refusal(run(b, { demo: ALL })), `${b.name}, ${still} awaiting`).toEqual(unpriced(USDT_ROWS[CHAIN_IDS[from]]!));
+      expect(refusal(run(b, { demo: ALL })), `${b.name}, ${still} awaiting`).toEqual(unpriced(USDT_ROWS[CHAIN_IDS[from]!]!));
     }
   });
 

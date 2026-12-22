@@ -161,7 +161,7 @@ import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
 import { EarlyDisplay, type EarlyPagePort, type EarlyWrite, fillWriteHoles } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
-import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
+import { API_FAILED_MESSAGE, VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow } from '../auth/google.ts';
 import { type NearView, ckdResultOf } from './near.ts';
@@ -988,6 +988,11 @@ type AuthParams = {
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
+/** The plain cancel, as a person's own "Cancel" gives it. */
+const cancelled = () => fail('login_cancelled', 'The sign-in was cancelled');
+/** `forPage`: errors that say something about a person's other sign-in, and those only an email step can give. */
+const TELLS_OF_LINKS: ReadonlySet<unknown> = new Set(['link_refused', 'link_pending', 'login_method_unavailable']);
+const TELLS_OF_EMAIL: ReadonlySet<unknown> = new Set(['login_cancelled', 'token_invalid', 'code_invalid', 'challenge_expired']);
 
 /** The app offers no Google (core `isAppConfig`: `google` is null only then), so nothing may go to Google for it. */
 const noGoogle = (): VaultError => fail('login_method_unavailable', 'Google sign-in is not available for this app');
@@ -1910,12 +1915,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private leaveSettled = false;
 
   protected run(): Promise<LoginSuccess> {
-    return this.withStop(() => this.runLogin()).catch((e: unknown) => {
+    const body = () =>
+      this.runLogin().catch((e: unknown) => {
+        throw this.forPage(e);
+      });
+    return this.withStop(body).catch((e: unknown) => {
       // D982 piece 4a: every failed exit ends the early part (once).
       this.earlyFailed(e);
       // D995: a failed sign-in's background match ends with it (its answer, if it comes, is dropped), and so does a
       // read of slot 1 nothing waits for any more.
       this.lateStop?.();
+      this.matchStop?.();
       this.slot1Stop?.();
       throw e;
     });
@@ -2063,6 +2073,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private sharedViews: IndependentViews | null = null;
   /** D995: ends this sign-in's background match (`matchLater`), if one runs. */
   private lateStop: (() => void) | null = null;
+  /** Ends the newest google-match that runs beside the sign-in (`askMatch`), and the google-record that may follow it. */
+  private matchStop: (() => void) | null = null;
   /** D995: the key has arrived and passed its check: the background match can no longer end the sign-in. */
   private keyIn = false;
   /** D1026: the early check stopped the sign-in (decision 15): it ends `wallet_check_failed`, whatever aborts it. */
@@ -2371,7 +2383,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         // The person goes on with the other sign-in, in the same window: a fresh sign-in on a leg of its own, as after a
         // passkey (D1035 above): nothing of the attempt is carried over, and its token is checked from scratch against
         // the login's own session nonce. Nothing was sent to NEAR for the attempt, so the session is still unused.
-        if (legs >= OTHER_LEGS_MAX || !legFollowKey) throw fail('login_cancelled', 'The sign-in was cancelled');
+        if (!legFollowKey) throw cancelled();
         const leg = passkeySwitchLeg(legFollowKey, other.atSlot);
         this.legEnded();
         this.passkeySwitched = true;
@@ -2388,6 +2400,9 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           leg.readKey.fill(0);
         }
         this.check();
+        // One change too many. The window is on this leg by now and reads nothing else, and what is written there lasts
+        // two minutes: so it is told here, right after its answer, never on the leg before or while its person is away.
+        if (legs >= OTHER_LEGS_MAX) throw this.stopWith('api_unavailable', cancelled());
         ctx.progress('token');
         if (isRelayPasskey(relayed.payload)) throw fail('token_invalid', 'The sign-in answer was refused');
       }
@@ -2399,6 +2414,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   /** One sign-in's attempt is over and the person goes on with the other sign-in: nothing of it reaches the next. */
   private legEnded(): void {
     this.lateStop?.();
+    // Its google-match too: a sign-in the person left is never recorded as one to this app afterwards.
+    this.matchStop?.();
     this.slot1Stop?.();
     this.settleLeave(null);
     this.earlyFailed(new VaultError('login_cancelled', 'The sign-in goes on with another method'));
@@ -2561,7 +2578,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         leaveBanners = null;
         fresh = false;
         if (link) {
-          ctx.progress('linking');
+          // An app without email login never hears that there is an email sign-in to link.
+          if (this.emailOffered) ctx.progress('linking');
           // An app without email login reads the email keys only here, for a link its person just chose.
           const judged = await this.judgeLink(who, link, sessionHash, emailChain ? verify : new TokenCheck(ctx, app, emailChainOf(ctx), () => this.check()));
           path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
@@ -3066,6 +3084,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     };
     const { result, appKey, chain, pairing } = await sendLogin(false).catch(async (e: unknown) => {
       if (!(e instanceof NewWalletRefused)) throw e;
+      this.told = true;
       const refused = (): VaultError => fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(e.refusal.from);
       // Only the backup's address can be refused here (nothing was sent to NEAR): never signed up without it.
       if (e.refusal.code !== 'google_wallet_unknown' || signupBackup === null) throw signupBackup === null ? apiErrorToVault(e.refusal.from) : refused();
@@ -4009,6 +4028,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       accessRead?.stop();
     };
     this.abortCtl.signal.addEventListener('abort', stop, { once: true });
+    this.matchStop = stop;
     const access = (async (): Promise<{ token: string | null; error: string | null }> => {
       if (first.accessToken) return { token: first.accessToken, error: null };
       if (first.access !== 'follow') return { token: null, error: null };
@@ -4027,7 +4047,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       if (!token) return none;
       let refused = false;
       const got = await this.googleMatch(google, token, commitment, first.caseB?.linkTicket, { signal: ctl.signal, onNotEnabled: () => (refused = true) });
-      if (refused && !this.emailOffered) {
+      // Stopped meanwhile (the sign-in failed, or goes on with another method): nothing more is sent for it.
+      if (refused && !this.emailOffered && !ctl.signal.aborted) {
         const r = await issuer.googleRecord({ pk: ctx.config.publishableKey, accessToken: token, googleIdToken: google.token, commitment }, ctl.signal).catch(() => null);
         this.check();
         return { ...none, recorded: { sealedEmail: r?.sealedEmail ?? null } };
@@ -4104,6 +4125,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    * decides). Where linking can't be done the window points to the person's own wallet page, and the sign-in ends there.
    */
   private async linkAsk(google: Who, match: GoogleMatch, accessToken: string | null, commitment: MatchRequest['commitment']): Promise<LinkPlan | null> {
+    this.told = true;
     if (!match.linkable || !accessToken) return this.cantLink();
     const asked = await this.askWindow({ t: 'link_ask', canLink: true });
     this.linkAnswer(asked);
@@ -4136,15 +4158,33 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     throw fail('login_cancelled', 'The sign-in was cancelled');
   }
 
-  /** Ends the sign-in with a line only the window shows; the partner's page gets the plain error. */
+  /** Ends the sign-in with a line only the window shows (`forPage` says what the partner's page gets). */
   private stopWith(windowCode: string, err: VaultError): VaultError {
-    this.windowStop = { code: windowCode, err };
+    this.windowStop = { notice: { t: 'stop', code: windowCode }, err };
     return err;
   }
-  private windowStop: { code: string; err: VaultError } | null = null;
+  private windowStop: { notice: FollowNotice; err: VaultError } | null = null;
 
   protected override stopFor(err: VaultError | null): FollowNotice {
-    return err && this.windowStop?.err === err ? { t: 'stop', code: this.windowStop.code } : super.stopFor(err);
+    return err && this.windowStop?.err === err ? this.windowStop.notice : super.stopFor(err);
+  }
+
+  /** The check before a new wallet has said something about this person's other sign-in. */
+  private told = false;
+
+  /**
+   * What the partner's page gets for a sign-in that failed. Once the check has said something about the person's other
+   * sign-in, an error about links or methods would tell the page how else that person signs in (in an app without email
+   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason.
+   * Before that, and so always while the check is off, every error is as it was.
+   */
+  private forPage(e: unknown): unknown {
+    if (!this.told || !(e instanceof VaultError) || e === this.abortError) return e;
+    const hide = TELLS_OF_LINKS.has(e.code) || (!this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (e.code === 'rate_limited' && e.requestId === null)));
+    const plain = hide ? cancelled() : e.code === 'api_unavailable' ? fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId) : null;
+    if (!plain) return e;
+    this.windowStop = { notice: this.stopFor(e), err: plain };
+    return plain;
   }
 
   /** The other sign-in opens this person's wallet, but the app doesn't offer it. */
@@ -4159,6 +4199,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
    */
   private async refused(r: Refusal, st: TokenRound, askNow: () => MatchAsk | null, match: (ask: MatchAsk) => Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }>, emailAgain: (token: string) => Promise<Who>): Promise<void> {
     const tryAgain = () => fail('api_unavailable', 'The sign-in could not finish; try again').fromRequest(r.from);
+    this.told = true;
     const wasAhead = st.ahead;
     st.ahead = false;
     st.refusals += 1;

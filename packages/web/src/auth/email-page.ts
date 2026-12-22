@@ -3263,6 +3263,11 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return page;
   }
   if (pastDeadline()) return page;
+  // Back from Google's screen (the browser's own Back), in an app without email sign-in: no address step to show.
+  if (!emailOffered) {
+    fatal('Sign-in stopped', 'This sign-in has expired or was already used. Start again from the app.', 'login_timeout');
+    return page;
+  }
   deadlineTimer = setT(() => {
     if (stage !== 'done' && stage !== 'error' && stage !== 'relaying' && !follow) pastDeadline();
   }, Math.max(0, deadlineAt - now()));

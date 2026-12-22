@@ -4498,15 +4498,20 @@ every screen are as before; the only new request is the head start (`google-seen
    | `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
 
    A method the app doesn't offer is never named with a button: the window says that this email can't sign in here yet. The
-   partner's page gets the codes it always got, never the reason.
+   partner's page never learns the reason: once the check has said something about the person's other sign-in, an error
+   about links, methods or the email step reaches it as the plain `login_cancelled`, any other failure of the check as
+   `api_unavailable` with no reason (`forPage`). An app without email login doesn't hear `loginProgress` `linking` either.
 4. **An app without email** never shows an email sign-in. "Link and continue" calls google-match again with
    `confirmed: true`, which may answer with a code to type; **No** goes back to the sign-in choices, with no wallet. Where
    the two can't be joined, the window points to Passport Home (`/home`).
 5. **The other sign-in, in the same window**, runs on a leg of its own (core `passkeySwitchLeg`: a new first slot and
    follow-up key, the same relay key, session and time limit), as after a passkey window's "Use another way". At most 3
-   changes and 6 refusals per sign-in.
+   changes and 6 refusals per sign-in. After one change more the vault waits for that leg's answer, then the window says
+   to start again from the app. A sign-in left this way, or failed, has its google-match stopped, and no google-record
+   follows it.
 6. **A passkey's sign-up with an email backup** can be asked "Used Google here before?" about the backup. **No** sends it
-   again; **Yes**, or a wallet found, ends the sign-up (`link_refused`): it never goes on without the backup.
+   again; **Yes**, or a wallet found, ends the sign-up (the window says why, the page gets `login_cancelled`): it never
+   goes on without the backup.
 7. **Pages from before this** refuse the new notices as unreadable and end the sign-in; no wallet opens.
 
 ### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)

@@ -276,6 +276,31 @@ describe('an app without email sign-in never offers it', () => {
     expect(entry).toMatchObject({ s: s.leg(2).id });
   });
 
+  it('Back from Google’s screen after "No": start again from the app, never the address step', async () => {
+    const s = setup({ methods: ['google'] });
+    await shown(s, 2, { t: 'link_ask', canLink: true }, 'link_ask');
+    click('link-no');
+    await vi.waitFor(() => expect(s.page.stage).toBe('choosing'));
+    click('continue-google');
+    await wentToGoogle(s);
+    const again = new FakeWindow(EMAIL_PATH, '', `#${s.leg(2).id}`);
+    again.opener = s.win.opener;
+    const p = s.open(again);
+    expect([p.stage, h1(), document.getElementById('email-address')]).toEqual(['error', 'Sign-in stopped', null]);
+    expect(pageText()).toContain('Start again from the app.');
+    noEmail();
+  });
+
+  it('the window closed on the choices after "No": the vault hears it at once, on the leg it waits on', async () => {
+    const s = setup({ methods: ['google'] });
+    await shown(s, 2, { t: 'link_ask', canLink: true }, 'link_ask');
+    click('link-no');
+    await vi.waitFor(() => expect(s.page.stage).toBe('choosing'));
+    await flush();
+    s.win.dispatch('pagehide');
+    expect(await s.read(s.leg(2).id)).toEqual({ error: 'google_cancelled' });
+  });
+
   it('"Link and continue", then the code the vault’s next notice brings: sent at once, answered as a link', async () => {
     const s = setup({ methods: ['google'] });
     await shown(s, 2, { t: 'link_ask', canLink: true }, 'link_ask');

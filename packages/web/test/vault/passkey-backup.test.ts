@@ -719,6 +719,8 @@ describe('the backup at sign-up (email only, D1038)', () => {
       }
       const { error } = await pending;
       expect(error === undefined, c).toBe(c === 'no' || c === 'off');
+      // The window has the reason (above); the partner's page hears a plain cancel.
+      if (error) expect(error).toEqual({ code: 'login_cancelled', message: 'The sign-in was cancelled' });
       expect(bodies.map((x) => x.noGoogleHere), c).toEqual(c === 'no' ? [undefined, true] : [undefined]);
       expect(bodies.every((x) => typeof x.linkJwt === 'string' && x.ahead === undefined)).toBe(true);
     }

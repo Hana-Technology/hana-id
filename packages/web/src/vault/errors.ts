@@ -13,6 +13,9 @@ import { NEW_WALLET_CODES } from './one-wallet.ts';
 /** The generic refusal line (signing.ts's malformed request; the test-send check's refusals): the reason says why. */
 export const REQUEST_NOT_SIGNED = 'The request could not be signed';
 
+/** The plain `api_unavailable`. */
+export const API_FAILED_MESSAGE = 'The Journear API could not complete the request';
+
 export class VaultError extends Error {
   /** The API request this failure came from (D405), or null: only ever a well-formed request ID. */
   private apiRequestId: string | null = null;
@@ -141,9 +144,9 @@ function apiErrorAsVault(e: ApiError): VaultError {
       return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
     default:
       // The check before a new wallet: its answers are the sign-in window's to act on, never the partner page's to read.
-      if ((NEW_WALLET_CODES as readonly string[]).includes(e.code)) return new VaultError('api_unavailable', 'The Journear API could not complete the request');
+      if ((NEW_WALLET_CODES as readonly string[]).includes(e.code)) return new VaultError('api_unavailable', API_FAILED_MESSAGE);
       if (e.status === 401) return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
       if (e.status === 429) return new VaultError('rate_limited', 'Too many requests, try again later');
-      return new VaultError('api_unavailable', 'The Journear API could not complete the request', { api: status });
+      return new VaultError('api_unavailable', API_FAILED_MESSAGE, { api: status });
   }
 }

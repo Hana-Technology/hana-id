@@ -11,6 +11,8 @@ export const TO = '0x2222222222222222222222222222222222222222';
 export const LISTED_USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 export const LISTED_EURC = '0x808456652fdb597867f38412077a9182bf77359f';
 export const UNLISTED = '0x3333333333333333333333333333333333333333';
+/** EIP-7708's log address (Ethereum's system address): no contract is there, so a `balanceOf` of it answers nothing. */
+export const SYSTEM = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 const q = (n: bigint | number) => `0x${BigInt(n).toString(16)}`;
@@ -282,7 +284,7 @@ export function answer(world: World, body: string): Json {
     [
       ...headerWords(after),
       ...queries.flatMap((qy) => {
-        if (qy.kind === 'balance') return world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
+        if (qy.kind === 'balance') return qy.token === SYSTEM || world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
         const p = world.perms.get(qy.key);
         if (!p) return [w(0n), w(0n), w(0n), w(0n)];
         const v = after && ok ? p.after : p.before;

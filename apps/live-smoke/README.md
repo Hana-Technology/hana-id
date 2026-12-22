@@ -5,9 +5,11 @@ client (`@hana-id/web` `createHana`) against a testnet dev env and has one butto
 (`src/calls.ts`). Every call is signed only, never broadcast. The live smoke test's runner drives it; a person can too.
 
 ```sh
-HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev   # envs/sandbox-dev.json
+HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev
 HANA_LIVE_SMOKE_ENV=<env> HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke dev
 ```
+
+The first is for `envs/sandbox-dev.json`, the second for another env. `dev` takes no arguments: a stray word is refused.
 
 The key is the live smoke test app's (public, like every publishable key); its only origin is `http://localhost:5176`.
 Both variables come from the shell only: the page reads no `.env` file and no URL parameter.
@@ -38,7 +40,7 @@ Both variables come from the shell only: the page reads no `.env` file and no UR
 HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev [--force] [--check personal-sign] [--headless]
 ```
 
-- Builds this page (through `vite.config.ts`) into `dist/live-smoke-run/` and serves it on `localhost:5176` (127.0.0.1
+- Builds this page (through `vite.config.ts`) into a folder of the run's own under `dist/` and serves it on `localhost:5176` (127.0.0.1
   and ::1). Refuses to start (exit 3) when anything already answers there, such as this page's own `dev`.
 - One kept browser profile per env and engine under `.secrets/<env>/live-smoke/profiles/` of the main checkout
   (0700, never a symlink, the current user's); `smoke:live <env> --reset-profiles` removes them after you type
@@ -60,9 +62,11 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
   `window-close`, `window-try-again`) are in `runner/checks/window-checks.ts`.
 
 ```sh
-corepack pnpm --filter @hana-id/live-smoke test               # the page's and the runner's unit tests
-corepack pnpm --filter @hana-id/live-smoke test:runner-e2e    # the runner on the local e2e stack, fake sign-in
+corepack pnpm --filter @hana-id/live-smoke test
+corepack pnpm --filter @hana-id/live-smoke test:runner-e2e
 ```
+
+The first runs the page's and the runner's unit tests, the second the runner on the local e2e stack with a fake sign-in.
 
 ## Refusals
 

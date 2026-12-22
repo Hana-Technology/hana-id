@@ -11403,7 +11403,8 @@ own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/veri
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev`
   (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
   not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
-  - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
+  - It builds the page through the package's own `vite.config.ts` (same refusals) into a folder of this run's own under
+    `apps/live-smoke/dist/` (removed when the run ends) and
     serves it on `localhost:5176`, on both loopback addresses (127.0.0.1 and ::1) and nothing else. It refuses to start
     (exit 3) when anything already answers there on either, before the build and again after it: a `live-smoke dev` left
     running listens on ::1, and the browser would load that page. Stop it first. The page the browser loads must also
@@ -11440,7 +11441,8 @@ own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/veri
   - Report: `apps/live-smoke/reports/<env>-<time>.md` and `.json` (gitignored), and one summary line, e.g.
     `live smoke sandbox-dev: 1 passed, exit 0`.
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
-    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
+    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, an unknown
+    `--check` (which also leaves the cool-down alone), the page
     didn't build, or something already answers on localhost:5176).
   - Request ledger, continued: a request the browser reports failed after a non-2xx answer came (the preview cancels
     the body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a
@@ -11477,10 +11479,19 @@ own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/veri
         network fee." (a send to your own address has no exact card, at any value). Never red or amber; each of the
         chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back `rejected`.
       - What the slot showed over time comes from a watcher the runner puts in the window (`runner/in-page.ts`). If it
-        didn't start, the check is "harness: the watcher in the approval window didn’t start", never "ours" or passed,
-        and the request is rejected; a CSP, provider or Worker failure seen without it keeps its own verdict. The two
+        didn't start, the check never passes and the request is rejected. What is plainly seen without it is still "ours": a
+        red or amber line (named in the reason), the "couldn't try this out first" text, a card on the plain send, a
+        result other than `rejected` after Reject. So is a CSP or Worker failure, and a provider's stays the provider's.
+        Anything that rests on the watcher is "harness: the watcher in the approval window didn’t start". The two
         calls that expect a card wait for the slot itself to finish (at most 15 s); only the plain send ends its wait on
-        silence: both providers asked, every answer in and no further call for 2 s.
+        silence: both providers asked, every answer in and no further call for 2 s. Its slot must have been there, quiet.
+      - A plain send's pass means "both providers asked, and the window showed nothing". A test run that couldn't finish
+        for a reason other than the transaction (a provider's answer it can't use) is silent in the product too, so this
+        check can't tell it from a run that found all as expected.
+      - A window that shows no Approve button in 20 s (an error answer, a blank page), a button that can't be pressed or
+        a call that gets no result in 30 s is a failed expectation, judged like any other: a 5xx from our Worker is named,
+        the rest is "ours: expected …". `personal-sign` does the same. Every check closes its window at the end, waits
+        for a pending 4001, and closes leftovers before it starts, so one dead window doesn't fail the next check.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.
@@ -11595,8 +11606,10 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # google,email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
    ```
+
+   The second prints `google,email`.
 
    Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
    (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
@@ -11605,10 +11618,10 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
 
    ```sh
-   corepack pnpm --filter @hana-id/live-smoke dev      # http://localhost:5176
+   corepack pnpm --filter @hana-id/live-smoke dev
    ```
 
-   Open it in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
+   It takes no arguments (anything after `dev` is refused). Open http://localhost:5176 in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
    `<inbox address>` exactly (the issuer's identity is over the exact
    address, `+tag` kept, so the runner must always use this same one), and read the 6-digit code from the inbox (the
    AgentMail console). Limits: 5 codes per 15 minutes per mailbox on sandbox-dev. The wallet exists once the vault
@@ -12129,8 +12142,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    ```sh
    near account create-account sponsor-by-faucet-service hana-id-stamps-dev1.testnet autogenerate-new-keypair save-to-legacy-keychain network-config testnet create
    near tokens <your funded testnet account> send-near hana-id-stamps-dev1.testnet '10 NEAR' network-config testnet sign-with-legacy-keychain send
-   near account view-account-summary hana-id-stamps-dev1.testnet network-config testnet now     # about 20 NEAR
+   near account view-account-summary hana-id-stamps-dev1.testnet network-config testnet now
    ```
+
+   The last one shows about 20 NEAR.
 
 2. **Deploy the contract** (read the plan, then build and deploy + `new()` in one transaction; **no `--lock` yet**:
    `deploy-stamps` refuses `--lock` on the run that deploys, so a wrong wasm can't be made final unchecked):
@@ -12139,8 +12154,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    corepack pnpm --filter @hana-id/scripts run deploy-stamps sandbox-dev
    corepack pnpm --filter @hana-id/scripts run deploy-stamps sandbox-dev --yes
    near contract call-function as-read-only hana-id-stamps-dev1.testnet catalog json-args '{}' network-config testnet now
-   near contract call-function as-read-only hana-id-stamps-dev1.testnet totals json-args '{}' network-config testnet now   # {"passports":0,"stamps":0}
+   near contract call-function as-read-only hana-id-stamps-dev1.testnet totals json-args '{}' network-config testnet now
    ```
+
+   `totals` answers `{"passports":0,"stamps":0}`.
 
 3. **Let the relay pay for it**: the API's `NEAR_RELAY` (its receivers) comes from the manifest, which already lists
    the stamps account; regenerate and redeploy the API (the usual `gen` flags for the env), then check:
@@ -12170,8 +12187,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:create --org org_legacy --name "Stamp Trail" \
      --scope s2 --environment test --origin https://hana-id-stamps-sandbox-dev.tingtc.workers.dev --origin http://localhost:5175 --remote
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote     # the key, the origins pending
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
+
+   The second shows the key, and the origins pending.
 
    The origins are staff proposals: the admin Worker announces them at its next 5-minute run (no `app:changes:announce`:
    that is only for an env without an admin Worker), and they are in force 60 s later (`appChangeDelayMs`); `app:list
@@ -12185,8 +12204,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"   # google,email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
    ```
+
+   The second prints `google,email`.
 
    Undo: the same with `'google'`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
    can sign in with Google, so judges and reviewers sign in **by email**.
@@ -12195,8 +12216,13 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    branch, merged like any manifest change), then regenerate and deploy the issuer:
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote      # the Stamp Trail row's app_… id
-   #   envs/sandbox-dev.json, under "emailIssuer":   "appShares": { "<the app_… id>": 200 }
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
+   ```
+
+   Take the Stamp Trail row's `app_…` id and add `"appShares": { "<the app_… id>": 200 }` under `emailIssuer` in
+   `envs/sandbox-dev.json`. Then:
+
+   ```sh
    corepack pnpm --filter @hana-id/email-issuer gen sandbox-dev
    corepack pnpm --filter @hana-id/email-issuer run deploy
    corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only issuer
@@ -12207,8 +12233,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    `pnpm deploy:env` takes it from there ("One-command deploy", D958).
 
    ```sh
-   HANA_STAMPS_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/stamps run deploy   # gen:envs, vite build, gen, wrangler deploy
+   HANA_STAMPS_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/stamps run deploy
    ```
+
+   It runs `gen:envs`, the Vite build, `gen` and `wrangler deploy`.
 
    To check without deploying: `… run build`, `… run gen`, then `corepack pnpm --filter @hana-id/stamps exec wrangler
    deploy --dry-run` (each with the variable). Like the hosted demo it deploys with plain `wrangler deploy` (not one of

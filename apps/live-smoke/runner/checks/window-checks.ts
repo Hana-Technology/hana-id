@@ -8,7 +8,7 @@ import { TEST_MESSAGE } from '../../src/calls.ts';
 import type { CheckContext, SmokeCheck } from '../checks.ts';
 import * as inPage from '../in-page.ts';
 import { classify, type SeenFailure, type Verdict } from '../verdicts.ts';
-import { approveWindow, callResult, openCallWindow } from './window.ts';
+import { approveWindow, callResult, clearWindows, closeLeftOver, openCallWindow } from './window.ts';
 import { CLOSE_4001_MAX_MS, FAILED_LOADS, LINE_SHOW_MS, PENDING_HOLD_MS, RELOAD_SHOW_MS, SETTLE_MS, closedIn, signedOnce, tryAgainHarnessLimit, withoutOwnAborts, type CallOutcome } from './window-rules.ts';
 
 const CALL = 'personal-sign';
@@ -54,28 +54,9 @@ async function showsRequest(popup: Page, timeoutMs: number): Promise<boolean> {
 
 /** Approve, then the outcome once the page has its result and a second one has had time to come. */
 async function approveAndRead(page: Page, popup: Page, read: () => Promise<CallOutcome>): Promise<CallOutcome> {
-  await approveWindow(popup);
-  await callResult(page, CALL).catch(() => null);
+  if (await approveWindow(popup)) await callResult(page, CALL).catch(() => null);
   await page.waitForTimeout(SETTLE_MS);
   return read();
-}
-
-/**
- * Leaves no window behind: one still open is closed, and a call still running is given its 4001, so the next check's
- * click is not ignored (the page ignores a click while its call runs).
- */
-async function closeLeftOver(page: Page, popup: Page | null): Promise<void> {
-  if (popup && !popup.isClosed()) await popup.close().catch(() => {});
-  if (await pending(page)) await callResult(page, CALL, CLOSE_4001_MAX_MS).catch(() => null);
-}
-
-/**
- * Before a check watches the page: every window an earlier check left open is closed, each 4001 awaited. A window
- * left open (it says "Approved") would be reused for the next request, not a new one opened.
- */
-async function clearWindows(page: Page): Promise<void> {
-  for (const other of page.context().pages()) if (other !== page) await closeLeftOver(page, other);
-  if (await pending(page)) await closeLeftOver(page, null);
 }
 
 type Mark = ReturnType<CheckContext['ledger']['mark']>;

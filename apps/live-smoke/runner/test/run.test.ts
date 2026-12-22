@@ -133,6 +133,21 @@ describe('runSmoke', () => {
     expect(out.results.map((r) => r.verdict)).toEqual([{ kind: 'harness', reason: 'the check threw: selector gone' }, { kind: 'passed' }]);
   });
 
+  it('a check that throws after a Worker of ours answered 5xx: ours, with both', async () => {
+    const handlers: Record<string, (r: object) => void> = {};
+    const b = fakeBrowser('signed-in');
+    Object.assign(b.context, { on: (name: string, f: (r: object) => void) => ((handlers[name] = f), b.context) });
+    const request = { url: () => 'https://auth.ours.test/approve', response: async () => ({ status: () => 500 }) };
+    const boom = async () => {
+      handlers.request!(request);
+      handlers.requestfinished!(request);
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('selector gone');
+    };
+    const out = await runSmoke(opts({ launch: async () => b.context, checks: [passing('boom', { run: boom })] }));
+    expect(out.results[0]?.verdict).toEqual({ kind: 'ours', reason: 'auth.ours.test answered HTTP 500; the check threw: selector gone' });
+  });
+
   it('a check limited to other engines is skipped', async () => {
     const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-in').context, checks: [passing('a', { engines: [] }), passing('b')] }));
     expect(out.results.map((r) => r.check)).toEqual(['b']);

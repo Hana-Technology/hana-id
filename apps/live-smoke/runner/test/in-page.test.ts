@@ -3,7 +3,7 @@
 // them: in the first live run (2026-12-22) the watcher threw "__name is not defined" in every approval window.
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
@@ -44,14 +44,27 @@ function outsideNames(sources: Record<string, string>): Record<string, string[]>
 /** Playwright's calls that send a function into the page. */
 const SENDS = new Set(['addInitScript', 'evaluate', 'evaluateAll', 'evaluateHandle', 'waitForFunction', '$eval', '$$eval']);
 
-/** Each such call in `source` whose function is not `inPage.<name>`, as `file:line`. */
+/** The file `inPage` is imported from in `file` (`import * as inPage from '…'`), or null. */
+function inPageSource(path: string, file: ts.SourceFile): string | null {
+  for (const n of file.statements) {
+    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier)) continue;
+    const named = n.importClause?.namedBindings;
+    if (named && ts.isNamespaceImport(named) && named.name.text === 'inPage') return resolve(dirname(path), n.moduleSpecifier.text);
+  }
+  return null;
+}
+
+/** Each such call in `source` whose function is not `inPage.<name>`, `inPage` being runner/in-page.ts, as `file:line`. */
 function sentFromElsewhere(name: string, source: string): string[] {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.ES2022, true);
+  const ours = inPageSource(join(RUNNER, name), file) === join(RUNNER, 'in-page.ts');
   const found: string[] = [];
   const visit = (n: ts.Node): void => {
+    // Another `inPage` inside the file (a variable, a parameter) would hide the import.
+    if ((ts.isVariableDeclaration(n) || ts.isParameter(n)) && n.name.getText() === 'inPage') found.push(`${name}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && SENDS.has(n.expression.name.text)) {
       const arg = n.arguments[n.expression.name.text.startsWith('$') ? 1 : 0];
-      if (!(arg && ts.isPropertyAccessExpression(arg) && arg.expression.getText() === 'inPage')) found.push(`${name}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+      if (!(ours && arg && ts.isPropertyAccessExpression(arg) && arg.expression.getText() === 'inPage')) found.push(`${name}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
     }
     ts.forEachChild(n, visit);
   };
@@ -73,7 +86,12 @@ describe('what the runner hands to the browser, compiled by tsx as in a live run
     const files = readdirSync(RUNNER, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !/(?:^|\/)(?:test|e2e)\//u.test(f));
     expect(files).toEqual(expect.arrayContaining(['run.ts', 'checks/preview.ts', 'signin/signin.ts']));
     expect(files.flatMap((f) => sentFromElsewhere(relative(RUNNER, join(RUNNER, f)), readFileSync(join(RUNNER, f), 'utf8')))).toEqual([]);
-    expect(sentFromElsewhere('x.ts', "page.evaluate(() => 1);\npage.$eval('a', fn);\nc.addInitScript(inPage.watchPreview);")).toEqual(['x.ts:1', 'x.ts:2']);
+    const calls = "page.evaluate(() => 1);\npage.$eval('a', fn);\nc.addInitScript(inPage.watchPreview);";
+    expect(sentFromElsewhere('checks/x.ts', `import * as inPage from '../in-page.ts';\n${calls}`)).toEqual(['checks/x.ts:2', 'checks/x.ts:3']);
+    // `inPage` from anywhere else, from nowhere, or hidden by a local one.
+    expect(sentFromElsewhere('checks/x.ts', `import * as inPage from './in-page.ts';\n${calls}`)).toHaveLength(3);
+    expect(sentFromElsewhere('x.ts', calls)).toHaveLength(3);
+    expect(sentFromElsewhere('x.ts', "import * as inPage from './in-page.ts';\nconst f = (inPage) => page.evaluate(inPage.x);")).toEqual(['x.ts:2']);
   });
 
   it.skipIf(!existsSync(chromium.executablePath()))('works in real Chromium: the watcher records, a late card is waited for, a line and a quiet slot are told apart, a missing watcher is known', async () => {

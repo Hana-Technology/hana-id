@@ -33,7 +33,10 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     else if (a === '--headless') headless = true;
     else if (a === '--reset-profiles') resetProfiles = true;
     else if (a === '--engine') engineArg = value(a);
-    else if (a === '--check') checks = value(a).split(',').map((s) => s.trim()).filter(Boolean);
+    else if (a === '--check') {
+      checks = value(a).split(',').map((s) => s.trim()).filter(Boolean);
+      if (!checks.length) throw new Error('--check names no check');
+    }
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else if (env) throw new Error(`one env only (got ${env} and ${a})`);
     else env = a;

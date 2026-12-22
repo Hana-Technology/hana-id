@@ -12,7 +12,7 @@ import type { SmokeOrigins } from './origins.ts';
 import { SERVER_ID_HEADER } from './page-server.ts';
 import type { CheckResult } from './report.ts';
 import type { SignIn } from './signin-seam.ts';
-import type { Verdict } from './verdicts.ts';
+import { classify, type Verdict } from './verdicts.ts';
 
 /**
  * Every context's fixed options: no video, no HAR, no trace and no screencast are ever started (a recording of the
@@ -166,11 +166,15 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
         }
         const t0 = Date.now();
         const ctx: CheckContext = { page, engine, origins: o.origins, ledger, budget: o.budget, log };
+        const seen = ledger.mark();
         let verdict: Verdict;
         try {
           verdict = await check.run(ctx);
         } catch (e) {
-          verdict = { kind: 'harness', reason: `the check threw: ${redactedError(e)}` };
+          // What the ledger saw meanwhile still counts: a Worker's 5xx or a provider's refusal is the likelier cause.
+          const threw = `the check threw: ${redactedError(e)}`;
+          const seenV = classify({ responses: seen.responses(), failures: seen.failures(), ourHosts: o.origins.ourHosts, providerHosts: o.origins.providerHosts, expectationMet: true, expectation: '' });
+          verdict = seenV.kind === 'ours' || seenV.kind === 'provider' ? { ...seenV, reason: `${seenV.reason}; ${threw}` } : { kind: 'harness', reason: threw };
         }
         log(`${engine} ${check.id}: ${verdict.kind}`);
         results.push({ check: check.id, engine, verdict, ms: Date.now() - t0 });

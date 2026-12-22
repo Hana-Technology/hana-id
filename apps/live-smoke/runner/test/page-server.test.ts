@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -69,9 +69,25 @@ describe('a port something already answers on', () => {
     await new Promise<void>((resolve) => connect(free.port, '127.0.0.1').once('error', () => resolve()));
   });
 
+  it('two runs starting together build into folders of their own; each removes only its own', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'lsr-runs-'));
+    const [p1, p2] = [await otherServer('127.0.0.1'), await otherServer('127.0.0.1')];
+    await Promise.all([p1.close(), p2.close()]);
+    const build = (text: string) => async (dir: string) => writeFileSync(join(dir, 'index.html'), text);
+    const [a, b] = await Promise.all([openRunPage(build('run a'), parent, p1.port), openRunPage(build('run b'), parent, p2.port)]);
+    expect(readdirSync(parent)).toHaveLength(2);
+    expect(await (await fetch(a.origin)).text()).toBe('run a');
+    await a.close();
+    expect(readdirSync(parent)).toHaveLength(1);
+    expect(await (await fetch(b.origin)).text()).toBe('run b');
+    await b.close();
+    await expect(openRunPage(() => Promise.reject(new Error('no build')), parent, p1.port)).rejects.toThrow('no build');
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
   it('the runner starts its page through that check, and a refusal exits 3', () => {
     const main = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
-    expect(main).toMatch(/server = await openRunPage\(\(\) => buildRunPage\(args\.env\), RUN_PAGE_DIR\);\n {2}\} catch \(e\) \{\n.*\n {4}return EXIT\.refused;/u);
+    expect(main).toMatch(/server = await openRunPage\(\(dir\) => buildRunPage\(args\.env, dir\), RUN_PAGES_DIR\);\n {2}\} catch \(e\) \{\n.*\n {4}return EXIT\.refused;/u);
     expect(main).toContain('pageServerId: server.id');
   });
 });

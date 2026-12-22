@@ -112,14 +112,28 @@ describe('the verdict, row by row', () => {
     expect(previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: OURS, status: 500 }] } }))).toEqual({ kind: 'ours', reason: `${OURS} answered HTTP 500` });
   });
 
-  it('the watcher didn’t start: the harness’s, never "ours" nor a pass; what was seen without it still stands', () => {
+  it('the watcher didn’t start: never a pass; a failure that rests on its states is the harness’s', () => {
     const missing = { kind: 'harness', reason: WATCHER_MISSING };
+    const unwatched = { ...card, states: [], watching: false };
     expect(previewVerdict(evidence({ watching: false }))).toEqual(missing);
-    expect(previewVerdict(evidence({ watching: false, expectation: { met: false, expectation: 'the card' } }))).toEqual(missing);
+    expect(previewVerdict(evidence({ watching: false, expectation: expectUnknownCall(unwatched) }))).toEqual(missing);
     expect(previewVerdict(evidence({ watching: true }))).toEqual({ kind: 'passed' });
+    const quiet: WindowSnapshot = { states: [], watching: false, card: false, complete: false, rows: [], alerts: [], text: '' };
+    expect(previewVerdict(evidence({ watching: false, expectation: expectPlainSend(quiet, { [A]: 1, [B]: 1 }, [A, B]) }))).toEqual(missing);
+  });
+
+  it('the watcher didn’t start, but what is plainly seen is still ours, with the lines in the reason', () => {
+    const posts = { [A]: 1, [B]: 1 };
+    const seen: WindowSnapshot = { states: [], watching: false, card: false, complete: false, rows: [], alerts: [{ level: 'warning', code: 'not-tried' }], text: 'x' };
+    for (const e of [expectPlainSend(seen, posts, [A, B]), expectSelfSend(seen, posts, [A, B]), expectUnknownCall(seen)]) {
+      expect(previewVerdict(evidence({ watching: false, expectation: e }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining('(slot not watched, lines warning not-tried)') });
+    }
+    const said = { ...seen, alerts: [], text: COULDNT_TRY_TEXT };
+    expect(previewVerdict(evidence({ watching: false, expectation: expectUnknownCall(said) })).kind).toBe('ours');
+    expect(previewVerdict(evidence({ watching: false, expectation: expectPlainSend({ ...seen, alerts: [], card: true }, posts, [A, B]) }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining('card showed') });
+    expect(previewVerdict(evidence({ watching: false, expectation: { met: false, plain: true, expectation: 'data-result "rejected" after Reject, got "signed"' } })).kind).toBe('ours');
     expect(previewVerdict(evidence({ watching: false, csp: `connect-src https://${A}` }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining(B) });
     expect(previewVerdict(evidence({ watching: false, base: { ...evidence().base, responses: [{ host: A, status: 429 }] } }))).toMatchObject({ kind: 'provider', host: A });
-    expect(previewVerdict(evidence({ watching: undefined, csp: undefined, expectation: { met: false, expectation: 'an approval window' } })).kind).toBe('ours');
   });
 
   it('both answered 200 and the window still disagrees: ours, with each provider’s answers (counts, sizes, times; never bodies)', () => {
@@ -170,6 +184,7 @@ describe('the plain send’s window', () => {
     ['a red line', { states: ['none', 'result'], card: true, alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
     ['"couldn’t try this out first"', { states: ['none', 'unavailable'], text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
     ['the "nothing moved" card (a send of 0)', { states: ['loading', 'result'], card: true, complete: true, text: 'Test run Estimate In the test run none of your coins or tokens moved' }, { [A]: 1, [B]: 1 }, /card showed/u],
+    ['no slot in the window at all', { states: [] }, { [A]: 1, [B]: 1 }, /never in the window/u],
     ['the loading line', { states: ['loading', 'none'] }, { [A]: 1, [B]: 1 }, /quiet state/u],
   ])('%s: not met', (_name, over, posts, why) => {
     const e = expectPlainSend({ ...quiet, ...over }, posts, [A, B]);

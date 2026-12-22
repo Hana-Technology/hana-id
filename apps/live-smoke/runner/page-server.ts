@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { LIVE_SMOKE_PORT } from '../src/config.ts';
@@ -56,11 +57,23 @@ export async function assertPortFree(port: number): Promise<void> {
   if (taken.length) throw new Error(`something already answers on localhost:${port} (${taken.join(' and ')}), so the browser could load that instead of the run's page: stop it first (often a \`live-smoke dev\` left running)`);
 }
 
-/** The run's page: nothing on the port before the build starts, then `build`, then the server on both loopbacks. */
-export async function openRunPage(build: () => Promise<void>, dir: string, port: number = LIVE_SMOKE_PORT): Promise<PageServer> {
+/**
+ * The run's page: nothing on the port before the build starts, then `build` into a new folder of this run's own under
+ * `parent`, then the server on both loopbacks. The folder goes when the server closes, or when either step fails.
+ */
+export async function openRunPage(build: (dir: string) => Promise<void>, parent: string, port: number = LIVE_SMOKE_PORT): Promise<PageServer> {
   await assertPortFree(port);
-  await build();
-  return startPageServer(dir, port);
+  mkdirSync(parent, { recursive: true });
+  const dir = mkdtempSync(join(parent, 'live-smoke-run-'));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    await build(dir);
+    const server = await startPageServer(dir, port);
+    return { ...server, close: () => server.close().finally(remove) };
+  } catch (e) {
+    remove();
+    throw e;
+  }
 }
 
 const listen = (server: Server, port: number, host: string): Promise<void> =>

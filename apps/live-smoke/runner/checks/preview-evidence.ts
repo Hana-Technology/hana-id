@@ -7,6 +7,8 @@ import { classify, type Evidence, type Verdict } from '../verdicts.ts';
 export interface WindowSnapshot {
   /** The slot's `data-state` values in the order they appeared (`loading`, `result`, `none`, `unavailable`, …). */
   states: readonly string[];
+  /** False: the watcher didn't start, so `states` says nothing. */
+  watching?: boolean;
   /** The "Test run" card is in the slot. */
   card: boolean;
   /** The card's `data-complete`: every change of the run was measured. */
@@ -25,6 +27,8 @@ export const COULDNT_TRY_TEXT = 'Journear couldn’t try this out first.';
 export interface Expectation {
   met: boolean;
   expectation: string;
+  /** Not met by something seen without the watcher's states (a line, a card, a result): it stands when they are missing. */
+  plain?: boolean;
 }
 
 /** Hosts named in a policy's `connect-src` (host and port, as the ledger keys them); `'self'` and schemes dropped. */
@@ -89,7 +93,13 @@ export function loginPolicyVerdict(csp: string | null, status: number, previewPr
   return named.length ? { kind: 'ours', reason: `/login's Content Security Policy names ${named.join(', ')}` } : { kind: 'passed' };
 }
 
-const shown = (s: WindowSnapshot) => `slot ${s.states.length ? s.states.join(' → ') : 'never shown'}${s.alerts.length ? `, lines ${s.alerts.map((a) => `${a.level} ${a.code}`).join(', ')}` : ''}`;
+const shown = (s: WindowSnapshot) => `slot ${s.watching === false ? 'not watched' : s.states.length ? s.states.join(' → ') : 'never shown'}${s.alerts.length ? `, lines ${s.alerts.map((a) => `${a.level} ${a.code}`).join(', ')}` : ''}`;
+
+/** The two ways an expectation fails: by the watcher's states, or by something plainly in the window (`plain`). */
+const failing = (want: string, s: WindowSnapshot) => ({
+  fail: (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` }),
+  plainly: (why: string): Expectation => ({ met: false, plain: true, expectation: `${want}; ${why} (${shown(s)})` }),
+});
 
 /**
  * The unknown call (1 wei into the chain's pinned WETH9): the loading line first, then the "Test run" card, complete,
@@ -98,11 +108,12 @@ const shown = (s: WindowSnapshot) => `slot ${s.states.length ? s.states.join(' �
  */
 export function expectUnknownCall(s: WindowSnapshot): Expectation {
   const want = `"${LOADING_TEXT}", then the "Test run" card, complete, with the coin leaving and an unlisted token arriving, and no line`;
-  const fail = (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` });
-  if (s.text.includes(COULDNT_TRY_TEXT) || s.states.includes('unavailable') || s.states.includes('not-tried')) return fail(`it said "${COULDNT_TRY_TEXT}"`);
+  const { fail, plainly } = failing(want, s);
+  if (s.text.includes(COULDNT_TRY_TEXT)) return plainly(`it said "${COULDNT_TRY_TEXT}"`);
+  if (s.alerts.length) return plainly('the window has a line');
+  if (s.states.includes('unavailable') || s.states.includes('not-tried')) return fail(`it said "${COULDNT_TRY_TEXT}"`);
   if (s.states[0] !== 'loading') return fail('the loading line never showed first');
   if (!s.card || s.states.at(-1) !== 'result') return fail('no "Test run" card');
-  if (s.alerts.length) return fail('the card has a line');
   const rows = s.rows.map((r) => `${r.dir} ${r.kind}`).join(', ');
   if (rows !== 'out native, in unlisted') return fail(`rows: ${rows || 'none'}`);
   if (!s.complete) return fail('the card is not complete');
@@ -112,16 +123,20 @@ export function expectUnknownCall(s: WindowSnapshot): Expectation {
 /**
  * The plain send (1 wei to the burn address): the window as without the preview, no line and no card, never red or amber,
  * while both of the chain's providers got a POST of `eth_simulateV1`. A coin send with a value has an exact card, so
- * the preview is a silent check: the slot stays empty unless the run finds more leaving or would fail.
+ * the preview is a silent check: the slot stays empty (its one state is `none`) unless the run finds more leaving or
+ * would fail. A run that couldn't finish for a reason of its own (a provider's answer it can't use) also stays silent,
+ * so a pass means "asked, and showed nothing", not "tried out and found as expected".
  */
 export function expectPlainSend(s: WindowSnapshot, simulatePosts: Readonly<Record<string, number>>, providers: readonly string[]): Expectation {
   const want = 'no preview line or card, and an eth_simulateV1 POST to each of the chain’s providers';
-  const fail = (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` });
-  if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT) || s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
-  if (s.card) return fail('a "Test run" card showed');
+  const { fail, plainly } = failing(want, s);
+  if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT)) return plainly('a preview line showed');
+  if (s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
+  if (s.card) return plainly('a "Test run" card showed');
   if (s.states.some((st) => st !== 'none')) return fail('the slot left its quiet state');
+  if (s.states.length === 0) return fail('the slot was never in the window');
   const missed = providers.filter((h) => !(simulatePosts[h] ?? 0));
-  if (missed.length) return fail(`no eth_simulateV1 POST to ${missed.join(', ')}`);
+  if (missed.length) return plainly(`no eth_simulateV1 POST to ${missed.join(', ')}`);
   return { met: true, expectation: want };
 }
 
@@ -135,12 +150,13 @@ export const NOTHING_FOUND_TEXT = 'In the test run none of your coins or tokens 
  */
 export function expectSelfSend(s: WindowSnapshot, simulatePosts: Readonly<Record<string, number>>, providers: readonly string[]): Expectation {
   const want = `no red or amber line; the "Test run" card with no row ("${NOTHING_FOUND_TEXT}"); an eth_simulateV1 POST to each of the chain’s providers`;
-  const fail = (why: string): Expectation => ({ met: false, expectation: `${want}; ${why} (${shown(s)})` });
-  if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT) || s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
-  if (s.rows.length) return fail(`the card has rows: ${s.rows.map((r) => `${r.dir} ${r.kind}`).join(', ')}`);
+  const { fail, plainly } = failing(want, s);
+  if (s.alerts.length || s.text.includes(COULDNT_TRY_TEXT)) return plainly('a preview line showed');
+  if (s.states.some((st) => st === 'unavailable' || st === 'not-tried' || st === 'changed')) return fail('a preview line showed');
+  if (s.rows.length) return plainly(`the card has rows: ${s.rows.map((r) => `${r.dir} ${r.kind}`).join(', ')}`);
   if (!s.card || s.states.at(-1) !== 'result' || !s.text.includes(NOTHING_FOUND_TEXT)) return fail('no "nothing moved" card');
   const missed = providers.filter((h) => !(simulatePosts[h] ?? 0));
-  if (missed.length) return fail(`no eth_simulateV1 POST to ${missed.join(', ')}`);
+  if (missed.length) return plainly(`no eth_simulateV1 POST to ${missed.join(', ')}`);
   return { met: true, expectation: want };
 }
 
@@ -209,9 +225,9 @@ export function previewVerdict(e: PreviewEvidence): Verdict {
     expectationMet: e.expectation.met,
     expectation: e.expectation.expectation,
   });
-  // Without the watcher the window can't be judged, neither as expected nor as wrong. What was seen without it (a
-  // refusal in the console, a provider's or a Worker's answer) still stands.
-  if (e.watching === false && (v.kind === 'passed' || (v.kind === 'ours' && v.reason.startsWith('expected ')))) return { kind: 'harness', reason: WATCHER_MISSING };
+  // Without the watcher nothing passes, and a failure that rests on its states is unknown. What was seen without it
+  // still stands: a refusal, a provider's or a Worker's answer, and what is plainly in the window or on the page.
+  if (e.watching === false && (v.kind === 'passed' || (v.kind === 'ours' && v.reason.startsWith('expected ') && !e.expectation.plain))) return { kind: 'harness', reason: WATCHER_MISSING };
   // Only the last row ("both answered and the window still disagrees") carries the answers.
   if (v.kind !== 'ours' || !v.reason.startsWith('expected ') || !e.answers.length) return v;
   const answers = e.answers.map((a) => `${a.host} ${a.answered}× [${[...new Set(a.statuses)].join(',') || 'none'}] ${a.bytes} B, max ${a.maxMs} ms`).join('; ');

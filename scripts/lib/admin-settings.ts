@@ -665,6 +665,19 @@ export function loginMethodsOf(raw: string | null | undefined): string[] {
   return ['google', 'email', 'passkey'].filter((x) => named.includes(x));
 }
 
+const SIGN_IN_WORDS: Record<string, string> = {
+  google: 'Google',
+  email: 'Email only',
+  'google,email': 'Google and email',
+  'google,passkey': 'Google and passkey',
+  'google,email,passkey': 'Google, email and passkey',
+};
+
+/** The app's ways to sign in, in the admin portal's words; null is a hot D1 from before migration 0048 (readLoginMethods). */
+export function signInWords(raw: string | null): string {
+  return raw === null ? 'unknown (migration 0048 not applied)' : (SIGN_IN_WORDS[loginMethodsOf(raw).join(',')] ?? 'unknown');
+}
+
 export const PASSKEY_ON_NOTE =
   "GET /v1/app lists passkey for this app only while the env's PASSKEYS is on (the manifest's passkey block, deployed) and the scope's passkey client is in force on chain (scope:add-passkey-client). Passkeys made on a workers.dev sign-in host stop working when the env moves to its own domain (D1068).";
 
@@ -929,7 +942,7 @@ export async function appSettings(m: Manifest, idOrKey: string, args: Args, wher
     const early = readEarlyAddresses(deps, row.id);
     deps.log(`  early addresses (instant sign-in): ${early === null ? 'unknown (migration 0040 not applied)' : early ? 'on' : 'off'}`);
     const methods = readLoginMethods(deps, row.id);
-    deps.log(`  sign-in methods: ${methods === null ? 'unknown (migration 0048 not applied)' : loginMethodsOf(methods).join(',')}`);
+    deps.log(`  sign-in methods: ${signInWords(methods)}`);
     return;
   }
   if (row.deleted_at !== null) throw new Error(`App ${row.id} is deleted`);

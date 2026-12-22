@@ -746,7 +746,7 @@ admin <env> app:create --name <name> --scope <scope_id> --origin <origin> [--ori
 admin <env> app:origins:add    --app <app id | pk_test_…> --origin <origin> […] [--remote]
 admin <env> app:origins:remove --app <app id | pk_test_…> --origin <origin> […] [--remote]
 admin <env> app:suspend|app:resume --app <app id | pk_test_…> [--remote]
-admin <env> app:list [--remote]
+admin <env> app:list [--email-only] [--remote]
 admin <env> app:settings <app id | pk_test_…> [--persistence session|none] [--session-ttl 12h] [--idle-ttl 2h]
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off] [--remote]
 admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]

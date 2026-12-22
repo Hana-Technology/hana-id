@@ -9613,12 +9613,14 @@ Fixed:
   access push `sdk-v9.9.9` on a commit with a workflow of their own and publish it. **The controls are three GitHub
   settings together**: a tag ruleset that lets only admins create, move or delete `sdk-v*` tags; the environment's
   deployment rule, the tag rule `sdk-v*`; and the environment's required reviewer (the Tech Lead), who approves each
-  publish run. The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
+  publish run, with the environment's administrator bypass off (GitHub's default is on). The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
   `scripts/test/npm-publish.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
   and, once the environment exists, unless all three settings hold (a ruleset's bypass list isn't shown to a workflow
-  token: it is checked by hand). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
+  token: it is checked by hand; the environment's administrator bypass is shown, and the gate fails unless it is off). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
   The publish job also checks the tarballs against the build job's SHA-256 sums and skips a version already on npm
-  with the same contents. Required reviewers and rulesets are free only while the repository is public. **Residual
+  with the same contents. It checks all four packages before publishing one, fails when npm can't be read, and fails a
+  run asked for `latest` that would leave `latest` on another version. Its inputs are matched whole, and the dist-tag
+  reaches npm as one quoted argument, so it can't add flags. Required reviewers and rulesets are free only while the repository is public. **Residual
   risk:** an admin credential defeats all three, since an admin can bypass the ruleset, edit the environment, and
   approve their own run (self-review is allowed, as the Tech Lead is the only reviewer). That includes the Tech Lead's
   local `gh` token, which the deploy console and agents use: anything running with it could push an `sdk-v*` tag and

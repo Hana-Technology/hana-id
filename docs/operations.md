@@ -15291,7 +15291,8 @@ script), so anything written in those files can be changed by whoever pushes the
   its bypass list: no one else can make or move a release tag;
 - the `npm-publish` **environment's deployment rule**, the tag rule `sdk-v*`: GitHub starts the publish job only on such
   a tag, and npm's trusted publisher accepts the OIDC identity only from `publish-sdk.yml` in that environment;
-- the environment's **required reviewer**, the Tech Lead: the publish job waits until they approve that run.
+- the environment's **required reviewer**, the Tech Lead: the publish job waits until they approve that run. The
+  environment's administrator bypass is off, so an administrator can't start the job without that approval.
 
 Required reviewers on an environment and repository rulesets are free only while the repository is public (on a
 private repository they need a paid plan). If it goes private, publishing stops (the gate fails) until the plan
@@ -15302,7 +15303,8 @@ changes.
 - `gate` (in no environment; `scripts/publish-gate.mjs`): refuses any ref but `refs/tags/sdk-v<x.y.z>` and hands the
   tag's version to the other jobs (there is no version input); fails the run on a repository or organisation secret
   `NPM_TOKEN`; skips, publishing nothing, while the `npm-publish` environment doesn't exist; once it exists, fails
-  unless it allows exactly one deployment rule (the tag rule `sdk-v*`), has a required reviewer, and an active tag
+  unless it allows exactly one deployment rule (the tag rule `sdk-v*`), has a required reviewer, doesn't let
+  administrators bypass its rules (GitHub shows this setting to any reader of a public repository), and an active tag
   ruleset covering `sdk-v*` holds the creation, update and deletion rules and doesn't let the job's token bypass it. It
   catches a setup that lost one of the three controls; it is not one itself. It reads the rulesets with the metadata
   permission every workflow token has (`contents: read` and `actions: read` are its only permissions). GitHub
@@ -15314,10 +15316,13 @@ changes.
   and hands their SHA-256 sums to the publish job as a job output.
 - `publish` (environment `npm-publish`, `id-token: write`; runs none of the repo's code): checks the downloaded
   tarballs against the build job's sums (exactly four), and that each holds the package and version it is named for;
-  Node 24 (its npm must be 11.5.1 or later, checked); then, for core, web, react, sodax in that order, `npm publish
+  Node 24 (its npm must be 11.5.1 or later, checked); checks all four against npm before the first one goes out; then,
+  for core, web, react, sodax in that order, `npm publish
   <tarball> --provenance --access public --tag <dist_tag>` (and `--dry-run`, the default). A version already on npm
   with the same contents (`npm view @hana-id/<p>@<x> dist.integrity` equals the tarball's) is skipped; with other
-  contents the run fails. While a package's `latest` is the empty `0.0.0`, a release under any other `dist_tag` is
+  contents the run fails, and so does a run that can't read npm (only "no such package or version" counts as absent).
+  A run with `dist_tag` `latest` also fails when a version already on npm isn't `latest`: a skip can't move the tag, and
+  the error gives the `npm dist-tag add` command for the npm owner (or, after a newer release, says to leave it). While a package's `latest` is the empty `0.0.0`, a release under any other `dist_tag` is
   refused, in a dry run too (a pre-release under `next` is allowed), so `npm install` can't be left on the empty
   version. **No token**: npm trusted publishing swaps the job's OIDC token for a short-lived
   credential, accepted only for a package whose trusted publisher names this repository, `publish-sdk.yml` and
@@ -15377,21 +15382,22 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    - **The environment.** Settings → Environments → New environment → `npm-publish` → Configure environment.
      **Required reviewers**: tick it, add the Tech Lead (`tzechuen`), leave "Prevent self-review" off (the Tech Lead
      starts the run and approves it). Deployment branches and tags: **Selected branches and tags** → Add deployment
-     branch or tag rule → Ref type **Tag**, name pattern `sdk-v*` → Add rule. No other rule and no secret. Save
-     protection rules.
+     branch or tag rule → Ref type **Tag**, name pattern `sdk-v*` → Add rule. **Untick "Allow administrators to bypass
+     configured protection rules"** (GitHub ticks it by default). No other rule and no secret. Save protection rules.
+     The Tech Lead can still start a run and approve it: they approve as the required reviewer, not by a bypass.
    - **Check** (read-only):
 
      ```sh
      cd ~/Documents/hana-id
      gh api repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies
-     gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '.protection_rules'
+     gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '{can_admins_bypass, protection_rules}'
      gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.target == "tag") | {id, name, enforcement}'
      gh api repos/Hana-Technology/hana-id/rulesets/$(gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.name == "SDK release tags") | .id') --jq '{conditions, rules, bypass_actors}'
      gh secret list; gh secret list --env npm-publish; gh secret list --org Hana-Technology
      ```
 
-     In order: one policy, `sdk-v*`, type `tag`; `required_reviewers` with the Tech Lead; one ruleset, `SDK release
-     tags`, `active`; include `refs/tags/sdk-v*`, the rules creation, update and deletion, and a bypass list of only
+     In order: one policy, `sdk-v*`, type `tag`; `can_admins_bypass` `false`, and `required_reviewers` with the Tech Lead
+     and `prevent_self_review` `false`; one ruleset, `SDK release tags`, `active`; include `refs/tags/sdk-v*`, the rules creation, update and deletion, and a bypass list of only
      `actor_id` 5, `RepositoryRole`; no `NPM_TOKEN` in any list.
 
 2. **Make the four empty packages**, from a checkout of `next` (no install needed; the script only packs, it never
@@ -15414,9 +15420,18 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    npm login
    npm whoami
    npm config get registry
+   npm config get @hana-id:registry
+   npm org ls hana-id
+   npm token list
    ```
 
-   The last two print the owner's npm user name and `https://registry.npmjs.org/`.
+   What each must show; stop if one differs:
+   - `npm whoami`: the owner's npm user name;
+   - `npm config get registry`: `https://registry.npmjs.org/`;
+   - `npm config get @hana-id:registry`: `undefined` (anything else sends these packages to another registry);
+   - `npm org ls hana-id`: one line, that user name with `owner`. Remove anyone else on npmjs.com before going on;
+   - `npm token list`: nothing but the token this login just made. Revoke any other you don't need:
+     `npm token revoke <id>`.
 
 4. **Publish the four**, one at a time (npm asks for 2FA: the browser, or add `--otp <code>`):
 
@@ -15465,8 +15480,14 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    git worktree remove ../hana-id-npm-setup
    ```
 
-9. **Docs, in the next PR**: "Nothing is on npm yet" above, and "not on a registry yet" in `docs/integration.md`,
-   become "only an empty `0.0.0` is on npm".
+9. **Docs, in the next PR.** These lines go stale and become "only an empty `0.0.0` is on npm":
+   - this file, "Releasing the SDK packages": "**not on npm yet**" in its first paragraph, and "Nothing is on npm yet"
+     under "Publishing to npm";
+   - `docs/integration.md` section 2: "not on a registry yet";
+   - `docs/system-overview.md`: "ships as tarballs, not on npm";
+   - `docs/roadmap.md`, the "SDK publishing" row: "no packages", "nothing published" (twice);
+   - `docs/mainnet-readiness.md` 4.17: "no packages yet", "nothing published";
+   - `docs/sodax-sdk-integration.md`: "Not published", "no packages".
 
 ### Publish a version to npm
 
@@ -15484,8 +15505,16 @@ login on your machine and no token.
    four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
    whether the trusted publishers are linked.
 4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
-   within 2 days. On npmjs.com, logged in as the owner, for each of `@hana-id/core`, `web`, `react` and `sodax`: the
-   package → Settings → Trusted Publisher → **GitHub Actions**, then:
+   within 2 days. First check that nothing else was published:
+
+   ```sh
+   for p in core web react sodax; do npm view @hana-id/$p versions; done
+   ```
+
+   It must print `0.0.0` four times and nothing else. Any other version was not published by these steps: stop, link nothing and find
+   out who published it. Then, on npmjs.com, logged in as the owner, for each of `@hana-id/core`, `web`, `react` and
+   `sodax`: the package → Settings → Trusted Publisher. **None may be listed yet** (on a second try, delete your own
+   expired link; stop if there is one you didn't make). Choose **GitHub Actions**, then:
 
    | Field | Value |
    |---|---|
@@ -15515,7 +15544,8 @@ login on your machine and no token.
    (`npm view @hana-id/<p>@<x> dist.integrity`): it was packed separately, perhaps from another build; the partner's
    `SHA256SUMS` are for the release files only.
 7. **0.10.0 only: docs, in the next PR.** `docs/partner-start-here.md` and `docs/integration.md` install by name from npm
-   (`npm install @hana-id/core @hana-id/web`; no pnpm `overrides` needed), and the lines here that say npm has no code yet go.
+   (`npm install @hana-id/core @hana-id/web`; no pnpm `overrides` needed), and the lines the set-up's step 9 lists say
+   that 0.10.0 is on npm.
 
 ## CI and git
 

@@ -93,8 +93,9 @@ jobs:
         run: |
           case "$GITHUB_REF" in refs/tags/sdk-v*) ;; *) echo "::error::run this against an sdk-v<x.y.z> tag"; exit 1 ;; esac
           [ "$GITHUB_REF" = "refs/tags/sdk-v$VERSION" ] || { echo "::error::the version $VERSION is not the tag's"; exit 1; }
-          echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$' || { echo "::error::version must be x.y.z or x.y.z-pre"; exit 1; }
-          echo "$DIST_TAG" | grep -Eq '^[a-z][a-z0-9-]{0,31}$' || { echo "::error::dist_tag must be a lower-case tag name"; exit 1; }
+          # The whole value must match: grep would pass a value with one good line among others.
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::version must be x.y.z or x.y.z-pre"; exit 1; }
+          [[ "$DIST_TAG" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || { echo "::error::dist_tag must be a lower-case tag name"; exit 1; }
           case "$VERSION" in *-*) [ "$DIST_TAG" != latest ] || { echo "::error::$VERSION is a pre-release: publish it under next, not latest"; exit 1; } ;; esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -180,31 +181,44 @@ jobs:
           [ "$(ls -1 packs | wc -l)" -eq 4 ] || { echo "::error::expected exactly four tarballs"; exit 1; }
           (cd packs && printf '%s\n' "$SUMS" | sha256sum -c --strict -)
       # In dependency order. No token: npm exchanges this job's OIDC token for a short-lived publish credential, which
-      # works only for a package whose trusted publisher names this repository, this file and npm-publish. A version
-      # already on npm with the same contents is skipped (a re-run after a half-finished publish); with other contents
-      # it fails the run.
+      # works only for a package whose trusted publisher names this repository, this file and npm-publish. All four are
+      # checked before the first one goes out. A version already on npm with the same contents is skipped (a re-run
+      # after a half-finished publish); with other contents it fails the run.
       - name: Publish
         run: |
           node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" \
             || { echo "::error::npm $(npm --version) is too old for trusted publishing (11.5.1 or later)"; exit 1; }
-          flags="--provenance --access $NPM_ACCESS --tag $DIST_TAG"
-          [ "$DRY_RUN" = "true" ] && flags="$flags --dry-run"
+          # One field from npm: empty when npm has no such package or version (E404); any other failure fails.
+          npm_field() {
+            if npm view "$1" "$2" 2>npm-view.err; then return 0; fi
+            grep -q 'code E404' npm-view.err && return 0
+            cat npm-view.err >&2
+            return 1
+          }
+          todo=()
           for p in core web react sodax; do
             t="packs/hana-id-$p-$VERSION.tgz"
             inner=$(tar -xzOf "$t" package/package.json | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8")); process.stdout.write(`${j.name}@${j.version}`)')
             [ "$inner" = "@hana-id/$p@$VERSION" ] || { echo "::error::$t holds $inner, not @hana-id/$p@$VERSION"; exit 1; }
-            # Only the empty 0.0.0 that created the name is on npm yet: the first real version must take latest from it.
+            published=$(npm_field "@hana-id/$p@$VERSION" dist.integrity) || { echo "::error::could not read @hana-id/$p from npm: nothing is published, run again"; exit 1; }
+            latest=$(npm_field "@hana-id/$p" dist-tags.latest) || { echo "::error::could not read @hana-id/$p from npm: nothing is published, run again"; exit 1; }
+            # The empty 0.0.0 that created the name is still latest: the first real version must take latest from it.
             case "$VERSION" in *-*) ;; *)
-              if [ "$DIST_TAG" != latest ] && [ "$(npm view "@hana-id/$p" dist-tags.latest 2>/dev/null || true)" = 0.0.0 ]; then
+              if [ "$DIST_TAG" != latest ] && [ "$latest" = 0.0.0 ]; then
                 echo "::error::latest of @hana-id/$p is still the empty 0.0.0: run again with dist_tag latest"; exit 1
               fi ;;
             esac
+            if [ -z "$published" ]; then todo+=("$p"); continue; fi
             integrity="sha512-$(openssl dgst -sha512 -binary "$t" | base64 -w0)"
-            published=$(npm view "@hana-id/$p@$VERSION" dist.integrity 2>/dev/null || true)
-            if [ -n "$published" ]; then
-              [ "$published" = "$integrity" ] || { echo "::error::@hana-id/$p@$VERSION is already on npm with other contents: cut a new version"; exit 1; }
-              echo "@hana-id/$p@$VERSION is already on npm with these contents: skipped"
-              continue
+            [ "$published" = "$integrity" ] || { echo "::error::@hana-id/$p@$VERSION is already on npm with other contents: cut a new version"; exit 1; }
+            # A skip can't move a dist-tag, so a run asked for latest must not end green with latest elsewhere.
+            if [ "$DIST_TAG" = latest ] && [ "$latest" != "$VERSION" ]; then
+              echo "::error::@hana-id/$p@$VERSION is already on npm, but latest is $latest and this run can't move it. If $latest is a newer release, leave it. If not, the npm owner runs: npm dist-tag add @hana-id/$p@$VERSION latest. Then run again if packages are missing"; exit 1
             fi
-            npm publish "$t" $flags
+            echo "@hana-id/$p@$VERSION is already on npm with these contents: skipped"
+          done
+          flags=(--provenance --access "$NPM_ACCESS" --tag "$DIST_TAG")
+          if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
+          for p in "${todo[@]}"; do
+            npm publish "packs/hana-id-$p-$VERSION.tgz" "${flags[@]}"
           done

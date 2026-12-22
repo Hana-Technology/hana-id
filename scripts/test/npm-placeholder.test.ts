@@ -149,7 +149,7 @@ describe('scripts/npm-placeholder.mjs', () => {
     for (const [change, why] of bad) expect(() => placeholderManifest({ ...good, ...change }, 'packages/web'), why).toThrow(why);
   });
 
-  it('a placeholder fails every pack:check test a real tarball must pass', () => {
+  it('a placeholder is refused by each of pack:check\'s manifest, file-list and publishable checks', () => {
     for (const pkg of SDK_PACKAGES) {
       const source = real(pkg.dir);
       const m = placeholderManifest(source, pkg.dir) as Manifest;
@@ -163,7 +163,13 @@ describe('scripts/npm-placeholder.mjs', () => {
 
 describe('publish-sdk.yml, its publish step as written', () => {
   const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'publish-sdk.yml'), 'utf8');
-  const step = yml.slice(yml.indexOf('\n      - name: Publish\n        run: |\n')).split('\n').slice(3).map((l) => l.replace(/^ {10}/u, '')).join('\n');
+  /** The `run: |` script of the step with this name. */
+  const script = (name: string) => {
+    const lines = yml.slice(yml.indexOf(`\n      - name: ${name}\n        run: |\n`)).split('\n').slice(3);
+    const end = lines.findIndex((l) => l !== '' && !l.startsWith(' '.repeat(10)));
+    return (end < 0 ? lines : lines.slice(0, end)).map((l) => l.slice(10)).join('\n');
+  };
+  const step = script('Publish');
   const order = ['core', 'web', 'react', 'sodax'];
   const integrityOf = (file: string) => `sha512-${createHash('sha512').update(readFileSync(file)).digest('base64')}`;
   let runs = 0;
@@ -176,11 +182,13 @@ describe('publish-sdk.yml, its publish step as written', () => {
     latest?: Record<string, string> | null;
     /** Packages already at `version` on npm: with this run's bytes, or others. */
     published?: Record<string, 'same' | 'other'>;
+    /** Packages `npm view` fails on with this code (not npm's "no such package"). */
+    viewFails?: { code: string; packages: string[] };
     /** The version inside core's tarball, when it isn't `version`. */
     coreHolds?: string;
   }
 
-  function publish({ version = '0.10.0', distTag, dryRun = false, latest = {}, published = {}, coreHolds = version }: Setup) {
+  function publish({ version = '0.10.0', distTag, dryRun = false, latest = {}, published = {}, viewFails, coreHolds = version }: Setup) {
     const dir = join(tmp, `run-${runs++}`);
     const registry = join(dir, 'registry');
     mkdirSync(join(dir, 'packs'), { recursive: true });
@@ -192,13 +200,14 @@ describe('publish-sdk.yml, its publish step as written', () => {
       const t = join(dir, 'packs', `hana-id-${p}-${version}.tgz`);
       expect(spawnSync('tar', ['-czf', t, '-C', join(dir, p), 'package']).status).toBe(0);
       if (latest !== null) writeFileSync(join(registry, `${p} dist-tags.latest`), latest[p] ?? '0.0.0');
+      if (viewFails?.packages.includes(p)) writeFileSync(join(registry, `${p}.fail`), viewFails.code);
       if (published[p]) writeFileSync(join(registry, `${p}@${version} dist.integrity`), published[p] === 'same' ? integrityOf(t) : 'sha512-other');
     }
     // `npm view <spec> <field>`: the file's text, or npm's answer for a version or package it lacks (E404, exit 1).
     tool(join(dir, 'bin'), 'npm', [
       'if [ "$1" = --version ]; then echo 11.21.3; exit 0; fi',
-      `if [ "$1" = view ]; then f="${registry}/\${2#@hana-id/} $3"; [ -f "$f" ] && exec cat "$f"; echo "npm error code E404" >&2; exit 1; fi`,
-      `if [ "$1" = publish ]; then shift; echo "$*" >> '${join(dir, 'published')}'; exit 0; fi`,
+      `if [ "$1" = view ]; then n="\${2#@hana-id/}"; e="${registry}/\${n%%@*}.fail"; if [ -f "$e" ]; then echo "npm error code $(cat "$e")" >&2; exit 1; fi; f="${registry}/$n $3"; [ -f "$f" ] && exec cat "$f"; echo "npm error code E404" >&2; exit 1; fi`,
+      `if [ "$1" = publish ]; then shift; (IFS='|'; echo "$*") >> '${join(dir, 'published')}'; exit 0; fi`,
       'exit 9',
     ].join('\n'));
     // GitHub's own shell for a `run` step with no `shell`: bash -e.
@@ -210,7 +219,7 @@ describe('publish-sdk.yml, its publish step as written', () => {
     const file = join(dir, 'published');
     return { status: r.status, out: r.stdout + r.stderr, calls: existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [] };
   }
-  const expected = (packages: string[], flags: string, version = '0.10.0') => packages.map((p) => `packs/hana-id-${p}-${version}.tgz ${flags}`);
+  const expected = (packages: string[], flags: string, version = '0.10.0') => packages.map((p) => `packs/hana-id-${p}-${version}.tgz ${flags}`.replaceAll(' ', '|'));
 
   it('with only 0.0.0 on npm: a dry run, then the real publish of 0.10.0 as latest', () => {
     const dry = publish({ distTag: 'latest', dryRun: true });
@@ -248,6 +257,76 @@ describe('publish-sdk.yml, its publish step as written', () => {
     expect(other.status).toBe(1);
     expect(other.out).toContain('@hana-id/core@0.10.0 is already on npm with other contents: cut a new version');
     expect(other.calls).toEqual([]);
+  });
+
+  it('fails when npm cannot be read, publishing nothing: only E404 means "not there"', () => {
+    for (const code of ['ECONNREFUSED', 'E401', 'E500', 'EAI_AGAIN']) {
+      for (const distTag of ['next', 'latest']) {
+        const r = publish({ distTag, viewFails: { code, packages: order } });
+        expect(r.status, `${code} ${distTag}`).toBe(1);
+        expect(r.out).toContain('::error::could not read @hana-id/core from npm: nothing is published, run again');
+        expect(r.out).toContain(code);
+        expect(r.calls).toEqual([]);
+      }
+    }
+    const last = publish({ distTag: 'latest', viewFails: { code: 'E500', packages: ['sodax'] } });
+    expect(last.status).toBe(1);
+    expect(last.calls).toEqual([]);
+  });
+
+  it('never ends green with latest elsewhere: a version already on npm that is not latest stops a run asked for latest', () => {
+    const all = (v: string) => Object.fromEntries(order.map((p) => [p, v]));
+    const same = Object.fromEntries(order.map((p) => [p, 'same' as const]));
+    // Published under next by mistake: the person moves the tag, then a re-run is green.
+    const stuck = publish({ distTag: 'latest', published: same });
+    expect(stuck.status).toBe(1);
+    expect(stuck.out).toContain("is already on npm, but latest is 0.0.0 and this run can't move it");
+    expect(stuck.out).toContain('npm dist-tag add @hana-id/core@0.10.0 latest');
+    expect(stuck.calls).toEqual([]);
+    const done = publish({ distTag: 'latest', latest: all('0.10.0'), published: same });
+    expect(done.status, done.out).toBe(0);
+    expect(done.calls).toEqual([]);
+    // An old version run again as latest says so too; under its own tag it is only skipped.
+    const old = publish({ distTag: 'latest', latest: all('0.11.0'), published: same });
+    expect(old.status).toBe(1);
+    expect(old.out).toContain('If 0.11.0 is a newer release, leave it');
+    const oldTag = publish({ distTag: 'legacy', latest: all('0.11.0'), published: same });
+    expect(oldTag.status, oldTag.out).toBe(0);
+    expect(oldTag.calls).toEqual([]);
+    // A new patch of an older line goes out under its own tag.
+    const patch = publish({ version: '0.10.1', distTag: 'legacy', latest: all('0.11.0') });
+    expect(patch.status, patch.out).toBe(0);
+    expect(patch.calls).toEqual(expected(order, '--provenance --access public --tag legacy', '0.10.1'));
+  });
+
+  it('checks all four before the first publish, so a refusal never leaves two of them out', () => {
+    const mixed = publish({ version: '0.10.1', distTag: 'next', latest: { core: '0.10.0', web: '0.10.0' } });
+    expect(mixed.status).toBe(1);
+    expect(mixed.out).toContain('latest of @hana-id/react is still the empty 0.0.0');
+    expect(mixed.calls).toEqual([]);
+    const other = publish({ distTag: 'latest', published: { sodax: 'other' } });
+    expect(other.status).toBe(1);
+    expect(other.out).toContain('@hana-id/sodax@0.10.0 is already on npm with other contents');
+    expect(other.calls).toEqual([]);
+  });
+
+  it('passes the dist-tag as one argument, whatever is in it', () => {
+    const r = publish({ version: '0.10.0-rc.1', distTag: 'next --registry=https://example.test' });
+    expect(r.calls[0]).toBe('packs/hana-id-core-0.10.0-rc.1.tgz|--provenance|--access|public|--tag|next --registry=https://example.test');
+  });
+
+  it('"Check the inputs" takes one dist-tag name and one version, not a value with a good line in it', () => {
+    const inputs = (DIST_TAG: string, VERSION = '0.10.0') =>
+      spawnSync('bash', ['-e', '-c', script('Check the inputs')], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_REF: `refs/tags/sdk-v${VERSION}`, VERSION, DIST_TAG } });
+    for (const tag of ['latest', 'next', 'v0-legacy']) expect(inputs(tag).status, tag).toBe(0);
+    expect(inputs('next', '0.10.0-rc.1').status).toBe(0);
+    for (const tag of ['next\n--registry=https://example.test', '--force\nnext', 'next\n', 'next --force', '', '1x', 'Latest', `a${'b'.repeat(32)}`]) {
+      const r = inputs(tag);
+      expect(r.status, JSON.stringify(tag)).toBe(1);
+      expect(r.stdout, JSON.stringify(tag)).toContain('dist_tag must be a lower-case tag name');
+    }
+    for (const version of ['0.10.0\nx', 'x\n0.10.0', '0.10', '01.0.0']) expect(inputs('next', version).status, JSON.stringify(version)).toBe(1);
+    expect(inputs('latest', '0.10.0-rc.1').status).toBe(1);
   });
 
   it('never publishes a placeholder as a release: the version inside the tarball must be the tag\'s', () => {

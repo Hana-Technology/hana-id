@@ -5573,7 +5573,7 @@ and true or false, and drops anything else (`test/step-times.test.ts`):
 |---|---|
 | `latencyMs` | ms from the request reaching the Worker's code to the line |
 | `phases` | ms per finished step, below; absent when none finished |
-| `firstInInstance` | true for the first of these three requests a Worker instance serves: it holds no cached reads or keys yet. Preflights and other routes don't count. Absent when the router refused the request (`403 origin_not_allowed`, …) |
+| `firstInInstance` | true for the first of these three requests a Worker instance serves, so it usually holds no cached reads or keys yet. Preflights and other routes don't count (a `start` before it may have cached `get_scope`). Absent when the router refused the request (`403 origin_not_allowed`, …) |
 | `scopeCached` | true when every `get_scope` of the request came from the instance's 60 s cache; absent when none was needed |
 | `rpcFailover` | true when a NEAR provider gave no answer and the next one was asked (not said for Passport Home's removal code, which asks two providers on purpose) |
 

@@ -15450,7 +15450,7 @@ itself holds no address, person or token, so it is what to copy. `--search googl
 | `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
 | `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
 | `sign` | only when a token was made: in practice its D1 write |
-| `firstInInstance` true | the first timed request of this Worker instance: nothing was cached |
+| `firstInInstance` true | the first timed request of this Worker instance: usually nothing was cached yet |
 | `scopeCached` false | `get_scope` was read from NEAR |
 | `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
 

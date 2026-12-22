@@ -11,7 +11,7 @@ export type Step = (typeof STEPS)[number];
 export interface TimingFields {
   latencyMs?: number | undefined;
   phases?: Partial<Record<Step, number>> | undefined;
-  /** The first of those requests this Worker instance served: none of its caches held anything. */
+  /** The first of those requests this Worker instance served, so its caches are usually empty. */
   firstInInstance?: boolean | undefined;
   /** Every `get_scope` of the request was answered from the instance's 60 s cache. */
   scopeCached?: boolean | undefined;

@@ -35,8 +35,8 @@ up. Want other sign-in methods? Read section 6 of the guide first.
 - **The SDK**: on npm. `npm install @hana-id/core @hana-id/web`. Use the same version of every `@hana-id` package.
 - **The sample app** (Vite, React, TypeScript), on `http://localhost:5173`: ask for that origin. Its Connect, Wallet,
   Sign and Identity token pages work with your test key. Its mainnet steps (the USDC trustline, the Sodax swap) need
-  the **mainnet demo**: real funds on test keys, at most $9.99 per transaction, on Base, Arbitrum and Stellar's public
-  network, each request through Journear Passport's window. It is off for every app unless Journear switches it on for
+  the **mainnet demo**: real funds on test keys, at most $9.99 per transaction, on Base, Arbitrum, Sonic and Stellar's
+  public network, each request through Journear Passport's window. It is off for every app unless Journear switches it on for
   that test app: ask Journear. Journear switches it on for the Sodax pilot's app. While it
   is off, those steps stop at "Mainnet signing is off for this app". Keep less than $10 in a demo wallet.
   With SDK 0.5.0 its Sign page also has "Check in with no network fee", shown only once Journear turns gas

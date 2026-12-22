@@ -386,7 +386,7 @@ demo only. For any other app a mainnet request is still refused.
   USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, work
   as on your other chains; the user approves each one.
   USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between
-  Sonic and Solana or Sui are not signed. Sonic is off until Journear switches it on in your environment, and an
+  Sonic and Solana or Sui are not signed. Sonic is on in `sandbox-dev`; an
   SDK older than 0.10.0 is never told about it. For an app without the demo a Sonic request is refused like any other mainnet
   (`4100`, `mainnet_not_allowed`).
 - New, sandbox mainnet demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
@@ -407,12 +407,12 @@ demo only. For any other app a mainnet request is still refused.
 
 **Upgrading from 0.9.0 to 0.10.0:**
 
-1. Move every `@hana-id` package you use to 0.10.0, then clear your bundler's cache (Vite: delete
+1. Install 0.10.0 of every `@hana-id` package you use from npm. Remove any `overrides` that point at tarballs. Then clear your bundler's cache (Vite: delete
    `node_modules/.vite`, or start once with `npm run dev -- --force`).
 2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
 3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.
 
-**0.9.0** (after 0.8.0, tagged `sdk-v0.9.0`; Journear sends you its tarballs; same
+**0.9.0** (after 0.8.0, tagged `sdk-v0.9.0`, not on npm; same
 environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
 `hana.addresses` or every chain `exportKey()` takes in a type of its own, or builds a type keyed by every chain: add
 `solana` and `sui`. Sodax apps also
@@ -480,7 +480,7 @@ Since 0.8.0, from Journear Passport's side (every SDK release; nothing to change
 4. If your code lists every address or every `exportKey()` chain (a `switch`, a `Record`), add `solana` and `sui`.
 5. Nothing else. Solana and Sui stay off until Journear tells you they are on for your environment.
 
-**0.8.0** (after 0.7.0, **not yet published**: until Journear sends you its tarballs, stay on 0.7.0; same
+**0.8.0** (after 0.7.0, not on npm; same
 environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
 `loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
 Replace all the tarballs you use together (they depend on each other at `^0.8.0`).
@@ -615,7 +615,7 @@ it ([Your own loading state](#your-own-loading-state)).
 2. Nothing else, unless you want the early addresses: then read
    [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
 
-**0.5.3** (after 0.5.2, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+**0.5.3** (after 0.5.2, not on npm; same
 environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
 fields, below), and nothing the SDK does changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
 `^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
@@ -639,7 +639,7 @@ fields, below), and nothing the SDK does changed. One sentence for your users ch
    clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
 2. Nothing else: no code of yours changes.
 
-**0.5.2** (after 0.5.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+**0.5.2** (after 0.5.1, not on npm; same
 environments: `sandbox-dev`). Code written for 0.5.1 builds as it is: no type changed. One behaviour changed: a
 Journear Passport window opens only in the user's click (step 2 below). Replace all the tarballs you use together (they
 depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those steps first, then these.
@@ -683,7 +683,7 @@ and no code of yours changes. **Live on `sandbox-dev` since 2026-12-08.**)
   counted as the user being there, and the limit was your idle limit ([section 9](#9-auto-approve-policies)).
 - No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
 
-**0.5.1** (after 0.5.0, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same
+**0.5.1** (after 0.5.0, not on npm; same
 environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
 behaviour changed: an EVM disconnect now signs the user out (step 2 below). Replace all the tarballs you use together
 (they depend on each other at `^0.5.1`). Coming from 0.4.x, follow the 0.5.0 steps first, then these.
@@ -725,7 +725,7 @@ behaviour changed: an EVM disconnect now signs the user out (step 2 below). Repl
    request): hide the wallet on your side instead.
 3. Nothing else: everything else behaves as in 0.5.0.
 
-**0.5.0** (after 0.4.1, **not yet published**: until Journear sends you its tarballs, stay on 0.4.1; same environments:
+**0.5.0** (after 0.4.1, not on npm; same environments:
 `sandbox-dev`). Code written for 0.4.x builds as it is: every change to the types is an addition. Two behaviours
 changed: EIP-5792 batches (step 3 below), and the EIP-6963 announcement with `hana.destroy()` (step 5). Replace all
 the tarballs you use together (they depend on each other at `^0.5.0`).

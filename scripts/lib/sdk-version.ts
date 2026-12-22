@@ -3,7 +3,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sdkAtLeast } from '@hana-id/core';
-import { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN } from '@hana-id/core/demo-config';
 import { SDK_PACKAGES } from './pack-check.ts';
 
 /** Plain semver, with an optional prerelease (`0.2.0`, `1.0.0-rc.1`); no build metadata, no leading `v`. */
@@ -17,10 +16,9 @@ export function checkVersion(version: string): void {
  * The SDK minimums this source already carries the SDK side of, though no release has shipped it yet: a version set
  * from this source must be at least each, or the release would hold code the vault never uses for it (an SDK below
  * such a minimum is sent the older view, so its newer check would never see what it was built for). Add a constant
- * here when its SDK side lands before its release; move it out once its release is tagged (`sdk-v<min>`). Both 0.10.0
- * gates stay until `sdk-v0.10.0`: the SOL and SUI book, and Sonic (146 and the eight-asset book).
+ * here when its SDK side lands before its release; move it out once its release is published. None is waiting now.
  */
-export const UNRELEASED_SDK_MINIMUMS: Readonly<Record<string, string>> = Object.freeze({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_SDK_MIN });
+export const UNRELEASED_SDK_MINIMUMS: Readonly<Record<string, string>> = Object.freeze({});
 
 /**
  * SDK versions that must not be tagged or packed yet, each with why (shown as the refusal). The deploy console's tag

@@ -23,7 +23,7 @@ the glossary: every term in bold is there.
 1. Everything runs on NEAR **testnet** only, in one environment (**sandbox-dev**), on the Tech Lead's personal
    Cloudflare, Neon and Google accounts, on free tiers.
 2. **No external audit** has happened. Every security review so far is internal.
-3. Mainnet readiness: **54 of 170** checklist rows are done (23) or built (31). 77 are not built, 34 need a decision.
+3. Mainnet readiness: **56 of 170** checklist rows are done (25) or built (31). 77 are not built, 33 need a decision.
 4. Many protections are designed and built but proven only in tests, with stand-ins (a mock MPC, fake AWS KMS, a
    paging stand-in). Say "built and tested", not "proven in production".
 
@@ -902,7 +902,7 @@ pilot): the consent screen for Hana's shared Google login is in Testing mode (Ex
 accounts, so only listed test accounts can sign in with Google until it is published (planned with the move to company
 accounts; email login is unaffected); partners can't self-onboard yet: a partner's scope is registered on chain by a
 council action prepared in the admin portal and run from the command line (fixes built 10 November, being merged); the
-SDK ships as tarballs (only an empty `0.0.0` is on npm); sandbox-dev runs on a personal account on free tiers (5 of 5 cron triggers used, an
+SDK is on npm from 0.10.0; sandbox-dev runs on a personal account on free tiers (5 of 5 cron triggers used, an
 email budget of 333 a day, sized to 30% of a SendGrid plan shared with other apps); the console's Google sign-in spike hasn't been run; email sharing hasn't been tried by a
 person; Home is reachable only by typing its address; paging isn't proven; and partners must not rely on identity
 tokens for anything of value.

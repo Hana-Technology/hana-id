@@ -15540,6 +15540,11 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
   for the whole value (the full address, in the decoded bytes when the text is an encoding), for the value standing
   alone (`(?<![\w-])hu_[0-9a-z]{26}(?![\w-])`, never a bare `hu_`, `0x` or `lr1_`), in the field names, or in the
   text with the generated values left out; and keep the check able to fail (it must still catch the real leak).
+- **The e2e stack's servers leave idle connections to the client** (2026-12-22, `apps/e2e/src/server/http.ts`
+  `serve`, `keepAliveTimeout = 0`): Node closes an idle connection after 5 s by default, and a request sent on it in
+  the moment after a busy spell longer than that fails with ECONNRESET (run 50935261778: `apps/e2e/test/stack.test.ts`
+  got 502 `near_unavailable` from the API's read of the mocked chain, about 5 s after the read before it; `apps/e2e/README.md`
+  "Idle connections").
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

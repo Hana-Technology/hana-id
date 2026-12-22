@@ -136,9 +136,6 @@ export interface ConsoleIssuerRpcClient {
   deliverability(input: PartnerDeliverabilityInput): Promise<PartnerDeliverability>;
 }
 
-/** The aud of the scope's email client on chain (issuer: `client-proof.ts` emailClientAud). */
-export const emailClientAudOf = (scopeId: string): string => `email:${scopeId}`;
-
 /** `GET /api/orgs/:org/apps/:app/email`: what the app's Email login page shows. */
 export interface AppEmailAnswer {
   /** Email login is offered by this app (`apps.login_methods`). */

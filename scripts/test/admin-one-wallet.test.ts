@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { DatabaseSync as Sqlite } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CLOSING_WAIT_MS, COPY_PAGE, OLD_SERVER_MS, type OneWalletDeps, READY_AFTER_MS, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from '../lib/admin-one-wallet.ts';
+import { signInOfScopeSql } from '../lib/admin-sign-in.ts';
 import { createAppWrite } from '../lib/admin-sql.ts';
 import { newHotDb, seedHotApp } from './hot-db.ts';
 
@@ -190,6 +191,18 @@ describe('on', () => {
     await expect(oneWalletOn(M, YES, deps({ signerConfig: async () => ({ unrecorded_wallets: true }) }))).rejects.toThrow(/unrecorded wallets/u);
   });
 
+  it('… also when the command is run again because it stopped with the door closed', async () => {
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    await expect(oneWalletOn(M, YES, deps({ wait: () => Promise.reject(new Error('stopped')) }))).rejects.toThrow('stopped');
+    expect(state().state).toBe('closing');
+    clock += CLOSING_WAIT_MS;
+    await expect(oneWalletOn(M, YES, deps({ signerConfig: async () => ({ unrecorded_wallets: true }) }))).rejects.toThrow(/unrecorded wallets/u);
+    await expect(oneWalletOn(M, YES, deps({ signerConfig: () => Promise.reject(new Error('down')) }))).rejects.toThrow(/can’t be read on NEAR/u);
+    expect(state().state).toBe('closing');
+    expect(await oneWalletOn(M, YES, deps())).toBe(true);
+  });
+
   it('time spent on off in between starts the 70 minutes again', async () => {
     await oneWalletReport(M, YES, deps());
     clock += READY_AFTER_MS;
@@ -351,6 +364,51 @@ describe('reset and status', () => {
     expect(marks()).toHaveLength(2);
   });
 
+  it('a reset at any moment of a running `on` stands: that `on` stops, and the list goes to the email service again', async () => {
+    const resetNow = async (): Promise<void> => {
+      clock += 1;
+      await oneWalletReset(M, YES, deps());
+      clock += 1;
+    };
+    /** `on` with a reset right after the first statement that `when` picks. */
+    const onWithReset = async (when: (s: string) => boolean): Promise<void> => {
+      let done = false;
+      const step = (f: (s: string) => Promise<Record<string, unknown>[]>) => async (s: string): Promise<Record<string, unknown>[]> => {
+        const rows = await f(s);
+        if (!done && when(s)) {
+          done = true;
+          await resetNow();
+        }
+        return rows;
+      };
+      await oneWalletOn(M, YES, deps({ api: step(deps().api), issuer: step(deps().issuer!) }));
+    };
+    // With nothing on the list, only the last write itself can notice.
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    await expect(oneWalletOn(M, YES, deps({ wait: resetNow }))).rejects.toThrow(/changed meanwhile/u);
+    expect(state()).toEqual({ state: 'closing', ready_at: null });
+    list(2);
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    const cases: [string, () => Promise<unknown>][] = [
+      ['while it waits its minute', () => oneWalletOn(M, YES, deps({ wait: async (ms) => { clock += ms; await resetNow(); } }))],
+      ['right after it closed the door', () => onWithReset((s) => s.includes("'closing', 'cli:tester'") || (s.startsWith('INSERT INTO one_wallet_changes') && s.includes("'closing'")))],
+      ['before a page is ticked off', () => onWithReset((s) => s.startsWith('INSERT INTO wallet_marks'))],
+      ['after the last page', () => onWithReset((s) => s.startsWith('UPDATE one_wallet_unchecked'))],
+    ];
+    for (const [name, running] of cases) {
+      await expect(running(), name).rejects.toThrow(/changed meanwhile/u);
+      expect(state(), name).toEqual({ state: 'closing', ready_at: null });
+      expect(api.prepare('SELECT COUNT(*) AS n FROM one_wallet_unchecked WHERE copied_at IS NULL').get(), name).toEqual({ n: 2 });
+      await expect(oneWalletOn(M, YES, deps()), name).rejects.toThrow(/Too early/u);
+      // Back to a switch that may be turned on, for the next one.
+      clock += READY_AFTER_MS;
+      await oneWalletReport(M, YES, deps());
+    }
+    expect(await oneWalletOn(M, YES, deps())).toBe(true);
+  });
+
   it('status prints the switch, the counts of today and of 7 days and the last changes, and never a sign-in', async () => {
     list(2, 'google', clock, 'secretsub');
     await oneWalletReport(M, YES, deps());
@@ -370,8 +428,9 @@ describe('reset and status', () => {
   it("app:create marks a new scope as known to the check only while it is on, and never an existing scope", () => {
     const create = (n: number, scopeId: string, opts: { createScope: boolean; sharedWallet?: boolean; userIds?: 'app' }) => {
       const key = `pk_test_${'1'.repeat(20)}${n}`;
-      const app = { id: `app_new${n}`, name: 'New', orgId: 'org_legacy', scopeId, environment: 'test' as const, keyId: `key_new${n}`, publishableKey: key, plan: 'free', origins: [] };
-      run(api, createAppWrite(app, { ...opts, now: clock, actor: { id: 'cli:tester' } as never, requestId: `cli_create${n}` }).statements.join(';\n'));
+      const app = { id: `app_new${n}`, name: 'New', orgId: 'org_legacy', scopeId, environment: 'test' as const, keyId: `key_new${n}`, publishableKey: key, plan: 'free', loginMethods: 'google' as const, origins: [] };
+      const siblings = String(run(api, signInOfScopeSql(scopeId))[0]!.methods);
+      run(api, createAppWrite(app, { ...opts, siblings, now: clock, actor: { id: 'cli:tester' } as never, requestId: `cli_create${n}` }).statements.join(';\n'));
     };
     const known = () => (api.prepare('SELECT scope_id, how FROM one_wallet_scopes ORDER BY scope_id').all() as { scope_id: string; how: string }[]).map((r) => `${r.scope_id} ${r.how}`);
     ['off', 'report', 'closing'].forEach((st, i) => {

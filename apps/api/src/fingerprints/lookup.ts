@@ -462,7 +462,7 @@ export async function handleWalletLookup(request: Request, env: Env, requestId: 
     // 3.
     // `tokenCheck` (never `token`: the log drops a field of that name, D473): a JWKS fetch when Google's keys aren't
     // cached, else CPU only (0 on the Workers clock).
-    const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec }));
+    const verified = await timedPhase(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { app, exec }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
     // 4.

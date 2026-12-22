@@ -30,7 +30,7 @@ import { clearJwksCache } from '@hana-id/oidc';
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { GOVERNANCE_METHODS, UPDATER_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import { clearViewCaches, parsePendingShared } from '../src/views.ts';
-import { MINUTE_WAIT_LIMIT_MS, NAMED_PII_CLAIMS, call, minuteHeadroom, staleMarkers, startOfMinuteClock, tryEnded } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, NAMED_PII_CLAIMS, call, minuteHeadroom, seedApp, staleMarkers, startOfMinuteClock, tryEnded } from './helpers.ts';
 import { NearMock, type RsaSigner, makeJwt, panic, rsaSigner } from './near-mock.ts';
 import { eventFor, ledger } from './usage-ledger.ts';
 
@@ -908,6 +908,38 @@ describe('owner actions: owner relayer pool and shared login', () => {
     clearViewCaches();
     (n.scopes.s1 as Record<string, unknown>).allow_shared = true;
     await expectRejected({ method: 'propose_change', args: { scope_id: 's1', auth: await oidc(), change } }, 409, 'shared_login_enabled', n);
+  });
+
+  it('Google can’t be let into a scope with an email-only app, until the env’s switch is on', async () => {
+    const n = near();
+    const [app, second] = [await seedApp({ scope: 's1' }), await seedApp({ scope: 's1' })];
+    const set = (id: string, m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?1 WHERE id = ?2').bind(m, id).run();
+    const shared = async () => ({ method: 'propose_change', args: { scope_id: 's1', auth: await oidc(), change: { SetAllowShared: { allow: true } } } });
+    const client = async () => ({ method: 'propose_change', args: { scope_id: 's1', auth: await oidc(), change: { AddClient: { provider: 'google', aud: NEW_CLIENT } }, client_proof: await clientProof() } });
+    try {
+      for (const a of [app, second]) await set(a.id, 'email');
+      await expectRejected(await shared(), 409, 'google_not_available', n);
+      await expectRejected(await client(), 409, 'google_not_available', n);
+      // The owners and our email client are none of its business.
+      const owners = { method: 'propose_change', args: { scope_id: 's1', auth: await oidc(), change: { SetOwners: { owners: [{ Oidc: { provider: 'google', sub: OWNER_SUB } }] } } } };
+      expect((await post(owners)).status).toBe(200);
+      await clearLimiters(await ownerLimiters());
+      const on = await shared();
+      await materialize(on);
+      expect((await call('/v1/owner-actions', { body: on, headers: { 'cf-connecting-ip': ip() }, env: { ADD_GOOGLE_TO_EMAIL_ONLY: 'on' } })).status).toBe(200);
+      // One email-only app is enough, whatever the other offers.
+      await clearLimiters(await ownerLimiters());
+      await set(second.id, 'google,email');
+      n.sent.length = 0;
+      await expectRejected(await shared(), 409, 'google_not_available', n);
+      await expectRejected(await client(), 409, 'google_not_available', n);
+      // A deleted app doesn't count, and with none left that is email only it goes on as before.
+      await env.DB.prepare('UPDATE apps SET deleted_at = 5 WHERE id = ?1').bind(app.id).run();
+      await clearLimiters(await ownerLimiters());
+      expect((await post(await shared())).status).toBe(200);
+    } finally {
+      await env.DB.prepare("UPDATE apps SET deleted_at = 5 WHERE scope_id = 's1'").run();
+    }
   });
 
   it('propose_change AddClient: a shared (or pending shared) client cannot become a scope client', async () => {

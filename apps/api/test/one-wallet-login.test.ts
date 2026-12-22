@@ -603,6 +603,39 @@ describe('a sign-in that carries a link', () => {
   });
 });
 
+describe('an app without Google (email only)', () => {
+  /** The scope as such an app has it: our email client, no Google client, no shared login. */
+  async function emailOnly(): Promise<Setup> {
+    const s = await setup('email');
+    s.near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['email', emailAud(s.app.scope)]], pending: [], action_nonce: 0, allow_shared: false });
+    clearViewCaches();
+    return s;
+  }
+
+  it('a new person opens a wallet with the email sign-in alone: no question about Google, and no mark of a Google sign-in', async () => {
+    const s = await emailOnly();
+    const res = await login(s, await emailBody(s));
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    // The check did run, and was told of the email sign-in only, with no "I never used Google here" from the person.
+    expect(s.issuer.checks).toEqual([expect.objectContaining({ mode: 'on', scopeId: s.app.scope, joins: null, noGoogleHere: false, marks: [{ provider: 'email', sub: s.email, tokenEndMs: expect.any(Number) as number }] })]);
+    expect(s.issuer.results).toEqual([expect.objectContaining({ outcome: 'has_wallet' })]);
+    expect(s.issuer.marks.map((m) => [m.signIn, m.hasWallet])).toEqual([[`email:${s.email}`, true]]);
+    expect(s.near.sent).toHaveLength(1);
+    expect(await counted(s.app.id)).toEqual({ new: 1 });
+  });
+
+  it('its answers stay an email-only app’s: `google: null`, and a Google sign-in is refused before the check is asked', async () => {
+    const s = await emailOnly();
+    const config = await call('/v1/app', { headers: hanaHeaders(s.app), env: emailEnv() });
+    expect([config.status, await json(config)]).toEqual([200, expect.objectContaining({ google: null, loginMethods: ['email'], oneWallet: true })]);
+    expect(await answered(await login(s, await googleBody(s)))).toEqual([403, 'login_method_disabled']);
+    // The same scope for an app that lists Google: its client is missing, which must never read as "no Google here".
+    await setLoginMethods(s.app.id, 'google,email');
+    expect(await answered(await call('/v1/app', { headers: hanaHeaders(s.app), env: emailEnv() }))).toEqual([409, 'no_google_client']);
+    expect([s.issuer.checks, s.near.sent]).toEqual([[], []]);
+  });
+});
+
 describe('`ahead`: the page didn’t wait for google-match', () => {
   it('while the check doesn’t decide, a new wallet is sent back to wait; with email off, or a wallet, it goes on as today', async () => {
     const s = await setup();

@@ -26,10 +26,12 @@ import {
   type PlatformOrigin,
   PLATFORM_OPS_LIMITS,
   SUSPENSION_BITS,
+  type SignInMethods,
   appIdInput,
   b64url,
   hex,
   namesLookAlike,
+  newAppSignIn,
   newId,
   newPublishableKey,
   originDisplay,
@@ -40,6 +42,7 @@ import {
   platformRemoveOriginsBody,
   scopeIdInput,
   sha256,
+  signInMethodsOf,
   utf8,
 } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
@@ -427,7 +430,8 @@ const WAITING = (orgId: string, now: number): Q =>
  * key's id as proposer, the live-scope rules, the platform's wait, never a waiver: not createApp's staff proposals).
  * Its User ID mode and creator come from the scope's row inside the batch (`INSERT … SELECT`), which also holds the
  * key in force with the scope, the org's switch on and not frozen, a security contact, the app limit, the scope's apps
- * as read (two creates racing on one scope: one writes) and the org's waiting web addresses.
+ * as read (two creates racing on one scope: one writes) and the org's waiting web addresses. It offers the same ways to
+ * sign in as the scope's other apps (console-core `newAppSignIn`).
  */
 export async function createPlatformApp(c: OpContext, body: unknown): Promise<OpAnswer> {
   const b = platformCreateAppBody.parse(body);
@@ -450,7 +454,8 @@ export async function createPlatformApp(c: OpContext, body: unknown): Promise<Op
     async () => {
       const keyHolds = q`EXISTS (SELECT 1 FROM platform_keys rk, json_each(rk.scopes_json) rj
           WHERE rk.id = ${c.key.id} AND rk.org_id = ${org} AND ${KEY_IN_FORCE('rk', c.now)} AND rk.expires_at > ${DB_NOW} AND rj.value = ${b.scopeId})`;
-      const scopeApps = q`(SELECT json_group_array(json_object('id', id, 'name', name)) FROM (SELECT id, name FROM apps WHERE scope_id = ${b.scopeId} AND deleted_at IS NULL ORDER BY id))`;
+      // Deleted ones too (`gone`), for the new app's ways to sign in when none is left: no chain read here.
+      const scopeApps = q`(SELECT json_group_array(json_object('id', id, 'name', name, 'methods', login_methods, 'gone', deleted_at IS NOT NULL)) FROM (SELECT id, name, login_methods, deleted_at FROM apps WHERE scope_id = ${b.scopeId} ORDER BY id))`;
       const p = await c.db.first<CreatePlan>(
         q`SELECT ${replayRow(w.requestId)} AS replay, (SELECT COUNT(*) FROM org_security_contacts WHERE org_id = ${org}) AS contacts,
                  s.org_id AS scope_org, s.environment, s.app_user_ids, s.assigned_at, ${keyHolds} AS on_key,
@@ -464,7 +469,10 @@ export async function createPlatformApp(c: OpContext, body: unknown): Promise<Op
         refuse('forbidden', 'Your platform key can create apps only on its own scopes that Journear marked as a shared wallet');
       }
       if (p!.contacts === 0) refuse('no_security_contact', 'Your organisation has no security contact: ask Journear to set them first');
-      const others = JSON.parse(p!.scope_apps) as { id: string; name: string }[];
+      const every = JSON.parse(p!.scope_apps) as { id: string; name: string; methods: string; gone: 0 | 1 }[];
+      const others = every.filter((o) => !o.gone);
+      const signIn = newAppSignIn({ others: (others.length ? others : every).map((o) => signInMethodsOf(o.methods)), scopeId: b.scopeId, scope: null });
+      const methods = signIn.ok ? signIn.methods : refuse('conflict', signIn.problem);
       const alike = others.find((o) => namesLookAlike(o.name, name));
       // Never quoting the other name: it may be an app outside the reach (the network's own site, staff's).
       if (alike) refuse('conflict', 'The name reads like the name of another app on this scope: choose a name that can’t be taken for it');
@@ -481,7 +489,7 @@ export async function createPlatformApp(c: OpContext, body: unknown): Promise<Op
           [creationWindows(c.key), 1, 'app creations'],
           [proposalWindows(c.key), origins.length, 'web address proposals'],
         ],
-        () => writeCreate(c, w, { scopeId: b.scopeId, name, origins, frameOnly, others, minDelayMs, assignedBefore: c.now - config.delayMs, keyHolds }),
+        () => writeCreate(c, w, { scopeId: b.scopeId, name, origins, frameOnly, others, methods, minDelayMs, assignedBefore: c.now - config.delayMs, keyHolds }),
       );
     },
     (detail, app, _change, key) => {
@@ -494,7 +502,7 @@ export async function createPlatformApp(c: OpContext, body: unknown): Promise<Op
 async function writeCreate(
   c: OpContext,
   w: Writer,
-  i: { scopeId: string; name: string; origins: string[]; frameOnly: string[]; others: { id: string }[]; minDelayMs: number; assignedBefore: number; keyHolds: Q },
+  i: { scopeId: string; name: string; origins: string[]; frameOnly: string[]; others: { id: string; methods: string }[]; methods: SignInMethods; minDelayMs: number; assignedBefore: number; keyHolds: Q },
 ): Promise<OpAnswer> {
   const org = c.key.org_id;
   const appId = newId('app');
@@ -503,11 +511,11 @@ async function writeCreate(
   const changes = changeList(i.origins, i.frameOnly, 'changeId');
   const when = committed(w.requestId);
   const list = JSON.stringify(changes);
-  const othersIds = JSON.stringify(i.others.map((o) => o.id));
+  const othersRead = JSON.stringify(i.others.map((o) => [o.id, o.methods]));
   const stmts: Q[] = [
     commitOn(
       w,
-      { kind: 'app.created', detail: { name: i.name, plan: 'free', environment: 'test', keyId, scopeCreated: false, waiver: null, origins: changes, userIds: 'app', createdBy: 'platform' } },
+      { kind: 'app.created', detail: { name: i.name, plan: 'free', environment: 'test', keyId, scopeCreated: false, waiver: null, origins: changes, userIds: 'app', createdBy: 'platform', ...(i.methods === 'google' ? {} : { loginMethods: i.methods }) } },
       { orgId: org, appId, scopeId: i.scopeId },
       q`EXISTS (SELECT 1 FROM scopes s WHERE s.scope_id = ${i.scopeId} AND s.org_id = ${org} AND s.environment = 'test' AND s.app_user_ids = 1
                 ${i.origins.length ? q`AND s.assigned_at <= ${i.assignedBefore}` : raw('')})
@@ -515,14 +523,14 @@ async function writeCreate(
         AND EXISTS (SELECT 1 FROM platform_orgs ro WHERE ro.org_id = ${org} AND ro.enabled = 1 AND ro.frozen = 0)
         AND EXISTS (SELECT 1 FROM org_security_contacts WHERE org_id = ${org})
         AND (SELECT COUNT(*) FROM apps WHERE org_id = ${org} AND created_by_kind = 'platform' AND deleted_at IS NULL) < COALESCE((SELECT max_apps FROM platform_orgs WHERE org_id = ${org}), 10)
-        AND (SELECT json_group_array(id) FROM (SELECT id FROM apps WHERE scope_id = ${i.scopeId} AND deleted_at IS NULL ORDER BY id)) = ${othersIds}
+        AND (SELECT json_group_array(json_array(id, login_methods)) FROM (SELECT id, login_methods FROM apps WHERE scope_id = ${i.scopeId} AND deleted_at IS NULL ORDER BY id)) = ${othersRead}
         AND ${WAITING(org, c.now)} + ${i.origins.length} <= ${L.waitingPerOrg}`,
     ),
     // L16: the app's User ID mode from the scope's mark as the batch sees it ('app' on a marked scope; the predicate
     // holds the mark, and migration 0030's trigger refuses a mode that contradicts it), its creator the platform.
     // D967: the session limits are named here, as AdminRpc.createApp names them (never the columns' DEFAULTs).
-    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids, created_by_kind)
-      SELECT ${appId}, ${i.name}, ${i.scopeId}, ${org}, ${publishableKey}, 'active', 'free', ${c.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS},
+    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, login_methods, user_ids, created_by_kind)
+      SELECT ${appId}, ${i.name}, ${i.scopeId}, ${org}, ${publishableKey}, 'active', 'free', ${c.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, ${i.methods},
              (SELECT CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${i.scopeId}), 'platform'
        WHERE ${when}`,
     q`INSERT INTO app_keys (id, app_id, key, created_by, created_at) SELECT ${keyId}, ${appId}, ${publishableKey}, ${actorId(w.actor)}, ${c.now} WHERE ${when}`,

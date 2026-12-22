@@ -1189,6 +1189,9 @@ function sharedWalletRow(app, orgId, ro, scopeApps) {
   return settingRow('Shared wallet', text, control);
 }
 
+/** The app's ways to sign in, in words. */
+const SIGN_IN_WORDS = { google: 'Google', email: 'Email only', 'google,email': 'Google and email' };
+
 /**
  * D919 (migration 0030): which User ID the app gives its users, fixed when it was created. 'app': its own, on a scope
  * marked as shared (the Support ID lookup finds those too since D925); 'scope': the person's one User ID for the scope's
@@ -1596,8 +1599,9 @@ function scopeOwnerCandidates(d) {
 /**
  * The exact `admin <env> scope:register` commands for the choices (a dry run, then the one that sends), and what is
  * wrong with them. `cfg` is GET /api/me's `scopeRegistration` (the manifest's owner and council); the checks are the
- * contract's and createApp's. A new scope always logs in through Hana's shared client (`--allow-shared`): the
- * partner's own client is added later with its client proof (D656), never as an unproven `--client` here.
+ * contract's and createApp's. A new scope logs in through Hana's shared client (`--allow-shared`), or by email alone
+ * (`choice.emailOnly`: `--email-only`, no Google client and no shared login). The partner's own client is added later
+ * with its client proof (D656), never as an unproven `--client` here.
  */
 function scopeRegisterPlan(cfg, env, d, choice) {
   const problems = [];
@@ -1610,10 +1614,11 @@ function scopeRegisterPlan(cfg, env, d, choice) {
   const councilProposes = cfg && cfg.ownerKind === 'sputnik' && !cfg.devCouncilKeys;
   if (councilProposes && !cfg.councilMembers.includes(choice.member)) problems.push('Choose the council member who runs it (your own council account).');
   const sharedReady = cfg && cfg.sharedClientIds.some((id) => !/UNSET/u.test(id));
-  if (cfg && !sharedReady) warnings.push('This env has no shared Google client yet, so logins won’t work until one is set and deploy-contract has run set_shared_clients.');
+  if (choice.emailOnly && cfg && !cfg.emailLogin) problems.push('This env has no email sign-in, so a scope here can’t be email only.');
+  if (cfg && !choice.emailOnly && !sharedReady) warnings.push('This env has no shared Google client yet, so logins won’t work until one is set and deploy-contract has run set_shared_clients.');
   if (d.flags.noSecurityContacts) warnings.push('This organisation has no security contact: registering doesn’t need one, but “Create an app” does. Add one under Security contacts first.');
   if (problems.length) return { problems, warnings, dryRun: null, send: null };
-  const parts = ['pnpm --filter @hana-id/scripts run admin', env, 'scope:register', '--allow-shared'];
+  const parts = ['pnpm --filter @hana-id/scripts run admin', env, 'scope:register', choice.emailOnly ? '--email-only' : '--allow-shared'];
   for (const sub of choice.subs) parts.push('--owner-google', sub);
   let signs;
   let prints;
@@ -1629,6 +1634,7 @@ function scopeRegisterPlan(cfg, env, d, choice) {
     signs = `Run them from the repo root: ${cfg.owner}, the contract owner, signs \`admin_register_scope\` with its key from \`~/.near-credentials\`.`;
     prints = '`Registered scope: s…` and the next step: copy that scope id.';
   }
+  if (choice.emailOnly) signs += ' The command works out the new scope’s id first: if another scope is registered before this one, nothing is registered, and it says to run it again.';
   const dryRun = parts.join(' ');
   return { problems, warnings, dryRun, send: `${dryRun} --yes`, signs, prints };
 }
@@ -1665,11 +1671,14 @@ function scopePanel(o, d) {
   // Nobody is ticked by default: on-chain ownership outlives the organisation (D657), so each one is a choice.
   const ownerBoxes = owners.map((m) => ({ m, input: h('input', { type: 'checkbox', name: 'scopeOwner', value: m.userId }) }));
   const councilProposes = cfg && cfg.ownerKind === 'sputnik' && !cfg.devCouncilKeys;
+  // Email only is offered where the env has email sign-in; the shared Google login stays the default.
+  const signInRadios = cfg && cfg.emailLogin ? ['google', 'email'].map((v) => h('input', { type: 'radio', name: 'scopeSignIn', value: v, checked: v === 'google' })) : [];
   const memberRadios = councilProposes ? cfg.councilMembers.map((a) => h('input', { type: 'radio', name: 'scopeMember', value: a })) : [];
   const update = () => {
     const subs = ownerBoxes.filter((b) => b.input.checked).map((b) => b.m.sub);
     const member = (memberRadios.find((r) => r.checked) || { value: '' }).value;
-    const plan = scopeRegisterPlan(cfg, env, d, { subs, member });
+    const emailOnly = signInRadios.some((r) => r.checked && r.value === 'email');
+    const plan = scopeRegisterPlan(cfg, env, d, { subs, member, emailOnly });
     const parts = [];
     for (const w of plan.warnings) parts.push(note('warn', '', w));
     if (plan.problems.length) parts.push(note('warn', 'Not ready yet', ...plan.problems));
@@ -1688,14 +1697,14 @@ function scopePanel(o, d) {
           'ol',
           { class: 'steps' },
           h('li', {}, `${d.flags.noSecurityContacts ? 'Add a security contact (below), then use' : 'Use'} “Create an app” under Apps with the scope id the command printed. Its first app makes the scope a test or a live scope for good, so a live app later gets a scope of its own.`),
-          h('li', {}, 'Give the partner the app id and the publishable key. An on-chain owner adds their origins and signing policy in their console, and their own Google client from the scope’s wallet settings page in their console if they want one.'),
+          h('li', {}, emailOnly ? 'Give the partner the app id and the publishable key: its users sign in by email, and there is nothing to set up for Google. An on-chain owner adds their origins and signing policy in their console.' : 'Give the partner the app id and the publishable key. An on-chain owner adds their origins and signing policy in their console, and their own Google client from the scope’s wallet settings page in their console if they want one.'),
         ),
       );
     }
     out.replaceChildren(...parts);
   };
   for (const b of ownerBoxes) b.input.addEventListener('change', update);
-  for (const r of memberRadios) r.addEventListener('change', update);
+  for (const r of [...memberRadios, ...signInRadios]) r.addEventListener('change', update);
   const form = h(
     'div',
     { class: 'scope-form' },
@@ -1713,7 +1722,15 @@ function scopePanel(o, d) {
       'fieldset',
       { class: 'choices' },
       h('legend', {}, 'How users sign in'),
-      h('p', {}, `Through ${BRAND.company}’s shared Google login (`, h('code', {}, '--allow-shared'), '): it works at once, and Google’s consent screen shows our name, not the partner’s.'),
+      signInRadios.length
+        ? h(
+            'div',
+            { class: 'jp-cards' },
+            h('label', { class: 'jp-choice' }, signInRadios[0], h('span', { class: 't' }, 'Google'), h('span', { class: 'd' }, 'Email can be added later.')),
+            h('label', { class: 'jp-choice' }, signInRadios[1], h('span', { class: 't' }, 'Email only'), h('span', { class: 'd' }, 'No Google at all. Works at once, with nothing for the partner to set up.')),
+          )
+        : '',
+      h('p', {}, `Google: through ${BRAND.company}’s shared Google login (`, h('code', {}, '--allow-shared'), '): it works at once, and Google’s consent screen shows our name, not the partner’s.'),
       h('p', { class: 'hint' }, 'A partner who wants their own Google client adds it from the scope’s wallet settings page in their console once the scope exists: that takes a sign-in with their client, which proves they control it, and the contract’s timelock. They can then turn shared login off there. Journear never registers a client id a partner sends, since nothing would prove it is theirs.'),
     ),
     councilProposes
@@ -2385,6 +2402,7 @@ async function appPage(main, orgId, appId) {
   // its own guarded action (a confirmation, then a proposal or an immediate off), so there is no save bar here.
   const ro = app.deleted;
   const rows = [
+    app.settings.loginMethods === undefined ? null : settingRow('How users sign in', SIGN_IN_WORDS[app.settings.loginMethods] || app.settings.loginMethods, ''),
     settingRow(
       'Raw signing',
       app.settings.rawSign === 'off' ? 'Off: the app can sign only the transactions the vault can read.' : `On (${app.settings.rawSign}): the app can ask for a signature over bytes the vault can’t read.`,

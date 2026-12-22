@@ -11,6 +11,7 @@ import { type WalletRecordChain, signWalletRecord, walletRecordSessionMessage, w
 import { KeyPair } from '@near-js/crypto';
 import { createExecutionContext, createScheduledController, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import { forgetCachedApps } from '../src/app-cache.ts';
 import worker from '../src/index.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearFingerprintChainCache } from '../src/fingerprints/chain.ts';
@@ -520,6 +521,19 @@ async function lookupBody(s: Pick<Setup, 'app' | 'aud'>, o: LookupOpts = {}): Pr
 const lookup = (s: Pick<Setup, 'app'>, body: Record<string, unknown>, headers = vaultHeaders(s.app)) => call('/v1/wallets/lookup', { headers, body });
 
 describe('POST /v1/wallets/lookup', () => {
+  it('a Google token for an app without Google is refused, and tells nothing about the wallet', async () => {
+    const s = await setup();
+    await putRow(s.userId, 'stellar', addressesOf().stellar, 'confirmed');
+    expect((await json(await lookup(s, await lookupBody(s)))).known).toBe(true);
+    await env.DB.prepare("UPDATE apps SET login_methods = 'email' WHERE id = ?1").bind(s.app.id).run();
+    forgetCachedApps();
+    const res = await lookup(s, await lookupBody(s));
+    expect(res.status).toBe(403);
+    const b = await json(res);
+    expect(b.code).toBe('login_method_disabled');
+    expect(b).not.toHaveProperty('entries');
+  });
+
   it('answers the wallet’s `on_chain` and `confirmed` rows with their salts, records the lookup, and never answers `pending`, withdrawn or disputed rows', async () => {
     const s = await setup();
     // D988 point 1: with the env's switch on, an app that hasn't opted in (its own setting 0) is answered too.

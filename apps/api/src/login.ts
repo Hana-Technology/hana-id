@@ -253,7 +253,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     pairWasInForce = proved.pairInForce;
     token = proved.token;
   } else {
-    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec, keysAhead }));
+    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { app, exec, keysAhead }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
   }
@@ -277,7 +277,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // issuer. A passkey sign-up's backup (D1030) may be a Google token too: any issuer the scope lists, as the
     // contract's `signup_link` takes (an email token only for an app with email on, as for every email token).
     if (gate.caller.page === 'auth') return reject(ctx, 400, 'bad_request', 'An export does not carry a link');
-    let linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
+    let linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { app, exec }));
     // An app with email off still takes the email token that joins a Google sign-in to the wallet that address already
     // has ("Link and continue"): the check has just stopped this person, and the link is the way on. Only while the
     // check decides, and only beside a Google session token: the email token alone, or beside a passkey, opens nothing
@@ -286,7 +286,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       const read = await switchRead;
       if (read?.ok && read.value.state === 'on') {
         emailOff = linked;
-        linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, anyLoginMethod: true, exec }));
+        linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { app, anyLoginMethod: true, exec }));
       }
     }
     if (!linked.ok) return loginTokenRefusal(ctx, linked);

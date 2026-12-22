@@ -39,7 +39,7 @@ const BY_CODE: Readonly<Record<string, string>> = Object.freeze({
   login_cancelled: 'The sign-in was cancelled. Nothing was changed.',
   google_error: 'Google didn’t finish the sign-in. Try again.',
   no_google_client: 'This app’s Google sign-in isn’t set up yet.',
-  token_invalid: 'Journear couldn’t check your Google sign-in. Try again.',
+  token_invalid: 'Journear couldn’t check your sign-in. Try again.',
   token_has_pii: 'Google sent more account details than Journear accepts, so the sign-in was stopped.',
   config_mismatch: `This sign-in didn’t pass ${P}’s safety check, so it was stopped. Start again.`,
   ckd_failed: WALLET_NOT_OPENED,

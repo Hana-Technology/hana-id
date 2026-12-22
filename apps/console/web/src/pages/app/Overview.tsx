@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { sessionSpan } from '../../lib.tsx';
 import { Badge, Callout, Panel, Snippet, Stats } from '../../ui.tsx';
-import { keyWords, suspension, useApp } from '../Apps.tsx';
+import { isEmailOnly, keyWords, suspension, useApp } from '../Apps.tsx';
 import { PendingChanges, isWaiting } from './Changes.tsx';
 
 type Done = 'done' | 'partly' | 'todo' | 'code';
@@ -135,8 +135,8 @@ export function Overview() {
             </p>
           </Step>
           <Step n={3} title="Install the SDK" state="code">
-            <p>Install the tarballs Journear sent you (guide, section 2), with the version in their file names:</p>
-            <Snippet label="install command" code="npm install ./hana-id-core-<version>.tgz ./hana-id-web-<version>.tgz" />
+            <p>Install the packages from npm:</p>
+            <Snippet label="install command" code="npm install @hana-id/core @hana-id/web" />
           </Step>
           <Step n={4} title="Create the client and log in from a click" state="code">
             <p>Guide, sections 3 and 4. {a.environment === 'test' ? 'This is a test app: use test networks only (section 12).' : ''}</p>
@@ -147,7 +147,7 @@ export function Overview() {
           </Step>
         </ol>
         <p className="muted small">
-          Optional: a logo (<Link to={`${base}/branding`}>Branding</Link>), your own Google client (guide, section 6), {a.sharedWallet ? '' : <>an auto-approve policy (<Link to={`${base}/signing`}>Signing</Link>, section 9), </>}and verifying the identity token on your backend (section 15).
+          Optional: a logo (<Link to={`${base}/branding`}>Branding</Link>), {isEmailOnly(a) ? '' : 'your own Google client (guide, section 6), '}{a.sharedWallet ? '' : <>an auto-approve policy (<Link to={`${base}/signing`}>Signing</Link>, section 9), </>}and verifying the identity token on your backend (section 15).
         </p>
       </Panel>
       <div className="grid-2">
@@ -166,8 +166,17 @@ export function Overview() {
             <dd>{sessionSpan(s.sessionTtlMs)}</dd>
             <dt>Idle timeout</dt>
             <dd>{sessionSpan(s.idleTtlMs)}</dd>
-            <dt>Google client</dt>
-            <dd>{s.googleWebClientId ? <span className="mono small">{s.googleWebClientId}</span> : 'Journear’s shared client'}</dd>
+            {isEmailOnly(a) ? (
+              <>
+                <dt>How users sign in</dt>
+                <dd>Email only</dd>
+              </>
+            ) : (
+              <>
+                <dt>Google client</dt>
+                <dd>{s.googleWebClientId ? <span className="mono small">{s.googleWebClientId}</span> : 'Journear’s shared client'}</dd>
+              </>
+            )}
           </dl>
         </Panel>
         <Panel

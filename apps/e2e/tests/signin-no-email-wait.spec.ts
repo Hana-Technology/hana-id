@@ -10,7 +10,7 @@
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 import { API_URL, ISSUER_URL } from '../src/stack.ts';
 import { LOGIN_ENDPOINT, clickAction, clickMayClose, clickUntilTaken, closeOf, directoryView, expect, newApp, okValue, openPartner, runAction, test, vaultFrame, waitPersisted } from './fixtures.ts';
-import { delay } from './instant-signin-steps.ts';
+import { delay, patientVault, waitWordRemembered } from './instant-signin-steps.ts';
 
 const MATCH = `${ISSUER_URL}/v1/email/google-match`;
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -110,6 +110,8 @@ test.describe('never retried (D985)', () => {
 
   // What a sign-in waits for is an ordering guard: a pass on a second try is a regression.
   test.describe.configure({ retries: 0 });
+  // Whether a sign-in goes ahead is decided by what the store and the providers say, never by this machine's speed.
+  test.beforeEach(({ page }) => patientVault(page));
 
   test('a returning Google user: the window closes and login() resolves with google-match still unanswered; the match (link: false) then writes the directory row and the hint', async ({ page, google, context }, info) => {
     test.setTimeout(90_000);
@@ -281,6 +283,7 @@ test.describe('never retried (D985)', () => {
     expect((await whyMarks(page)).at(-1)).toBe('hana-match:why-pin-other-root');
     expect(await matchMarks(page)).not.toContain('hana-match:ahead-member');
     await waitPersisted(page, wallet.evm);
+    await waitWordRemembered(page);
     await logout(page, 'out2');
     await undelay();
 

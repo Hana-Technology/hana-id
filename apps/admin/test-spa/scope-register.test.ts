@@ -16,7 +16,7 @@ const T = Date.UTC(2026, 10, 10, 12, 0, 0);
 const DAY = 86_400_000;
 const [A, B, C] = ['hana-id-council-a-dev1.testnet', 'hana-id-council-b-dev1.testnet', 'hana-id-council-c-dev1.testnet'];
 const SHARED = '875896396522-sharedclient.apps.googleusercontent.com';
-const DEV_COUNCIL = { ownerKind: 'sputnik', owner: 'hana-id-council-dev1.sputnikv2.testnet', councilMembers: [A, B, C], devCouncilKeys: true, sharedClientIds: [SHARED] };
+const DEV_COUNCIL = { ownerKind: 'sputnik', owner: 'hana-id-council-dev1.sputnikv2.testnet', councilMembers: [A, B, C], devCouncilKeys: true, sharedClientIds: [SHARED], emailLogin: true };
 const PREFIX = 'pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --allow-shared';
 const SUB1 = '11024849592123898641';
 const SUB2 = '11024849592123898642';
@@ -83,6 +83,34 @@ describe('Register a scope for this organisation', () => {
     }
     expect(p.textContent).toContain('A partner who wants their own Google client adds it from the scope’s wallet settings page in their console once the scope exists');
     expect(p.textContent).toContain('Journear never registers a client id a partner sends');
+  });
+
+  it('email only: the command with --email-only and no shared login, what a stale id means, and nothing to set up for Google', async () => {
+    const s = page(detail());
+    const p = await ready(s);
+    tick(s, owners(p)[0]!);
+    const choices = [...p.querySelectorAll('input[name=scopeSignIn]')] as unknown as HTMLInputElement[];
+    expect(choices.map((c) => [c.value, c.checked])).toEqual([['google', true], ['email', false]]);
+    tick(s, choices[1]!);
+    const head = 'pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only';
+    expect(commandsOf(p)).toEqual([`${head} --owner-google ${SUB1} ${DEV_TAIL}`, `${head} --owner-google ${SUB1} ${DEV_TAIL} --yes`]);
+    expect(p.textContent).toContain('if another scope is registered before this one, nothing is registered, and it says to run it again');
+    expect(p.textContent).toContain('its users sign in by email, and there is nothing to set up for Google');
+    tick(s, choices[0]!);
+    expect(commandsOf(p)).toEqual(commands(`--owner-google ${SUB1}`, DEV_TAIL));
+  });
+
+  it('email only is offered only where the env has email sign-in; the missing shared Google client doesn’t matter to it', async () => {
+    const without = page(detail(), { ...DEV_COUNCIL, emailLogin: false });
+    expect((await ready(without)).querySelector('input[name=scopeSignIn]')).toBeNull();
+    await closeWindow();
+    const s = page(detail(), { ...DEV_COUNCIL, sharedClientIds: ['UNSET'] });
+    const p = await ready(s);
+    tick(s, owners(p)[0]!);
+    expect(p.textContent).toContain('no shared Google client yet');
+    tick(s, ([...p.querySelectorAll('input[name=scopeSignIn]')] as unknown as HTMLInputElement[])[1]!);
+    expect(p.textContent).not.toContain('no shared Google client yet');
+    expect(commandsOf(p)).toHaveLength(2);
   });
 
   it('two owners in member order; untick all is refused; at most five, none ticked by default', async () => {

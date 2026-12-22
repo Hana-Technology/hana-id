@@ -4878,7 +4878,7 @@ export class Vault {
       s.emailState = st.state === 'unavailable' ? null : st.state;
       if (st.setting !== 'at_login' || st.state !== 'not_asked' || this.session !== s) return sheet.dismiss();
       const app = await this.appConfig().catch(() => null);
-      await sheet.run(this.shareRequest(blob, 'not_asked', signer, app?.google.mode === 'own'));
+      await sheet.run(this.shareRequest(blob, 'not_asked', signer, app?.google?.mode === 'own'));
     } catch {
       sheet.dismiss();
     } finally {
@@ -4924,7 +4924,7 @@ export class Vault {
         });
       }
       const app = await this.appConfig().catch(() => null);
-      const outcome: SheetOutcome = await sheet.run(this.shareRequest(blob, st.state, t.signer, app?.google.mode === 'own'), popupBlocked ? SHARE_LAUNCHER_HELLO_MS : undefined);
+      const outcome: SheetOutcome = await sheet.run(this.shareRequest(blob, st.state, t.signer, app?.google?.mode === 'own'), popupBlocked ? SHARE_LAUNCHER_HELLO_MS : undefined);
       if (outcome === 'failed') throw new VaultError('email_sharing_unavailable', 'Journear could not record the answer, try again', { reason: 'unavailable' });
       return { state: outcome === 'kept' ? 'granted' : outcome };
     } catch (e) {

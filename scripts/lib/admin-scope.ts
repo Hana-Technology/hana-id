@@ -4,11 +4,19 @@
 // (--member, and on dev envs --approve-with to approve it in the same command). Either way it prints the new scope id
 // once the call ran: the call's return value, or on the council path the `scope_registered` event the executing vote
 // logged (the admin console's "Register a scope" panel prepares this command and tells staff to copy that id).
+//
+// --email-only registers a scope whose only client is our email client, with shared login off: email works from the
+// first minute, and the contract takes no Google sign-in there. The client's name holds the new scope's id, worked out
+// first (admin-scope-id.ts). If another scope is registered before this one the contract refuses it, nothing is
+// registered, and the command (or owner:vote, before the vote) says to run it again.
 import type { Manifest } from '@hana-id/env';
+import { emailClient } from '../../apps/email-issuer/src/client-proof.ts';
 import { clientsFromArgs, ownersFromArgs } from './admin-args.ts';
-import type { Args } from './cli.ts';
+import { RUN_REGISTER_AGAIN, bornWithEmail, nextScopeId, staleScopeLine } from './admin-scope-id.ts';
+import { type Args, CliError } from './cli.ts';
+import { tryView } from './contract.ts';
 import { NearRpc, type ReceiptLogs, TGAS } from './near.ts';
-import { describeOwnerCall, sendOwnerCall } from './owner-tx.ts';
+import { type OwnerTxResult, describeOwnerCall, sendOwnerCall } from './owner-tx.ts';
 
 export const SCOPE_DRY_RUN_LINE = 'Dry run: re-run with --yes to send.';
 
@@ -50,16 +58,33 @@ export interface ScopeRegisterDeps {
 
 export const defaultScopeRegisterDeps = (): ScopeRegisterDeps => ({ rpc: (url) => new NearRpc(url), log: (line) => console.log(line) });
 
+/** The id a scope registered now gets; refused where email sign-in isn't set up (manifest and chain). Reads only. */
+async function emailOnlyScopeId(m: Manifest, deps: ScopeRegisterDeps): Promise<string> {
+  if (!m.emailIssuer) throw new CliError(`envs/${m.name}.json has no emailIssuer: --email-only needs email sign-in in this env`);
+  const rpc = deps.rpc(m.rpc);
+  const [issuer, policy, keys] = await Promise.all([
+    tryView<unknown>(rpc, m.signer, 'get_issuer', { provider: 'email' }),
+    tryView<unknown>(rpc, m.signer, 'get_self_issued', { provider: 'email' }),
+    tryView<unknown[]>(rpc, m.signer, 'get_issuer_keys', { provider: 'email' }),
+  ]);
+  if (!issuer || !policy || !keys?.length) throw new Error(`The email issuer and its key are not on ${m.signer} yet: set them up first (docs/operations.md "Email login on sandbox-dev")`);
+  return nextScopeId(rpc, m.signer);
+}
+
 export async function scopeRegister(m: Manifest, args: Args, deps: ScopeRegisterDeps = defaultScopeRegisterDeps()): Promise<void> {
   const { log } = deps;
   const owners = ownersFromArgs(args.list('owner-near'), args.list('owner-google'));
   const allowShared = args.flag('allow-shared');
-  const clients = clientsFromArgs(args.list('client'), { allowShared, sharedClientIds: m.sharedGoogleClientIds });
+  const emailOnly = args.flag('email-only');
+  if (emailOnly && (allowShared || args.list('client').length)) throw new CliError('--email-only goes without --allow-shared and --client: the scope has our email client and nothing else');
+  const born = emailOnly ? await emailOnlyScopeId(m, deps) : null;
+  const clients = born ? [emailClient(born)] : clientsFromArgs(args.list('client'), { allowShared, sharedClientIds: m.sharedGoogleClientIds });
   const callArgs = { owners, clients, scope_id: null, allow_shared: allowShared };
   const call = { method: 'admin_register_scope' as const, args: callArgs, gas: 100n * TGAS };
   const opts = { member: args.str('member'), approveWith: args.str('approve-with') };
   log(`${describeOwnerCall(m, call, opts)} on ${m.signer}`);
-  log(
+  if (born) log(`Logins: by email only, from the first minute. The new scope is ${born} if no other scope is registered first; if one is, nothing is registered.`);
+  else log(
     clients.length && allowShared
       ? 'Logins: through the app\'s own Google client(s) and through Hana\'s shared client, into this one scope.'
       : clients.length
@@ -72,7 +97,16 @@ export async function scopeRegister(m: Manifest, args: Args, deps: ScopeRegister
   if (!args.flag('yes')) return void log(SCOPE_DRY_RUN_LINE);
   const rpc = deps.rpc(m.rpc);
   if ((await rpc.chainId()) !== 'testnet') throw new Error(`${m.rpc} is not a testnet RPC`);
-  const r = await sendOwnerCall(m, call, opts, { rpc, log, home: deps.home, secretsRoot: deps.secretsRoot });
+  let r: OwnerTxResult;
+  try {
+    r = await sendOwnerCall(m, call, opts, { rpc, log, home: deps.home, secretsRoot: deps.secretsRoot });
+  } catch (err) {
+    if (!born) throw err;
+    if (await bornWithEmail(rpc, m.signer, born, owners)) throw new Error(`Scope ${born} is registered, but the command failed after that: ${(err as Error).message}`);
+    const next = await nextScopeId(rpc, m.signer);
+    if (next === born) throw err;
+    throw new Error(`${staleScopeLine(born, next)} ${RUN_REGISTER_AGAIN}`);
+  }
   if (r.kind === 'executed') {
     const id = typeof r.value === 'string' ? r.value : JSON.stringify(r.value);
     log(`Registered scope: ${id}`);
@@ -83,5 +117,5 @@ export async function scopeRegister(m: Manifest, args: Args, deps: ScopeRegister
       log(`Registered scope: ${id} (proposal #${r.proposalId})`);
       log(nextStepLine(m, id));
     } else log(`Registered through proposal #${r.proposalId}, but its vote logged no scope_registered event: read the new scope id from the vote transaction on the explorer (above).`);
-  } else log(`Proposed #${r.proposalId}: the scope is registered when the council approves it; the member whose vote passes it sees the scope id in that vote's scope_registered event (owner:vote prints it).`);
+  } else log(`Proposed #${r.proposalId}: the scope is registered when the council approves it; the member whose vote passes it sees the scope id in that vote's scope_registered event (owner:vote prints it).${born ? ` Vote soon: if another scope is registered first, owner:vote says so and nothing is registered.` : ''}`);
 }

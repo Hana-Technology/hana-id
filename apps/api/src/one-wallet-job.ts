@@ -40,6 +40,11 @@ interface Place {
   scopeId: string;
   identityKey: string;
 }
+interface SwitchRow {
+  state: OneWalletState;
+  changed_at: number;
+  ready_at: number | null;
+}
 interface DirectoryRow {
   scope_id: string;
   identity_key: string;
@@ -54,10 +59,10 @@ const PAGE = `${dueSignIns({ at: '?1', scopeId: '?2', identityKey: '?3', before:
 /** One run at `at` (the minute's scheduled time). Logs its own failures and never throws. */
 export async function oneWalletJob(env: Env, at: number, budget: CallBudget): Promise<void> {
   try {
-    const row = await env.DB.prepare('SELECT state, changed_at, ready_at FROM one_wallet WHERE id = 1').first<{ state: OneWalletState; changed_at: number; ready_at: number | null }>();
+    const row = await env.DB.prepare('SELECT state, changed_at, ready_at FROM one_wallet WHERE id = 1').first<SwitchRow>();
     if (!row) throw new Error('one_wallet has no row');
-    const unseen = row.state === 'off' ? null : await importDirectory(env, at, row.ready_at, budget);
-    await alerts(env, at, row, unseen);
+    if (row.state !== 'off') await importDirectory(env, at, row, budget);
+    await alerts(env, at, row);
     await env.DB.batch([
       env.DB.prepare('DELETE FROM one_wallet_hours WHERE hour_ms < ?1').bind(at - ONE_WALLET_KEEP_MS),
       env.DB.prepare('DELETE FROM one_wallet_unchecked WHERE copied_at IS NOT NULL AND copied_at < ?1').bind(at - ONE_WALLET_KEEP_MS),
@@ -67,21 +72,43 @@ export async function oneWalletJob(env: Env, at: number, budget: CallBudget): Pr
   }
 }
 
+/** What a run has handled so far: how far it got, and by scope the wallets the check never saw though it was on when they were first seen. */
+interface Handled {
+  place: Place | null;
+  unseen: Map<string, number>;
+}
+
 /**
- * Sends what is due; the wallets the check never saw though it had been on when they were first seen, by scope. A
- * failure ends the sending, not what was found: the email service has marked the page by then and names each wallet once.
+ * Sends what is due, then keeps the place and raises the alert in one transaction. Whatever fails before that, an answer
+ * that never arrived included, only means the same rows go again an hour later: the email service names a wallet the check
+ * never saw each time it is sent, as long as the directory is all that ever told of it.
  */
-async function importDirectory(env: Env, at: number, readyAt: number | null, budget: CallBudget): Promise<Map<string, number>> {
-  const unseen = new Map<string, number>();
+async function importDirectory(env: Env, at: number, row: SwitchRow, budget: CallBudget): Promise<void> {
+  const handled: Handled = { place: null, unseen: new Map() };
   try {
-    await sendDirectory(env, at, readyAt, budget, unseen);
+    await sendDirectory(env, at, row.ready_at, budget, handled);
   } catch {
     log({ event: 'one_wallet_import', outcome: 'error', code: 'internal' }, 'error');
   }
-  return unseen;
+  if (!handled.place) return;
+  const { place, unseen } = handled;
+  try {
+    // Not once the switch has changed since the run began: a reset forgets the place on purpose, so that everything goes
+    // again, and the old place written after it would hide the rows before it from `one-wallet:on`.
+    const keep = env.DB.prepare(
+      `INSERT INTO one_wallet_import (id, scope_id, identity_key, row_at) SELECT 1, ?1, ?2, ?3 FROM one_wallet WHERE id = 1 AND changed_at = ?4
+       ON CONFLICT (id) DO UPDATE SET scope_id = excluded.scope_id, identity_key = excluded.identity_key, row_at = excluded.row_at`,
+    ).bind(place.scopeId, place.identityKey, place.at, row.changed_at);
+    const wallets = [...unseen.values()].reduce((a, b) => a + b, 0);
+    const [kept, raised] = await env.DB.batch([keep, ...(wallets > 0 ? [await alert(env, at, 'unmarked_wallet', hourOf(at), { wallets, scopes: [...unseen.keys()].slice(0, EVENT_SCOPES) })] : [])]);
+    if (!kept!.meta.changes) log({ event: 'one_wallet_import', outcome: 'ok', code: 'switch_changed' }, 'warn');
+    if (raised?.meta.changes) log({ event: 'one_wallet_alert', outcome: 'ok', code: 'unmarked_wallet' }, 'warn');
+  } catch {
+    log({ event: 'one_wallet_import', outcome: 'error', code: 'place_not_kept' }, 'error');
+  }
 }
 
-async function sendDirectory(env: Env, at: number, readyAt: number | null, budget: CallBudget, unseen: Map<string, number>): Promise<void> {
+async function sendDirectory(env: Env, at: number, readyAt: number | null, budget: CallBudget, handled: Handled): Promise<void> {
   const saved = await env.DB.prepare('SELECT scope_id, identity_key, row_at FROM one_wallet_import WHERE id = 1').first<{ scope_id: string; identity_key: string; row_at: number }>();
   let place: Place = saved ? { at: saved.row_at, scopeId: saved.scope_id, identityKey: saved.identity_key } : { at: 0, scopeId: '', identityKey: '' };
   const until = at - IMPORT_LAG_MS;
@@ -103,16 +130,11 @@ async function sendDirectory(env: Env, at: number, readyAt: number | null, budge
       return;
     }
     const strangers = answer.unmarked.map((i) => usable[i]).filter((r) => r !== undefined && readyAt !== null && r.first_seen_at > readyAt) as DirectoryRow[];
-    for (const r of await notListed(env, strangers)) unseen.set(r.scope_id, (unseen.get(r.scope_id) ?? 0) + 1);
-    if (call === 0) await countUnknown(env, hourOf(until), answer.unknown);
+    for (const r of await notListed(env, strangers)) handled.unseen.set(r.scope_id, (handled.unseen.get(r.scope_id) ?? 0) + 1);
     sent += usable.length;
     const last = rows.at(-1);
-    if (last) {
-      place = { at: last.at, scopeId: last.scope_id, identityKey: last.identity_key };
-      await env.DB.prepare('INSERT INTO one_wallet_import (id, scope_id, identity_key, row_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET scope_id = excluded.scope_id, identity_key = excluded.identity_key, row_at = excluded.row_at')
-        .bind(place.scopeId, place.identityKey, place.at)
-        .run();
-    }
+    if (last) handled.place = place = { at: last.at, scopeId: last.scope_id, identityKey: last.identity_key };
+    if (call === 0) await countUnknown(env, hourOf(until), answer.unknown);
   }
   log({ event: 'one_wallet_import', outcome: 'ok', records: sent, ...(unusable ? { skipped: unusable } : {}), ...(more ? { code: 'more' } : {}) }, unusable ? 'warn' : 'info');
 }
@@ -158,17 +180,21 @@ async function countUnknown(env: Env, hour: number, unknown: readonly { scopeId:
     .run();
 }
 
-async function alerts(env: Env, at: number, row: { state: OneWalletState; changed_at: number; ready_at: number | null }, unseen: Map<string, number> | null): Promise<void> {
+/** One event per reason and hour, however often it is written. */
+async function alert(env: Env, at: number, reason: string, hour: number, detail: Record<string, unknown>): Promise<D1PreparedStatement> {
+  return env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'one_wallet', ?3) ON CONFLICT (id) DO NOTHING").bind(
+    await eventId('one_wallet', reason, String(hour)),
+    at,
+    JSON.stringify({ reason, ...detail }),
+  );
+}
+
+async function alerts(env: Env, at: number, row: SwitchRow): Promise<void> {
   const raise = async (reason: string, hour: number, detail: Record<string, unknown>): Promise<void> => {
-    const r = await env.DB.prepare("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES (?1, ?2, 'one_wallet', ?3) ON CONFLICT (id) DO NOTHING")
-      .bind(await eventId('one_wallet', reason, String(hour)), at, JSON.stringify({ reason, ...detail }))
-      .run();
+    const r = await (await alert(env, at, reason, hour, detail)).run();
     if (r.meta.changes) log({ event: 'one_wallet_alert', outcome: 'ok', code: reason }, 'warn');
   };
   const now = hourOf(at);
-  if (unseen && unseen.size > 0) {
-    await raise('unmarked_wallet', now, { wallets: [...unseen.values()].reduce((a, b) => a + b, 0), scopes: [...unseen.keys()].slice(0, EVENT_SCOPES) });
-  }
   // Only once it had been on: before that, off is where every env starts.
   if (row.state === 'off' && row.ready_at !== null && at - row.changed_at > OFF_ALERT_MS) await raise('off', now, { hours: Math.floor((at - row.changed_at) / HOUR_MS) });
   const closed = at - row.changed_at;

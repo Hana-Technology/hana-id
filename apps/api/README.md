@@ -353,7 +353,8 @@ including the nonces):
   for that `(provider, aud)` whose nonce is the scope's client-proof nonce (`400 invalid_client_proof`), with only
   allow-listed claims (`400 token_has_pii`, D274), not already in the scope (`409 client_registered`), not a
   shared or pending shared client (`409 shared_client`). `propose_change(SetAllowShared)`: not already on
-  (`409 shared_login_enabled`).
+  (`409 shared_login_enabled`). Neither it nor a Google `AddClient` for a scope with an email-only app
+  (`409 google_not_available`), unless `ADD_GOOGLE_TO_EMAIL_ONLY` is on.
 - Then the caps (only requests that passed the checks count): `propose_change` per owner, per scope (20 a UTC day) and
   globally; `execute_change` per scope and globally; the safety budget (`cancel_change`, `remove_client`,
   `disable_shared_login`) on windows of its own, which no proposal or execute flood can fill. A refusal writes an

@@ -59,7 +59,8 @@ const awaitingList = vi.hoisted(() => ({ evm: {} as Record<number, Record<string
 // KNOWN_TOKENS as it is, but for the same describes, which list the three USDT rows (the reviewed change moves them).
 const listedList = vi.hoisted(() => ({ tokens: { evm: {} } as { evm: Record<number, Record<string, unknown>> }, original: {} as Record<number, Record<string, unknown>> }));
 vi.mock('../src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
+  // As before the Tech Lead's check of 2026-12-22: the six rows awaiting again (reviewed-rows.ts heldKnownTokens).
+  const original = (await import('./reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../src/known-tokens.ts')>());
   awaitingList.original = original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm as Record<number, Record<string, unknown>>;
   awaitingList.evm = awaitingList.original;
   listedList.original = original.KNOWN_TOKENS.evm as Record<number, Record<string, unknown>>;
@@ -190,7 +191,7 @@ describe('the one Sonic switch', () => {
     }
   });
 
-  it('the `hub` member (and the 146 chain’s tokens) hold only reviewed tokens: today all four await the Tech Lead, so S alone', () => {
+  it('the `hub` member (and the 146 chain’s tokens) hold only reviewed tokens: with all four rows held, S alone', () => {
     const awaiting = Object.keys(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] ?? {});
     expect(awaiting.sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).sort());
     expect(MAINNET_DEMO_WITH_SONIC.hub?.tokens).toEqual({});
@@ -206,7 +207,7 @@ describe('the one Sonic switch', () => {
       [USDT]: ['USDT', 'USDT', 6, MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros],
       [WETH]: ['WETH', 'ETH', 18, MAINNET_DEMO_PRICE_BOUNDS.ETH.ceilingUsdMicros],
     });
-    // Today's config refuses a token swap from Sonic: the token is not listed yet.
+    // The held config refuses a token swap from Sonic: the token is not listed yet.
     expect(assess(swapTx('Sonic USDC → Arbitrum ETH'), { demo: MAINNET_DEMO_WITH_SONIC }).ok).toBe(false);
   });
 
@@ -417,7 +418,7 @@ describe('the approval rule on Sonic', () => {
   it('an approval with S beside it: refused', () => {
     expect(refusal(assess(approve(USDC, INTENTS, 1n, 1n)))).toEqual(['mainnet_demo_unknown_call', 'Journear can’t tell how much this moves, so the mainnet demo won’t sign it']);
   });
-  it('an unlisted token (and today every token, until its review): no price', () => {
+  it('an unlisted token (and every held token): no price', () => {
     expect(assess(approve(OTHER, INTENTS, 1n))).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
     expect(assess(approve(USDC, INTENTS, 1n), { demo: MAINNET_DEMO_WITH_SONIC })).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
   });
@@ -444,12 +445,12 @@ describe('a payout on Sonic, from another network', () => {
       const on = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
       expect(on.ok ? on.swap?.toChain : refusal(on), c.name).toBe('Sonic');
     }
-    // Today's Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
+    // The held Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
   });
 
-  it('from Stellar: refused with today’s Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
+  it('from Stellar: refused with the held Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
     const xlmToS = fixture(STELLAR, 'Stellar XLM → Sonic S');
     const xlmToUsdc = fixture(STELLAR, 'Stellar XLM → Sonic USDC');
     const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets }, undefined, undefined, demo);

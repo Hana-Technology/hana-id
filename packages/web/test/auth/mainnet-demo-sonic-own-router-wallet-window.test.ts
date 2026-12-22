@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The approval to the user's own Sodax router wallet on Sonic (146) in the window, under the Sonic switch, once Sonic's
-// USDC is on Journear's token list (moved here as the Tech Lead's check of its row will move it; every reader of the
+// USDC is on Journear's token list (the rows are held by a mock and moved here, as the Tech Lead's check moved it; every reader of the
 // list sees the move). The window works the wallet out itself from the user's own address and names it as a checked
 // spender, as a verified contract is named: no "(not checked by Journear)" tag and, the token being known, no red box.
 // Every other spender, and the same address on Base, reads exactly as without it. Nothing here touches a network.
@@ -15,8 +15,9 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../core/src/known-tokens.ts')>();
-  // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row will move it.
+  // The lists as before the Tech Lead's check of 2026-12-22 (the six rows awaiting again), so this file moves its rows itself.
+  const original = (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>());
+  // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row did.
   const address = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
   const sonic = { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] };
   const row = sonic[address]!;

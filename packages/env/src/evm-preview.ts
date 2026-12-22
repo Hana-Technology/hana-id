@@ -25,7 +25,8 @@ export const PREVIEW_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([1115
  *
  * Sonic (146) here is Sonic's one switch in the demo: a build whose block names 146 lets the vault sign on Sonic under
  * the demo (with SDK 0.10.0 or later), the window preview it, and the API take its events. Every build, `gen api` and
- * deploy still refuse such a block while 146's Permit2 pin awaits the Tech Lead (PERMIT2_PINS_AWAITING_TECH_LEAD).
+ * deploy refuse such a block while 146's Permit2 pin awaits the Tech Lead (PERMIT2_PINS_AWAITING_TECH_LEAD; re-derived
+ * on 2026-12-22, so no longer). No manifest names it: only adding the block switches Sonic on.
  */
 export const PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS: readonly number[] = Object.freeze([8453, 146]);
 

@@ -312,8 +312,8 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
   "EVM preview").
 - **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1,
   in Chrome only ("EVM transaction preview", "Check after the deploy"); 3 timed passkey sign-ins with the demo's diagnostics; and
-  the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
-  this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
+  the optional stay-unlocked raise for the Sodax demo app. The `sdk-v0.9.0` tag is on this commit (D1193 point 1). Also
+  still open: `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
   governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
   passed.
 - **Paused until mainnet preparation** (D1205, the Tech Lead 2026-12-21): the same preview check in Firefox and
@@ -1309,8 +1309,8 @@ step (`--only api`, say) makes no tag.
 **Real runs**: on sandbox-dev, 2026-12-10 (three migrations) and 2026-12-15 (migration 0049, the comparison
 `identical`), each by the Tech Lead ("What sandbox-dev runs"). Both commands are also tested with stand-ins for
 wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.ts`). `deploy:env`'s tag, made and
-pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
-real env yet.
+pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself ran on sandbox-dev on
+2026-12-18, from the deploy console's Deploy button ("What sandbox-dev runs").
 
 **Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below; phase 3
 adds the contract's **Build** and **Check**, "Build and Check from the console" below, and, started with `--sign`, its
@@ -3874,7 +3874,7 @@ shown.
    asks for it without echoing; never pass a key on a command line, so never `--private-key`.) Later, the address again:
    `cast wallet address --account hana-evm-deployer` (asks for the password).
 2. **Fund it from a Base Sepolia faucet**: Base's list of faucets (docs.base.org, "Network faucets"; Coinbase's
-   Developer Platform faucet is one), to the address from step 1. 0.01 test ETH is far more than the two deploys
+   Developer Platform faucet is one and needs a Coinbase developer account), to the address from step 1. 0.01 test ETH is far more than the two deploys
    cost. Check:
    ```sh
    cast balance <deployer address> --rpc-url https://sepolia.base.org --ether
@@ -4694,11 +4694,15 @@ note's contract on the chain ("Harmless notes" below).
 ### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
 
 The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
-engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and no
-build can take it today:** Base and Sonic mainnet's Permit2 pins are on `PERMIT2_PINS_AWAITING_TECH_LEAD`, and the page
-build (`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
-(`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
-(`evmMainnetPreviewPinProblems`) each refuse a block naming a chain whose pin awaits, or has none. Without the block the
+engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and
+no code gate remains in front of adding it:** Base and Sonic mainnet's Permit2 pins were re-derived by the Tech Lead on
+2026-12-22 and are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the page build (`packages/web/scripts/gen-envs.ts`
+`mainnetPreviewProblems`, `awaitingPinProblems`), `gen api` (`apps/api/scripts/pages-wrangler.ts`
+`evmMainnetPreviewGenProblem`) and deploy:env's pre-flight (`evmMainnetPreviewPinProblems`) all take a valid block for
+either chain (they still refuse one naming a chain whose pin awaits or has none, and outside a testnet
+`local*`/`sandbox*` env). Switching it on is a people's step, in order: a person's probe run on both providers of each
+chain ("Adding a chain to the preview"), then a reviewed manifest change adding the block, then a deploy. Nothing in
+the code stops that manifest edit, so the review of it is the gate. Without the block the
 window previews no mainnet request, fetches nothing for one, and `/approve`'s CSP names no EVM mainnet provider.
 
 With the block, the window previews a request only when all three hold: the build has the block and is a testnet dev
@@ -4732,8 +4736,8 @@ checks this on the committed code, `scripts/test/fixtures/permit2-code.json`).
 | Base Sepolia (84532) | `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9ebe` | `sepolia.base.org`, `base-sepolia-rpc.publicnode.com`, `base-sepolia.drpc.org` | `base-sepolia.blockscout.com` (the same) |
 | Arbitrum Sepolia (421614), a candidate: **awaiting the Tech Lead's re-derive** | `0x055d90ff6146107f315c7c306b841138ec59c541a8e4e04df787c38ce400a1e4` | read on 2026-12-16 from `sepolia-rollup.arbitrum.io/rpc`, `arbitrum-sepolia-rpc.publicnode.com`, `arbitrum-sepolia.gateway.tenderly.co` (and four more in the design study) | Sourcify (`sourcify.dev`, a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; `arbitrum-sepolia.blockscout.com`'s API answered 403) |
 | Sonic testnet (14601), a candidate: **re-derived by the Tech Lead on 2026-12-21** (below) | `0x87480a3e373d1c2f4029c4a51f60206bd2113b2c18d437ce0a3047ca599cdfc7` | read on 2026-12-21, after its deploy ("Sonic testnet (14601)" below), from `rpc.testnet.soniclabs.com`, `rpc.testnet.soniclabs.network`, `sonic-testnet.gateway.tenderly.co` | none: Sourcify had no verified copy for 14601 on 2026-12-21, so the check is the byte comparison with Base Sepolia's pinned code (only the two immutables differ) and the deploy transaction's input being Sepolia's |
-| Base mainnet (8453), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
-| Sonic mainnet (146), the staff mainnet demo's: **awaiting the Tech Lead's re-derive** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Base mainnet (8453), the staff mainnet demo's: **re-derived by the Tech Lead on 2026-12-22** | `0xa67739abc3ede9dbdc0491636c67d6a14ac07fab9030c3f509b1eb7b11dff8ed` | read on 2026-12-21 from `mainnet.base.org`, `base-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
+| Sonic mainnet (146), the staff mainnet demo's: **re-derived by the Tech Lead on 2026-12-22** | `0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c` | read on 2026-12-21 from `rpc.soniclabs.com`, `sonic-rpc.publicnode.com` (9,152 bytes, equal) | Sourcify (a `match` as `src/Permit2.sol:Permit2`, solc 0.8.17; an agent's check) |
 
 Re-derived by the Tech Lead on 2026-12-15, on their own machine with the commands below: Sepolia's three providers
 and `eth-sepolia.blockscout.com` (verified `Permit2`, `src/Permit2.sol`) printed its pin; Base Sepolia's
@@ -4825,10 +4829,12 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 `0x7cfdbc9621d14c9533bce019f4067f23384e31cf5946ddf09a6b13504810d1f3`. 14601 then left
 `PERMIT2_PINS_AWAITING_TECH_LEAD` in a reviewed change.
 
-**Base and Sonic mainnet's pins (the staff mainnet demo's) await the Tech Lead's re-derive.** Committed so the probe can
-check the providers' code (Base and Sonic mainnet); neither chain is in
-`PREVIEW_CHAINS` or the manifest's list, so no build, deploy or window takes them, and both are on
-`PERMIT2_PINS_AWAITING_TECH_LEAD`. A test checks that their committed code (`permit2-code.json`) is the test networks'
+**Base and Sonic mainnet's pins (the staff mainnet demo's): re-derived by the Tech Lead on 2026-12-22.** Committed so
+the probe can check the providers' code (Base and Sonic mainnet); neither chain is in `PREVIEW_CHAINS` (the test
+networks' table), and both are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the probe's Permit2 line reads `Permit2: the
+known code (…)` and the build, `gen api` and deploy:env no longer refuse an `evm.mainnet.preview` block for its pin.
+That switches nothing on: no manifest has such a block; adding one (after a person's probe run on both providers) is
+the switch-on step. A test checks that their committed code (`permit2-code.json`) is the test networks'
 Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above (read-only mainnet calls, no key), every Base line must print `8453` and its pin, every Sonic line `146` and its:
 
@@ -5017,11 +5023,11 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
 ```
 
 For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
-simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
-awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`
+(the pin is re-derived), and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
-Nothing in any env switches the preview on for 8453 or 146: the manifest's list, the build and the window refuse them.
+Nothing in any env switches the preview on for 8453 or 146: no manifest has `evm.mainnet.preview`, and the `evm.preview` list refuses both.
 
 #### Sonic mainnet (146), the staff mainnet demo's
 
@@ -5045,8 +5051,7 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --orig
 
 A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
 16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
-at least one real transfer charged for its unused gas; `Permit2: the pinned code (…), awaiting the Tech Lead's
-re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
+at least one real transfer charged for its unused gas; `Permit2: the known code (…)` (the pin is re-derived); and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
@@ -6490,8 +6495,9 @@ Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and 
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
 chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
-keeps its token out (today none: S alone). The block is refused today by the page build,
-`gen api` and deploy:env, since 146's Permit2 pin awaits the Tech Lead's re-derive. Swaps from Sonic that pay out on
+keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
+146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. No manifest has it: Sonic is
+still on in no env until someone adds the block (after a person's probe run on both providers). Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
 comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
 book), every swap with S or wS on either side is refused ("The demo can’t value this, so it won’t sign it", D1216): with
@@ -6505,20 +6511,22 @@ the fee at its most, under the same $9.99 cap. Before it, the user approves the 
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
 Sonic". That approval is Sonic's USDC only and counts in full (unlimited is over the cap; 0 is allowed); another token,
 or anyone else's wallet, is refused. One move per request: any other `route` (two bridges, a swap through the router) is
-refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC moved
-from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (today it awaits Circle's page check), so today every USDC bridge to or from Sonic is
-refused, even with the switch.
+refused. Sonic → Solana or Sui and Solana or Sui → Sonic stay refused with the switch on. Both need Sonic's USDC on
+`KNOWN_TOKENS` and off `KNOWN_TOKENS_AWAITING_TECH_LEAD`: listed since the Tech Lead's check of 2026-12-22 (Circle's
+page, row "Sonic"), so with the switch on they are read; without it, refused.
 
-**The USDT bridge: built, behind the same switch, waiting for three issuer pages.** USDT moves the same way through
+**The USDT bridge: built, behind the same switch.** USDT moves the same way through
 Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
 the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
 a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
 says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
 Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (as USDT, 6 decimals, at
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
-swaps included. To switch USDT on, for each row: the Tech Lead names the issuer and records its
-own page for that address, then the row moves to `KNOWN_TOKENS` in a reviewed change (or is deleted, and USDT stays
-out). Today all three await, so every USDT request is refused.
+swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
+(Bridged)"), Base's and Arbitrum's from Sodax's published package `@sodax/types` 2.4.0, by the Tech Lead's exception for
+tokens used only in Sodax routes (neither Tether nor Base publishes Base's address; Tether's page doesn't list
+Arbitrum's, and USDT0's page that does now redirects to a domain that couldn't be explained). So with the switch
+on, USDT requests are read; without it (today, in every env), refused.
 
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
@@ -11519,11 +11527,11 @@ own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/veri
   itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
   first complete live run confirmed that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
-- **The test app** (setup by hand, below): not built yet.
+- **The test app**: set up once, by hand (below).
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 
-Needs: the mailbox from the plan (an AgentMail inbox with a read-only key for that one inbox in
+Needs: staff access to sandbox-dev's admin portal, the mailbox from the plan (an AgentMail inbox with a read-only key for that one inbox in
 `.secrets/sandbox-dev/live-smoke/mailbox.json`, done), `apps/api/wrangler.jsonc` written by `gen sandbox-dev`, and
 Cloudflare access for sandbox-dev's account (`CLOUDFLARE_ACCOUNT_ID` pinned, "sandbox-dev Cloudflare account"). Run
 every command from the repo root. Use the inbox's address wherever `<inbox address>` appears; it is not a secret, but
@@ -11536,46 +11544,63 @@ and no on-chain step. `apps/api/src/origins.ts` allows a loopback origin only wh
 meets both. The origin is an ordinary staff proposal: sandbox-dev's `appChangeDelayMs` is 60 s, and the admin Worker's
 next 5-minute notice run announces it. Stop and ask if any of these fails:
 
-- `app:create` refuses the origin (`originProblem`: plain `http` is allowed only for loopback on a test scope in a dev
+- "Create an app" refuses the origin (`originProblem`: plain `http` is allowed only for loopback on a test scope in a dev
   env). It means the scope is not a test scope or the env is not a dev env: do not change the scope, stop.
-- `app:create` refuses the scope (not on chain, or it was moved to an organisation less than `appChangeDelayMs` ago,
-  or `s2` has been marked for per-app User IDs and refuses staff origins: "Per-app User IDs in practice"). Stop.
+- "Create an app" refuses the scope (not on chain; it belongs to another organisation; an owner of it on chain is not an
+  owner of the organisation; or it was moved there less than `appChangeDelayMs` ago), or the organisation has no
+  security contact. Stop.
+- `s2` is marked as shared by several partners' apps: a web address staff add then waits for a second person. Stop.
 - The app's origin never comes into force (step 2 below): the admin Worker is not announcing. Stop.
 
-1. **Create the app** (name "Live smoke", only origin `http://localhost:5176`; the precedent is Stamp Trail's
-   `app:create`, "Stamp Trail"):
+1. **Create the app** on the staff admin portal, not with the CLI: `s2` belongs to an organisation other than Legacy, so
+   `app:create --org org_legacy` answers "Scope s2 belongs to …, not org_legacy". Find that organisation: the CLI
+   prints `org=` for each app, so read it on an `s2` app (the demo's):
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:create --org org_legacy --name "Live smoke" \
-     --scope s2 --environment test --origin http://localhost:5176 --remote
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
 
-   It prints the app id (`app_…`) and the `pk_test_…` key (public, not a secret). In your shell, never in a file in
+   Open `<admin origin>/orgs/<that org id>` (`<admin origin>` is `admin.origin` in `envs/sandbox-dev.json`). Under
+   **Apps**, press **Create an app**, fill in the form and press **Create app**:
+
+   | Field | Value |
+   |---|---|
+   | Scope id | `s2` |
+   | Environment | Test |
+   | App name | `Live smoke` |
+   | Allowed origins | `http://localhost:5176` |
+
+   It shows the app id (`app_…`) and the `pk_test_…` key (public, not a secret). In your shell, never in a file in
    the repo:
 
    ```sh
    export HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_…
    ```
 
-2. **Wait for the origin, then check it.** About 6 minutes at most (the notice run, then 60 s):
+2. **Wait for the origin, then check it.** It comes into force in a few minutes, about 6 at most (the notice run, then
+   60 s):
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
 
-   "Live smoke" shows `pk_test_`, scope `s2`, `active`, and `http://localhost:5176` in force (not pending), and no
-   other origin. If it stays pending after 10 minutes, stop.
+   "Live smoke" shows `pk_test_`, scope `s2` and `active`. Until the address is in force it shows only as
+   `pending … origin_add http://localhost:5176`, with "not announced" and later "in force from <time>". Done when
+   `origins:` lists `http://localhost:5176` and nothing else (the `pending` line may still show after that time). If
+   `origins:` is still empty after 10 minutes, stop.
 
-3. **Turn email sign-in on.** No admin command sets sign-in methods, so for a Legacy app on a dev env it is the direct
-   D1 update, as for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's
-   own setting is enough:
+3. **Turn email sign-in on.** No admin command sets sign-in methods, so on a dev env it is the direct D1 update, as
+   for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's own setting is
+   enough:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # google,email
    ```
 
-   Email alone, not `google,email`: the test identity only signs in by email, and Google refuses automated browsers.
+   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
+   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
 
@@ -11583,32 +11608,39 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    corepack pnpm --filter @hana-id/live-smoke dev      # http://localhost:5176
    ```
 
-   Open it in Chrome, choose email sign-in, type `<inbox address>` exactly (the issuer's identity is over the exact
+   Open it in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
+   `<inbox address>` exactly (the issuer's identity is over the exact
    address, `+tag` kept, so the runner must always use this same one), and read the 6-digit code from the inbox (the
    AgentMail console). Limits: 5 codes per 15 minutes per mailbox on sandbox-dev. The wallet exists once the vault
    shows the signed-in state. It is the identity of this address on scope `s2`: the same wallet this address would have
    on the public demo.
 
-5. **Read the wallet's EVM address** (read only; the wallet directory fills after the sign-in):
+5. **Note the wallet's EVM address.** The signed-in test calls page shows it (`0x…`, the same on Base Sepolia and
+   Sepolia). To check it from the directory too (optional, read only; it fills after the sign-in):
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev user:find --remote --email '<inbox address>'
    ```
 
-   The line "EVM" is the `0x…` address (the same on Base Sepolia and Sepolia). Check it on the explorer
+   The `evm` line under `wallets` (of the account on scope `s2`) is the same address. Check it on the explorers
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
-6. **Fund it, once, by hand.** About 0.01 test ETH on each chain is plenty: enough that a preview of
-   the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address don't read "would fail". Nothing is spent:
-   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 300 000 gas at 1 gwei
-   (0.0003 ETH) for the deposit (Sepolia needs 134 169 gas for it, Base Sepolia 45 246, measured 2026-12-22), and 1 wei
-   plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
-   creates no account):
-   - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
+6. **Fund it, once, by hand.** About 0.001 test ETH on each chain is enough for the test (ten of Coinbase's claims, or
+   one of a larger faucet): enough that a preview of the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address
+   don't read "would fail". Nothing is spent: every call is signed and thrown away, never sent. The most one window
+   needs is 1 wei plus 300 000 gas at 1 gwei (0.0003 ETH) for the deposit (it costs 134 169 gas on Sepolia and 45 246 on
+   Base Sepolia, measured 2026-12-22), and 1 wei plus 0.000021 ETH for the plain send. The test wallet holds 0.05 on
+   each. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent creates no
+   account). Paste only the address: connect no wallet, pay nothing.
+   - Base Sepolia (84532), from Base's list (docs.base.org, "Network faucets"):
+     - Coinbase Developer Platform: needs a Coinbase developer account, on its page and by its API
+       (docs.cdp.coinbase.com/faucets/introduction/quickstart); 0.0001 ETH per claim.
+     - QuickNode (faucet.quicknode.com/base/sepolia): Base's page says it wants a small mainnet balance.
+     - Chainstack (faucet.chainstack.com): needs a sign-in.
    - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or
      the proof-of-work faucet sepolia-faucet.pk910.de (no account).
 
-   Faucets often give less than 0.01 at a time: repeat once or twice, then check:
+   Then check:
 
    ```sh
    cast balance <wallet 0x address> --rpc-url https://sepolia.base.org --ether
@@ -11619,7 +11651,7 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
 7. **Record it** (no secrets) in the `docs/verified` note of the branch that does the next piece, one line under
    this doc: the app id (`app_…`), the scope (`s2`), the date, the wallet's `0x…` address, the two funding
-   transactions (hashes) and the balances read, and "origin in force, `login_methods` `email`". The key
+   transactions (hashes) and the balances read, and "origin in force, `login_methods` `google,email`". The key
    (public, but kept in the shell), the inbox address, the mailbox key and the code never go in the note or the repo.
 
 ## Browser tests (`apps/e2e`, Playwright)
@@ -15669,16 +15701,15 @@ login on your machine and no token.
   the moment after a busy spell longer than that fails with ECONNRESET (run 50935261778: `apps/e2e/test/stack.test.ts`
   got 502 `near_unavailable` from the API's read of the mocked chain, about 5 s after the read before it; `apps/e2e/README.md`
   "Idle connections").
-- **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
-  to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
-  up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. A green CI run on a
+- **CI: on since 2026-12-21** (D857, amending D387; D1200, D1203). The workflow was disabled in GitHub on 2026-11-05
+  to save billed minutes while the repository was private (D387). The repository is public now, `ci.yml` is set up to
+  cost nothing, and the Tech Lead has enabled it again. `pnpm verify` (next bullets) stays the rule before a merge with
+  CI on as well. A green CI run on a
   PR that touches `.github/` or `scripts/ci-changes.mjs` proves nothing until that diff is read (the PR runs its own
   copy of the workflow and of the script that picks the jobs), and `pnpm verify` stays the merge gate. Before CI
   becomes a required check, CODEOWNERS must cover those two paths (it does today: `/.github/` and `/scripts/`). **D1200 (2026-12-21,
   amending D985): hosted CI goes back on.** The Tech Lead changed the three Actions settings and checked the $0 budget
-  on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8); the workflow itself is still `disabled_manually` until they
-  enable it, so until then the paragraph above holds. D1200 also moves batch checks to the Mac mini over SSH (the
+  on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8), then enabled the workflow. D1200 also moves batch checks to the Mac mini over SSH (the
   laptop as fallback; `verify --full` before a deploy stays on the laptop, where the deploy stamp is). The mini is fully
   set up (Homebrew's `xz` for its near-sandbox lanes, 2026-12-21; a full check there took 14m17s against the laptop's
   28m10s), and batch checks run there; the laptop only when the mini can't be reached, and then the Tech Lead is told.

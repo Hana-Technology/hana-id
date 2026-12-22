@@ -3,7 +3,7 @@
 // Arbitrum, each showing the demo's bridge line with "USDT" (Arbitrum's token too) and previewed on the network it is
 // signed on; the approval before a bridge from Sonic names its spender "your Sodax wallet on Sonic". The three USDT rows
 // (Sonic's, Base's and Arbitrum's) are moved here from the list awaiting the Tech Lead to Journear's list, as their
-// checked rows will be; with today's lists the window reads none of it (mainnet-demo-sonic-bridge-window.test.ts).
+// checked rows now are; while held, the window reads none of it (mainnet-demo-sonic-bridge-window.test.ts).
 // Nothing here touches a network.
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
@@ -16,8 +16,9 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../core/src/known-tokens.ts')>();
-  // The three USDT rows off the awaiting list and onto Journear's list, as the Tech Lead's checks of them will move them.
+  // The lists as before the Tech Lead's check of 2026-12-22 (the six rows awaiting again), so this file moves its rows itself.
+  const original = (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>());
+  // The three USDT rows off the awaiting list and onto Journear's list, as the Tech Lead's checks of them did.
   const rows: Record<number, string> = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
   const awaiting: Record<number, Record<string, unknown>> = {};
   const listed: Record<number, Record<string, unknown>> = { ...original.KNOWN_TOKENS.evm };

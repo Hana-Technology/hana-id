@@ -406,12 +406,14 @@ describe('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`) on /app
     for (const x of MAINNET_RPC_ORIGINS) expect(originsOf(real), x).not.toContain(x);
   });
 
-  it('with today’s pins the block is refused: Base mainnet’s pin awaits the Tech Lead, so no config is written', () => {
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(8453);
-    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
-    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, pins)).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
+  it('while Base mainnet’s pin awaits the Tech Lead the block is refused, so no config is written; with today’s pins (re-derived 2026-12-22) it is taken', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(8453);
+    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();
+    const held = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [...PERMIT2_PINS_AWAITING_TECH_LEAD, 8453] };
+    expect(evmMainnetPreviewGenProblem(on, held.permit2Pins, held.permit2Awaiting)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, held)).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
     const dir = tmp();
-    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, pins)).toThrow(/chain 8453 awaits/u);
+    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, held)).toThrow(/chain 8453 awaits/u);
     for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
   });
 

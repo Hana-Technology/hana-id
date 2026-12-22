@@ -2,7 +2,7 @@
 // and the plan read every app write starts with. Every org-facing query has `WHERE org_id = ?`: org A asking for org
 // B's app is `not_found`, exactly like an app that doesn't exist.
 import type { AppDetail, AppSummary, GuardedChange } from '@hana-id/console-core';
-import { type SignInMethods, autoApproveRefused, googleMaybeUsedSql, originDisplay, scopeLoginMethods, scopeLoginMethodsSql } from '@hana-id/console-core';
+import { type ScopeSignIn, type SignInMethods, autoApproveRefused, googleMaybeUsedSql, originDisplay, scopeLoginMethods, scopeLoginMethodsSql } from '@hana-id/console-core';
 import { NOT_YET, type Writer, refuse, refuseReplay, replayRow } from './cas.ts';
 import type { HotDb } from './db.ts';
 import { tokenMethodsSetting } from '../login-methods.ts';
@@ -57,7 +57,8 @@ export interface OriginRow {
  * never deleted while it lives). Read in the app's own row, so no extra read.
  */
 const DETAIL_EXTRA = raw(`a.partner_bit_by AS partner_bit_by,
-  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by`);
+  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by,
+  EXISTS (SELECT 1 FROM apps oa WHERE oa.scope_id = a.scope_id AND oa.id != a.id AND oa.deleted_at IS NULL) AS other_apps`);
 
 /** An app's detail: one batch of four indexed reads (the app, its origins, its open changes, its keys). */
 export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number; canAddGoogle?: boolean } = {}): Promise<AppDetail> {
@@ -98,6 +99,7 @@ export async function storedMainnetDemo(db: HotDb, appId: string): Promise<boole
 export interface DetailExtra {
   partner_bit_by?: 'member' | 'platform' | null;
   first_key_by?: string | null;
+  other_apps?: number;
 }
 
 export async function detailView(
@@ -134,6 +136,7 @@ export async function detailView(
     // D919: the User ID the app gives its users ('app': its own; anything unexpected is shown as its own too, the
     // stricter reading, as the token mint refuses it).
     userIds: row.user_ids === 'scope' ? 'scope' : 'app',
+    ...(row.other_apps === 1 ? { otherAppsOnWallet: true as const } : {}),
     // D930: the platform key that created it (a platform-created app), and who holds the partner bit while it is set
     // (a bit set before migration 0033, with no holder recorded, reads as a member's, as the writers read it).
     ...(row.created_by_kind === 'platform' && typeof row.first_key_by === 'string' && row.first_key_by.startsWith('pkc_') ? { createdByKey: row.first_key_by } : {}),
@@ -164,6 +167,16 @@ export async function listChanges(db: HotDb, orgId: string, beforeSeq: number | 
   const before = beforeSeq === undefined ? raw('1') : q`seq < ${beforeSeq}`;
   const rows = await db.all<AppChangeRow>(q`SELECT ${raw(APP_CHANGE_COLUMNS)} FROM app_changes WHERE org_id = ${orgId} AND ${before} ORDER BY seq DESC LIMIT ${limit}`);
   return rows.map(appChangeView);
+}
+
+/** What the console needs to know before Google is let into, or taken from, one of the org's scopes: one read, no chain. */
+export async function scopeSignIn(db: HotDb, orgId: string, scopeId: string, addGoogle: boolean): Promise<ScopeSignIn> {
+  const r = await db.first<{ methods: string; used: number }>(
+    q`SELECT ${raw(scopeLoginMethodsSql('s.scope_id'))} AS methods, ${raw(googleMaybeUsedSql('s.scope_id'))} AS used FROM scopes s WHERE s.scope_id = ${scopeId} AND s.org_id = ${orgId}`,
+  );
+  if (!r) return refuse('not_found', 'No such scope');
+  const methods = scopeLoginMethods(r.methods);
+  return { methods, googleMaybeUsed: r.used !== 0, canAddGoogle: addGoogle || !methods.includes('email') };
 }
 
 /** App `a`'s scope: the other apps' `login_methods` as a JSON array, and 1 unless nobody has ever signed in there. */

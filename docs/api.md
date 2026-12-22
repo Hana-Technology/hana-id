@@ -509,7 +509,8 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
    `503 issuer_key_pending` + `retry-after: 30`, `401 token_stale`, `502 near_unavailable`, `403 login_method_disabled` for an app whose
    `login_methods` doesn't list `email`, `503 config_unavailable`). A Google token: RS256 against Google's JWKS, `iss` → provider, `exp` + 60 s skew: `401 invalid_token`, `400 unsupported_issuer`,
    `400 token_expired`, `503 issuer_keys_unavailable` (`verifyIdToken`, `packages/oidc`); an `exp` that isn't a
-   finite number is `401 invalid_token`. `email`, `email_verified`, `iat`, `hd`, `azp`, `amr` and `auth_time` are
+   finite number is `401 invalid_token`. Once verified, `403 login_method_disabled` for an app whose `login_methods`
+   doesn't list `google`, whatever its scope takes on chain (D1228; the gate's own row, no extra read). `email`, `email_verified`, `iat`, `hd`, `azp`, `amr` and `auth_time` are
    not read, and one of the wrong JSON type is ignored, not refused (D201). A valid signature's `kid` is recorded once per isolate after the
    response (`issuer_key_observations.first_token_ms`, here and on `/v1/login`; the kid only, never the token).
 2. Claim allow-list, always (D271; a Google token only, an email token is held to its own claims):
@@ -2792,7 +2793,7 @@ No app key. `{"method", "args"}` only, `args` exactly as the contract takes them
 | 409 | `shared_login_disabled` / `last_client` | `disable_shared_login` |
 | 400 / 409 | `invalid_client_proof` / `client_registered`, `shared_client` | `AddClient`: the proof's signature, its `(provider, aud)`, and its nonce = `client_proof_nonce(signer, scope_id, action_nonce)` |
 | 409 | `shared_login_enabled` | `SetAllowShared` already on |
-| 409 | `google_not_available` | `SetAllowShared`, or `AddClient` of a Google client, for a scope whose apps (not deleted, at least one) are all email only, without `ADD_GOOGLE_TO_EMAIL_ONLY` (D1228) |
+| 409 | `google_not_available` | `SetAllowShared`, or `AddClient` of a Google client, for a scope with an email-only app (not deleted), whatever its other apps offer, without `ADD_GOOGLE_TO_EMAIL_ONLY` (D1228) |
 | 400 | `token_has_pii` | the `auth` token or the `client_proof` has a claim outside the allow-list (`data: {claim}`, D274) |
 | 409 | `token_used` | this exact token was reserved before |
 | 503 / 502 | `issuer_keys_unavailable` / `near_unavailable` | JWKS / chain read failed |
@@ -3029,6 +3030,7 @@ take `system` only (the crons). Any other actor is `forbidden`. The console's me
 | `ConsoleRpc` method | What it does |
 |---|---|
 | `listApps`, `getApp`, `listChanges` | The org's apps (summaries; `pendingChanges` counts only changes not yet in force, D701; `sharedScope` since D925, the scope is marked shared, which the Users screen reads to offer its owners the search across apps), one app in detail (origins with their ASCII and decoded forms and `idn`, settings in force, and (D915) `sharedScope` (the scope is marked shared), `createdByKind` (`hana` or `platform`) and `sharedWallet` (either: no auto-approve policy, and the screens hide the policy editor), open changes with the status in force now: a `pending` change whose `active_from` has passed is answered `active` before the hourly job records it, and of two `policy_set` changes in force only the latest by `active_from` reads `active`, the older `ended`, D701; every key), the org's `app_changes` newest first (`beforeSeq`, `limit` ≤ 200) |
+| `scopeSignIn` (D1228) | `{orgId, scopeId}` → `{methods, googleMaybeUsed, canAddGoogle}`: what each of the scope's apps offers (not deleted), whether anyone may have signed in with Google there (true when unsure), and whether Google may be let in (false with an email-only app there, without `ADD_GOOGLE_TO_EMAIL_ONLY`). One read, no chain; another org's scope is `not_found` |
 | `removeOrigins` | Immediate: the rows go; an `origin_add` in force ends, one not yet in force is cancelled; `origins_version` + 1 |
 | `frameOnlyOrigins` (D934) | `{appId, origins: [1–20], expectedVersion}` → `{version}`; refused `conflict` when it would leave the app no web address that isn't frame-only (`NO_ANYWHERE_ORIGIN`, also in the commit predicate): those web addresses of the app (in force or waiting) work only inside its other web addresses from the next page load: a tightening, immediate, like a removal (no step-up; open in a frozen org; counted by the breaker); `origins_version` + 1; one `origin.frame_only` row (`origins` with `wasInForce`). `bad_request` for one that isn't the app's or the localhost wildcard, `conflict` for one already frame-only. Never the other way: migration 0035 refuses clearing the flag in place; the way back is `removeOrigins` and a new add, which waits as any |
 | `turnOff` (`policy` / `raw_sign` / `email`) | Immediate: the columns cleared, pending values dropped, the guarded changes ended or cancelled; `settings_version` + 1; nothing on → no write. `email` is `conflict` for an email-only app, for an app whose scope takes no Google on chain, and for an app whose scope has another app with email ("Sign-in methods", below) |
@@ -3151,13 +3153,27 @@ the console's server and the staff CLI; each refusal is `conflict` with its sent
   would add Google doesn't count. When the chain can't be read, `updateSettings` is `near_unavailable` and the staff CLI
   refuses; `turnOff`, the emergency stop, waits at most 3 s for it and goes on.
 - **Apps on one scope**: an app whose scope's other apps offer the same can't change alone (staff change them together:
-  `app:settings --login-methods`). Where they already differ, email may be added, and never taken from one app while
-  another has it. An app alone on its scope is unaffected.
+  `app:settings --login-methods`). Where they already differ, email may be added, never taken from one app while
+  another has it, and no app goes email only while another offers Google. An app alone on its scope is unaffected.
 - **A new app** offers what the scope's other apps offer (everything, where they differ). The first app of a scope gets
   `email` when the scope has our email client and takes no Google, `google,email` with our email client and Google,
   else `google`. The platform's create reads no chain: with no app left it offers what the deleted ones did.
 - The commit repeats what was read (the other apps' methods, and for Google off that still nobody signed in), so a race
   is `version_conflict`.
+
+**`googleRemovalWarning` (D1228).** What an owner must be told before the last Google sign-in leaves a scope's wallet
+settings: its one Google client removed, or shared login turned off. The console's server answers it in
+`GET /api/orgs/:org/scopes/:scope`, and in the `decoded` of an `owner_action` that removes a Google client or turns shared
+login off. One value, so a page can never show two warnings:
+
+| Value | True when | Warning |
+|---|---|---|
+| `"stops_all_sign_in"` | The scope has no email client, or none of its apps offers email: nobody could sign in | "This stops all sign-in, email too." |
+| `"locks_out_google_users"` | Email goes on, but someone may have used Google there, or one of the apps offers Google alone | "People who use Google to sign in will be locked out. Turning it back on can take 24 hours." |
+| `null` | Another Google client or shared login stays, there is no Google to take, or nobody ever signed in and every app offers email | none |
+
+It never blocks: a misused client must be stoppable at once. When the API doesn't say what the apps offer, someone may
+have used Google. A passkey is no way left, since it is offered only beside Google.
 
 **Breaker and budget (`changes/guard.ts`, object `console-rpc`).**
 - **Budget: two classes that never charge each other (D937).** Every member call first takes its cost
@@ -4566,7 +4582,7 @@ any other write is `403 org_frozen`. Each ConsoleRpc write writes an outcome `au
 | `POST /api/orgs/:org/platform-keys/:keyId/revoke` (D918) | `{reason?}` → `{key}` | `revokePlatformKey` (immediate; a kill switch); `platform_key.revoked` | ✓ |
 | `POST /api/orgs/:org/platform-keys/:keyId/cancel` (D918) | `{}` → `{key}` | `cancelPlatformKey` (a waiting key); `platform_key.cancelled` | ✓ |
 | `POST /api/orgs/:org/scopes/:scope/execute` | `{changeId}` → `{status, nearTx?}` (`422` with the relay's `code` when the contract refuses) | `ownerAction(execute_change)` (no token: anyone may execute a matured change); `owner_action.executed` | — |
-| `GET /api/orgs/:org/scopes/:scope` (viewer) | → `{scope: {id, actionNonce, allowShared, clients, owners, pending}, drift: {hasDrift, missingOnChain, notOrgOwners, unknownOnChain}, youAreOnChainOwner, emailOnly, now}` (`emailOnly`: the scope takes no Google sign-in on chain and its apps, not deleted, offer email alone, so the page shows nothing about Google; `now`: the Worker's clock that judged each pending change's `executable`, D713) | `get_scope`, uncached; owners as `{kind: "member", userId, email, orgOwner}`, `{kind: "near", accountId}` or `{kind: "other_google"}`, never a `sub` | ✓ |
+| `GET /api/orgs/:org/scopes/:scope` (viewer) | → `{scope: {id, actionNonce, allowShared, clients, owners, pending}, drift: {hasDrift, missingOnChain, notOrgOwners, unknownOnChain}, googleRemovalWarning, youAreOnChainOwner, emailOnly, now}` (`emailOnly`: the scope takes no Google sign-in on chain and its apps, not deleted, offer email alone, so the page shows nothing about Google; `now`: the Worker's clock that judged each pending change's `executable`, D713) | `get_scope`, uncached; owners as `{kind: "member", userId, email, orgOwner}`, `{kind: "near", accountId}` or `{kind: "other_google"}`, never a `sub` | ✓ |
 | `GET /api/orgs/:org/scopes/:scope/client-proof-helper?clientId=` | → the helper page, `Content-Disposition: attachment` | The scope's client-proof nonce at its current `action_nonce`; Google's implicit flow with `scope=openid` (D351) | ✓ |
 | `GET /api/orgs/:org/users?scope&search&cursor`, `GET /api/orgs/:org/users/:userId` (viewer) | → `{users, next?}`, `{user}` | `404` while `USERS_SCREEN` is off (D357). `ConsoleRpc.listUsers` / `getUser` (the wallet directory's), re-shaped field by field: `{userId (u1_…, D346), supportId, scopeId, createdAt, lastSeenAt, accounts: [{kind, status}], wallets: [{chain, address, firstSeenAt, lastUsedAt}], email, name}` (`name`, D714: `{givenName, familyName}` the user shared from Hana Home with one of the org's live apps in the scope, or null; a malformed one drops the row, an older API's missing one reads null) and, for one user, `emails: [{appId, appName, email, sharedAt}]` (D411: only addresses the user shared with the org's apps; a malformed address drops the row, an app name that isn't one display-safe line shows as "Unnamed app"); never a `sub`, an identity key or an unshared address. `search` also takes a full email address (exact, among shared ones). Each user carries `sharedScope` (D925; a missing one reads false) | ✓ |
 | `POST /api/orgs/:org/users/link` (owner, D925) | `{query, purpose: 'panel' \| 'search'}` (strict; `query` 1–64 characters) → `{link}` (`ConsoleRpc.linkUser`'s, rebuilt field by field by `userLinkView`, the audit reference never in it; a malformed answer is `500`) | `404` while `USERS_SCREEN` is off. A viewer is `403 forbidden` by the route matrix, before anything is counted or read. Then (after PR 153's review): the console's own flood limit, 10 a minute a member (`CONSOLE_IP_LIMIT`, key `<env>:console-lookup:<member id>`; `429`, its row written at most once per member per clock hour, read through console migration 0006's index); a frozen org is `403 org_frozen` (the route is not `frozenOk`, and records the refusal); an API without the method (a console deployed first) is `500 internal` "Looking up a person across your apps isn’t available yet. Try again later.". After the RPC, before the answer, the `users.link_view` audit row: `target` the person's audit reference (`lr1_…`, not their ID; null when nothing was found), `app_id` the app whose own code matched, `details` `{by: purpose, kind, of}` or `{by, code}` for a refusal (`not_found`, `ambiguous`, `bad_request`, `rate_limited` once an hour, `org_frozen`, `unavailable`, `forbidden`), outcome `ok`/`failed`; never the code typed. The answer's row is inserted only while the member is an owner now (`ownerNow`), not disabled, within the org's `required_hd` and the org not frozen (read in the insert); when that fails, an unguarded row with no target and `{by, code: 'forbidden' \| 'org_frozen'}` and `403 forbidden` with no data; a row that can't be written `500 internal` and no answer. The API's words for `rate_limited`, `ambiguous` and the panel's `bad_request` are passed on; every other refusal is its code. POST, so no code lands in a URL; a GET of `/users/link` is the user detail's (`404`) | ✓ |
@@ -4944,7 +4960,7 @@ and the run's `cron` `budget` log line:
    `markSecurityEventNotified`; `changesSince(feed.app_changes.seq)` and `StaffRpc.auditSince(feed.audit_log.seq)` →
    one digest per org to its contacts (the alias when it has none), the cursor in `ops.state` moved only past
    accepted rows. A `settings.changed` row with `loginMethods` also gets its own mail to the alias and the org's contacts
-   (`login_methods_changed:<seq>`, `getApp` for the app's name, D444 as amended; for `email` alone it says Google sign-in was turned off); a row that changes nothing else then
+   (`login_methods_changed:<seq>`, `getApp` for the app's name, D444 as amended; for `email` alone it says Google sign-in was turned off; for email turned on in an app with others on its wallet, `getApp`'s `otherAppsOnWallet`, it says to suspend the app or ask Journear; staff's `reason` adds no digest line); a row that changes nothing else then
    leaves the digest. A cursor with no row yet is first set to the source's latest seq without sending anything (D344;
    pages of 500, at most 10 a run, the place kept in `<key>.init` until the end is reached). Skipped: proposals and announcements (the blocking notice covers them), the notices' own audit rows,
    the console's link-cancel row.

@@ -22,6 +22,8 @@ export interface App {
   /** The scope's Google client GET /v1/app hands out, when set (a scope may also hold iOS/Android clients). */
   google_web_client_id: string | null;
   logo_key: string | null;
+  /** The ways to sign in the app offers (login-methods.ts reads the column); here for the refusal of a Google token. */
+  login_methods: string;
   /** The scope's environment (`scopes.environment`): loopback origins and dev-env partner calls only for `test`. */
   environment: Environment;
   /** When the scope saw its first successful login, or null (no user has a key in it yet). */
@@ -77,7 +79,7 @@ const APP_BY_KEY = `${KEY_AND_APP} JOIN scopes s ON s.scope_id = a.scope_id JOIN
         WHERE ${KEY_IN_FORCE}`;
 
 /** `getAppByKey`'s first statement (`appRowByKey`). */
-const APP_ROW_SQL = `SELECT a.id, a.name, a.scope_id, a.org_id, a.plan, a.suspended_by, a.status, a.logo_key, a.google_web_client_id,
+const APP_ROW_SQL = `SELECT a.id, a.name, a.scope_id, a.org_id, a.plan, a.suspended_by, a.status, a.logo_key, a.google_web_client_id, a.login_methods,
               k.key AS publishable_key, s.environment, s.first_session_at, a.first_login_at, a.user_ids, p.per_minute, p.per_day, p.per_ip_minute
          ${APP_BY_KEY}`;
 

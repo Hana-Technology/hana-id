@@ -910,7 +910,7 @@ describe('owner actions: owner relayer pool and shared login', () => {
     await expectRejected({ method: 'propose_change', args: { scope_id: 's1', auth: await oidc(), change } }, 409, 'shared_login_enabled', n);
   });
 
-  it('Google can’t be let into a scope whose apps are email only, until the env’s switch is on', async () => {
+  it('Google can’t be let into a scope with an email-only app, until the env’s switch is on', async () => {
     const n = near();
     const [app, second] = [await seedApp({ scope: 's1' }), await seedApp({ scope: 's1' })];
     const set = (id: string, m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?1 WHERE id = ?2').bind(m, id).run();
@@ -927,15 +927,16 @@ describe('owner actions: owner relayer pool and shared login', () => {
       const on = await shared();
       await materialize(on);
       expect((await call('/v1/owner-actions', { body: on, headers: { 'cf-connecting-ip': ip() }, env: { ADD_GOOGLE_TO_EMAIL_ONLY: 'on' } })).status).toBe(200);
-      // One app there with Google: as before.
+      // One email-only app is enough, whatever the other offers.
       await clearLimiters(await ownerLimiters());
       await set(second.id, 'google,email');
-      expect((await post(await shared())).status).toBe(200);
-      // A deleted app doesn't count.
-      await env.DB.prepare('UPDATE apps SET deleted_at = 5 WHERE id = ?1').bind(second.id).run();
       n.sent.length = 0;
-      await clearLimiters(await ownerLimiters());
       await expectRejected(await shared(), 409, 'google_not_available', n);
+      await expectRejected(await client(), 409, 'google_not_available', n);
+      // A deleted app doesn't count, and with none left that is email only it goes on as before.
+      await env.DB.prepare('UPDATE apps SET deleted_at = 5 WHERE id = ?1').bind(app.id).run();
+      await clearLimiters(await ownerLimiters());
+      expect((await post(await shared())).status).toBe(200);
     } finally {
       await env.DB.prepare("UPDATE apps SET deleted_at = 5 WHERE scope_id = 's1'").run();
     }

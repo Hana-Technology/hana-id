@@ -315,6 +315,8 @@ export const appDetail = appSummary
      * before 0030's build omits it.
      */
     userIds: z.enum(['scope', 'app']).optional(),
+    /** Another app (not deleted) is on the same wallet settings, so their ways to sign in change together; absent: none. */
+    otherAppsOnWallet: z.literal(true).optional(),
     /** D930: the platform key (`pkc_…`) that created the app, for an app the platform created. */
     createdByKey: z.string().regex(/^pkc_[1-9A-HJ-NP-Za-km-z]{12,17}$/u).optional(),
     /**

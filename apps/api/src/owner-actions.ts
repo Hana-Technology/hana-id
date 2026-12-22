@@ -41,10 +41,10 @@ export interface PrecheckOptions {
   console?: boolean;
 }
 
-/** The scope has apps and every one of them (not deleted) offers email alone: nothing there may let Google in yet. */
-async function emailOnlyScope(env: Env, scopeId: string): Promise<boolean> {
+/** An app on the scope (not deleted) offers email alone: nothing there may let Google in yet, whatever the others offer. */
+async function hasEmailOnlyApp(env: Env, scopeId: string): Promise<boolean> {
   const { results } = await env.DB.prepare('SELECT login_methods FROM apps WHERE scope_id = ?1 AND deleted_at IS NULL').bind(scopeId).all<{ login_methods: string }>();
-  return results.length > 0 && results.every((r) => signInMethodsOf(r.login_methods) === 'email');
+  return results.some((r) => signInMethodsOf(r.login_methods) === 'email');
 }
 
 /** `token_has_pii` for a verified token with a claim outside the allow-list, else null (D274). */
@@ -127,7 +127,7 @@ export async function precheckOwnerAction(env: Env, call: ContractCall, now: num
       const change = args.change as { AddClient?: { provider: string; aud: string }; SetAllowShared?: { allow: boolean } };
       if (change.SetAllowShared && scope.allow_shared) return no(409, 'shared_login_enabled', 'Shared login is already enabled for this scope');
       const add = change.AddClient;
-      if ((change.SetAllowShared || add?.provider === GOOGLE_PROVIDER) && !addGoogleOn(env) && (await emailOnlyScope(env, scopeId))) return no(409, 'google_not_available', SIGN_IN_NO_GOOGLE_YET);
+      if ((change.SetAllowShared || add?.provider === GOOGLE_PROVIDER) && !addGoogleOn(env) && (await hasEmailOnlyApp(env, scopeId))) return no(409, 'google_not_available', SIGN_IN_NO_GOOGLE_YET);
       if (add?.provider === EMAIL_PROVIDER) {
         // The scope's email client (D447): the issuer's JWS JSON proof, checked against the published keys and the on-chain signer policy.
         const proof = await verifyEmailToken(env, args.client_proof as string, now, 0);

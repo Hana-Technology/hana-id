@@ -8,7 +8,7 @@ import type { NearRpc } from './near.ts';
 
 type View = Pick<NearRpc, 'view'>;
 
-const scopeAt = async (rpc: View, signer: string, scopeId: string): Promise<{ clients?: unknown } | null> => (await rpc.view<{ clients?: unknown } | null>(signer, 'get_scope', { scope_id: scopeId })) ?? null;
+const scopeAt = async (rpc: View, signer: string, scopeId: string): Promise<{ clients?: unknown; owners?: unknown } | null> => (await rpc.view<{ clients?: unknown; owners?: unknown } | null>(signer, 'get_scope', { scope_id: scopeId })) ?? null;
 
 /** The id the contract gives the next scope it registers. A read that fails throws. */
 export async function nextScopeId(rpc: View, signer: string): Promise<string> {
@@ -33,9 +33,19 @@ export function namedScopeId(clients: unknown): string | null {
   return null;
 }
 
-/** The scope is registered with its email client (our registration went through, whatever failed after it). */
-export async function bornWithEmail(rpc: View, signer: string, scopeId: string): Promise<boolean> {
-  return isEmailClientOf(scopeId, (await scopeAt(rpc, signer, scopeId))?.clients);
+const ownerKey = (o: unknown): string => {
+  const v = o as { Near?: { account_id?: unknown }; Oidc?: { provider?: unknown; sub?: unknown } } | null;
+  return JSON.stringify(v?.Oidc ? ['oidc', v.Oidc.provider, v.Oidc.sub] : v?.Near ? ['near', v.Near.account_id] : o);
+};
+const sameOwners = (a: unknown, b: readonly unknown[]): boolean => Array.isArray(a) && JSON.stringify(a.map(ownerKey).sort()) === JSON.stringify(b.map(ownerKey).sort());
+
+/**
+ * The scope is registered with its email client and exactly `owners`: our registration went through, whatever failed
+ * after it. With other owners it is another person's, registered at the same time under the id ours named.
+ */
+export async function bornWithEmail(rpc: View, signer: string, scopeId: string, owners: readonly unknown[]): Promise<boolean> {
+  const scope = await scopeAt(rpc, signer, scopeId);
+  return scope !== null && isEmailClientOf(scopeId, scope.clients) && sameOwners(scope.owners, owners);
 }
 
 export const staleScopeLine = (named: string, next: string): string => `This registration names scope ${named}, but the next scope is now ${next}: another scope was registered first. It can't go through, and registers nothing.`;

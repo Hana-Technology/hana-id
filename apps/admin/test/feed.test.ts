@@ -68,6 +68,27 @@ describe('the login-methods notice (D444 as amended)', () => {
     expect(mine.find((m) => m.subject.includes('app change'))!.text).toContain('persistence');
   });
 
+  it('a change by the staff CLI, with its reason, is one mail, not a digest line as well', async () => {
+    const { data } = await drain(env);
+    const app = await seedHotApp();
+    await env.HOT_DB.prepare("INSERT INTO app_changes (at, org_id, app_id, scope_id, kind, detail_json, actor_kind, actor_id, request_id) VALUES (?1, ?2, ?3, ?4, 'settings.changed', ?5, 'hana', 'cli:tester', ?6)")
+      .bind(Date.now(), app.org, app.id, app.scope, JSON.stringify({ loginMethods: 'google,email', reason: 'asked by the partner' }), `cli_${uid()}`)
+      .run();
+    const { fake } = await drain(env, data);
+    expect(fake.to(app.contact).map((m) => m.subject)).toEqual([expect.stringContaining('Email login turned on')]);
+  });
+
+  it('turned on for an app that shares its wallet: suspend it or ask us', async () => {
+    const { data } = await drain(env);
+    const app = await seedHotApp();
+    await env.HOT_DB.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan) VALUES (?1, 'Beside', ?2, ?3, ?4, 'active', 'free')").bind(`${app.id}b`, app.scope, app.org, `pk_test_${'B'.repeat(8)}${uid().replace(/[^1-9A-HJ-NP-Za-km-z]/gu, 'x')}`).run();
+    // As two apps that already differed: one may join the other.
+    await env.HOT_DB.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?1").bind(`${app.id}b`).run();
+    await setLogin(app, 'google,email');
+    const { fake } = await drain(env, data);
+    expect(fake.to(app.contact)[0]!.text.replace(/\s+/gu, ' ')).toContain('Several of your apps share this wallet: to stop email sign-in, suspend the app or ask Journear.');
+  });
+
   it('a failed send holds the cursor and the retry reaches only who missed it; the name is optional; a short budget waits', async () => {
     const { data } = await drain(env);
     const app = await seedHotApp();

@@ -14,11 +14,22 @@
   5. Partner staff keep signing in to our console with Google for now, with the line "You use Google to sign in here.
      Your users don't have to." Open: whether the owner needs the console at all in an email-only handover.
   6. "Add Google" stays hidden until the one-wallet fix is live. The handover doesn't wait for that fix.
+  7. Exception to "Google can't be turned off once people have used it" (the Tech Lead, 2026-12-22): on the wallet
+     settings, turning shared Google login off or removing the last Google client stays possible after Google was used, as
+     a safety action (a misused client). The owner is warned and may go on: "People who use Google to sign in will be
+     locked out. Turning it back on can take 24 hours." The sign-in settings keep refusing. Where nothing would be left
+     to sign in with, the warning is "This stops all sign-in, email too." instead: the owner sees the one that is true,
+     never both.
+  8. Apps that share a wallet change their sign-in methods together, accepted for the pilot. The emergency stop for one
+     of them is suspending it. The mail about email turned on says so, only for such an app: "Several of your apps share
+     this wallet: to stop email sign-in, suspend the app or ask Journear."
 - **How this branch applies it.** `email` alone is a value of the app's sign-in methods everywhere they are set. A scope
   can be registered with our email client and nothing else (`scope:register --email-only`), and its apps are then email
   only without anyone choosing it. Google can be turned off only while nothing shows that anyone ever signed in on the
   scope, by any method, and only once the scope takes no Google sign-in on chain. Google can be added to an email-only
-  app only with the manifest's `addGoogleToEmailOnly` on: off in every env. Apps on one scope that offer the same can no
+  app, or let into a scope that has one, only with the manifest's `addGoogleToEmailOnly` on: off in every env. A Google
+  token is refused for an app that doesn't offer Google, whatever its scope takes on chain. Email can't be turned off on a
+  scope that takes no Google. Apps on one scope that offer the same can no
   longer be changed one at a time; staff change them together.
 - **Why.** A partner who only wants email shouldn't meet Google at all. The rules keep one person to one wallet: an email
   wallet can be found again from the address, but a Google wallet has no such record everywhere, so Google can't be taken

@@ -231,6 +231,50 @@ const login = (app: { key: string }, req: unknown, bindings: Partial<typeof env>
 const rootSupportId = (scope: string, provider: string, sub: string): string =>
   supportIdOf(identitySub(Uint8Array.from(atob(env.IDENTITY_SUB_KEY!), (c) => c.charCodeAt(0)), scope, { provider, sub }));
 
+describe('a Google token for an app without Google', () => {
+  const both = async (app: SeededApp, aud: string): Promise<[string, number, unknown][]> => {
+    const out: [string, number, unknown][] = [];
+    for (const [path, req] of [
+      ['/v1/sessions', await sessionBody(app.scope, aud)],
+      ['/v1/login', await loginBody(app.scope, aud)],
+    ] as const) {
+      const res = await call(path, { headers: path === '/v1/login' ? hanaHeaders(app) : appHeaders(app), body: req, env: emailEnv() });
+      out.push([path, res.status, (await body(res)).code]);
+    }
+    return out;
+  };
+
+  it('is refused on /v1/sessions and /v1/login, though its scope takes Google on chain; nothing is relayed', async () => {
+    const { app, aud, near } = await setup('email');
+    expect(await both(app, aud)).toEqual([
+      ['/v1/sessions', 403, 'login_method_disabled'],
+      ['/v1/login', 403, 'login_method_disabled'],
+    ]);
+    expect(near.sent).toHaveLength(0);
+    // Its email sign-in is unchanged.
+    expect((await sessions(app, await emailSessionBody(app.scope))).status).toBe(200);
+  });
+
+  it('an app with Google is unchanged, with email or a passkey beside it or not', async () => {
+    for (const methods of ['google', 'google,email', 'google,passkey', 'google,email,passkey']) {
+      const { app, aud } = await setup(methods);
+      expect(await both(app, aud), methods).toEqual([
+        ['/v1/sessions', 200, undefined],
+        ['/v1/login', 200, undefined],
+      ]);
+    }
+  });
+
+  it('an app with Google whose Google client is not on chain fails as before, not as an app without Google', async () => {
+    const { app, near } = await setup();
+    expect(await both(app, newAud())).toEqual([
+      ['/v1/sessions', 403, 'unregistered_client'],
+      ['/v1/login', 403, 'unregistered_client'],
+    ]);
+    expect(near.sent).toHaveLength(0);
+  });
+});
+
 describe('POST /v1/login with a link (D133)', () => {
   /** Case A: the email identity E has a wallet, the Google identity G none: G joins E's account at once. */
   async function caseA() {

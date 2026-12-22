@@ -141,6 +141,7 @@ export const setSecurityContactsInput = ctx
   .extend({ ...org, emails: z.array(z.string().email().max(254).refine((e) => e === e.toLowerCase(), 'lowercase')).min(1).max(SECURITY_CONTACTS_MAX) })
   .strict();
 export const getSecurityContactsInput = ctx.extend(org).strict();
+export const scopeSignInInput = ctx.extend({ ...org, scopeId: scopeIdInput }).strict();
 export const listScopesInput = ctx.extend({ cursor: scopeIdInput.optional(), limit: limit(500) }).strict();
 export const changesSinceInput = ctx.extend({ seq: z.number().int().nonnegative(), limit: limit(500) }).strict();
 export const securityEventsInput = ctx.extend({ unnotifiedOnly: z.boolean(), limit: limit(500) }).strict();
@@ -178,6 +179,7 @@ export type PendingNoticesInput = z.infer<typeof pendingNoticesInput>;
 export type AckNoticeInput = z.infer<typeof ackNoticeInput>;
 export type SetSecurityContactsInput = z.infer<typeof setSecurityContactsInput>;
 export type GetSecurityContactsInput = z.infer<typeof getSecurityContactsInput>;
+export type ScopeSignInInput = z.infer<typeof scopeSignInInput>;
 export type ListScopesInput = z.infer<typeof listScopesInput>;
 export type ChangesSinceInput = z.infer<typeof changesSinceInput>;
 export type SecurityEventsInput = z.infer<typeof securityEventsInput>;

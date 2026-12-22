@@ -88,6 +88,9 @@ async function emailLogin(popup: Page, to: string): Promise<void> {
 
 const stampEl = (page: Page, id: string) => page.locator(`[data-stamp="${id}"]`);
 
+/** Where the open passport starts on the page, whatever the scroll: it moves when something above it comes or goes. */
+const bookTop = (page: Page) => page.locator('.pp-book').evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+
 /** Nothing of another chain anywhere on the page: no Stellar or EVM address, no such word, in text or attributes. */
 async function expectNearOnly(page: Page): Promise<void> {
   const all = await page.evaluate(() => `${document.body.innerText} ${[...document.querySelectorAll('*')].flatMap((e) => [...e.attributes].map((a) => a.value)).join(' ')} ${document.title}`);
@@ -134,6 +137,9 @@ async function expectReviewedSignatureMessage(window: Page): Promise<void> {
 
 test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature with zero NEAR, then the public passport', async ({ page }, info) => {
   test.setTimeout(150_000);
+  // The whole passport in view: each stamp's notice comes and goes above it, right before the next stamp's click, and on
+  // a scrolled page the browser moves the page back for it when it likes (WebKit on Linux: during that click).
+  await page.setViewportSize({ width: 1280, height: 1800 });
   await newApp(STAMPS_APP);
   const relayer = await routeNearRelayer(page, ['stamps']);
   await recordCspViolations(page);
@@ -182,6 +188,7 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   window = await collectWith(page, 'postcard', window, note);
   await expect(stampEl(page, 'postcard')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
   await expect(stampEl(page, 'postcard')).toContainText(note);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
   // Signature (D807): one click, one window, two approvals back to back. The NEP-413 approval first (the message and
   // the contract as its recipient, shown in the window), then the relayed collect with the proof: a second request,
@@ -309,6 +316,7 @@ test.describe('never retried (D985)', () => {
     // Past the click's transient activation (5 s in Chromium and Firefox, less in WebKit): from here the page can't open
     // a window by itself, as after any await in a real session.
     await page.waitForTimeout(6_000);
+    const top = await bookTop(page);
     await approve(sigWindow);
     await sigWindow.close();
     // The browser won't open a window outside a click: the slot says what is next, with its own button. (Should a
@@ -324,6 +332,9 @@ test.describe('never retried (D985)', () => {
       )
       .toBe('continue');
     await expect(stampEl(page, 'signature')).toContainText('Step 2 of 2: send your signed message to the stamps program.');
+    // Continue appears without moving the passport: a notice above it did, and Linux WebKit scrolled the page back only
+    // during the click below, which then missed the button.
+    expect(await bookTop(page)).toBe(top);
     hold = false;
     // Should no window open, the failure says how the slot and the windows stood: the timeout alone doesn't say whether
     // the click reached the button, or the SDK opened nothing. Still a failure, never a second click.
@@ -427,6 +438,7 @@ test.describe('never retried (D985)', () => {
     await stampEl(page, 'arrival').locator('[data-action="collect"]').click();
     const first = await popup;
     await expect(stampEl(page, 'arrival')).toContainText('Setting up your account… this takes a few seconds the first time.');
+    const top = await bookTop(page);
     // The window closes itself at 8 s; the request then waits behind the vault's launcher, and the slot offers Continue.
     await expect
       .poll(
@@ -438,6 +450,7 @@ test.describe('never retried (D985)', () => {
       )
       .toBe('continue');
     expect(first.isClosed()).toBe(true);
+    expect(await bookTop(page)).toBe(top);
     const nextP = page.waitForEvent('popup', { timeout: 8_000 });
     await stampEl(page, 'arrival').locator('[data-action="collect"]', { hasText: 'Continue' }).click();
     const next = await nextP;

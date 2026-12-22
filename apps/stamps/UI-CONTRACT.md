@@ -19,6 +19,8 @@ which the site sets in `mine` and `public` modes. The rules the site relies on:
   sign-in, except a `continue` slot's (D807): `{ status: 'continue', stage, action }` shows the stage and an enabled
   primary button reading `action` that calls `collect(id)`, synchronously in the click like the others (the site opens
   the Journear Passport window from it). The postcard's field is not shown in that state.
+  The site sends no launcher notice with a waiting approval's `continue` (a notice sits above the passport and moves the
+  slots).
 - `fresh: true` is set in exactly one `update`: the module inks the stamp then.
 - Every string from the view goes into text nodes, never HTML (the page's CSP requires Trusted Types).
 - Relative times in the recent list refresh on `update`: the site calls it at least every 15 s while the tab is

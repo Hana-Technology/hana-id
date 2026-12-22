@@ -9,6 +9,13 @@ import { LIVE_SMOKE_CHAIN_IDS } from './config.ts';
 
 export { LIVE_SMOKE_CHAIN_IDS };
 
+/**
+ * The unknown call's gas limit, on both chains. A first `deposit()` writes a new storage slot, which Sepolia prices far
+ * higher since its gas rules changed: 134 169 gas there, 45 246 on Base Sepolia (eth_estimateGas, 2026-12-22). More
+ * than twice the larger one, so the test run can't fail for want of gas; at 1 gwei a window needs 0.0003 test ETH.
+ */
+export const DEPOSIT_GAS = 300_000;
+
 /** `deposit()`'s selector on WETH9 (keccak-256 of `deposit()`, first 4 bytes). */
 export const WETH9_DEPOSIT_SELECTOR = '0xd0e30db0';
 
@@ -106,8 +113,7 @@ export function callRequests(call: TestCall, self: string): CallRequest[] {
   const fees = { type: '0x2', chainId, nonce: '0x0', maxFeePerGas: quantity(1_000_000_000), maxPriorityFeePerGas: quantity(100_000_000) } as const;
   const tx: TestEvmTx =
     call.kind === 'unknown-call'
-      ? // WETH9 deposit() costs about 45 000 gas; 100 000 leaves room on both chains.
-        { ...fees, gas: quantity(100_000), to: weth9On(call.chainId), value: '0x1', data: WETH9_DEPOSIT_SELECTOR }
+      ? { ...fees, gas: quantity(DEPOSIT_GAS), to: weth9On(call.chainId), value: '0x1', data: WETH9_DEPOSIT_SELECTOR }
       : call.kind === 'plain-send'
         ? // 1 wei to another address: a coin send with a value has an exact card, so the preview checks it in silence.
           { ...fees, gas: quantity(21_000), to: PLAIN_SEND_TO, value: '0x1', data: '0x' }

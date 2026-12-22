@@ -135,7 +135,7 @@ describe.skipIf(!installed)('signInCore against real Playwright (headless Chromi
       log: (l: string) => lines.push(l),
     } as unknown as SignInContext;
     expect(await signIn(page, ctx)).toEqual({ ok: true, address: WALLET });
-    expect(lines.at(-1)).toMatch(/^sign-in: signed in in \d+ s$/u);
+    expect(lines.at(-1)).toMatch(/^sign-in: signed in after \d+ s$/u);
     expect(lines.join('\n')).not.toContain(S.inbox);
     await context.close();
   }, 30_000);

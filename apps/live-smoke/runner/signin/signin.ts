@@ -9,13 +9,13 @@
 //      refused key fails here, before a code is spent, and the ids already there are never taken.
 //   3. On the test calls page (its loopback origin checked), clicks `[data-action="login"]`; in the popup, once it is
 //      on the env's auth origin, types the inbox address and asks for a code.
-//   4. Reads the inbox every 3 s for up to 90 s, through the one call the key allows, for a mail stamped after the code
+//   4. Reads the inbox every 3 s for up to 90 s, with the one call this helper makes, for a mail stamped after the code
 //      was asked for, from the manifest's sender, to the inbox, with the sign-in subject. No resend: a lost mail fails
 //      the run as "provider: mail" (a resend's code could race the first mail's). A 401/403 is the key, a 429 a quota:
 //      either stops at once, never retried.
 //   5. Checks the popup's origin again, discards any trace, types the code and waits for `body[data-state="signed-in"]`.
 //
-// What it says: progress lines in fixed words, and a result whose only text is "signed in in N s" or a failure
+// What it says: progress lines in fixed words, and a result whose only text is "signed in after N s" or a failure
 // reason. The key, the address and the code are redacted from every line it logs and from the result's line, each
 // separately (redact.ts); no screenshot is taken.
 import { AGENTMAIL_HOST, addressOf, codeIn, pickMail, readInbox, type InboxRead } from './agentmail.ts';
@@ -116,7 +116,7 @@ export async function signInCore(page: SignInPage, ctx: CoreContext): Promise<Co
   const log = (line: string) => ctx.log?.(redact(line));
   const done = (alreadySignedIn: boolean): CoreResult => {
     const seconds = Math.round((now() - t0) / 1000);
-    return { ok: true, seconds, alreadySignedIn, inboxReads: reads, line: alreadySignedIn ? 'already signed in' : `signed in in ${seconds} s` };
+    return { ok: true, seconds, alreadySignedIn, inboxReads: reads, line: alreadySignedIn ? 'already signed in' : `signed in after ${seconds} s` };
   };
 
   try {

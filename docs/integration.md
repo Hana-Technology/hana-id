@@ -2924,7 +2924,7 @@ export async function buildSwap(address: string, amount: bigint) {
     quote_type: 'exact_input',
   });
   if (!quote.ok) throw quote.error;
-  const built = await sodax.swaps.createIntent({
+  const built = await sodax.swaps.createIntent<typeof ChainKeys.BASE_MAINNET, true>({
     params: {
       srcChainKey: ChainKeys.BASE_MAINNET,
       dstChainKey: ChainKeys.ARBITRUM_MAINNET,

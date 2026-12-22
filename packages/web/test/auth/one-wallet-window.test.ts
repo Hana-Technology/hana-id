@@ -2,6 +2,7 @@
 // The sign-in window's screens for "one wallet per person" (auth/email-page.ts): what each notice shows, word for word,
 // what each button answers, the leg the window goes on with, and that an app without one method never offers it.
 import {
+  ApiError,
   type FollowNotice,
   type RelayCiphertext,
   decryptRelayPayload,
@@ -17,7 +18,7 @@ import type { EmailApi } from '../../src/auth/email-api.ts';
 import { type EmailPage, GOOGLE_WALLET_TEXT, PASSKEY_GOOGLE_WALLET_TEXT, startEmailPage } from '../../src/auth/email-page.ts';
 import { EMAIL_ENTRY_PREFIX, readEmailContext } from '../../src/auth/email-storage.ts';
 import { EMAIL_PATH } from '../../src/auth/login-page.ts';
-import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
+import { LOGIN_ENTRY_PREFIX, peekLogin, storeLoginEntry } from '../../src/auth/login-storage.ts';
 import { ONE_WALLET_TEXT } from '../../src/auth/one-wallet-text.ts';
 import { SHARE_MARK_PREFIX, markEmailShare } from '../../src/auth/share-handoff.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -41,7 +42,7 @@ const line = () => document.getElementById('one-wallet-text')?.textContent ?? nu
 const submit = (id: string) => (document.getElementById(id) as HTMLButtonElement).closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
 
 type Methods = ('google' | 'email')[];
-function setup(o: { methods?: Methods; method?: 'google' | 'email'; env?: HanaEnv } = {}) {
+function setup(o: { methods?: Methods; method?: 'google' | 'email'; env?: HanaEnv; next?: number; context?: Record<string, unknown>; first?: boolean } = {}) {
   const methods = o.methods ?? ['google', 'email'];
   const clientId = methods.includes('google') ? CLIENT_ID : null;
   const sessionPublicKey = crypto.getRandomValues(new Uint8Array(32));
@@ -56,20 +57,20 @@ function setup(o: { methods?: Methods; method?: 'google' | 'email'; env?: HanaEn
   opener.frames[VAULT_FRAME] = remoteWindow({ parent: opener });
   win.opener = asWindow(opener);
   vaultAcks(opener.frames[VAULT_FRAME] as RemoteWindow, win);
-  storeLoginEntry(win.sessionStorage, relayId, Uint8Array.from(relayKey), NOW, undefined, { followKey: Uint8Array.from(followKey), ...(clientId ? { clientId } : {}), home: relayId, next: 2 });
+  storeLoginEntry(win.sessionStorage, relayId, Uint8Array.from(relayKey), NOW, undefined, { followKey: Uint8Array.from(followKey), ...(clientId ? { clientId } : {}), ...(o.first ? {} : { home: relayId, next: o.next ?? 2 }) });
   const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64url');
   win.sessionStorage.setItem(
     EMAIL_ENTRY_PREFIX + relayId,
     JSON.stringify({
       v: 1,
       createdAt: NOW,
-      c: { pk: PK, appName: 'Partner App', parentOrigin: PARTNER, scopeId: 's1', sessionPublicKey: b64(sessionPublicKey), expiresAtMs, salt: b64(salt), keyIndex: 0, maxUses: 1, nonce, clientId, methods, ...(o.method ? { method: o.method } : {}), emailHint: null, opener: 'partner', vaultFrame: VAULT_FRAME, challengeId: null },
+      c: { pk: PK, appName: 'Partner App', parentOrigin: PARTNER, scopeId: 's1', sessionPublicKey: b64(sessionPublicKey), expiresAtMs, salt: b64(salt), keyIndex: 0, maxUses: 1, nonce, clientId, methods, ...(o.method ? { method: o.method } : {}), emailHint: null, opener: 'partner', vaultFrame: VAULT_FRAME, challengeId: null, ...o.context },
     }),
   );
   const slots = new Map<string, RelayCiphertext>();
   const issuer = {
     start: vi.fn(async () => ({ challengeId: CID, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
-    startLink: vi.fn(),
+    startLink: vi.fn(async () => ({ challengeId: CID, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
     resend: vi.fn(async () => ({ challengeId: CID, expiresAtMs: NOW + 600_000, resendAfterMs: NOW + 30_000 })),
     verify: vi.fn(async () => ({ kind: 'token', idToken: TOKEN, deviceTicket: null })),
   };
@@ -382,5 +383,175 @@ describe('an app without Google', () => {
     expect(s.win.location.assigned).toEqual([]);
     expect(buttons()).toEqual(['Passport Home']);
     expect(pageText()).not.toContain('Google');
+  });
+});
+
+// ---- adding a sign-in to a wallet: the same check, asked of the address being added ----
+
+const LINK_PENDING = 'This sign-in method was added to a wallet recently. It can open the wallet once its waiting period ends.';
+const EMAIL_TAKEN = 'This email already has a wallet here. Use another one.';
+const GOOGLE_TAKEN = 'This Google account already has a wallet here. Use another one.';
+const linkNew = { purpose: 'link_new', commitment: { scopeId: 's1', rootIk: '1a'.repeat(32), epoch: 0, salt: Array(32).fill(7) } };
+const typed = (id: string, value: string) => ((document.getElementById(id) as HTMLInputElement).value = value);
+async function code(s: S): Promise<void> {
+  typed('email-address', 'ada@example.com');
+  submit('email-send');
+  await vi.waitFor(() => expect(s.page.stage).toBe('code'));
+  typed('email-code', '123456');
+  submit('email-verify');
+}
+
+describe('adding a sign-in: why it stopped', () => {
+  it.each([
+    ['google_has_wallet', GOOGLE_TAKEN],
+    ['email_has_wallet', EMAIL_TAKEN],
+    ['link_waits', LINK_PENDING],
+    ['link_try_later', 'Journear couldn’t do this just now. Try again later.'],
+    ['link_try_again', 'Journear couldn’t finish the sign-in. Close this window and try again from the app.'],
+  ])('%s: its line and a Close button', async (stop, text) => {
+    const s = setup();
+    await s.says(2, { t: 'stop', code: stop });
+    await vi.waitFor(() => expect(s.page.stage).toBe('stopped'));
+    expect(h1()).toBe('Sign-in stopped');
+    expect(pageText()).toContain(text);
+    expect(buttons()).toEqual(['Close']);
+    click('stop-close');
+    expect(s.win.closed).toBe(true);
+  });
+
+  it('the stops that were there before the check have no new button', async () => {
+    for (const stop of ['link_pending', 'link_refused', 'api_unavailable']) {
+      resetDom();
+      const s = setup();
+      await s.says(2, { t: 'stop', code: stop });
+      await vi.waitFor(() => expect(s.page.stage).toBe('stopped'));
+      expect(buttons(), stop).toEqual([]);
+    }
+  });
+
+  it('Google’s address needed: Google again or Cancel, never an email sign-in; the answer comes back one notice on, in the kept slots too', async () => {
+    for (const next of [4, 12]) {
+      resetDom();
+      const s = setup({ next });
+      await s.says(next, { t: 'email_consent', reason: 'declined', loginHint: SUBJECT, link: true });
+      await vi.waitFor(() => expect(s.page.stage).toBe('link_choice'));
+      expect(buttons()).toEqual(['Try Google again', 'Cancel']);
+      expect(document.getElementById('consent-text')?.textContent).toContain('Without it you can’t add this Google account.');
+      click('consent-google');
+      const { url, entry } = await wentToGoogle(s);
+      expect(url.searchParams.get('scope')).toBe('email');
+      expect(url.searchParams.get('login_hint')).toBe(SUBJECT);
+      expect(url.searchParams.get('state')).toBe(followSlot(s.followKey, next + 1).id);
+      expect(entry).toMatchObject({ leg: 'access', next: next + 2 });
+      // The callback reads that entry whole, the kept slots' too.
+      expect(peekLogin(s.win.sessionStorage, url.searchParams.get('state')!, NOW)?.next).toBe(next + 2);
+    }
+  });
+});
+
+describe('the email step of an added sign-in', () => {
+  it.each([
+    ['google_wallet', EMAIL_TAKEN, 'has_wallet'],
+    ['link_pending', LINK_PENDING, 'link_pending'],
+  ])('%s from the code: said on the address screen; another address goes on, Cancel is a plain cancel', async (what, text, notice) => {
+    for (const end of ['another', 'cancel'] as const) {
+      resetDom();
+      const s = setup({ first: true, context: { proof: linkNew } });
+      await vi.waitFor(() => expect(s.page.stage).toBe('address'));
+      s.issuer.verify.mockImplementationOnce(async () => {
+        if (what === 'google_wallet') return { kind: 'google_wallet' } as never;
+        throw new ApiError(409, 'link_pending', 'x', null, null, {});
+      });
+      await code(s);
+      await vi.waitFor(() => expect(s.page.notice).toBe(notice));
+      expect(s.page.stage).toBe('address');
+      expect(document.getElementById('email-notice')?.textContent).toBe(text);
+      expect(s.writes).toEqual([]);
+      if (end === 'another') {
+        await code(s);
+        expect(await s.read(s.relayId)).toEqual({ idToken: TOKEN });
+      } else {
+        click('email-cancel');
+        // The vault, and so the app, learns no more than from any cancel.
+        expect(await s.read(s.relayId)).toEqual({ error: 'email_cancelled' });
+      }
+    }
+  });
+
+  it('a sign-in whose email waits to join a wallet: the same line and ways on', async () => {
+    const s = setup({ first: true });
+    await vi.waitFor(() => expect(s.page.stage).toBe('address'));
+    s.issuer.verify.mockImplementationOnce(async () => Promise.reject(new ApiError(409, 'link_pending', 'x', null, null, {})));
+    await code(s);
+    await vi.waitFor(() => expect(s.page.notice).toBe('link_pending'));
+    expect(document.getElementById('email-notice')?.textContent).toBe(LINK_PENDING);
+    expect(buttons()).toEqual(['Cancel', 'Send code']);
+  });
+});
+
+describe('a passkey wallet’s backup: one question, and the last word after it', () => {
+  const backupDone: FollowNotice = { t: 'done', banners: [{ provider: 'email', status: 'pending', effectiveAtMs: NOW + 86_400_000, fresh: true }] };
+  /** The window after the passkey's answer: `at` is where its backup began, so the last word is due four slots on. */
+  const waiting = (at: number, provider: 'google' | 'email' = 'email') => setup({ next: at + 4, context: { backup: { provider, at } } });
+
+  it.each([0, 4, 8])('asked where the last word was due (a backup begun at slot %i): the last word is read one notice later', async (at) => {
+    const s = waiting(at);
+    await shown(s, at + 4, { t: 'google_before', backup: true }, 'google_before');
+    click('google-no');
+    expect(await s.answerIn(at + 5)).toEqual({ choice: 'no' });
+    await s.says(at + 6, backupDone);
+    await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+    expect(h1()).toBe('Backup added.');
+  });
+
+  it('Google asked again: the window is another page by then, and still knows', async () => {
+    const s = waiting(4, 'google');
+    await s.says(8, { t: 'email_consent', reason: 'declined', loginHint: SUBJECT, link: true });
+    await vi.waitFor(() => expect(s.page.stage).toBe('link_choice'));
+    expect(readEmailContext(s.win.sessionStorage, s.relayId, NOW)?.context.backup).toEqual({ provider: 'google', at: 4, asked: true });
+  });
+
+  it('why it stopped, in the backup’s own screen, with the question before it or not', async () => {
+    for (const asked of [false, true])
+      for (const [stop, text] of [
+        ['has_wallet', EMAIL_TAKEN],
+        ['link_pending', LINK_PENDING],
+        ['link_try_later', 'Journear couldn’t do this just now.'],
+        ['wallet_check_unavailable', 'Journear couldn’t do this just now.'],
+      ] as const) {
+        resetDom();
+        const s = waiting(4);
+        if (asked) {
+          await shown(s, 8, { t: 'google_before', backup: true }, 'google_before');
+          click('google-yes');
+          expect(await s.answerIn(9)).toEqual({ choice: 'yes' });
+        }
+        await s.says(asked ? 10 : 8, { t: 'stop', code: stop });
+        await vi.waitFor(() => expect(s.page.stage).toBe('backup_done'));
+        expect(document.getElementById('backup-what')?.textContent).toBe(text);
+        expect(buttons()).toEqual(['Close']);
+      }
+  });
+
+  it('Google as the backup: its address first, while the vault asks for it; else the request as before', async () => {
+    for (const address of [true, false]) {
+      resetDom();
+      const s = setup({ next: 4 });
+      await s.says(4, { t: 'done', banners: [], backup: { deviceBound: false, google: { method: 'google', nonce: 'N'.repeat(43), loginHint: null, ...(address ? { address: true as const } : {}) } } });
+      await vi.waitFor(() => expect(s.page.stage).toBe('backup_offer'));
+      click('backup-google');
+      const { url, entry } = await wentToGoogle(s);
+      if (address) {
+        expect(url.searchParams.get('response_type')).toBe('token');
+        expect(url.searchParams.get('scope')).toBe('openid email');
+        expect(url.searchParams.has('nonce')).toBe(false);
+        expect(entry).toMatchObject({ leg: 'proof', sn: 'a', n: 'N'.repeat(43), next: 6 });
+      } else {
+        expect(url.searchParams.get('response_type')).toBe('id_token');
+        expect(url.searchParams.get('scope')).toBe('openid');
+        expect(url.searchParams.get('nonce')).toBe('N'.repeat(43));
+        expect(entry).not.toHaveProperty('sn');
+      }
+    }
   });
 });

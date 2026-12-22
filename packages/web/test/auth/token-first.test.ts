@@ -209,6 +209,21 @@ describe('/login under token_first', () => {
     expect(query(task.win.location.assigned[0]!)).toMatchObject({ response_type: 'id_token', scope: 'openid', nonce });
   });
 
+  it('a Google sign-in being added while each address may have one wallet only: the address first, the task’s nonce kept for the ID request', async () => {
+    const s = loginPage('token_first');
+    const nonce = 'L'.repeat(43);
+    const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: { kind: 'link', provider: 'google', prove: { method: 'google', nonce, loginHint: null, address: true } } });
+    s.win.message(p, ENV.vaultOrigin, s.vault);
+    expect((await s.page.done).stage).toBe('redirecting');
+    const q = query(s.win.location.assigned[0]!);
+    expect(q).toMatchObject({ response_type: 'token', scope: 'openid email', prompt: 'select_account', state: p.relayId });
+    expect(q).not.toHaveProperty('nonce');
+    const entry = JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + p.relayId)!);
+    expect(entry).toMatchObject({ task: 1, sn: 'a', n: nonce, c: CLIENT_ID });
+    // Not a sign-in's token_first: no access token ever goes to the vault for it.
+    expect(entry).not.toHaveProperty('tf');
+  });
+
   it('second_request: a record-only message (a vault ahead of this popup) makes batch B’s openid request', async () => {
     const s = loginPage('second_request');
     const p = params({ emailRecord: true, followKey: crypto.getRandomValues(new Uint8Array(32)) });
@@ -544,6 +559,98 @@ describe('the claim allow-list before anything is relayed (D270)', () => {
       expect(JSON.stringify(a.writeRelay.mock.calls)).not.toContain(jwt(claims));
       expect(s.win.location.assigned).toEqual([]);
       expect(pageText()).toContain('Error code (for support): token_has_pii');
+    }
+  });
+});
+
+// ---- a Google sign-in being added while each address may have one wallet only ----
+
+describe('/login/callback, a Google sign-in being added: its address first', () => {
+  type Extra = Parameters<typeof storeLoginEntry>[5];
+  /** The two windows it happens in: `hana.linkAccount`'s first slot, and a proof the vault asked for (a backup). */
+  const shapes: [string, Extra, object][] = [
+    ['hana.linkAccount', { task: true }, {}],
+    ['a backup', { leg: 'proof', next: 6 }, { as: 'proof' }],
+  ];
+  const added = (hash: (state: string) => string, extra: Extra) => {
+    const s = started(hash, { tokenFirst: false, seen: 'access', ...extra });
+    if (extra?.leg === 'proof') storeLoginEntry(s.win.sessionStorage, s.state, Uint8Array.from(s.relayKey), NOW, undefined, { followKey: Uint8Array.from(s.followKey), clientId: CLIENT_ID, nonce: NONCE, home: s.state, seen: 'access', ...extra });
+    return s;
+  };
+  const access = (st: string) => `#access_token=${ACCESS}&state=${st}`;
+  const entryOf = (s: ReturnType<typeof started>) => JSON.parse(s.win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + s.state)!) as Record<string, unknown>;
+
+  it.each(shapes)('%s: the email service hears of it before anything else is asked; then the openid ID token of that account, silently; nothing is relayed', async (_n, extra) => {
+    const s = added(access, extra);
+    const a = api();
+    const calls: string[] = [];
+    const ti = vi.fn(async (): Promise<AccessTokenSub> => (calls.push('tokeninfo'), { ok: true, sub: SUBJECT }));
+    expect(await runCallbackPage({ win: s.win, api: a, now: () => NOW, authOrigin: AUTH, tokenInfo: ti, googleSeen: (t) => void calls.push(`seen ${t}`) })).toBe('relayed');
+    expect(calls).toEqual([`seen ${ACCESS}`, 'tokeninfo']);
+    expect(a.writeRelay).not.toHaveBeenCalled();
+    expect(query(s.win.location.assigned[0]!)).toMatchObject({ response_type: 'id_token', scope: 'openid', nonce: NONCE, login_hint: SUBJECT, prompt: 'none', state: s.state });
+    const entry = entryOf(s);
+    expect(entry).toMatchObject({ sn: 'i', h: SUBJECT, n: NONCE });
+    expect(entry).not.toHaveProperty('i');
+    expect(JSON.stringify(entry)).not.toContain(ACCESS);
+  });
+
+  it.each(shapes)('%s: the ID token of that account is relayed as before; another account’s ends it', async (_n, extra, as) => {
+    const s = added((st) => `#id_token=${GTOKEN}&state=${st}`, { ...extra, seen: 'id', loginHint: SUBJECT });
+    const a = api();
+    expect(await run(s.win, a)).toBe('relayed');
+    expect(await decrypt(s.relayKey, s.state, a)).toEqual({ idToken: GTOKEN, ...as });
+    resetDom();
+    const other = added((st) => `#id_token=${jwt({ sub: '999', nonce: NONCE })}&state=${st}`, { ...extra, seen: 'id', loginHint: SUBJECT });
+    const b = api();
+    expect(await run(other.win, b)).toBe('stopped');
+    expect(await decrypt(other.relayKey, other.state, b)).toEqual({ error: 'google_account_mismatch' });
+  });
+
+  it('Google needs the person: asked once more, with its page; a second time is relayed', async () => {
+    const s = added((st) => `#error=interaction_required&state=${st}`, { task: true, seen: 'id', loginHint: SUBJECT });
+    const a = api();
+    expect(await run(s.win, a)).toBe('relayed');
+    expect(a.writeRelay).not.toHaveBeenCalled();
+    const q = query(s.win.location.assigned[0]!);
+    expect(q).toMatchObject({ response_type: 'id_token', scope: 'openid', login_hint: SUBJECT, nonce: NONCE });
+    expect(q).not.toHaveProperty('prompt');
+    expect(entryOf(s)).toMatchObject({ sn: 'i', i: 1 });
+    resetDom();
+    const again = added((st) => `#error=interaction_required&state=${st}`, { task: true, seen: 'id', loginHint: SUBJECT, interactive: true });
+    const b = api();
+    await run(again.win, b);
+    expect(await decrypt(again.relayKey, again.state, b)).toEqual({ error: 'interaction_required' });
+  });
+
+  it('the account can’t be named (tokeninfo down): the ID token with the account chooser, as without the check', async () => {
+    for (const reason of ['unavailable', 'invalid'] as const) {
+      resetDom();
+      const s = added(access, { task: true });
+      const a = api();
+      expect(await run(s.win, a, tokenInfo({ ok: false, reason }))).toBe('relayed');
+      const q = query(s.win.location.assigned[0]!);
+      expect(q).toMatchObject({ response_type: 'id_token', scope: 'openid', prompt: 'select_account', nonce: NONCE });
+      expect(q).not.toHaveProperty('login_hint');
+      expect(entryOf(s)).not.toHaveProperty('sn');
+      expect(a.writeRelay).not.toHaveBeenCalled();
+    }
+  });
+
+  it('another client’s token ends it; Google’s refusal is relayed; an ID token where none was asked for never is', async () => {
+    const wrong = added(access, { task: true });
+    const a = api();
+    expect(await run(wrong.win, a, tokenInfo({ ok: false, reason: 'wrong_client' }))).toBe('stopped');
+    expect(await decrypt(wrong.relayKey, wrong.state, a)).toEqual({ error: 'tokeninfo_client_mismatch' });
+    for (const [hash, error] of [
+      ['error=access_denied', 'access_denied'],
+      [`id_token=${jwt({ sub: SUBJECT, nonce: NONCE, email: 'ada@example.com' })}`, 'invalid_response'],
+    ] as const) {
+      resetDom();
+      const s = added((st) => `#${hash}&state=${st}`, { task: true });
+      const b = api();
+      await run(s.win, b);
+      expect(await decrypt(s.relayKey, s.state, b)).toEqual({ error });
     }
   });
 });

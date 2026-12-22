@@ -705,7 +705,7 @@ export class MockApi {
       if (endpoint === '/v1/login') return await this.login(ctx, gate.app, b, this.envOf(req));
       if (endpoint === '/v1/derive') return await this.derive(ctx, b);
       if (endpoint === '/v1/sessions/revoke') return await this.revoke(ctx, b);
-      return await this.links(ctx, gate.app, endpoint, b);
+      return await this.links(ctx, gate.app, endpoint, b, this.envOf(req));
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       return this.api.done(ctx, e.status, { error: e.code, code: e.code, ...e.extra });
@@ -820,7 +820,7 @@ export class MockApi {
     const theirs = linked ? this.chain.pathIdentity(app.scope_id, { provider: linked.provider, sub: linked.sub }) : null;
     const theirsOpens = theirs !== null && theirs !== 'pending' && this.chain.opened.has(identityKeyHex(app.scope_id, theirs.provider, theirs.sub));
     const joins = theirsOpens ? theirs : linked ? pi : null;
-    const attempt = new this.api.NewWalletAttempt(env, this.exec, { requestId: crypto.randomUUID(), endpoint: '/v1/login', appId: app.id, scopeId: app.scope_id }, this.api.readSwitch(env, app.scope_id).then((value) => ({ ok: true as const, value })), {
+    return this.askCheck(env, ctx, app, '/v1/login', {
       signIns,
       joins: joins === 'pending' ? null : joins,
       unread: false,
@@ -828,6 +828,26 @@ export class MockApi {
       matchFirst: Promise.resolve(b.ahead === true),
       linkWaits: linkJwt !== null && b.linkImmediate !== true,
     });
+  }
+
+  /** The Worker's own check before a sign-in is added to a wallet (apps/api links.ts): the added one is asked about. */
+  private async addedSignInCheck(env: ApiEnv, ctx: ApiCtx, app: ApiApp, b: Body, a: { provider: string; sub: string }, n: { provider: string; sub: string; expMs?: number }): Promise<NewWalletAttempt | Response | null> {
+    if (env === this.env) return null;
+    const root = this.chain.pathIdentity(app.scope_id, a);
+    if (root === 'pending') return null;
+    return this.askCheck(env, ctx, app, '/v1/link', {
+      signIns: [{ provider: n.provider, sub: n.sub, tokenEndMs: n.expMs ?? 0 }],
+      joins: { provider: root.provider, sub: root.sub },
+      unread: false,
+      noGoogleHere: b.noGoogleHere === true,
+      matchFirst: Promise.resolve(false),
+      linkWaits: true,
+      adds: true,
+    });
+  }
+
+  private async askCheck(env: ApiEnv, ctx: ApiCtx, app: ApiApp, endpoint: string, ask: Record<string, unknown>): Promise<NewWalletAttempt | Response> {
+    const attempt = new this.api.NewWalletAttempt(env, this.exec, { requestId: crypto.randomUUID(), endpoint, appId: app.id, scopeId: app.scope_id }, this.api.readSwitch(env, app.scope_id).then((value) => ({ ok: true as const, value })), ask);
     const verdict = await attempt.verdict;
     if (verdict.open) return attempt;
     attempt.abandon();
@@ -952,7 +972,7 @@ export class MockApi {
    * link_identity, cancel_link, unlink_identity on the mocked chain (the tokens' signatures and nonces are the vault's
    * to check here, and apps/api's precheck's in its own tests): the epoch must be the account's.
    */
-  private async links(ctx: ApiCtx, app: ApiApp, endpoint: string, b: Body): Promise<Response> {
+  private async links(ctx: ApiCtx, app: ApiApp, endpoint: string, b: Body, env: ApiEnv): Promise<Response> {
     if (!isInt(b.epoch) || !isBytes(b.salt)) throw new HttpError(400, 'bad_request');
     if (endpoint === '/v1/link/retire/cancel') return this.retireCancel(ctx, app, b);
     if (endpoint === '/v1/link') {
@@ -965,6 +985,9 @@ export class MockApi {
         if (r && r.in_force !== true) throw new HttpError(409, 'removal_waiting');
         if (r) throw new HttpError(409, 'sign_in_removed');
       }
+      // The Worker's own check of the address being added (apps/api links.ts), where the app's test turned it on.
+      const attempt = await this.addedSignInCheck(env, ctx, app, b, a, n);
+      if (attempt instanceof Response) return attempt;
       this.chain.relayed.push({ method: 'link_identity', tokens: [relayedToken(a), relayedToken(n)] });
       const root = this.chain.pathIdentity(app.scope_id, a);
       if (root === 'pending') throw new HttpError(409, 'link_pending');
@@ -975,6 +998,7 @@ export class MockApi {
       }
       const effectiveAtMs = Date.now() + CHANGE_DELAY_MS;
       this.chain.link(app.scope_id, root, n, { active: false, effectiveAtMs, auto: false });
+      attempt?.sent(Promise.resolve({ ok: true }), (r) => r.ok);
       return this.api.done(ctx, 200, { result: { effectiveAtMs }, nearTx: this.chain.newTxHash() });
     }
     const t = tokenIdentity(b.jwt);

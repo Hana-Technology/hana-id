@@ -96,6 +96,8 @@ export class Chain {
    * API's GET /v1/app lists a passkey only for these (passkey piece 6-3; `newApp({loginMethods})` with `passkey`).
    */
   readonly passkeyScopes = new Set<string>();
+  /** The scopes with shared login off (`get_scope`'s `allow_shared`): no Google token opens a wallet there. */
+  readonly sharedLoginOff = new Set<string>();
   /**
    * Contract layout v6's passkey records, `get_passkey(cred, key_id)`: `{alg, key}` (hex) by `<cred hex>|<key id hex>`
    * (put there by tests, `POST /__e2e/passkeys/record`). With the passkey domain pair of this env's auth origin
@@ -358,7 +360,7 @@ export class Chain {
                   clients: [...(this.emailKey ? [['email', `email:${args.scope_id}`]] : []), ...(this.passkeyScopes.has(args.scope_id) ? [['passkey', `passkey:${args.scope_id}`]] : [])],
                   pending: [],
                   action_nonce: 0,
-                  allow_shared: true,
+                  allow_shared: !this.sharedLoginOff.has(args.scope_id),
                 }
               : null,
         };

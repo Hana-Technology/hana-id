@@ -309,6 +309,14 @@ describe('wrangler.jsonc', () => {
     expect((wranglerConfig(loadEnv('sandbox-dev'), LOCAL_D1_ID) as { vars: Record<string, string> }).vars.LONG_SESSIONS).toBe('on');
   });
 
+  it('writes ADD_GOOGLE_TO_EMAIL_ONLY = "on" only when the manifest turns it on; no env does', () => {
+    const vars = (m: unknown) => (wranglerConfig(manifestSchema.parse(m), LOCAL_D1_ID) as { vars: Record<string, string> }).vars;
+    expect(vars(manifest).ADD_GOOGLE_TO_EMAIL_ONLY).toBeUndefined();
+    expect(vars({ ...manifest, addGoogleToEmailOnly: { enabled: false } }).ADD_GOOGLE_TO_EMAIL_ONLY).toBeUndefined();
+    expect(vars({ ...manifest, addGoogleToEmailOnly: { enabled: true } }).ADD_GOOGLE_TO_EMAIL_ONLY).toBe('on');
+    for (const f of readdirSync(join(repoRoot, 'envs')).filter((x) => x.endsWith('.json'))) expect(loadEnv(f.slice(0, -5)).addGoogleToEmailOnly?.enabled ?? false, f).toBe(false);
+  });
+
   it('D1074: refuses longSessions on outside local*/sandbox* envs, and writes nothing then', () => {
     const gen = (name: string, enabled: boolean) => wranglerConfig({ ...manifest, name, longSessions: { enabled } } as Manifest, LOCAL_D1_ID) as { vars: Record<string, string> };
     for (const name of ['other-env', 'staging', 'prod-testnet']) {

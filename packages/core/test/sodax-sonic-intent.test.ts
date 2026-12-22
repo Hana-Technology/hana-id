@@ -321,16 +321,22 @@ describe('the terms (the shared check, with its own cases here)', () => {
     for (const s of BUILT.swaps) for (const receivers of [{ wallets: WALLETS }, 'shown'] as const) expect(read(withIntent(s, (i) => ({ ...i, data })), { receivers }), s.name).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
   });
 
-  it('takes no fee even when asked to: a fee within what leaves and one above it (the fee-above-approval case) are both refused', () => {
-    // The contract would pull inputAmount + fee from the user; the reader never reads a fee, so there is no approval to exceed.
+  it('reads one partner fee only when asked to: what leaves is the input and the fee, S’s sent as the value', () => {
     const asked = { ...OPTIONS, fees: 'read' } as unknown as SodaxSonicIntentOptions;
     for (const s of BUILT.swaps) {
       const amount = BigInt(s.intent.inputAmount as string);
-      for (const fee of [1n, amount, amount + 1n, 2n ** 255n]) {
+      for (const fee of [1n, amount]) {
         const tx = withIntent(s, (i) => ({ ...i, data: feeEntry(fee, FIXTURE_FEE_RECEIVER) }));
-        expect(readSodaxSonicIntent(decodedOf(subject(tx)), EVM_USER, asked), `${s.name} fee ${fee}`).toEqual(unread('unknown_call', 'a swap carrying a fee or delivery data'));
-        // S with the value the contract would then need (input and fee): refused already for the value.
-        if (s === S_TO_BASE) expect(readSodaxSonicIntent(decodedOf(subject({ ...tx, value: amount + fee })), EVM_USER, asked), `fee ${fee}`).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
+        const paid = s === S_TO_BASE ? { ...tx, value: amount + fee } : tx;
+        const r = readSodaxSonicIntent(decodedOf(subject(paid)), EVM_USER, asked);
+        if (r.kind !== 'swap') {
+          // S spent by another of the fixtures: its value is the input alone.
+          expect(r, `${s.name} fee ${fee}`).toEqual(unread('unknown_call', 'a swap sent with the wrong amount of S'));
+          continue;
+        }
+        expect(r.amount, `${s.name} fee ${fee}`).toBe(amount + fee);
+        expect(r.swap.fee).toEqual({ amount: fee, receiver: FIXTURE_FEE_RECEIVER });
+        expect(readSodaxSonicIntent(decodedOf(subject(paid)), EVM_USER, OPTIONS).kind).toBe('unread');
       }
     }
   });
@@ -496,7 +502,7 @@ describe('nothing switches on', () => {
     for (const [p, e] of entries) for (const name of ['readSodaxSonicIntent', 'SODAX_CREATE_INTENT', 'addressOf', 'bytesOf', 'checkSwapDestination', 'checkSwapTerms', 'decodeOr', 'reading', 'tokenOf', 'uintOf', 'unknownCall', 'wrongDestination']) expect(Object.hasOwn(e, name), `${p} ${name}`).toBe(false);
   });
 
-  it('the demo still refuses every one of these swaps on 146', () => {
+  it('the demo without its Sonic config refuses every one of these swaps', () => {
     for (const s of BUILT.swaps) for (const recipients of [{ wallets: WALLETS }, 'shown'] as const) expect(assessMainnetDemo(subject(txOf(s)), NOW_MS, undefined, recipients).ok, s.name).toBe(false);
   });
 });

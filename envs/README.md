@@ -189,6 +189,10 @@ network with it on is refused, and both `gen`s refuse it in a testnet env not na
 `sandbox-dev` (D1074, 2026-12-15). It changes no app by itself, and it must not go on before the env's contract is at
 layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
 
+`addGoogleToEmailOnly` (optional; D1228): `{ "enabled": true }` lets Google be added to an app that offers email alone (the
+API's var `ADD_GOOGLE_TO_EMAIL_ONLY = "on"`; the staff CLI reads the same switch). Absent or `false`: refused. Off in every
+env until a person gets one wallet whichever way they sign in, and that build is deployed there.
+
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
 which must be exactly the host of `authOrigin` (never a parent name; a manifest without `authOrigin` is refused), and
 only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers) and `emailIssuer`
@@ -548,7 +552,7 @@ block can: a testnet `local*`/`sandbox*` env; anywhere else the whole block is r
 - `demoSends` (optional, M3d, only `true`): lets the staff mainnet demo sign Solana mainnet sends in this env (a demo
   build; each app still needs the staff switch). Absent, every Solana mainnet request is refused before any popup.
   **Not set anywhere.** Set it only at the Tech Lead's switch-on, after the test-send check (D1165) is deployed to the
-  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`) (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui (M3e).
+  env and seen working, and with the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`) (`docs/operations.md`). `sui.mainnet.demoSends` is the same flag for Sui (M3e).
 
 The staff demo's shape (D1173, sandbox-dev; not in any manifest yet):
 

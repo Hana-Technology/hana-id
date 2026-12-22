@@ -47,6 +47,9 @@ export class SimChain {
   /** Other scopes by id (the console sink, D238); admin_register_scope adds `s<next>`. */
   scopes: Record<string, { id: string; owners: unknown[]; clients: [string, string][]; allow_shared: boolean }> = {};
   nextScope = 9;
+  /** `get_self_issued` and `get_issuer_keys` by provider (none: null, no key). */
+  selfIssued: Record<string, unknown> = {};
+  issuerKeys: Record<string, unknown[]> = {};
   /** Clients removed from a scope: only that scope may take one back before `freeAt` (the contract's quarantine). */
   removedClients: Record<string, { scopeId: string; freeAt: number }> = {};
   /** DAO state by account. */
@@ -133,6 +136,10 @@ export class SimChain {
         return structuredClone(this.keyChanges);
       case 'get_issuer':
         return structuredClone(this.issuersByProvider[String(args.provider)] ?? this.issuer);
+      case 'get_self_issued':
+        return structuredClone(this.selfIssued[String(args.provider)] ?? null);
+      case 'get_issuer_keys':
+        return structuredClone(this.issuerKeys[String(args.provider)] ?? []);
       case 'get_passkey_config':
         if (!this.passkeyConfig) throw new Error('MethodNotFound');
         return { origins: structuredClone(this.passkeyConfig.origins), pending_origins: this.passkeyConfig.pending.map(([rp_id, origin, effective_at_ms]) => ({ rp_id, origin, effective_at_ms })) };
@@ -427,7 +434,10 @@ export class SimChain {
           const removed = this.removedClients[key];
           if (removed && this.now < removed.freeAt) throw new Error('Smart contract panicked: Client was recently removed from another scope');
         }
-        const id = args.scope_id === 'global' ? 'global' : `s${this.nextScope++}`;
+        const id = args.scope_id === 'global' ? 'global' : `s${this.nextScope.toString(36)}`;
+        // A self-issued provider's client is named by its provider and the scope's id (registry.rs); a refusal takes no id.
+        for (const [p, a] of clients) if (p === 'email' && a !== `email:${id}`) throw new Error('Smart contract panicked: A self-issued client must be its provider and scope');
+        if (id !== 'global') this.nextScope++;
         const scope = { id, owners: (args.owners ?? []) as unknown[], clients, allow_shared: args.allow_shared === true };
         if (id === 'global') this.globalScope = scope;
         else this.scopes[id] = scope;

@@ -10,6 +10,8 @@ export interface ScopeRegistrationConfig {
   /** A dev env on testnet: the council's keys are in `.secrets/`, so `--member`/`--approve-with` cast both votes. */
   devCouncilKeys: boolean;
   sharedClientIds: string[];
+  /** The env has our email issuer, so a scope can be registered email only. */
+  emailLogin: boolean;
 }
 
 const NEAR_ACCOUNT_RE = /^(?=.{2,64}$)(([a-z\d]+[-_])*[a-z\d]+\.)*([a-z\d]+[-_])*[a-z\d]+$/u;
@@ -27,5 +29,5 @@ export function scopeRegistrationOf(raw: string | undefined): ScopeRegistrationC
   const clients = (x: unknown): x is string[] => Array.isArray(x) && x.length <= 10 && x.every((a) => typeof a === 'string' && /^[A-Za-z0-9._-]{1,255}$/u.test(a));
   if ((v.ownerKind !== 'account' && v.ownerKind !== 'sputnik') || typeof v.owner !== 'string' || !NEAR_ACCOUNT_RE.test(v.owner) || !accounts(v.councilMembers) || typeof v.devCouncilKeys !== 'boolean' || !clients(v.sharedClientIds)) return null;
   if (v.ownerKind === 'sputnik' && v.councilMembers.length < 2) return null;
-  return { ownerKind: v.ownerKind, owner: v.owner, councilMembers: v.councilMembers, devCouncilKeys: v.devCouncilKeys, sharedClientIds: v.sharedClientIds };
+  return { ownerKind: v.ownerKind, owner: v.owner, councilMembers: v.councilMembers, devCouncilKeys: v.devCouncilKeys, sharedClientIds: v.sharedClientIds, emailLogin: v.emailLogin === true };
 }

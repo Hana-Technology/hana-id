@@ -6,6 +6,7 @@ import { z } from '@hana-id/env/zod';
 import { ctx, environment, ownerActionBody } from './types.ts';
 import { APP_NAME_MAX } from './names.ts';
 import { MAX_APP_ORIGINS } from './origins.ts';
+import { SIGN_IN_METHODS } from './sign-in-methods.ts';
 import { APP_ID_RE, CHANGE_ID_RE, GUARDED_CHANGE_ID_RE, ORG_ID_RE, SCOPE_ID_RE } from './id-patterns.ts';
 
 // ---- ids at the RPC boundary ----
@@ -79,8 +80,8 @@ export const updateSettingsInput = ctx
     name: appName.optional(),
     /** D411: when Hana asks users to share their email with the app (immediate, like the other settings). */
     identityEmail: z.enum(['off', 'on_request', 'at_login']).optional(),
-    /** Batch 9: the app's sign-in methods (`apps.login_methods`); email is turned off by turnOff (immediate, a kill switch). */
-    loginMethods: z.enum(['google', 'google,email']).optional(),
+    /** The app's sign-in methods (`apps.login_methods`), by the rules of sign-in-methods.ts; turnOff turns email off (immediate, a kill switch). */
+    loginMethods: z.enum(SIGN_IN_METHODS).optional(),
   })
   .strict();
 export const setLogoInput = ctx.extend({ ...app, logoKey: z.string().regex(LOGO_KEY_RE).nullable(), expectedVersion: version }).strict();
@@ -140,6 +141,7 @@ export const setSecurityContactsInput = ctx
   .extend({ ...org, emails: z.array(z.string().email().max(254).refine((e) => e === e.toLowerCase(), 'lowercase')).min(1).max(SECURITY_CONTACTS_MAX) })
   .strict();
 export const getSecurityContactsInput = ctx.extend(org).strict();
+export const scopeSignInInput = ctx.extend({ ...org, scopeId: scopeIdInput }).strict();
 export const listScopesInput = ctx.extend({ cursor: scopeIdInput.optional(), limit: limit(500) }).strict();
 export const changesSinceInput = ctx.extend({ seq: z.number().int().nonnegative(), limit: limit(500) }).strict();
 export const securityEventsInput = ctx.extend({ unnotifiedOnly: z.boolean(), limit: limit(500) }).strict();
@@ -177,6 +179,7 @@ export type PendingNoticesInput = z.infer<typeof pendingNoticesInput>;
 export type AckNoticeInput = z.infer<typeof ackNoticeInput>;
 export type SetSecurityContactsInput = z.infer<typeof setSecurityContactsInput>;
 export type GetSecurityContactsInput = z.infer<typeof getSecurityContactsInput>;
+export type ScopeSignInInput = z.infer<typeof scopeSignInInput>;
 export type ListScopesInput = z.infer<typeof listScopesInput>;
 export type ChangesSinceInput = z.infer<typeof changesSinceInput>;
 export type SecurityEventsInput = z.infer<typeof securityEventsInput>;

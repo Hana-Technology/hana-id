@@ -1,16 +1,15 @@
 // Sonic's one switch on, in the real approval window: PREVIEW_SONIC_ENV's build names 146 in `evmMainnetPreview`
 // (as sandbox-dev's manifest does), and each request is posted as the vault would under the switch (`mainnetDemoSonic`).
-// A Sonic swap is allowed and previewed on Sonic's two providers; the USDC bridge to Sonic shows its line and its preview
+// A Sonic swap is allowed and previewed on Sonic's two providers; the USDC bridge to Sonic shows its short view and its preview
 // on Base (Sonic's USDC is on the token list); another mainnet stays refused. A token not listed is refused under the
 // switch: core mainnet-demo-sonic.test.ts, with the rows held.
 // The switch off: PREVIEW_ENV's build (tests/approval-preview-mainnet-demo.spec.ts, its Sonic cases) and the vault's
 // `mainnet_not_allowed` for 146 (tests/mainnet-demo.spec.ts). Every provider is a `.test` name answered by this
-// browser context's routes (core's scripted node); the balance line's mainnet origins are refused: nothing leaves.
+// browser context's routes (core's scripted node): nothing leaves.
 //
 // The guard checks here are timing-dependent: never retried.
 import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
 import { sodaxSonicRouterWallet } from '../../../packages/core/src/sodax-sonic.ts';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
@@ -27,8 +26,7 @@ const BASE = MAINNET_PREVIEW_RPCS[8453];
 const SONIC_ON = { testApp: true, mainnetDemo: true, mainnetDemoSonic: true } as const;
 const GAS = { nonce: '0x1', gas: '0x7a120', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', type: '0x2' };
 /**
- * The demo's price book as the vault sends it, every price live (at its fixed value): a Sonic swap is refused while
- * either side's price is on the fixed table, so the allowed swap needs both live.
+ * The demo's price book as the vault sends it, every price live (at its fixed value).
  */
 const livePrices = () => {
   const b = fixedMainnetDemoPrices();
@@ -43,10 +41,10 @@ const INTENT_ABI = parseAbi([
 /** The fixtures' user. */
 const ME = SONIC_SWAPS.user;
 /** The SDK's own S → Base USDC swap (core's built fixture), remade for 10 S (about $1.50 at S's ceiling: under the cap), at least 1.50 USDC out. */
-const sonicSwap = (): Record<string, string> => {
+const sonicSwap = (units = 10n): Record<string, string> => {
   const built = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
   const intent = decodeFunctionData({ abi: INTENT_ABI, data: built.tx.data as Hex }).args[0];
-  const amount = 10n * 10n ** 18n;
+  const amount = units * 10n ** 18n;
   const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1_500_000n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
   return { ...GAS, gas: '0x493e0', chainId: '0x92', to: built.tx.to, value: `0x${amount.toString(16)}`, data };
 };
@@ -71,7 +69,6 @@ async function provide(context: BrowserContext): Promise<Providers> {
       await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, r.postData() ?? '')) }).catch(() => undefined);
     },
   );
-  await context.route((url) => MAINNET_DEMO_BALANCE_ORIGINS.includes(url.origin), (route) => route.abort());
   return p;
 }
 
@@ -126,53 +123,46 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     for (const o of [SONIC.rpc, SONIC.rpcFallback, BASE.rpc, BASE.rpcFallback]) expect(policy, o).toContain(o);
   });
 
-  test('a Sonic swap (10 S → USDC on Base), prices live: the demo’s banner, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
+  test('a Sonic swap (10 S → USDC on Base), prices live: its short view, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(146);
     const popup = await openWindow(page);
     const id = await show(popup, sonicSwap(), ME, { demoPrices: livePrices() });
-    await expect(popup.getByText(/This can move about \$/u)).toBeVisible();
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-    await expect(popup.locator('.preview-slot')).toBeVisible();
+    await expect(popup.locator('h2.summary-headline')).toContainText('on Sodax');
+    await expect(popup.getByText(/\$\d|limit is/u)).toHaveCount(0);
+    // The run is a double-check of what goes in: it matches, so it says nothing.
     await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([SONIC.rpc, SONIC.rpcFallback].sort());
     await arm(popup);
     await popup.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect.poll(async () => (await results(page)).map((r) => [r.id, r.approved])).toEqual([[id, true]]);
   });
 
-  test('the same swap with S’s price on the fixed table: the can’t-value state (no amount), and no preview', async ({ page, context }) => {
+  test('S’s price on the fixed table: the same view and preview (a missing live price refuses nothing)', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(146);
     const popup = await openWindow(page);
     await show(popup, sonicSwap(), ME, { demoPrices: fixedPrices() });
-    // The window can't value it, so it shows the limit alone and previews nothing; the vault refuses it in the demo's
-    // can't-value words before the key is used (core mainnet-demo-sonic-fixed-s.test.ts).
-    await expect(popup.locator('.mainnet-demo')).toContainText('Journear’s limit is $9.99 each time.');
-    await expect(popup.getByText(/This can move about/u)).toHaveCount(0);
-    await popup.waitForTimeout(500);
-    await expect(popup.locator('.preview-slot')).toHaveCount(0);
-    expect(providers.calls).toEqual([]);
+    await expect(popup.locator('h2.summary-headline')).toContainText('on Sodax');
+    await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([SONIC.rpc, SONIC.rpcFallback].sort());
   });
 
-  test('the USDC bridge Base → Sonic: the bridge line, previewed on Base', async ({ page, context }) => {
+  test('the USDC bridge Base → Sonic: its short view, previewed on Base', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(8453);
     const b = TO_SONIC.evm.find((x) => x.name === 'Base USDC → Sonic USDC (1000000)')!;
     const popup = await openWindow(page);
     await show(popup, { ...GAS, chainId: '0x2105', to: b.tx.to, value: '0x0', data: b.tx.data }, TO_SONIC.evmUser);
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-    await expect(popup.locator('.demo-bridge')).toBeVisible();
+    await expect(popup.locator('h2.summary-headline')).toContainText('Move USDC to Sonic');
     await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([BASE.rpc, BASE.rpcFallback].sort());
   });
 
-  test('another mainnet (Ethereum, chain 1) under the switch: no demo banner, no provider asked', async ({ page, context }) => {
+  test('another mainnet (Ethereum, chain 1) under the switch: no provider asked', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(1);
     const popup = await openWindow(page);
     await show(popup, { ...GAS, chainId: '0x1', to: '0x4444444444444444444444444444444444444444', value: '0x38d7ea4c68000', data: '0x' }, SONIC_SWAPS.user);
     await expect(popup.getByRole('button', { name: 'Reject' })).toBeVisible();
     await popup.waitForTimeout(500);
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toHaveCount(0);
     await expect(popup.locator('.preview-slot')).toHaveCount(0);
     expect(providers.calls).toEqual([]);
   });

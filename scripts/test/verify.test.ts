@@ -22,6 +22,7 @@ type After = (fn: () => void, ms: number) => () => void;
 type Step = { id: string; title: string; phase: number; lane: string; run: Cmd[]; skip: string | null; stack?: Stack; after?: string[] };
 type StepOut = { ok: boolean; ms: number; failed?: string; cwd?: string; flaky?: string[]; failures?: string[]; neverRetried?: string[]; named?: boolean; unread?: boolean; evidence?: string | null };
 type Result = { result: string; ms: number; start: number; flaky?: string[]; carried?: boolean; startedAt?: string; finishedAt?: string; evidence?: string | null; out?: StepOut };
+type Failure = { s: Step; log: string; out: StepOut };
 type Run = { done: Promise<StepOut>; stop: (o?: { now?: boolean }) => void };
 type FailureRecord = { step: string; title: string; run: string; tests: string[]; log: string | null; evidence: string | null; refuses: string | null };
 type Plan = { mode: string; selection: Selection; jobs: { rust: boolean; web: boolean; e2e: boolean; evm: boolean }; steps: Step[]; workers: number | null; testWorkers: number | null };
@@ -58,10 +59,17 @@ interface VerifyModule {
       carried?: Map<string, { finishedAt: string; flaky?: string[] }>;
       onPass?: (s: Step, part: { startedAt: string; finishedAt: string; flaky: string[] }) => void;
     },
-  ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; ms: number }>;
+  ): Promise<{ results: Map<string, Result>; failed: { s: Step } | null; failures: Failure[]; stopped: Failure[]; ms: number }>;
+  LATE_LIMIT_MS: number;
   runStep(s: Step, logPath: string, o?: { grace?: number; after?: After }): Run;
   retryEnv(c: Cmd, logPath: string, k: number): Record<string, string>;
-  vitestResults(text: string): { flaky: string[]; failed: string[]; neverRetried: string[] };
+  failedPackages(output: string): string[];
+  unnamedPackages(packages: string[], failed: string[]): string[];
+  FAILURES_LISTED: number;
+  failingLines(output: string): string[];
+  failureList(failures: Failure[], read?: (path: string) => string, stopped?: Failure[]): string | null;
+  failedTail(text: string, lines?: number): string;
+  vitestResults(text: string, isRace?: (file: string, test: string) => boolean): { flaky: string[]; failed: string[]; neverRetried: string[]; races: string[] };
   playwrightFlaky(report: unknown): string[];
   playwrightResults(report: unknown): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[]; problem: string | null };
   keepEvidence(paths: string[], dir: string): number;
@@ -105,6 +113,7 @@ interface VerifyModule {
     read?: (dir: string, tree: string) => unknown;
   }): { parts: { steps: Record<string, CarriedPart>; tools: string; settings: string; checkout: string; tree: string; failures: FailureRecord[] } | null; carried: Map<string, CarriedPart>; fingerprints: Map<string, string>; notes: string[] };
   partsOf(steps: Step[], results: Map<string, Result>, carried: Map<string, CarriedPart>, runId: string): { run: string; startedAt: string; finishedAt: string; flaky: string[] }[];
+  execute(p: { mode: string; steps: Step[] }, before: State | null, o: { resume: boolean; rerun: boolean; locked: boolean }, deps?: { state?: () => State | null; tools?: () => string }): Promise<number>;
   fmt(ms: number): string;
   failureHint(stepId: string, log: string): string | null;
   NEAR_SANDBOX: { crate: string; version: string; sha256: Record<string, string> };
@@ -480,7 +489,7 @@ describe('the plan', () => {
     const generator = readFileSync(join(repoRoot, 'packages', 'core', 'test', 'passkey-diff.test.ts'), 'utf8');
     for (const name of ['PASSKEY_DIFF_OUT', 'PASSKEY_DIFF_CASES', 'PASSKEY_DIFF_SEED']) expect(generator, name).toContain(`process.env.${name}`);
     expect(step(plan('default', ['contracts/hana-signer/src/webauthn.rs']), 'passkey-diff').skip).toBe('only in --full');
-    expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --workspace-concurrency=4 --reporter=append-only typecheck']);
+    expect(step(p, 'typecheck').run.map(line)).toEqual(['pnpm -r --no-bail --workspace-concurrency=4 --reporter=append-only typecheck']);
     // A stack per browser (D942): every browser still runs, each on its own ports, LANE_STRIDE apart.
     expect(['e2e', 'e2e-firefox', 'e2e-webkit'].map((id) => [step(p, id).title, ...step(p, id).run.map((c) => `${c.env.HANA_E2E_PORT_BASE} ${line(c)}`)])).toEqual([
       ['Playwright (chromium)', '4830 pnpm --filter @hana-id/e2e run e2e --forbid-only --project chromium --retries=1 --reporter=list,json,../../scripts/playwright-tests.mjs --workers=2'],
@@ -640,7 +649,7 @@ describe('the plan', () => {
     for (const d of V.DOCS_PACKAGES) expect(unit[0]!.args).not.toContain(d);
     expect(step(p, 'typecheck').run[0]!.args).toContain('@hana-id/playbooks');
     expect(step(p, 'docs').run.map(line)).toEqual([
-      'pnpm --filter @hana-id/playbooks --filter @hana-id/example-identity-verify --reporter=append-only test',
+      'pnpm --no-bail --filter @hana-id/playbooks --filter @hana-id/example-identity-verify --reporter=append-only test',
       'pnpm --filter @hana-id/core exec vitest run test/integration-doc.test.ts',
       'pnpm --filter @hana-id/scripts exec vitest run test/docs-records.test.ts',
     ]);
@@ -649,7 +658,7 @@ describe('the plan', () => {
   it(`unit tests: the API's suite first, in a lane of its own; the rest ${V.UNIT_CONCURRENCY - 1} at a time beside it (${V.UNIT_CONCURRENCY} packages in all, D140, D942)`, () => {
     const all = plan('full', null);
     expect(step(all, 'unit-api').run.map((c) => [line(c), c.env])).toEqual([[`pnpm --filter ${V.UNIT_LEAD} --reporter=append-only test`, { CI: 'true', HANA_TEST_RETRY: '1', HANA_TEST_WORKERS: '4' }]]);
-    expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
+    expect(step(all, 'unit').run.map(line)).toEqual([`pnpm -r --no-bail --filter !${V.UNIT_LEAD} --workspace-concurrency=${V.UNIT_CONCURRENCY - 1} --reporter=append-only test`]);
     expect(step(all, 'unit').title).toBe(`unit tests (all packages but ${V.UNIT_LEAD})`);
     // A selection with the API in it: the API alone, the rest by name without it, every one of them once.
     const some = plan('default', ['apps/api/src/gas.ts']);
@@ -1097,7 +1106,7 @@ describe('a hint for a known failure', () => {
   });
 });
 
-describe('the run: phases in order, lanes side by side, a lane one step at a time, stopping at the first failure', () => {
+describe('the run: phases in order, lanes side by side, a lane one step at a time, nothing new after a failure', () => {
   // On fake timers (setTimeout, setInterval and Date together): on real ones a loaded machine reordered the steps'
   // ends and fired a 10 ms timer less than 10 ms after the Date.now() read before it (libuv times a timer from the
   // loop's cached time), so these tests depended on the machine's load. Now every step ends at its exact time.
@@ -1157,15 +1166,70 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
     expect(out.ms).toBe(90);
   });
 
-  it('a failure stops the running siblings, starts nothing after it in their lanes, and runs no later phase', async () => {
+  it('a failure: the steps already running finish and report, nothing after them in their lanes starts, and no later phase', async () => {
     const f = fake({ sandbox: 5, pack: 1_000 }, ['sandbox']);
-    const out = await scheduled({ steps: [...steps, st('later', 3)] }, { ...quiet, run: f.run });
+    const passed: string[] = [];
+    const said: string[] = [];
+    const out = await scheduled({ steps: [...steps, st('later', 3)] }, { ...quiet, log: (l) => said.push(l), run: f.run, onPass: (s) => passed.push(s.id) });
     expect(out.failed?.s.id).toBe('sandbox');
-    expect(f.events.slice(-3)).toEqual(['end sandbox', 'stop pack', 'end pack']);
+    expect(out.failures.map((x) => x.s.id)).toEqual(['sandbox']);
+    // pack ran its whole second, unstopped, and its pass is a pass (kept for --resume as any other).
+    expect(f.events.slice(-2)).toEqual(['end sandbox', 'end pack']);
+    expect(f.events.some((e) => e.startsWith('stop'))).toBe(false);
     expect(out.results.get('sandbox')!.result).toBe('FAIL');
-    expect(out.results.get('pack')!.result).toBe('stopped');
+    expect([out.results.get('pack')!.result, out.results.get('pack')!.ms]).toEqual(['pass', 1_000]);
+    expect(passed).toEqual(['install', 'unit', 'docs', 'pack']);
     expect(out.results.has('e2e')).toBe(false);
     expect(out.results.has('later')).toBe(false);
+    expect(said).toContain('  …      nothing new starts; still running, to their end (15m00s at most): pack');
+  });
+
+  it('a step still running 15 minutes after the first failure is stopped: never a pass, and named at the end', async () => {
+    expect(V.LATE_LIMIT_MS).toBe(15 * 60_000);
+    // pack ends just inside the limit; hang never does, and says it passed when stopped.
+    const f = fake({ sandbox: 5, pack: V.LATE_LIMIT_MS - 10, hang: 100 * V.LATE_LIMIT_MS }, ['sandbox']);
+    const run = (s: Step): Run => {
+      const r = f.run(s);
+      return s.id === 'hang' ? { ...r, done: r.done.then((o) => ({ ...o, ok: true })) } : r;
+    };
+    const passed: string[] = [];
+    const said: string[] = [];
+    const at = [st('sandbox', 0), st('pack', 0), st('hang', 0), st('later', 1)];
+    const running = V.schedule({ steps: at }, { ...quiet, log: (l) => said.push(l), run, onPass: (s) => passed.push(s.id) });
+    await vi.advanceTimersByTimeAsync(V.LATE_LIMIT_MS + 4);
+    expect(f.events.some((e) => e.startsWith('stop'))).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const out = await running;
+    expect(f.events.filter((e) => e.startsWith('stop'))).toEqual(['stop hang']);
+    expect([...out.results].map(([id, r]) => [id, r.result])).toEqual([['sandbox', 'FAIL'], ['pack', 'pass'], ['hang', 'stopped']]);
+    expect(passed).toEqual(['pack']);
+    expect([out.failures.map((x) => x.s.id), out.stopped.map((x) => x.s.id)]).toEqual([['sandbox'], ['hang']]);
+    expect(said).toContain('  …      15m00s after the first failure: stopping hang');
+    expect(V.failureList(out.failures, () => '', out.stopped)).toContain('\n  STOP   step hang: still running 15m00s after the first failure\n');
+    // Its limit goes with the run: nothing is left to fire.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('without a failure nothing is ever stopped, however long it takes', async () => {
+    const f = fake({ sandbox: 3 * V.LATE_LIMIT_MS });
+    const running = V.schedule({ steps: [st('sandbox', 0)] }, { ...quiet, run: f.run });
+    await vi.advanceTimersByTimeAsync(3 * V.LATE_LIMIT_MS);
+    expect([(await running).failed, f.events]).toEqual([null, ['start sandbox', 'end sandbox']]);
+  });
+
+  it('two steps that fail are both failures, the first one first, neither a pass', async () => {
+    const f = fake({ unit: 50, docs: 10 }, ['unit', 'docs']);
+    const passed: string[] = [];
+    const out = await scheduled({ steps }, { ...quiet, run: f.run, onPass: (s) => passed.push(s.id) });
+    expect(out.failures.map((x) => x.s.id)).toEqual(['docs', 'unit']);
+    expect(out.failed?.s.id).toBe('docs');
+    expect(['unit', 'docs'].map((id) => out.results.get(id)!.result)).toEqual(['FAIL', 'FAIL']);
+    expect(passed).toEqual(['install']);
+    expect(f.events.filter((e) => e.startsWith('start'))).toEqual(['start install', 'start unit', 'start docs']);
+    // Every one of them goes in the record --resume reads, each that can't name its tests refusing one.
+    const holds = steps.map((s): Step => ({ ...s, run: [{ cmd: 'x', args: [], cwd: '.', env: {}, retry: 'vitest' }] }));
+    const records = V.failureRecords(holds, out.results, { run: 'r', logDir: '/l' });
+    expect(records.map((x) => [x.step, x.refuses !== null])).toEqual([['unit', true], ['docs', true]]);
   });
 
   it('a step that waits on another lane\'s step (`after`) starts when it ends, beside the rest of its phase', async () => {
@@ -1185,7 +1249,7 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
     const f = fake({ sandbox: 5, pack: 1_000 }, ['sandbox']);
     const out = await scheduled({ steps: [st('sandbox', 0), st('pack', 0), { ...st('e2e', 0, 'e2e'), after: ['pack'] }] }, { ...quiet, run: f.run });
     expect(out.failed?.s.id).toBe('sandbox');
-    expect(f.events).toEqual(['start sandbox', 'start pack', 'end sandbox', 'stop pack', 'end pack']);
+    expect(f.events).toEqual(['start sandbox', 'start pack', 'end sandbox', 'end pack']);
     expect(out.results.has('e2e')).toBe(false);
   });
 
@@ -1194,7 +1258,155 @@ describe('the run: phases in order, lanes side by side, a lane one step at a tim
     const out = await scheduled({ steps }, { ...quiet, run: f.run });
     expect(out.failed?.s.id).toBe('unit');
     expect(f.events.filter((e) => e.startsWith('start'))).toEqual(['start install', 'start unit', 'start docs']);
-    expect(out.results.get('docs')!.result).toBe('stopped');
+    expect(out.results.get('docs')!.result).toBe('pass');
+  });
+});
+
+describe('a failing run shows more at once, and records no more than before', () => {
+  const st = (id: string, phase: number, run: Cmd[], lane = id): Step => ({ id, title: `step ${id}`, phase, lane, run, skip: null });
+
+  it('pnpm --no-bail runs every package after a failed one, names each failed one, and still fails', () => {
+    const dir = testTempDir('hana-verify-no-bail-');
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
+    // The repo's own pnpm: outside the repo a machine's `pnpm` can be another version, which skips the packages after a
+    // failed one that depend on it.
+    const { packageManager } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { packageManager: string };
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'root', private: true, packageManager }));
+    const pkg = (name: string, script: string, dependencies = {}) => {
+      mkdirSync(join(dir, 'packages', name), { recursive: true });
+      writeFileSync(join(dir, 'packages', name, 'package.json'), JSON.stringify({ name, version: '1.0.0', scripts: { test: script }, dependencies }));
+    };
+    pkg('a', 'echo a-ran && exit 3');
+    pkg('b', 'echo b-ran');
+    pkg('c', 'echo c-ran && exit 2', { a: 'workspace:*' });
+    pkg('d', 'echo d-ran', { c: 'workspace:*' });
+    // The unit step's own command, but for its package filter.
+    const pkgs = V.workspacePackages();
+    const unit = V.plan({ mode: 'full', files: null, pkgs, reads: V.scanReads(pkgs), cpus: 8, portBase: 4830 }).steps.find((x) => x.id === 'unit')!.run[0]!;
+    const args = unit.args.filter((x, i, all) => x !== '--filter' && all[i - 1] !== '--filter');
+    expect(args).toEqual(['-r', '--no-bail', '--workspace-concurrency=3', '--reporter=append-only', 'test']);
+    const go = () => {
+      const r = spawnSync('pnpm', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: 'true' } });
+      return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    };
+    const { status, out } = go();
+    for (const n of ['a', 'b', 'c', 'd']) expect(out).toMatch(new RegExp(`${n}-ran`, 'u'));
+    expect(status).toBe(1);
+    expect(V.failedPackages(out).sort()).toEqual(['packages/a', 'packages/c']);
+    pkg('a', 'echo ok');
+    // A package killed by a signal: pnpm ends there, and not with the 1 of failed tests.
+    pkg('c', 'kill -9 $$', { a: 'workspace:*' });
+    expect([0, 1]).not.toContain(go().status);
+    pkg('c', 'echo ok', { a: 'workspace:*' });
+    expect(go().status).toBe(0);
+  });
+
+  it('the failed packages and what a log names, from pnpm\'s, vitest\'s and tsc\'s own lines', () => {
+    const log = [
+      'packages/web test$ vitest run',
+      'packages/web test:  \u001b[41m FAIL \u001b[49m test/a.test.ts > a > b',
+      'packages/web test:  FAIL  test/a.test.ts > a > b',
+      // A package's own output that looks like pnpm's line, in front of it the package: not pnpm's.
+      'scripts test: packages/x test: Failed',
+      'packages/web test: Failed',
+      'packages/core typecheck: src/x.ts(3,14): error TS2322: Type \'a\' is not assignable.',
+      'packages/core typecheck: Failed',
+      'scripts test: Done',
+    ].join('\n');
+    expect(V.failedPackages(log)).toEqual(['packages/web', 'packages/core']);
+    expect(V.failingLines(log)).toEqual(['packages/web: test/a.test.ts > a > b', "packages/core: src/x.ts(3,14): error TS2322: Type 'a' is not assignable."]);
+    expect(V.unnamedPackages(['packages/web', 'packages/core'], ['packages/web/test/a.test.ts > a'])).toEqual(['packages/core']);
+    // The failed packages' own ends, not the last package's.
+    expect(V.failedTail(log)).toBe(['packages/web test$ vitest run', 'packages/web test:   FAIL  test/a.test.ts > a > b', 'packages/web test:  FAIL  test/a.test.ts > a > b', 'packages/web test: Failed', '', "packages/core typecheck: src/x.ts(3,14): error TS2322: Type 'a' is not assignable.", 'packages/core typecheck: Failed'].join('\n'));
+    expect(V.failedTail('1\n2\n3', 2)).toBe('2\n3');
+  });
+
+  it('the list at the end: every failed step with its failing tests, what its log names, or its command', () => {
+    const failed = (id: string, out: Partial<StepOut>): Failure => ({ s: st(id, 0, []), log: `/l/${id}.log`, out: { ok: false, ms: 1, failed: `run ${id}`, ...out } });
+    const logs: Record<string, string> = { '/l/docs.log': ' FAIL  test/docs.test.ts > c', '/l/types.log': 'packages/x typecheck: Failed', '/l/odd.log': 'nothing readable' };
+    const many = Array.from({ length: V.FAILURES_LISTED + 2 }, (_, i) => `t${i}`);
+    expect(V.failureList([failed('unit', { failures: ['a.test.ts > a', 'b.test.ts > b'] }), failed('docs', {}), failed('types', {}), failed('odd', {})], (path) => logs[path]!)!.split('\n')).toEqual([
+      'FAILED: 4 steps',
+      '  FAIL   step unit', '           a.test.ts > a', '           b.test.ts > b', '           log: /l/unit.log',
+      '  FAIL   step docs', '           test/docs.test.ts > c', '           log: /l/docs.log',
+      '  FAIL   step types', '           packages/x: failed', '           log: /l/types.log',
+      '  FAIL   step odd', '           `run odd`', '           log: /l/odd.log',
+    ]);
+    expect(V.failureList([failed('unit', { failures: many })])!.split('\n').slice(-2)).toEqual(['           … and 2 more', '           log: /l/unit.log']);
+    expect(V.failureList([])).toBeNull();
+  });
+
+  it('a package that failed with no test named: the step\'s failures are not all named, which refuses a resume', async () => {
+    const record = (file: string) => `require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "failed", file: "${file}", test: "t", retried: true }) + "\\n");`;
+    const go = async (lines: string, code = 1) => {
+      const s = st('unit', 0, [{ cmd: 'node', args: ['-e', `${record('packages/brand/test/brand.test.ts')} console.log(${JSON.stringify(lines)}); process.exitCode = ${code}`], cwd: '.', env: {}, retry: 'vitest' }]);
+      const out = await V.runStep(s, join(testTempDir('hana-verify-unnamed-'), 'unit.log')).done;
+      return { out, refuses: V.failureRecords([s], new Map([['unit', { result: 'FAIL', ms: 1, start: 0, out }]]), { run: 'r', logDir: '/l' })[0]!.refuses };
+    };
+    const named = await go('packages/brand test: Failed');
+    expect([named.out.failures, named.out.named, named.refuses]).toEqual([['packages/brand/test/brand.test.ts > t'], true, null]);
+    const crashed = await go('packages/brand test: Failed\npackages/env test: Failed');
+    expect([crashed.out.failures, crashed.out.named]).toEqual([['packages/brand/test/brand.test.ts > t', 'packages/env: failed with no failing test named'], false]);
+    expect(crashed.refuses).toMatch(/could not all be named/u);
+    // Ended otherwise than by failed tests (a kill): the packages still running then say nothing.
+    expect((await go('packages/brand test: Failed', 137)).refuses).toMatch(/could not all be named/u);
+  });
+
+  describe('the records of a whole run, on small real commands', () => {
+    beforeEach(() => {
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const printed = () => vi.mocked(console.log).mock.calls.map((c) => String(c[0])).join('\n');
+    const go = async (mode: string, steps: Step[], dir: string, o: { resume?: boolean } = {}) => {
+      const state = { head: A, tree: B, clean: true, dir };
+      const code = await V.execute({ mode, steps }, state, { resume: false, rerun: false, locked: false, ...o }, { state: () => state, tools: () => 'tools' });
+      const files = existsSync(dir) ? readdirSync(dir).sort() : [];
+      return { code, files };
+    };
+    const slow = (ms: number, code: number): Cmd => ({ cmd: 'node', args: ['-e', `setTimeout(() => { process.exitCode = ${code} }, ${ms})`], cwd: '.', env: {} });
+    const records = { full: `full-${B}.json`, default: `pass-default-${B}.json`, quick: `pass-quick-${B}.json` } as const;
+
+    it.each(['full', 'default', 'quick'] as const)('%s: only a run whose every step passed records its pass and exits 0', async (mode) => {
+      const passing = testTempDir('hana-verify-records-');
+      const ok = await go(mode, [st('a', 0, [slow(0, 0)]), st('b', 0, [slow(0, 0)]), st('c', 1, [slow(0, 0)])], passing);
+      expect(ok.code).toBe(0);
+      expect(ok.files).toContain(records[mode]);
+      const failing: Record<string, Step[]> = {
+        // b passes after a failed: its pass doesn't make the run one.
+        'a sibling passes after the failure': [st('a', 0, [slow(0, 1)]), st('b', 0, [slow(300, 0)]), st('c', 1, [slow(0, 0)])],
+        'a sibling passed before it': [st('a', 0, [slow(300, 1)]), st('b', 0, [slow(0, 0)])],
+        'the last step fails': [st('a', 0, [slow(0, 0)]), st('b', 1, [slow(0, 1)])],
+        'two fail': [st('a', 0, [slow(0, 1)]), st('b', 0, [slow(300, 1)])],
+      };
+      for (const [name, steps] of Object.entries(failing)) {
+        const dir = testTempDir('hana-verify-records-');
+        const r = await go(mode, steps, dir);
+        expect(r.code, name).toBe(1);
+        // A --full run keeps its parts for --resume; no other file, so nothing deploy:env or a routine run reads.
+        expect(r.files, name).toEqual(mode === 'full' ? [`parts-${B}.json`] : []);
+      }
+      expect(printed()).toMatch(/FAILED: 2 steps\n {2}FAIL {3}step a\n[^\n]+\n[^\n]+\n {2}FAIL {3}step b\n/u);
+    });
+
+    it('--full --resume after it: the pass that ended beside the failure is carried, the failed step and those that never ran run', async () => {
+      const dir = testTempDir('hana-verify-records-');
+      const marker = join(dir, 'fixed');
+      const ran = join(dir, 'ran.txt');
+      const logs = (id: string, js = ''): Cmd => ({ cmd: 'node', args: ['-e', `require('fs').appendFileSync(${JSON.stringify(ran)}, '${id} '); ${js}`], cwd: '.', env: {} });
+      const steps = [st('a', 0, [logs('a', `process.exitCode = require('fs').existsSync(${JSON.stringify(marker)}) ? 0 : 1`)]), st('b', 0, [logs('b', 'setTimeout(() => {}, 500)')]), st('c', 1, [logs('c')])];
+      expect((await go('full', steps, dir)).code).toBe(1);
+      expect(readFileSync(ran, 'utf8').trim().split(' ').sort()).toEqual(['a', 'b']);
+      writeFileSync(marker, '');
+      const again = await go('full', steps, dir, { resume: true });
+      expect([again.code, again.files.includes(records.full)]).toEqual([0, true]);
+      expect(readFileSync(ran, 'utf8').trim().split(' ').sort()).toEqual(['a', 'a', 'b', 'c']);
+      const stamp = JSON.parse(readFileSync(join(dir, records.full), 'utf8')) as { runs: number; earlierFailures: string[] };
+      expect(stamp.runs).toBe(2);
+      expect(stamp.earlierFailures).toEqual([expect.stringMatching(/^step a: /u)]);
+    });
   });
 });
 
@@ -1598,15 +1810,27 @@ describe('one retry for a failing test (D985)', () => {
       { kind: 'failed', file: 'apps/api/test/e.test.ts', test: 'races', retried: false },
       { kind: 'failed', file: 'apps/api/test/f.test.ts', test: '(the file: boom)', retried: null },
     ];
-    expect(V.vitestResults(`${lines.map((l) => JSON.stringify(l)).join('\n\n')}\n`)).toEqual({
+    const text = `${lines.map((l) => JSON.stringify(l)).join('\n\n')}\n`;
+    expect(V.vitestResults(text, () => false)).toEqual({
       flaky: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > c'],
+      races: [],
       failed: ['apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races', 'apps/api/test/f.test.ts > (the file: boom)'],
       // Only a test that failed without its retry: a race test (retry 0). A file that failed outside its tests isn't one.
       neverRetried: ['apps/api/test/e.test.ts > races'],
     });
-    expect(V.vitestResults('')).toEqual({ flaky: [], failed: [], neverRetried: [] });
+    // One that looks like a race test without `{ retry: 0 }`: its pass on the retry is a failure, and failing (its retry
+    // too) is a never-retried failure, as if it had set it. A file that failed outside its tests still isn't one.
+    const asked: string[] = [];
+    expect(V.vitestResults(text, (file, test) => (asked.push(`${file} > ${test}`), /\/[ad]\.test/u.test(file)))).toEqual({
+      flaky: ['apps/api/test/c.test.ts > c'],
+      races: ['apps/api/test/a.test.ts > a > b'],
+      failed: ["apps/api/test/a.test.ts > a > b (passed only on its retry, which doesn't count: it looks like a race test)", 'apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races', 'apps/api/test/f.test.ts > (the file: boom)'],
+      neverRetried: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races'],
+    });
+    expect(asked).toEqual(['apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > c', 'apps/api/test/d.test.ts > d']);
+    expect(V.vitestResults('')).toEqual({ flaky: [], failed: [], neverRetried: [], races: [] });
     // A line it can't read counts as a never-retried failure: what it was is not known.
-    expect(V.vitestResults('{oops')).toEqual({ flaky: [], failed: ['(an unreadable record: {oops)'], neverRetried: ['(an unreadable record: {oops)'] });
+    expect(V.vitestResults('{oops')).toEqual({ flaky: [], failed: ['(an unreadable record: {oops)'], neverRetried: ['(an unreadable record: {oops)'], races: [] });
   });
 
   it('Playwright: the "flaky" tests of its JSON report, with their describe titles and browser', () => {
@@ -1914,6 +2138,25 @@ process.exit(101);
       expect([out.failures, out.named]).toEqual([['. --test e2e: slow_one'], true]);
     });
 
+    it('vitest: a retry never saves a test that looks like a race test: the step fails, and no resume goes past it', async () => {
+      const root = testTempDir('hana-verify-race-');
+      // The source verify judges is the repo's own: a real race test (its describe set retry 0, so only a record made up
+      // here says it was retried), a real test beside it in time only, and a file that isn't there.
+      const passedOnRetry = (file: string, test: string): Cmd => ({ cmd: 'node', args: ['-e', `require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, ${JSON.stringify(`${JSON.stringify({ kind: 'flaky', file, test, retries: 1 })}\n`)})`], cwd: '.', env: {}, retry: 'vitest' });
+      const source = readFileSync(join(repoRoot, 'apps/api/test/owner-actions.test.ts'), 'utf8');
+      const title = /it\('(relays concurrent copies of one owner token only once[^']*)'/u.exec(source)![1]!;
+      for (const [file, test] of [['apps/api/test/owner-actions.test.ts', title], ['apps/api/test/no-such.test.ts', 'anything']] as const) {
+        const s = stepOf([passedOnRetry(file, test)]);
+        const log = join(root, `${test.length}.log`);
+        const out = await V.runStep(s, log).done;
+        expect([out.ok, out.flaky, out.neverRetried]).toEqual([false, [], [`${file} > ${test}`]]);
+        expect(readFileSync(log, 'utf8')).toContain("which doesn't count for a test that looks like a race test");
+        expect(V.failureRecords([s], new Map([['s', { result: 'FAIL', ms: 1, start: 0, out }]]), { run: 'r', logDir: root })[0]!.refuses).toMatch(/^a never-retried test failed/u);
+      }
+      const plain = await go([passedOnRetry('packages/brand/test/brand.test.ts', 'no title in it')]);
+      expect([plain.ok, plain.flaky]).toEqual([true, ['packages/brand/test/brand.test.ts > no title in it']]);
+    });
+
     const writeJson = (value: unknown) => `require("fs").writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, ${JSON.stringify(JSON.stringify(value))})`;
     const report = (tests: { status: string; results?: { status: string; attachments?: { path: string }[] }[] }[]) => ({
       stats: { flaky: tests.filter((t) => t.status === 'flaky').length, unexpected: tests.filter((t) => t.status === 'unexpected').length },
@@ -1921,11 +2164,11 @@ process.exit(101);
     });
 
     it('vitest and Playwright: what they record is the step\'s flaky list; a Playwright run without its report fails', async () => {
-      const vitest: Cmd = { cmd: 'node', args: ['-e', 'require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "flaky", file: "apps/x/test/a.test.ts", test: "a > b", retries: 1 }) + "\\n")'], cwd: '.', env: {}, retry: 'vitest' };
+      const vitest: Cmd = { cmd: 'node', args: ['-e', 'require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "flaky", file: "packages/brand/test/brand.test.ts", test: "a > b", retries: 1 }) + "\\n")'], cwd: '.', env: {}, retry: 'vitest' };
       const pw: Cmd = { cmd: 'node', args: ['-e', writeJson(report([{ status: 'flaky' }]))], cwd: '.', env: {}, retry: 'playwright' };
       const out = await go([vitest, pw]);
       expect(out.ok).toBe(true);
-      expect(out.flaky).toEqual(['apps/x/test/a.test.ts > a > b', 'x.spec.ts:1 › t0 [webkit]']);
+      expect(out.flaky).toEqual(['packages/brand/test/brand.test.ts > a > b', 'x.spec.ts:1 › t0 [webkit]']);
       const none = await go([{ ...pw, args: ['-e', ''] }]);
       expect(none.ok).toBe(false);
       expect(none.log).toContain("Playwright's JSON report is missing");
@@ -2143,7 +2386,8 @@ describe('every vitest suite takes verify\'s one retry, and only under verify (D
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 1 }));
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 0 }));
     rep.onTestRunEnd([{ moduleId: '/repo/apps/api/test/c.test.ts', errors: () => [{ message: 'boom\nat x' }] }, { moduleId: '/repo/apps/api/test/d.test.ts', errors: () => [] }], [{ message: 'stray' }]);
-    expect(V.vitestResults(readFileSync(path, 'utf8'))).toEqual({
+    expect(V.vitestResults(readFileSync(path, 'utf8'), () => false)).toEqual({
+      races: [],
       flaky: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b'],
       failed: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > (the file: boom)', '(outside any test) > stray'],
       neverRetried: ['apps/api/test/a.test.ts > a > b'],

@@ -30,6 +30,9 @@ export function apiErrorCode(err: unknown): HanaErrorCode {
       return err.code;
     case 'scope_conflict':
       return 'origin_not_allowed';
+    // Only an app without Google whose scope has no email client: trying again can't help.
+    case 'no_login_method':
+      return 'login_method_unavailable';
     case 'rate_limited':
       return 'rate_limited';
     default:
@@ -56,10 +59,11 @@ const MESSAGES: Partial<Record<HanaErrorCode, string>> = {
   no_google_client: 'This app has no Google sign-in set up yet.',
   origin_not_allowed: 'This site isn’t allowed to sign in to this app.',
   app_suspended: `This app is suspended on ${BRAND.product}.`,
+  login_method_unavailable: 'This app has no way to sign in right now.',
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   api_unavailable: `${BRAND.company} isn’t reachable right now. Try again in a moment.`,
   config_mismatch: 'This sign-in didn’t match this app’s settings, so it was stopped. Start again from the app.',
-  token_invalid: `${BRAND.company} couldn’t check your Google sign-in. Try again.`,
+  token_invalid: `${BRAND.company} couldn’t check your sign-in. Try again.`,
   token_has_pii: `Google sent more account details than ${BRAND.company} accepts, so the sign-in was stopped.`,
   google_error: 'Google didn’t finish the sign-in. Try again.',
   login_timeout: 'The sign-in took too long. Start again from the app.',

@@ -267,11 +267,9 @@ export interface MainnetDemoPrices {
  * Hana's mainnet demo for this test app: the mainnets it may sign on, the per-transaction cap and the prices in force.
  * The vault values each request itself with exactly these prices, and refuses one over the cap (4100
  * `mainnet_demo_over_cap`, `data.usd` and `data.capUsd` strings such as `"$12.40"`) or one it can't value
- * (`mainnet_demo_unknown_call`, `mainnet_demo_unpriced`), or one that would send funds anywhere but the user's own
- * wallets (`mainnet_demo_wrong_destination`), or, when both of its assets' prices are live, a Sodax swap whose minimum
- * output is worth under 80% of its deposit (`mainnet_demo_low_minimum`, with `data.inputUsd` rounded up,
- * `data.minimumUsd` rounded down, both exact dollars such as `"1.04895"`, `data.minimumPercent` such as `"8.99"` and
- * `data.floorPercent` `"80"`). Your page can aim under the cap: value the amount, plus the transaction's maximum fee in
+ * (`mainnet_demo_unknown_call`, `mainnet_demo_unpriced`). It doesn't check a Sodax swap's minimum, or that a Sodax swap
+ * or bridge from Base, Arbitrum, Sonic or Stellar pays the user's own wallet: your page sets both. One signed on
+ * Solana or Sui must pay the user (`mainnet_demo_wrong_destination`). Your page can aim under the cap: value the amount, plus the transaction's maximum fee in
  * the native asset, at `prices`, and compare with `txCapUsd`.
  */
 export interface MainnetDemo extends MainnetDemoState {

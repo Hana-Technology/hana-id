@@ -8,7 +8,8 @@ import { type Hex, decodeFunctionData, encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { type DemoAssessment, type DemoBridgeRecipients, MAINNET_DEMO, MAINNET_DEMO_RULE, fixedMainnetDemoPrices, mainnetDemoPagePrices, mainnetDemoState, sodaxOwnAddresses } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { REVIEWED_SODAX_LISTING, SODAX_HUB_ASSETS } from '../src/sodax-hub-assets.ts';
 import { SODAX, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
@@ -61,7 +62,7 @@ const UNLISTED_PAYOUT_HUBS = [
 
 const PRICES = fixedMainnetDemoPrices();
 const MODES: readonly (DemoBridgeRecipients | undefined)[] = [{ wallets: WALLETS }, 'shown', undefined];
-const assess = (s: ApprovalSubject, recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessMainnetDemo(s, NOW, PRICES, recipients);
+const assess = (s: ApprovalSubject, recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessFullReading(s, NOW, PRICES, recipients);
 const ok = (s: ApprovalSubject, recipients: DemoBridgeRecipients = { wallets: ALL_WALLETS }) => {
   const r = assess(s, recipients);
   if (!r.ok) throw new Error(`refused: ${r.reason} ${r.message}`);
@@ -197,7 +198,7 @@ describe('a swap from Base, Arbitrum or Stellar to Solana or Sui', () => {
     expect(assess(s, undefined).ok).toBe(false);
   });
 
-  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee})`, c] as const))('refuses the SDK’s %s: the demo signs no partner fee', (_n, c) => {
+  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee})`, c] as const))('the full reading without its fee option doesn’t read the SDK’s %s', (_n, c) => {
     expect(refused(subjectOf(c)).reason).toBe('mainnet_demo_unknown_call');
   });
 

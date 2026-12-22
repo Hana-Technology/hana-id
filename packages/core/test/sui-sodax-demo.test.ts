@@ -304,7 +304,7 @@ describe('demo gate and value', () => {
     expect(withBudget(2_980_000_001n)).toMatchObject({ reason: 'mainnet_demo_over_cap', usdMicros: 9_990_001n });
     expect(assessMainnetDemo(bridge, MAINNET_DEMO.validUntilMs, fixed, receivers)).toMatchObject({ reason: 'mainnet_demo_prices_stale' });
   });
-  it('runs the 80% floor only with live prices on both sides', () => {
+  it('signs whatever its minimum is worth, and refuses a fixed price after the table expires', () => {
     enable(SWAP);
     const assets = { ...fixed.assets, SUI: { source: 'live', usdMicros: '2000000' } };
     const book = (a: unknown) => {
@@ -317,7 +317,7 @@ describe('demo gate and value', () => {
     const mixed = book({ ...assets, SUI: fixed.assets.SUI, USDC: { source: 'live', usdMicros: '1000000' } });
     enable([...SWAP, ...BRIDGE]);
     expect(assessMainnetDemo(bridge, MAINNET_DEMO.validUntilMs, mixed, receivers)).toMatchObject({ reason: 'mainnet_demo_prices_stale' });
-    expect(assessMainnetDemo(swap, nowMs, live, receivers)).toMatchObject({ reason: 'mainnet_demo_low_minimum', swapFloor: { inputUsdMicros: 2_000_000n, minimumUsdMicros: 900_000n } });
+    expect(assessMainnetDemo(swap, nowMs, live, receivers)).toMatchObject({ ok: true });
   });
   it('shows a Sui card only with both ends live and the signing address bound', () => {
     const d = decode(bridge);

@@ -223,6 +223,12 @@ export interface Env {
    * either way (vault/cron.ts), so the switch is safe to turn on, and off again, at any time.
    */
   LONG_SESSIONS?: string;
+  /**
+   * Manifest `addGoogleToEmailOnly.enabled` (scripts/gen-wrangler.ts): `"on"` lets Google be added to an email-only app.
+   * Anything else (absent in every env until one person gets one wallet whichever way they sign in): refused, in the
+   * app's settings and in the owner actions that would let Google into its scope.
+   */
+  ADD_GOOGLE_TO_EMAIL_ONLY?: string;
   NETWORK?: string;
   REFUSED_ORIGINS?: string;
   /** The logo origin (manifest `files.origin`), from batch C11; unset without the dashboard blocks. */

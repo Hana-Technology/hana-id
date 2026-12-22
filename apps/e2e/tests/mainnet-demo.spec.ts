@@ -1,6 +1,6 @@
 // The mainnet demo exception to D39 (D428, D429) and the key export additions (D430), in the real pages: a test app
-// with Hana's demo switch on signs a small Stellar public-network payment through the approval popup, which shows the
-// red banner, the request's value and the wallet's balance (read from Hana's pinned Horizon, routed here); a payment
+// with Hana's demo switch on signs a small Stellar public-network payment through the approval popup, which shows
+// what goes out and to whom, with no banner, limit or balance; a payment
 // over the $9.99 cap is refused before any popup, with the launcher saying why; an app without the switch is refused
 // as D39 says. The export window's guarded reveal hides the key again after 60 s.
 //
@@ -28,14 +28,6 @@ async function shot(page: Page, name: string, browserName: string, mask: Locator
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true, mask, animations: 'disabled' });
 }
 
-/** Horizon's account answer for the approval popup's balance line (never the real network in a test). */
-async function routeHorizon(context: BrowserContext, xlm: string): Promise<void> {
-  await context.route('https://horizon.stellar.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ balances: [{ asset_type: 'native', balance: xlm }] }) }),
-  );
-  await context.route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
-}
-
 /** Every price book the API's GET /v1/app answered this context with (the vault's reads), in order. */
 function priceBooks(context: BrowserContext): MainnetDemoPriceBook[] {
   const books: MainnetDemoPriceBook[] = [];
@@ -51,8 +43,7 @@ function priceBooks(context: BrowserContext): MainnetDemoPriceBook[] {
 
 const DAY = 86_400_000;
 
-test('a demo app signs a small Stellar public-network payment behind the red banner, with the balance warning', async ({ page, browserName }) => {
-  await routeHorizon(page.context(), '25.0000000');
+test('a demo app signs a small Stellar public-network payment in the short window, with no banner, limit or balance', async ({ page, browserName }) => {
   const books = priceBooks(page.context());
   const app = await newApp({ mainnetDemo: true });
   await openPartner(page, app);
@@ -66,17 +57,16 @@ test('a demo app signs a small Stellar public-network payment behind the red ban
   expect(demo).toMatchObject({ evmChains: [8453, 42161], stellarNetworkPassphrase: 'Public Global Stellar Network ; September 2015', txCapUsd: '9.99' });
   await runAction(page, 'sig', 'stellarSignPubnet', '2');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-  await expect(popup.getByText('This can move about $2.01 with fees. Journear’s limit is $9.99 each time.')).toBeVisible();
-  await expect(popup.getByText('This account holds about $25.00. Keep less than $10.00 here and move the rest out.')).toBeVisible();
-  await shot(popup, 'mainnet-1-approval-banner', browserName);
+  // The short window: what goes out and to whom; no banner, limit, value or balance.
+  await expect(popup.getByText('Stellar (mainnet)', { exact: true }).first()).toBeVisible();
+  await expect(popup.getByText(/Real money|\$\d|This account holds/u)).toHaveCount(0);
+  await shot(popup, 'mainnet-1-approval', browserName);
   await approve(popup);
   expect(await okValue(page, 'sig')).toEqual({ signerAddress: stellar });
 });
 
 test('CoinGecko down, a day before the fixed table ends: the payment is valued with the fixed table and signed', async ({ page, google }) => {
   await pinClock(page, google, MAINNET_DEMO.validUntilMs - DAY);
-  await routeHorizon(page.context(), '25.0000000');
   const books = priceBooks(page.context());
   await openPartner(page, await newApp({ mainnetDemo: true }));
   const { stellar } = await login(page);
@@ -84,14 +74,12 @@ test('CoinGecko down, a day before the fixed table ends: the payment is valued w
   expect(await page.evaluate(() => Date.now())).toBeLessThan(MAINNET_DEMO.validUntilMs);
   await runAction(page, 'sig', 'stellarSignPubnet', '2');
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.getByText('This can move about $2.01 with fees. Journear’s limit is $9.99 each time.')).toBeVisible();
   await approve(popup);
   expect(await okValue(page, 'sig')).toEqual({ signerAddress: stellar });
 });
 
 test('CoinGecko down, a day after the fixed table ends: refused as stale before any popup', async ({ page, google }) => {
   await pinClock(page, google, MAINNET_DEMO.validUntilMs + DAY);
-  await routeHorizon(page.context(), '25.0000000');
   const books = priceBooks(page.context());
   await openPartner(page, await newApp({ mainnetDemo: true }));
   await login(page);
@@ -102,13 +90,12 @@ test('CoinGecko down, a day after the fixed table ends: refused as stale before 
 });
 
 test('over the cap: refused before any popup, and the launcher says why; without the switch, D39 refuses', async ({ page, browserName }) => {
-  await routeHorizon(page.context(), '5.0000000');
   const app = await newApp({ mainnetDemo: true });
   await openPartner(page, app);
   await login(page);
   await runAction(page, 'big', 'stellarSignPubnet', '20');
   expect(await errorOf(page, 'big')).toMatchObject({ code: 4100, reason: 'mainnet_demo_over_cap' });
-  await expect(launcher(page).getByText('Refused: over Journear’s $9.99 mainnet demo limit per transaction')).toBeVisible();
+  await expect(launcher(page).getByText('Over the $9.99 limit for one payment. Try a smaller amount.')).toBeVisible();
   await shot(page, 'mainnet-2-cap-refusal', browserName);
 
   const plain = await newApp();
@@ -130,7 +117,7 @@ test('key export: plain warnings, a fresh sign-in, a guarded reveal that hides a
   await shot(exportWindow, 'export-1-warnings', browserName);
 
   const childP = exportWindow.waitForEvent('popup');
-  await exportWindow.getByRole('button', { name: 'Sign in with Google to continue' }).click();
+  await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
   const child = await childP;
   await shot(child, 'export-2-reauth', browserName);
   await chooseAccount(child);

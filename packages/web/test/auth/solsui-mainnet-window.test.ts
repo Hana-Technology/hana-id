@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-// The approval window's last pieces for Solana and Sui mainnet sends in the staff mainnet demo: the red banner's value
-// for each of the four sends (from the window's own decode, at the fixed table), the Solana mainnet token check's hold
-// on a setup fee above what the demo counts (SOLANA_TOKEN_SETUP_MAX_LAMPORTS), and the balance line read from the
-// build's pinned mainnet providers (the reads themselves: demo-balance-solsui.test.ts). Scripted sources and a
-// scripted fetch only: nothing leaves the test.
+// The approval window's last pieces for Solana and Sui mainnet sends in the staff mainnet demo: nothing about
+// the demo or its limit in view for each of the four sends, and the Solana mainnet token check's hold
+// on a setup fee above what the demo counts (SOLANA_TOKEN_SETUP_MAX_LAMPORTS). Scripted sources only: nothing leaves the
+// test.
 import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_SETUP_MAX_LAMPORTS, SUI_CHAIN_IDENTIFIER_OF, newRequestId } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
 import { type SolanaTestRunSource, type SolanaTokenCheck, freshTokenAccount } from '@hana-id/core/solana-preview';
@@ -11,8 +10,7 @@ import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import { base58 } from '@scure/base';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
-import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
-import { SUI_BALANCE_COIN_TYPE, SUI_GET_BALANCE_METHOD } from '../../src/auth/demo-balance.ts';
+import { MAINNET_DEMO_WHY, startApprovePage } from '../../src/auth/approve-page.ts';
 import { PREVIEW_TEXT } from '../../src/auth/preview/render-preview.ts';
 import { RECHECK_AFTER_MS } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
@@ -105,57 +103,6 @@ const SUI_SILENT: SuiTestRunSource = {
   tokenCheck: () => Promise.resolve({ kind: 'exact', recipient: 'wallet' }),
 } as unknown as SuiTestRunSource;
 
-// ---- the providers' answers for the balance line ----
-
-const json = (result: unknown) => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result }), { status: 200 });
-const str = (no: number, s: string) => {
-  const b = new TextEncoder().encode(s);
-  return [(no << 3) | 2, b.length, ...b];
-};
-const varint = (no: number, v: bigint) => {
-  const out = [no << 3];
-  let x = v;
-  while (x >= 0x80n) {
-    out.push(Number(x & 0x7fn) | 0x80);
-    x >>= 7n;
-  }
-  out.push(Number(x));
-  return out;
-};
-const grpc = (message: number[]) => {
-  const trailer = new TextEncoder().encode('grpc-status:0\r\n');
-  const frame = (flag: number, m: ArrayLike<number>) => [flag, 0, 0, (m.length >> 8) & 0xff, m.length & 0xff, ...Array.from(m)];
-  return new Response(Uint8Array.from([...frame(0, message), ...frame(0x80, trailer)]), { status: 200, headers: { 'content-type': 'application/grpc-web+proto' } });
-};
-const balanceAnswer = (coinType: string, amount: bigint) => {
-  const inner = [...str(1, coinType), ...varint(3, amount)];
-  return grpc([0x0a, inner.length, ...inner]);
-};
-
-/** Both providers' answers: `lamports` and `usdc` on Solana, `mist` and `suiUsdc` on Sui. */
-function chainFetch(o: { lamports?: bigint; usdc?: bigint; mist?: bigint; suiUsdc?: bigint }) {
-  const urls: string[] = [];
-  const fetchFn = vi.fn(async (url: string, init: RequestInit) => {
-    urls.push(url);
-    if (url.startsWith('https://solana-main-')) {
-      const body = JSON.parse(init.body as string) as { method: string };
-      if (body.method === 'getGenesisHash') return json(SOLANA_GENESIS_HASH_OF.mainnet);
-      const token = o.usdc === undefined ? null : { lamports: 2_039_280, owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', data: [freshTokenAccount(SOL_USDC, SOL_ME, o.usdc), 'base64'], executable: false };
-      return json({ context: { slot: 9 }, value: [{ lamports: Number(o.lamports ?? 0n), owner: '11111111111111111111111111111111', data: ['', 'base64'], executable: false }, token] });
-    }
-    if (url.startsWith('https://sui-main-')) {
-      if (url.endsWith('/GetServiceInfo')) return grpc([...str(1, SUI_CHAIN_IDENTIFIER_OF.mainnet), ...varint(4, 100n)]);
-      if (url.endsWith(SUI_GET_BALANCE_METHOD.split('/')[1] as string)) {
-        const body = new Uint8Array(init.body as ArrayBuffer);
-        const text = new TextDecoder().decode(body);
-        return text.includes('::usdc::USDC') ? balanceAnswer(SUI_USDC, o.suiUsdc ?? 0n) : balanceAnswer(SUI_BALANCE_COIN_TYPE, o.mist ?? 0n);
-      }
-    }
-    return new Response('{}', { status: 500 });
-  });
-  return { urls, fetchFn };
-}
-
 let win: FakeWindow;
 let vault: RemoteWindow;
 let page: ReturnType<typeof startApprovePage>;
@@ -197,20 +144,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the banner’s value for each of the four sends (the window’s own decode, the fixed table)', () => {
-  // SOL $300, SUI $3.00, USDC $1.05 (the table's ceilings). A Solana token send always counts the setup fee's
-  // 2,039,280 lamports; a Sui send its whole gas budget.
+describe('each of the four sends: nothing about the demo or its limit in view, the test-key note in the fold', () => {
   it.each([
-    ['SOL: 0.01 SOL and the 5,000-lamport fee', () => solanaRequest(SOL_PLAIN), '$3.01'],
-    ['USDC on Solana: 2.5 USDC, the fee and the setup fee', () => solanaRequest(SOL_TOKEN), '$3.24'],
-    ['SUI: 0.25 SUI and the 0.005 SUI budget', () => suiRequest(SUI_PLAIN), '$0.77'],
-    ['USDC on Sui: 2.5 USDC and the budget', () => suiRequest(SUI_TOKEN), '$2.64'],
-  ])('%s', async (_name, request, usd) => {
+    ['SOL', () => solanaRequest(SOL_PLAIN)],
+    ['USDC on Solana', () => solanaRequest(SOL_TOKEN)],
+    ['SUI', () => suiRequest(SUI_PLAIN)],
+    ['USDC on Sui', () => suiRequest(SUI_TOKEN)],
+  ])('%s', async (_name, request) => {
     start();
     send(request());
     await vi.advanceTimersByTimeAsync(0);
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(pageText()).toContain(`This can move about ${usd} with fees. Journear’s limit is $9.99 each time.`);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
+    expect(pageText()).not.toMatch(/Real money|This account holds|limit is|\$\d/u);
+    expect(primary()).not.toBeNull();
   });
 });
 
@@ -261,47 +207,5 @@ describe('the Solana mainnet token check: a setup fee above what the demo counts
     expect(await approvable(solanaRequest(SOL_TOKEN_DEVNET, 'devnet'))).toBe(true);
     expect(document.querySelector('.token-setup-over')).toBeNull();
     expect(DEVNET_USDC).not.toBe(SOL_USDC);
-  });
-});
-
-describe('the balance line on Solana and Sui mainnet', () => {
-  it('Solana: SOL plus USDC from both pinned providers, nowhere else', async () => {
-    // 0.01 SOL ($3.00) and 2 USDC ($2.10).
-    const { urls, fetchFn } = chainFetch({ lamports: 10_000_000n, usdc: 2_000_000n });
-    start({ fetch: fetchFn });
-    send(solanaRequest(SOL_PLAIN));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(pageText()).toContain('This account holds about $5.10.');
-    expect(new Set(urls)).toEqual(new Set([SOLANA_MAINNET_PREVIEW.rpc, SOLANA_MAINNET_PREVIEW.rpcFallback]));
-  });
-
-  it('Sui: SUI plus USDC from both pinned providers; above $10 the warning', async () => {
-    // 4 SUI ($12.00) and 2 USDC ($2.10).
-    const { urls, fetchFn } = chainFetch({ mist: 4_000_000_000n, suiUsdc: 2_000_000n });
-    start({ fetch: fetchFn });
-    send(suiRequest(SUI_PLAIN));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(document.querySelector('.demo-balance')?.textContent).toBe('This account holds about $14.10. Keep less than $10.00 here and move the rest out.');
-    expect(new Set(urls.map((u) => new URL(u).origin))).toEqual(new Set([SUI_MAINNET_PREVIEW.grpc, SUI_MAINNET_PREVIEW.grpcFallback]));
-  });
-
-  it('both providers failing: "Couldn’t read the balance.", and Approve is not held by it', async () => {
-    start({ fetch: async () => new Response('{}', { status: 500 }) });
-    send(solanaRequest(SOL_PLAIN));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(pageText()).toContain('Couldn’t read the balance.');
-    arm();
-    expect(primary()?.disabled).toBe(false);
-  });
-
-  it('a build without the mainnet providers reads nothing: "Couldn’t read the balance."', async () => {
-    const { solanaMainnetPreview: _s, suiMainnetPreview: _u, ...rest } = ON;
-    const { urls, fetchFn } = chainFetch({ lamports: 1n });
-    // Without its mainnet providers the window has no mainnet source either; the balance is what is tested here.
-    start({ fetch: fetchFn, env: Object.freeze({ ...rest }) as HanaEnv });
-    send(suiRequest(SUI_PLAIN));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(pageText()).toContain('Couldn’t read the balance.');
-    expect(urls).toEqual([]);
   });
 });

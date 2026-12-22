@@ -1,8 +1,10 @@
 // Public npm publishing of the SDK (docs/operations.md "Releasing the SDK packages"): the four packages can be
 // published as intended, every other workspace package can't be, nothing but the tag-gated workflow publishes, and the
 // tarball checks pack:check runs. The tarballs themselves are checked by `pnpm run pack:check`.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
@@ -139,7 +141,7 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
     expect(publish).toContain('[ "$inner" = "@hana-id/$p@$VERSION" ]');
     expect(publish).toContain('npm_field "@hana-id/$p@$VERSION" dist.integrity');
     expect(publish).toContain('[ "$published" = "$integrity" ] || {');
-    expect(publish.indexOf('sha256sum -c')).toBeLessThan(publish.indexOf('npm publish "packs/'));
+    expect(publish.indexOf('sha256sum -c')).toBeLessThan(publish.indexOf('npm publish "./packs/'));
   });
 
   it('gates the publish job on the tag, takes the version from it and checks every package against it', () => {
@@ -157,6 +159,75 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
     expect(yml).toContain('flags=(--provenance --access "$NPM_ACCESS" --tag "$DIST_TAG")');
     expect(yml).not.toContain('NODE_AUTH_TOKEN');
     expect(yml.match(/secrets\./gu)).toHaveLength(1); // the gate's check that no repository-wide NPM_TOKEN exists
+  });
+});
+
+// What a stand-in `npm publish` can't show (npm-placeholder.test.ts has the step's other answers): how npm itself reads
+// the step's arguments. On 2026-12-22 the first real publish of 0.10.0 failed because npm took `packs/<file>` for a
+// GitHub repository.
+describe("publish-sdk.yml's Publish step, with the real npm", { timeout: 60_000 }, () => {
+  const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'publish-sdk.yml'), 'utf8');
+  const step = /\n {6}- name: Publish\n {8}run: \|\n((?: {10}.*\n|\n)+)/u.exec(yml)![1]!.replace(/^ {10}/gmu, '');
+  const names = ['core', 'web', 'react', 'sodax'];
+  const npm = process.env.PATH!.split(delimiter).map((d) => join(d, 'npm')).find((f) => existsSync(f))!;
+
+  /** Runs `script` as a dry run in a folder of its own, against four made-up tarballs. No login, no npm config but an
+   * empty one, a registry nothing listens on, and a `git` that only writes down what it was asked. */
+  function dryRun(script: string) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'hana-npm-publish-test-')));
+    try {
+      const bin = join(dir, 'bin');
+      for (const d of [bin, join(dir, 'packs'), join(dir, 'home')]) mkdirSync(d);
+      for (const p of names) {
+        mkdirSync(join(dir, p, 'package'), { recursive: true });
+        writeFileSync(join(dir, p, 'package', 'package.json'), JSON.stringify({ name: `@hana-id/${p}`, version: '0.10.0' }));
+        expect(spawnSync('tar', ['-czf', join(dir, 'packs', `hana-id-${p}-0.10.0.tgz`), '-C', join(dir, p), 'package']).status).toBe(0);
+      }
+      const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      // Only `npm view` (nothing on npm yet) and the version (Node 22's npm is below the step's own minimum) are stand-ins.
+      tool('npm', `case "$1" in\n  --version) echo 11.5.1 ;;\n  view) echo "npm error code E404" >&2; exit 1 ;;\n  *) exec '${npm}' "$@" ;;\nesac`);
+      tool('git', `echo "$*" >> '${join(dir, 'git-asked')}'; exit 128`);
+      writeFileSync(join(dir, 'npmrc'), '');
+      const r = spawnSync('bash', ['-e', '-c', script], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: {
+          PATH: [bin, dirname(process.execPath), dirname(npm), '/usr/bin', '/bin'].join(delimiter),
+          HOME: join(dir, 'home'),
+          VERSION: '0.10.0',
+          DIST_TAG: 'latest',
+          DRY_RUN: 'true',
+          NPM_ACCESS: 'public',
+          npm_config_userconfig: join(dir, 'npmrc'),
+          npm_config_globalconfig: join(dir, 'npmrc-global'),
+          npm_config_cache: join(dir, 'cache'),
+          npm_config_registry: 'http://127.0.0.1:9/',
+          npm_config_fetch_retries: '0',
+          npm_config_update_notifier: 'false',
+        },
+      });
+      const asked = join(dir, 'git-asked');
+      return { status: r.status, stdout: r.stdout, out: r.stdout + r.stderr, git: existsSync(asked) ? readFileSync(asked, 'utf8') : '' };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('npm reads each of the four tarballs and would publish it, asking git for nothing', () => {
+    const r = dryRun(step);
+    expect(r.status, r.out).toBe(0);
+    expect(r.stdout.split('\n').filter((l) => l.startsWith('+ '))).toEqual(names.map((p) => `+ @hana-id/${p}@0.10.0`));
+    expect(r.out.match(/with tag latest and public access \(dry-run\)/gu)).toHaveLength(4);
+    expect(r.git).toBe('');
+  });
+
+  it('the check bites: without the ./, npm asks git for a GitHub repository and the step fails', () => {
+    const old = step.replace('npm publish "./packs/', 'npm publish "packs/');
+    expect(old).not.toBe(step);
+    const r = dryRun(old);
+    expect(r.status).not.toBe(0);
+    expect(r.git).toContain('github.com/packs/hana-id-core-0.10.0.tgz');
+    expect(r.stdout).not.toContain('+ @hana-id/');
   });
 });
 

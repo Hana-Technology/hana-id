@@ -22,13 +22,10 @@ you set and the user accepted.
 
 ## Install
 
-The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
-install them together (`@hana-id/core` too, from its tarball, never from a registry):
-
-> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+Use the same version of every `@hana-id` package.
 
 ```sh
-npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz
+npm install @hana-id/core @hana-id/web
 ```
 
 ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, Next.js) or TypeScript with
@@ -289,8 +286,7 @@ Holesky, Hoodi, local 31337/1337), and NEAR testnet. Anything a mainnet would ac
 Journear's own sandbox mainnet demo (not available to partner apps) shows on the client as `hana.mainnetDemo` (its rules
 and the prices it values with, `null` when off or not known yet) and `hana.mainnetDemoKnown` (true once `hana.ready`
 resolved, so a null then means off); `mainnetDemoChanged` tells you when either changes. See the partner guide's
-section 12. Sonic mainnet (146) is built into it but off: `evmChains` names 146 only when a Journear build switches it
-on and the page's SDK is 0.10.0 or later.
+section 12. `evmChains` includes Sonic mainnet (146) only where Journear has Sonic on, with SDK 0.10.0 or later.
 
 ## Errors
 
@@ -322,3 +318,9 @@ The Journear Passport partner guide (ask Journear for the current copy) covers t
 auto-approve policies, NEAR and Journear Passport's relay, gas sponsorship, what your users see
 in Journear Passport's windows, the identity token's verification and every error code. React bindings:
 `@hana-id/react`. Sodax wallet providers: `@hana-id/sodax`.
+
+## Licence
+
+This package is Apache-2.0 (see `LICENSE`). It depends on `@hana-id/core`, which is under the Business Source License 1.1:
+free to build and test with on test networks; for real-money use, talk to Hana Tech Pty Ltd. Core's LICENSE file has the
+exact terms.

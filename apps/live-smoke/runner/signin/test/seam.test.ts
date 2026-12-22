@@ -62,7 +62,7 @@ describe('the runner’s seam', () => {
     const w = await world();
     const { r, lines } = await run(w);
     expect(r).toEqual({ ok: true, address: w.page.address });
-    expect(lines.at(-1)).toBe('sign-in: signed in in 9 s');
+    expect(lines.at(-1)).toBe('sign-in: signed in after 9 s');
   });
 
   it('signed in but no address on the page is ours', async () => {

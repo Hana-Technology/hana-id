@@ -26,3 +26,4 @@
 - Address impact: **none**.
 
 Amends: D1129
+Superseded by: D1225: no GitHub pre-release for 0.10.0 (point 1); it goes out on npm only, the sample partner app included

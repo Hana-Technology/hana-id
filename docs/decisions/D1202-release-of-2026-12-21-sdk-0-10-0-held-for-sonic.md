@@ -20,3 +20,4 @@
 - Address impact: **none**.
 
 Amends: D1196, D1195
+Superseded by: D1225: 0.10.0 gets no GitHub pre-release (point 2), only npm

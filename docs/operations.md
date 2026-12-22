@@ -15328,7 +15328,8 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
 D1204, own account, 2FA). **The release point is the SDK tag**: the workflow publishes only when run against a tag
 `sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Only an empty `0.0.0` is on npm: each package's was published by
 hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package that exists (npm
-also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every version with code, from 0.10.0, with provenance (D1221).
+also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every version with code,
+from 0.10.0, with provenance (D1221).
 
 **The controls are three GitHub settings**, because a tag carries its own copy of the workflow (and of the gate
 script), so anything written in those files can be changed by whoever pushes the tag:

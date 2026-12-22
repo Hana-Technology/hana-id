@@ -15817,7 +15817,8 @@ D1195 point 1 and D1202.
      install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
      of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
      (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
-2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+2. First the two checks of [Publish a version to npm](#publish-a-version-to-npm) step 1, on the commit to be tagged. Then
+   tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
@@ -15896,7 +15897,8 @@ package folder would skip pnpm's rewrite and ship `workspace:^` and the `src/` e
 script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts` checks all of this, the four
 versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
 for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
-manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
+manual trigger only, no expression inside a `run` block, the sums, the skip), and runs its Publish step as a dry run with
+the real npm. `pnpm pack` rewrites `workspace:^` to
 `^<version>`; `pack:check` refuses a tarball that still has one, or whose dependency keys aren't sorted, or that a second
 pack doesn't reproduce byte for byte, and a bare import in a packed `.js` or `.d.ts` that
 its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
@@ -16050,18 +16052,41 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 Every version; steps 4 and 7 are for the first version on npm (0.10.1) only. `<x>` is the version, for example `0.10.1`. No npm
 login on your machine and no token.
 
-1. **The tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
-2. **Dry run.** GitHub → Actions → **Publish SDK packages** → Run workflow:
+**0.10.0 is not on npm.** Its publish on 2026-12-22 failed at the Publish step, before any package went out: the workflow
+ran `npm publish "packs/…"`, and npm reads a bare `packs/<name>` as the GitHub repository of that name. The line now says
+`./packs/…`, but the tag `sdk-v0.10.0` holds the old one: a run uses the workflow file of its tag, and a pushed tag
+can't change. So running it again on that tag fails the same way.
+
+1. **Before tagging, on the commit to be tagged**, both must pass:
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts exec vitest run test/npm-publish.test.ts
+   corepack pnpm run pack:check
+   ```
+
+   The first runs the workflow's own Publish step as a dry run with the real npm and made-up tarballs. The dry run in
+   step 2 finds the same kind of mistake, but only once the tag is pushed, and then it takes a new version to fix.
+
+   **Then the tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
+2. **Dry run.** Never skip it. GitHub → Actions → **Publish SDK packages** → Run workflow:
    - **Use workflow from** → Tags → `sdk-v<x>` (a branch is refused);
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
+<<<<<<< HEAD
 3. **Approve it and read it.** When the build is done (up to 30 minutes), open the run → **Review deployments** → tick
    `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
    four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
    whether the trusted publishers are linked.
 4. **0.10.1 only (done): link the trusted publishers, on the day you do step 5** (the links made on 2026-12-22 lapse
    after 2 days without a publish). npm drops a new link that hasn't published
+=======
+3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
+   **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
+   made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
+   published. A dry run doesn't show whether the trusted publishers are linked.
+4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
+>>>>>>> origin/chore/verify-shows-all-failures
    within 2 days. First check that nothing else was published:
 
    ```sh
@@ -16230,7 +16255,8 @@ login on your machine and no token.
   the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
   passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
   after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
-  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `pnpm verify` runs its packages the same way. A plain local `pnpm -r test` still stops at the first failed package;
+  add `--no-bail` to see them all.
   `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
@@ -16424,6 +16450,20 @@ login on your machine and no token.
     the repository's is enough here. Not checked: the exact label of the read-only token option in today's UI.
   - `actionlint` 1.7.12 with shellcheck 0.11.0 passes `ci.yml` (one info-level note on `publish-sdk.yml`'s
     intentional word splitting of the npm flags).
+- **A long check starts only on a green GitHub run (D1236).** The long checks are the merge check (`pnpm verify` on a
+  batch of PRs) and the release check (`pnpm verify --full`).
+  - **Before one starts**, GitHub's CI must be green on the exact commit: each PR's last commit for a merge check, the
+    release branch's for a release check. The coordinator's scripts (kept outside this repository) ask GitHub and refuse
+    otherwise. Going on without it (GitHub down) takes a written reason, which is kept with the result. `pnpm verify`
+    itself doesn't ask GitHub.
+  - **Builders use GitHub for full runs**: locally the typecheck and the tests they are working on, then push, wait for
+    green on that commit, and hand in the PR.
+  - **Every long check's result and cause is kept**, one line each; a failed check's cause is written down before the
+    next long check starts.
+  - **A failing check finishes what is running** and starts nothing new (the order below), so one run shows more.
+  - **Turned down**: a short check first (a failure gets cheaper, not rarer; it adds minutes to every pass, and it has to
+    guess which browser tests a change needs), and skipping steps whose files didn't change (it saves 2 to 4 minutes, and
+    one file missing from a hand-kept list would let an old pass cover a changed contract).
 - **The local gate: `pnpm verify`** (D413, `scripts/verify.mjs`), from the root of the checkout being checked:
 
   | Command | Runs | When |
@@ -16565,9 +16605,16 @@ login on your machine and no token.
     when the pack check ends (the pack check's `build:lib` rewrites `@hana-id/web`'s generated envs and `dist/` while a
     stack's build bundles them). Playwright beside the sandbox nodes is safe since D942 because nothing builds there
     any more: in 2026-11 Firefox's linking spec timed out beside the sandbox step while it compiled on every core
-    (D423's amendment); the nodes themselves use under a core. The run stops at the first failure: running steps are
-    stopped, nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp
-    dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    (D423's amendment); the nodes themselves use under a core. **When a step fails** (since 2026-12-22, D1236), what
+    failed in it is printed at once and nothing new starts, but the steps already running go on to their end and report:
+    each may fail too, and one that passes is a pass as ever (`--resume` can carry it). Before, they were stopped, and one
+    failure hid the next. pnpm's runs over several packages (the typecheck, the unit tests, the docs packages) go through
+    every package (`--no-bail`). At the end come the last lines of each failed log (of each failed package, when there
+    were several) and, last, one list headed `FAILED: N steps`: every failed step with its failing tests and its log. The
+    exit code is 1 and no pass is recorded, whatever passed beside the failure. A run that passes is unchanged. A failed
+    run can take minutes longer (a failure beside the browsers waits for them): Ctrl-C ends it, and then `--resume` is
+    refused, as after any interrupted run. A step still running **15 minutes after the first failure** (one that hangs)
+    is stopped: `stopped` in the table, `STOP` in the list, never a pass. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
     steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
     with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
     from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
@@ -16655,18 +16702,22 @@ login on your machine and no token.
       racing can't pass, a token relayed once, a lock that lets one through, two settlements of one row) sets
       `{ retry: 0 }` on itself or its describe, about 90 of them across the API, the email issuer, the console, the
       admin app, the watchdog, the web SDK and the scripts, and `apps/api/test-anvil/halts.test.ts` 9c. A pass on the
-      second try there is the race lost once, a regression. `scripts/test/no-retry-races.test.ts` fails when a test that
-      looks like one (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
+      second try there is the race lost once, a regression. A test that only looks like one needs no list and no label
+      (since 2026-12-22, D1236): it just has no retry to lean on. When a test without `{ retry: 0 }` passes only on its retry, verify reads its source (`scripts/race-tests.mjs`). If it looks
+      like a race test (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
       waits on calls at once through `Promise.all`, `allSettled` or `race`: copies of one call, or two or more promises
-      it had already started) neither sets it nor is on its list of the ones that aren't, each named by its whole title
-      with why (setup made side by side, read sharing, pure functions).
+      it had already started), the pass doesn't count: the step fails, and `--resume` is refused, as for a race test. A
+      name no title in the file fits (built at run time), or only a title with a placeholder in a file with tests verify can't read, is judged by the
+      whole file, and a file that can't be read
+      counts as a race. `scripts/test/no-retry-races.test.ts` holds known race tests to their `{ retry: 0 }`. A race test
+      the look misses still needs its `{ retry: 0 }` by hand.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as
       that attempt ends, so a run that verify had to stop, or that died, still says which tests had failed by then
-      (Playwright writes its JSON report only at the end). verify stops a step with SIGINT first, on which Playwright
-      ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s later, or
-      as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
+      (Playwright writes its JSON report only at the end). verify stops a step at that limit with SIGINT first, on which
+      Playwright ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s
+      later, or as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
       passed on its retry or failed twice) are copied beside the step's log (`<step>.log.evidence/`) as soon as the
       run ends, before the next run of that stack empties `test-results`; the `!!!` block and a failed step's tail say
       where. That log folder is verify's own, made in the OS temp folder for each run (`hana-verify-*`, printed as
@@ -16701,7 +16752,8 @@ login on your machine and no token.
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
     and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
-    list; else the step's log), the log's path and the traces kept. While a run goes, the record says it hasn't
+    list; else the step's log), the log's path and the traces kept. The vitest records name every failure only when each
+    package pnpm says failed has a failed test in them (one that crashed has none). While a run goes, the record says it hasn't
     finished: a run ended by Ctrl-C, a crash or a kill leaves that mark, which refuses the next resume (what failed in
     it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
     every step by itself. After a failure that wasn't the code's (a flaky test that failed

@@ -538,8 +538,9 @@ describe('the scope page', () => {
     routes['/api/orgs/org_a/scopes/s1'] = { body: SCOPE };
     at('/orgs/org_a/scopes/s1');
     expect(await screen.findByRole('heading', { level: 1, name: 'Wallet settings' })).toBeTruthy();
+    // The title is there before the settings are read, and the Google part of this line only after.
     expect(
-      screen.getByText(
+      await screen.findByText(
         'Settings shared by the apps that give each user the same wallet, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.',
       ),
     ).toBeTruthy();

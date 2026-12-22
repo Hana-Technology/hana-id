@@ -9,7 +9,7 @@ import { sha256 } from '@noble/hashes/sha256';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex } from '@noble/hashes/utils';
 import { REVIEWED_PROGRAMS, SODAX_NETWORKS, SODAX_SOLANA_UPGRADE_PINS, type SodaxSolanaNetwork } from '@hana-id/core/decode';
-import { PROGRAMS_EXIT, checkSolanaPrograms, recordNetworkProblems, solanaRecordProblems, solanaRowProblems } from '../lib/reviewed-programs-check.ts';
+import { PROGRAMS_EXIT, checkSolanaPrograms, readingsOn, recordNetworkProblems, solanaRecordProblems, solanaRowProblems } from '../lib/reviewed-programs-check.ts';
 import { REVIEWED_PROGRAM_RECORD, type EvmStorageRecord, type ReviewedProgramRecord, type SolanaAccountRecord, type SolanaProgramRecord, type SolanaSquadsRecord } from '../lib/reviewed-programs-record.ts';
 import { SOLANA_ACCOUNTS_PER_CALL, SOLANA_PROGRAM_DATA_HEAD_BYTES, SOLANA_SYSTEM_PROGRAM, SQUADS_V4_PROGRAM, decodeSolanaAccount, decodeSquadsMultisig, programDataHead, programDataOf, solanaKey, solanaPda, solanaProgramDataOf, squadsVault } from '../lib/solana-program-read.ts';
 import { solanaProgramKeepMain } from '../lib/solana-program-keep.ts';
@@ -119,7 +119,8 @@ describe('solana-program: an upgrade, a new authority, other code', () => {
     expect(r.failures).toContain(`reviewed-programs ${AM.id}: lastDeploySlot is ${AM.lastDeploySlot + 1} on ${HOST(PN)}, the record says ${AM.lastDeploySlot}`);
     // Since Solana's entries (piece M6d) it carries every entry: Solana's own two, and every one that delivers there;
     // and the reading of a bridge from Sonic (piece D3), which may deliver there too.
-    expect(r.affects).toContain(`${AM.id} differs or wasn’t read: it carries ${[...REVIEWED_PROGRAMS.map((e) => e.id), SONIC_BRIDGE].join(', ')}`);
+    expect(r.affects).toContain(`${AM.id} differs or wasn’t read: it carries ${readingsOn(AM.id).join(', ')}`);
+    expect(readingsOn(AM.id)).toEqual(expect.arrayContaining([...REVIEWED_PROGRAMS.map((e) => e.id), SONIC_BRIDGE]));
   });
 
   it('a new upgrade authority (SetAuthority) fails; so does a frozen program (no authority)', async () => {
@@ -401,7 +402,8 @@ describe('solana-program: the Squads v4 program the multisig runs on (frozen)', 
     const down = await run(and(fresh, (s) => (s[PN]!.down = true)));
     expect(PROGRAMS_EXIT[down.verdict]).toBe(2);
     expect(down.failures).toContain(`reviewed-programs ${SQUADS.id}: only 1 of the 2 providers answered: the check needs both`);
-    expect(down.affects).toContain(`${SQUADS.id} wasn’t checked: a provider didn’t answer: it carries ${[...REVIEWED_PROGRAMS.filter((e) => e.code.includes(SQUADS.id)).map((e) => e.id), SONIC_BRIDGE].join(', ')}`);
+    expect(down.affects).toContain(`${SQUADS.id} wasn’t checked: a provider didn’t answer: it carries ${readingsOn(SQUADS.id).join(', ')}`);
+    expect(readingsOn(SQUADS.id)).toEqual(expect.arrayContaining([...REVIEWED_PROGRAMS.filter((e) => e.code.includes(SQUADS.id)).map((e) => e.id), SONIC_BRIDGE]));
     const both = await run(and(fresh, (s) => (s[PN]!.down = true), unfrozen([SF])));
     expect(PROGRAMS_EXIT[both.verdict]).toBe(1);
   });

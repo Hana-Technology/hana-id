@@ -5,8 +5,9 @@
 // API's sandbox tests, the anvil lanes; never the docs checks):
 //
 //   HANA_TEST_RETRY=1                    retry a failing test once (vitest's own `retry`: the test, not its file); a
-//                                        test or describe with `{ retry: 0 }` (the race tests,
-//                                        scripts/test/no-retry-races.test.ts) is still never retried
+//                                        test or describe with `{ retry: 0 }` (the race tests) is still never
+//                                        retried, and verify takes no pass on the retry from one that only looks like
+//                                        a race test (scripts/race-tests.mjs)
 //   HANA_VERIFY_TEST_LOG=<path>          where each test that passed only on its retry, and each test that failed,
 //                                        is written, one JSON line each
 //   HANA_TEST_WORKERS=<n>                the unit tests only (verify's unitWorkers: at most 2 workers a core across

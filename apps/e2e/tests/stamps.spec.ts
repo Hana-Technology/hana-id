@@ -188,7 +188,7 @@ test('the stamps site: email sign-in, Arrival, Sponsored, Postcard and Signature
   window = await collectWith(page, 'postcard', window, note);
   await expect(stampEl(page, 'postcard')).toHaveAttribute('data-status', 'collected', { timeout: 30_000 });
   await expect(stampEl(page, 'postcard')).toContainText(note);
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await page.evaluate(() => globalThis.scrollY)).toBe(0);
 
   // Signature (D807): one click, one window, two approvals back to back. The NEP-413 approval first (the message and
   // the contract as its recipient, shown in the window), then the relayed collect with the proof: a second request,

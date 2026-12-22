@@ -1,6 +1,6 @@
 // What Sonic's one switch signs with the token lists as they are (no mock): the Sonic config lists exactly the rows the
-// Tech Lead checked on 2026-12-22 (Sonic's wS, USDC, USDT and WETH beside S; Base's and Arbitrum's USDT, for the bridge
-// only), and nothing else becomes readable. Without the switch each is refused. The held rule (a row awaiting, or
+// Tech Lead checked on 2026-12-22 (Sonic's wS, USDC, USDT and WETH beside S; Base's and Arbitrum's USDT, for sends,
+// approvals and the bridge, never a swap), and nothing else becomes readable. Without the switch each is refused. The held rule (a row awaiting, or
 // deleted, stays refused with the switch on) is mainnet-demo-sonic.test.ts's and mainnet-demo-usdt.test.ts's.
 import { type Hex, encodeFunctionData, parseAbi, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
@@ -51,6 +51,14 @@ describe('the Sonic switch on, with today’s token lists', () => {
     for (const [i, s] of all.entries()) {
       expect(assess(s, true).ok, String(i)).toBe(true);
       expect(assess(s, false), String(i)).toMatchObject({ ok: false, reason: 'mainnet_not_allowed' });
+    }
+  });
+
+  it('Base’s and Arbitrum’s USDT: a send is read with the switch on, unpriced without it', () => {
+    for (const [id, usdt] of Object.entries(SPOKE_USDT)) {
+      const s = subject(Number(id), usdt, call('transfer', OTHER, 1_000_000n));
+      expect(assess(s, true).ok, id).toBe(true);
+      expect(assess(s, false), id).toMatchObject({ ok: false, reason: 'mainnet_demo_unpriced' });
     }
   });
 

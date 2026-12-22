@@ -5162,7 +5162,7 @@ single-byte change of the hub calls) and `packages/core/test/sodax-s6d1-differen
 built request against a frozen copy of the reader from before, `test/sodax-before-s6d1/`, with and without the member:
 only the bridges to Sonic differ, and only with it).
 
-### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch, its three USDT rows awaiting the Tech Lead)
+### The USDT bridge through Sodax's sodaUSDT vault (Sonic swaps, the USDT bridge pieces; built, in the demo behind the Sonic switch)
 
 The shared reader and the reader of a bridge that starts on Sonic also read a USDT bridge: Base or Arbitrum to
 Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum (D1214), through Sodax's sodaUSDT vault

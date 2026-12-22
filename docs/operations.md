@@ -4724,8 +4724,10 @@ sandbox-dev only and only for a test app staff have switched the mainnet demo on
 "Mainnet demo and key export events"; the hosted demo's app today, and Sodax's own test app once it has the demo):
 - **Signing on Sonic (146)**, for a page on SDK 0.10.0 or later, every request through the approval popup and at most
   $9.99: S sends, transfers of wS, USDC, USDT and WETH, swaps from and to Sonic, the USDC and USDT bridges to and from
-  Sonic, the approvals they need, and the USDT bridge between Base and Arbitrum ("Sonic mainnet (146)" there has the exact
-  list). The API takes their events (`MAINNET_DEMO_SONIC=on`).
+  Sonic, and the approvals they need ("Sonic mainnet (146)" there has the exact list). The API takes their events
+  (`MAINNET_DEMO_SONIC=on`).
+- **USDT on Base and Arbitrum**, for the same pages and under the same cap: the USDT bridge between the two, and sends and
+  approvals of it. Swaps and plain deposits of it stay refused. Without the switch it has no price there, so all are refused.
 - **The preview** in the window: on the demo's Base requests (any SDK version, so for every app that already has the
   demo) and on Sonic requests to a pinned target.
 
@@ -5074,8 +5076,8 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
 ```
 
 For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
-simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the pinned code (…),
-awaiting the Tech Lead's re-derive …` until the re-derive above, and the no-fee, base-fee, tip and data runs ok each
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`,
+and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
 The test networks' `evm.preview` never takes 8453 or 146 (the manifest's list, the build and the window refuse them); only
@@ -5103,8 +5105,8 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --orig
 
 A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
 16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
-at least one real transfer charged for its unused gas; `Permit2: the pinned code (…), awaiting the Tech Lead's
-re-derive …` until the re-derive above; and the no-fee, base-fee, tip and data runs ok each alone and together (the
+at least one real transfer charged for its unused gas; `Permit2: the known code
+(…)`; and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only

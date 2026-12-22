@@ -71,11 +71,12 @@ const USDT = Object.freeze({ symbol: 'USDT', decimals: 6 });
 /** WETH, bridged ("Wrapped Ether on Sonic", minted by Sonic Labs' Gateway bridge). To be priced as ETH. */
 const WETH = Object.freeze({ symbol: 'WETH', decimals: 18 });
 
+// KNOWN_TOKENS: the Tech Lead's check, 2026-12-22.
 /**
  * S (the coin, `0x0` in an intent) and the four Sonic tokens a swap may spend or pay out on Sonic, by EIP-55 address.
  * No hub asset: Sonic's own tokens are not hub assets (the hub asset manager's `assetInfo` answers chain 0 for each),
- * so none of them can ever match another network's output. Each token is listed on KNOWN_TOKENS (the Tech Lead's
- * check, 2026-12-22); the demo takes one only while its row is listed (mainnet-demo.ts rowCleared).
+ * so none of them can ever match another network's output. Each token is listed on KNOWN_TOKENS;
+ * the demo takes one only while its row is listed (mainnet-demo.ts rowCleared).
  */
 export const SODAX_SONIC_TOKENS: SodaxHubListing<SodaxSonicAsset> = Object.freeze({
   native: Object.freeze({ symbol: 'S', decimals: 18 }),

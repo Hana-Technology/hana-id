@@ -1,6 +1,7 @@
 // The checks `pnpm run pack:check` (scripts/pack-check.ts) runs on each SDK tarball before installing it: what may be
-// in it, its packed package.json, and its source maps. docs/operations.md "Releasing the SDK packages".
+// in it, its packed package.json, and no internal wording. docs/operations.md "Releasing the SDK packages".
 import { builtinModules } from 'node:module';
+import { publishedJs } from './sdk-build.ts';
 
 /**
  * The published packages, in dependency order (each one's @hana-id deps come before it): directory, build outDir and
@@ -22,15 +23,16 @@ const FORBIDDEN: readonly [RegExp, string][] = [
   [/(^|\/)envs\/[^/]+\.json$/u, 'a raw envs/*.json manifest'],
   [/(^|\/)(test|tests|__tests__|fixtures?)\//u, 'a test or fixture file'],
   [/\.(test|spec)\.[cm]?[jt]sx?(\.map)?$/u, 'a test file'],
-  [/(^|\/)src\//u, 'a source file (maps inline their sources)'],
+  [/(^|\/)src\//u, 'a source file'],
   [/(^|\/)dist\/pages\//u, 'a Hana page bundle (served by Hana, never packed)'],
   [/(^|\/)node_modules\//u, 'node_modules'],
+  [/\.map$/u, 'a source map (it carries the sources, with their internal notes)'],
 ];
 
 /** Problems with a tarball's file list (paths relative to `package/`): the build, package.json, README.md and LICENSE. */
 export function fileListProblems(pkg: SdkPackage, files: readonly string[]): string[] {
   const problems: string[] = [];
-  const allowed = new RegExp(`^${pkg.out.replaceAll('/', '\\/')}\\/.+\\.(js|d\\.ts|js\\.map)$`, 'u');
+  const allowed = new RegExp(`^${pkg.out.replaceAll('/', '\\/')}\\/.+\\.(js|d\\.ts)$`, 'u');
   for (const f of files) {
     const bad = FORBIDDEN.find(([re]) => re.test(f));
     if (bad) problems.push(`${pkg.name}: ${f} is ${bad[1]}`);
@@ -93,26 +95,6 @@ export function manifestProblems(pkg: SdkPackage, manifest: Record<string, Json>
   return problems;
 }
 
-/** Absolute filesystem paths, `file:` URLs and Windows drive paths: never valid in a published source map. */
-const ABSOLUTE = /^(\/|file:|[A-Za-z]:[\\/]|\\\\)/u;
-
-/** Problems with one source map: absolute or out-of-package sources, or sources not inlined. */
-export function sourceMapProblems(pkgName: string, file: string, map: unknown): string[] {
-  const problems: string[] = [];
-  const p = (m: string) => problems.push(`${pkgName}: ${file} ${m}`);
-  if (!isRecord(map)) return [`${pkgName}: ${file} is not a source map`];
-  const sources = Array.isArray(map.sources) ? map.sources : [];
-  if (sources.length === 0) p('names no sources');
-  if (typeof map.sourceRoot === 'string' && map.sourceRoot !== '') p(`has sourceRoot ${JSON.stringify(map.sourceRoot)}`);
-  for (const s of sources) {
-    if (typeof s !== 'string' || ABSOLUTE.test(s)) p(`has an absolute source ${JSON.stringify(s)}`);
-    else if (!/^(\.\.\/)+src\//u.test(s)) p(`has a source outside the package's src/: ${JSON.stringify(s)}`);
-  }
-  const contents = Array.isArray(map.sourcesContent) ? map.sourcesContent : [];
-  if (contents.length !== sources.length || contents.some((c) => typeof c !== 'string')) p('does not inline its sources');
-  return problems;
-}
-
 /**
  * Internal references a partner can't follow, in the comments of a shipped type declaration (partners read them as
  * editor tooltips): a decision number, a repo doc, a batch or build plan, a build piece, a contract layout version.
@@ -126,6 +108,54 @@ export function typeCommentProblems(pkgName: string, file: string, text: string)
     .split('\n')
     .filter((line) => /^\s*(\*|\/\*\*|\/\/)/u.test(line) && INTERNAL_REFERENCE.test(line))
     .map((line) => `${pkgName}: ${file} has an internal reference in a comment: ${line.trim().slice(0, 100)}`);
+}
+
+/**
+ * Internal process wording that must be in no file of a tarball: who checked what, decision numbers, and references to
+ * our plans. The sources and docs keep it. `coded`: also matched in encoded data by chance, so looked for with
+ * ENCODED_DATA blanked.
+ */
+const INTERNAL_WORDING: readonly { readonly re: RegExp; readonly what: string; readonly coded?: true }[] = [
+  { re: /tech[\s_-]*lead/iu, what: 'the Tech Lead' },
+  { re: /(?<![a-z])sign-?offs?(?![a-z])/iu, what: 'a sign-off' },
+  { re: /\bD\d{2,4}\b/u, what: 'a decision number', coded: true },
+  // A plan's milestones and pieces: "M5 plan", "M3c", "piece D", "piece F4".
+  { re: /\bM\d[a-z]?\b/u, what: 'a plan reference', coded: true },
+  { re: /\bpieces? (?:[A-Z]\d{0,2}|\d+)\b|\bphases? \d|\bquestions? \d|\bplan section\b|\bbuild plan\b|\bplan['’]s (?:section|question|list|reading|wording)|\bthe plan['’]s\b/iu, what: 'a plan reference' },
+];
+
+/**
+ * Exact text INTERNAL_WORDING would refuse that is part of the packages' code, blanked first. Not a place for notes: an
+ * entry is a name or value that partners' code or a signed review can hold, and changing it would change behaviour.
+ */
+const ALLOWED_WORDING: readonly RegExp[] = [
+  // An export of @hana-id/core.
+  /\bKNOWN_TOKENS_AWAITING_TECH_LEAD\b/gu,
+  // A value of core's ReviewedCallWait (reviewed-programs.ts `waitsOn`), as a whole string literal.
+  /(['"])M5f\1/gu,
+];
+
+/** Long unbroken base64, base58 or hex, and UUIDs: random text that can hold "D123" between two of its signs. */
+const ENCODED_DATA = /[A-Za-z0-9+/=]{32,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/giu;
+
+/**
+ * Internal wording in a packed file, whatever its kind (a source map's text included), each with the text around it.
+ * Lines are joined first, their comment markers dropped, so a note broken over two lines is found.
+ */
+export function internalWordingProblems(pkgName: string, file: string, text: string): string[] {
+  let flat = text.replace(/\s*(?:\r?\n|\\r|\\n)\s*(?:\*(?!\/)|\/\/)?\s*/gu, ' ');
+  for (const re of ALLOWED_WORDING) flat = flat.replace(re, "''");
+  const plain = flat.replace(ENCODED_DATA, '…');
+  return INTERNAL_WORDING.flatMap(({ re, what, coded }) => {
+    const where = coded ? plain : flat;
+    const m = re.exec(where);
+    return m ? [`${pkgName}: ${file} names ${what}: ${where.slice(Math.max(0, m.index - 50), m.index + m[0].length + 50).trim()}`] : [];
+  });
+}
+
+/** Problems in a packed `.js`: a comment the build should have taken out (sdk-build.ts publishedJs). */
+export function scriptCommentProblems(pkgName: string, file: string, text: string): string[] {
+  return file.endsWith('.js') && publishedJs(text) !== text ? [`${pkgName}: ${file} has a comment that is neither a licence notice nor a bundler annotation`] : [];
 }
 
 /** Problems in a text file's contents: a local absolute path (the checkout, the home directory) baked in. */

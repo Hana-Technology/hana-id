@@ -30,7 +30,8 @@ export interface SolanaTransactionOptions {
 /** A Solana deposit read whole as a swap or bridge, with what the test run must see. */
 export type SolanaSodaxDeposit = Extract<SodaxSolanaDepositReading<SodaxListedAsset>, { kind: 'swap' | 'bridge' }>;
 
-/** The refusal for a deposit without its details (the Tech Lead's wording, the M6 plan's question 7, answer A). */
+// The Tech Lead's wording: the M6 plan's question 7, answer A.
+/** The refusal for a deposit without its details. */
 export const SOLANA_SODAX_NEEDS_DATA = 'This is missing its details.';
 
 export type SolanaSodaxRefusalReason = SolanaTransactionRefusalReason | 'solana_sodax_needs_data';

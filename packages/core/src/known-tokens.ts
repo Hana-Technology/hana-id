@@ -88,7 +88,7 @@ const READ_SUI_MAINNET = '2026-12-17';
 /** The day Circle's USDC page was read for its Avalanche C-Chain row (Sodax piece F4). */
 const READ_AVALANCHE = '2026-12-17';
 /** The day the Tech Lead checked the Sonic rows and Base's and Arbitrum's USDT (the Sonic sign-off). */
-const READ_SONIC_SIGNOFF = '2026-12-22';
+const READ_SONIC_TOKENS = '2026-12-22';
 /**
  * Sonic Labs' contract addresses page, section "Sonic Mainnet", tab "Tokens": Wrapped S (wS), Wrapped Ether (WETH), USDC
  * and USDT "(Bridged)". Sonic Labs issues wS and runs the Gateway bridge that mints WETH.
@@ -101,7 +101,7 @@ const SONIC_LABS_CONTRACTS = 'https://docs.soniclabs.com/sonic/build-on-sonic/co
  */
 const SODAX_TYPES_SPOKE_USDT = 'https://www.npmjs.com/package/@sodax/types/v/2.4.0 (dist/chains/tokens.js, the Base and Arbitrum mainnet USDT)';
 const signedOff = (symbol: string, name: string, decimals: number, sources: readonly string[]): KnownTokenEntry =>
-  Object.freeze({ symbol, name, decimals, kind: 'token', sources, read: READ_SONIC_SIGNOFF });
+  Object.freeze({ symbol, name, decimals, kind: 'token', sources, read: READ_SONIC_TOKENS });
 const spokeUsdt = (): KnownTokenEntry => signedOff('USDT', 'Tether USD', 6, [SODAX_TYPES_SPOKE_USDT]);
 
 /**
@@ -169,7 +169,7 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
       '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': signedOff('wS', 'Wrapped Sonic', 18, [SONIC_LABS_CONTRACTS]),
       // USDC: Circle's address page, row "Sonic", read 2026-12-22. The row's date is that page's: Circle's decimals page, also
       // cited, was not read again that day. An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
-      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_SIGNOFF }),
+      '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_TOKENS }),
       // USDT: Sonic Labs' page, "USDT (Bridged)"; no page names an issuer, and the Tech Lead accepts this one as the source.
       '0x6047828dc181963ba44974801FF68e538dA5eaF9': signedOff('USDT', 'Tether USD', 6, [SONIC_LABS_CONTRACTS]),
       // WETH ("Wrapped Ether on Sonic"): Sonic Labs' page, accepted the same way; its minter is Sonic Labs' Gateway bridge.
@@ -237,22 +237,24 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
   }),
 }) as KnownTokenList;
 
+// The review is the Tech Lead's, the only signer (an agent's read never counts as the review). A row moves into
+// KNOWN_TOKENS in the reviewed change that records the Tech Lead's check (its `owed` done, its sources then the ones
+// the check confirmed), or is deleted if the check fails; each row stands alone, so dropping one touches nothing else.
 /**
- * Rows read but not yet reviewed by the Tech Lead, the only signer (an agent's read never counts as the review). Not on
- * KNOWN_TOKENS: knownToken and every reader of the list never see them, so they change nothing. A row moves into
- * KNOWN_TOKENS in the reviewed change that records the Tech Lead's check (its `owed` done, its sources then the ones
- * the check confirmed), or is deleted if the check fails; each row stands alone, so dropping one touches nothing else.
- * Deleting a row never clears its token: the mainnet demo takes a token only once its row is on KNOWN_TOKENS with the
+ * A row read but not yet reviewed. Not on KNOWN_TOKENS: knownToken and every reader of the list never see it, so it
+ * changes nothing. Deleting a row never clears its token: the mainnet demo takes a token only once its row is on KNOWN_TOKENS with the
  * same address, symbol and decimals (mainnet-demo.ts rowCleared), so a deleted row's token stays out.
  */
 export interface KnownTokenAwaiting extends KnownTokenEntry {
-  /** What the Tech Lead still has to check before the row can be listed. */
+  // The check is the Tech Lead's.
+  /** What still has to be checked before the row can be listed. */
   readonly owed: string;
 }
 
+// The rows awaiting the Tech Lead. The Sonic rows and Base's and Arbitrum's USDT were checked on 2026-12-22 and moved to
+// KNOWN_TOKENS. A new row is added here first, with what is owed.
 /**
- * The rows awaiting the Tech Lead, by network as KNOWN_TOKENS is. None today: the Sonic rows and Base's and Arbitrum's
- * USDT were checked on 2026-12-22 and moved to KNOWN_TOKENS. A new row is added here first, with what is owed.
+ * The rows not yet reviewed, by network as KNOWN_TOKENS is. None today.
  */
 export const KNOWN_TOKENS_AWAITING_TECH_LEAD: { readonly evm: Readonly<Record<number, Readonly<Record<string, KnownTokenAwaiting>>>> } = Object.freeze({
   evm: Object.freeze({}),

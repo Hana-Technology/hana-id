@@ -1,12 +1,17 @@
 // The published build of one SDK package (@hana-id/core, web, react, sodax): `tsc -p tsconfig.build.json` into its
-// outDir (ESM, .d.ts, source maps with the sources inlined), then relative `.ts`/`.tsx` specifiers in the emitted .d.ts
-// files rewritten to `.js`. tsc rewrites them in the JavaScript (`rewriteRelativeImportExtensions`) but leaves the
-// declarations as written, which older TypeScript versions and some tools don't resolve. docs/operations.md
-// "Releasing the SDK packages".
+// outDir (ESM and .d.ts, no source maps), then two fixes to what tsc wrote:
+//   - the JavaScript loses its comments (publishedJs): the sources carry internal notes (who checked what, and when)
+//     that stay in this repository. Licence notices and the annotations bundlers read stay. A source map would carry
+//     the sources again, so there is none; the JavaScript is not minified.
+//   - relative `.ts`/`.tsx` specifiers in the .d.ts files become `.js`. tsc rewrites them in the JavaScript
+//     (`rewriteRelativeImportExtensions`) but leaves the declarations as written, which older TypeScript versions and
+//     some tools don't resolve.
+// The .d.ts files keep their JSDoc, which partners read in their editor. docs/operations.md "Releasing the SDK packages".
 import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 
 const JS_EXT: Readonly<Record<string, string>> = { ts: 'js', tsx: 'js', mts: 'mjs', cts: 'cjs' };
 
@@ -20,6 +25,69 @@ export function rewriteDtsSpecifiers(text: string): string {
       return `${lead}${quote}${path}.${JS_EXT[ext]}${quote}`;
     },
   );
+}
+
+/** Comments the published JavaScript keeps: licence notices, and annotations a bundler reads. */
+const KEPT_COMMENT = /^\/\*!|@license\b|@preserve\b|\bSPDX-|\bCopyright\b|[@#]__[A-Z_]+__|@vite-ignore\b|\b(?:webpack|turbopack|rspack)[A-Z]\w*/u;
+
+interface Scan {
+  /** Every token's text, in order: what the file means, comments aside. */
+  readonly tokens: readonly string[];
+  readonly comments: readonly ts.CommentRange[];
+}
+
+/** A JavaScript file's tokens and comments, from its syntax tree (so a string, template or regex is never misread). */
+function scan(text: string): Scan {
+  const file = ts.createSourceFile('file.js', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+  const tokens: string[] = [];
+  const comments = new Map<number, ts.CommentRange>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isJSDoc(node)) return;
+    const children = node.getChildren(file);
+    if (children.length > 0) {
+      children.forEach(visit);
+      return;
+    }
+    if (node.kind === ts.SyntaxKind.SyntaxList) return;
+    tokens.push(text.slice(node.getStart(file), node.end));
+    for (const c of [...(ts.getTrailingCommentRanges(text, node.pos) ?? []), ...(ts.getLeadingCommentRanges(text, node.pos) ?? [])]) comments.set(c.pos, c);
+  };
+  visit(file);
+  return { tokens, comments: [...comments.values()].sort((a, b) => a.pos - b.pos) };
+}
+
+/**
+ * One emitted JavaScript file as it is published: without its comments, except KEPT_COMMENT's. A comment alone on its
+ * lines goes with them. Throws if the code itself would change (its tokens are compared before and after).
+ */
+export function publishedJs(text: string): string {
+  const before = scan(text);
+  let out = '';
+  let at = 0;
+  for (const c of before.comments) {
+    const comment = text.slice(c.pos, c.end);
+    if (KEPT_COMMENT.test(comment)) continue;
+    const lineStart = text.lastIndexOf('\n', c.pos - 1) + 1;
+    const nextBreak = text.indexOf('\n', c.end);
+    const lineEnd = nextBreak < 0 ? text.length : nextBreak;
+    const alone = lineStart >= at && text.slice(lineStart, c.pos).trim() === '' && text.slice(c.end, lineEnd).trim() === '';
+    if (alone) {
+      out += text.slice(at, lineStart);
+      at = Math.min(lineEnd + 1, text.length);
+      continue;
+    }
+    out += text.slice(at, c.pos);
+    at = c.end;
+    if (at === lineEnd) out = out.replace(/[ \t]+$/u, '');
+    // A comment separates the tokens around it, and one that spans lines also ends the line.
+    else if (comment.includes('\n')) out += '\n';
+    else if (/[\s([{]$/u.test(out)) while (text[at] === ' ') at += 1;
+    else out += ' ';
+  }
+  out += text.slice(at);
+  const after = scan(out);
+  if (after.tokens.length !== before.tokens.length || after.tokens.some((t, i) => t !== before.tokens[i])) throw new Error('Taking the comments out changed the code');
+  return out;
 }
 
 /** Runs `tsc` from `pkgDir`'s own typescript install. Throws with tsc's output on failure. */
@@ -41,7 +109,7 @@ export function outDirOf(pkgDir: string, config = 'tsconfig.build.json'): string
   return abs;
 }
 
-/** Cleans the outDir, compiles, and fixes the declarations. Returns the emitted files, relative to the package. */
+/** Cleans the outDir, compiles, and fixes the JavaScript and the declarations (top of the file). Returns the emitted files, relative to the package. */
 export function buildPackage(pkgDir: string, config = 'tsconfig.build.json'): string[] {
   const outDir = outDirOf(pkgDir, config);
   rmSync(outDir, { recursive: true, force: true });
@@ -49,9 +117,11 @@ export function buildPackage(pkgDir: string, config = 'tsconfig.build.json'): st
     .split('\n')
     .filter((l) => l.startsWith('TSFILE: '))
     .map((l) => l.slice('TSFILE: '.length).trim());
-  for (const file of emitted.filter((f) => f.endsWith('.d.ts'))) {
+  for (const file of emitted) {
+    const fix = file.endsWith('.d.ts') ? rewriteDtsSpecifiers : file.endsWith('.js') ? publishedJs : null;
+    if (!fix) throw new Error(`${config} in ${pkgDir} emitted ${relative(pkgDir, file)}: only .js and .d.ts are published`);
     const text = readFileSync(file, 'utf8');
-    const fixed = rewriteDtsSpecifiers(text);
+    const fixed = fix(text);
     if (fixed !== text) writeFileSync(file, fixed);
   }
   return emitted.map((f) => relative(pkgDir, f)).sort();

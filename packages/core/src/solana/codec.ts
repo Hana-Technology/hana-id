@@ -59,7 +59,8 @@ export const SOLANA_SYSTEM_PROGRAM = '11111111111111111111111111111111';
 export const SOLANA_SYSTEM_TRANSFER = 2;
 
 export interface SolanaInstruction {
-  /** Index into accountKeys (legacy and v0 alike: phase 1 refuses lookups). */
+  // Refused since Solana phase 1.
+  /** Index into accountKeys (legacy and v0 alike: lookups are refused). */
   readonly programIndex: number;
   readonly accounts: readonly number[];
   readonly data: Bytes;
@@ -72,7 +73,8 @@ export interface SolanaMessage {
   readonly accountKeys: readonly Bytes[];
   readonly recentBlockhash: Bytes;
   readonly instructions: readonly SolanaInstruction[];
-  /** v0 only: how many address lookup tables it names (phase 1 refuses any). */
+  // Refused since Solana phase 1.
+  /** v0 only: how many address lookup tables it names (any is refused). */
   readonly lookupTables: number;
 }
 
@@ -203,7 +205,8 @@ export function encodeSolanaTransaction(signatures: readonly Uint8Array[], messa
   return out as Bytes;
 }
 
-/** Why phase 1 refuses a Solana transaction (stable, the vault's error `reason`). */
+// Solana phase 1.
+/** Why a Solana transaction is refused (stable, the vault's error `reason`). */
 export type SolanaRefusalReason =
   | 'solana_lookup_tables'
   | 'solana_not_one_instruction'
@@ -252,8 +255,9 @@ function u64le(b: Uint8Array, at: number): bigint {
   return v;
 }
 
+// Solana phase 1.
 /**
- * Phase 1's rule: the message is exactly a plain SOL send from `me` (a canonical Solana address), or the reason it
+ * The plain-send rule: the message is exactly a plain SOL send from `me` (a canonical Solana address), or the reason it
  * isn't. The message must already have decoded (decodeSolanaMessage). Pure: the same answer in the vault and the
  * approval window.
  */

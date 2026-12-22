@@ -2,8 +2,8 @@ import { sdkAtLeast } from '@hana-id/core';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, localPathProblems, manifestProblems, sampleModule, sourceMapProblems, typeCommentProblems } from '../lib/pack-check.ts';
-import { buildPackage, outDirOf, rewriteDtsSpecifiers } from '../lib/sdk-build.ts';
+import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
+import { buildPackage, outDirOf, publishedJs, rewriteDtsSpecifiers } from '../lib/sdk-build.ts';
 import { UNRELEASED_SDK_MINIMUMS, checkSdkMinimums, checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
 
 const [core, web] = SDK_PACKAGES;
@@ -43,6 +43,38 @@ describe('rewriteDtsSpecifiers', () => {
   });
 });
 
+describe('publishedJs', () => {
+  it('takes comments out, and the lines they stood alone on', () => {
+    expect(publishedJs('// a\n/* b\n b */\nconst x = 1; // c\n  /** d */\nf(/* e */ x, /* f */ 2);\nconst o = {\n  // g\n};\n// end')).toBe('const x = 1;\nf(x, 2);\nconst o = {\n};\n');
+  });
+
+  it('leaves comment-like text in strings, templates and regular expressions', () => {
+    const js = "const a = 'https://x // y';\nconst b = `/* ${a /* gone */} // */`;\nconst c = /\\/\\*[/*]/u.test(a) ? 1 / 2 : a / 2;\n";
+    expect(publishedJs(js)).toBe(js.replace(' /* gone */}', ' }'));
+  });
+
+  it('keeps the code the same where a comment separates tokens or ends a line', () => {
+    expect(publishedJs('const/**/x = 1;\n')).toBe('const x = 1;\n');
+    expect(publishedJs('function f() { return /* a\n b */ 1; }\n')).toContain('return \n');
+  });
+
+  it('keeps licence notices and bundler annotations', () => {
+    const js = [
+      '/*! Header */',
+      '/* near/mpc, Copyright (c) 2025 NEAR One Limited */',
+      '/** @license MIT */',
+      '// SPDX-License-Identifier: MIT',
+      'export const a = /* @__PURE__ */ f();',
+      'export const b = /*#__PURE__*/ f();',
+      '/* @__NO_SIDE_EFFECTS__ */',
+      'export function g() { }',
+      "export const c = () => import(/* webpackIgnore: true */ /* @vite-ignore */ './c.js');",
+      '',
+    ].join('\n');
+    expect(publishedJs(js)).toBe(js);
+  });
+});
+
 describe('buildPackage', () => {
   const dirs: string[] = [];
   afterEach(() => {
@@ -73,8 +105,6 @@ describe('buildPackage', () => {
     allowImportingTsExtensions: true,
     rewriteRelativeImportExtensions: true,
     declaration: true,
-    sourceMap: true,
-    inlineSources: true,
     rootDir: 'src',
     types: [],
   };
@@ -86,19 +116,26 @@ describe('buildPackage', () => {
   // slowest run seen; D956).
   const TSC_TEST_MS = 30_000;
 
-  it('cleans the outDir, emits JS, declarations and inlined maps, and fixes the declarations', { timeout: TSC_TEST_MS }, () => {
+  it('cleans the outDir, emits JS without its notes and declarations with their JSDoc, and fixes the declarations', { timeout: TSC_TEST_MS }, () => {
     const dir = fixture({ compilerOptions: { ...options, outDir: 'dist' }, include: ['src'] });
+    writeFileSync(join(dir, 'src', 'a.ts'), '/*! Licence. */\n// The Tech Lead checked it (D1112).\n/** One. */\nexport const a = /* @__PURE__ */ Number(1); // M5 plan\n');
     mkdirSync(join(dir, 'dist'));
     writeFileSync(join(dir, 'dist', 'stale.js'), '');
-    expect(buildPackage(dir)).toEqual(['dist/a.d.ts', 'dist/a.js', 'dist/a.js.map', 'dist/index.d.ts', 'dist/index.js', 'dist/index.js.map']);
+    expect(buildPackage(dir)).toEqual(['dist/a.d.ts', 'dist/a.js', 'dist/index.d.ts', 'dist/index.js']);
     expect(() => readFileSync(join(dir, 'dist', 'stale.js'))).toThrow();
+    expect(readFileSync(join(dir, 'dist', 'a.js'), 'utf8')).toBe('/*! Licence. */\nexport const a = /* @__PURE__ */ Number(1);\n');
+    const declared = readFileSync(join(dir, 'dist', 'a.d.ts'), 'utf8');
+    expect(declared).toContain('/** One. */\nexport declare const a: number;');
+    expect(declared).not.toContain('Tech Lead');
     expect(readFileSync(join(dir, 'dist', 'index.js'), 'utf8')).toContain('"./a.js"');
     const dts = readFileSync(join(dir, 'dist', 'index.d.ts'), 'utf8');
     expect(dts).toContain("from './a.js'");
     expect(dts).toContain("import('./a.js')");
-    const map = JSON.parse(readFileSync(join(dir, 'dist', 'a.js.map'), 'utf8')) as { sources: string[]; sourcesContent: string[] };
-    expect(map.sources).toEqual(['../src/a.ts']);
-    expect(map.sourcesContent).toEqual(['export const a = 1;\n']);
+  });
+
+  it('refuses a config that emits anything but JavaScript and declarations (a source map)', { timeout: TSC_TEST_MS }, () => {
+    const dir = fixture({ compilerOptions: { ...options, outDir: 'dist', sourceMap: true }, include: ['src'] });
+    expect(() => buildPackage(dir)).toThrow(/a\.js\.map: only \.js and \.d\.ts are published/u);
   });
 
   it('fails on a type error, and refuses an outDir that is the package itself or outside it', { timeout: TSC_TEST_MS }, () => {
@@ -111,9 +148,9 @@ describe('buildPackage', () => {
 });
 
 describe('fileListProblems', () => {
-  const ok = ['README.md', 'package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/index.js.map', 'dist/decode/index.js'];
+  const ok = ['README.md', 'package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/decode/index.js'];
 
-  it('accepts dist JavaScript, declarations and maps plus package.json, README.md and LICENSE', () => {
+  it('accepts dist JavaScript and declarations plus package.json, README.md and LICENSE', () => {
     expect(fileListProblems(core, ok)).toEqual([]);
     expect(fileListProblems(core, [...ok, 'LICENSE'])).toEqual([]);
     expect(fileListProblems(web, ['README.md', 'package.json', 'dist/lib/index.js', 'dist/lib/index.d.ts'])).toEqual([]);
@@ -134,6 +171,7 @@ describe('fileListProblems', () => {
       'tsconfig.json',
       'dist/extra.css',
       'LICENSE.txt',
+      'dist/index.js.map',
     ];
     expect(fileListProblems(core, files)).toEqual([
       '@hana-id/core: .secrets/relayer.json is a .secrets file',
@@ -143,11 +181,12 @@ describe('fileListProblems', () => {
       '@hana-id/core: dist/test/x.js is a test or fixture file',
       '@hana-id/core: dist/x.test.js is a test file',
       '@hana-id/core: fixtures/a.json is a test or fixture file',
-      '@hana-id/core: src/index.ts is a source file (maps inline their sources)',
+      '@hana-id/core: src/index.ts is a source file',
       '@hana-id/core: dist/pages/sandbox-dev/vault/index.html is a Hana page bundle (served by Hana, never packed)',
       '@hana-id/core: unexpected file tsconfig.json',
       '@hana-id/core: unexpected file dist/extra.css',
       '@hana-id/core: unexpected file LICENSE.txt',
+      '@hana-id/core: dist/index.js.map is a source map (it carries the sources, with their internal notes)',
     ]);
     // web's build is dist/lib: a file directly in dist/ is unexpected.
     expect(fileListProblems(web, ['README.md', 'package.json', 'dist/lib/index.js', 'dist/lib/index.d.ts', 'dist/index.js'])).toEqual(['@hana-id/web: unexpected file dist/index.js']);
@@ -219,24 +258,54 @@ describe('manifestProblems', () => {
   });
 });
 
-describe('sourceMapProblems', () => {
-  const good = { version: 3, sources: ['../src/index.ts'], sourcesContent: ['export {};'], sourceRoot: '', mappings: '' };
+describe('internalWordingProblems', () => {
+  const found = (text: string, file = 'dist/a.d.ts') => internalWordingProblems('@hana-id/core', file, text);
 
-  it('accepts relative, inlined sources under src/', () => {
-    expect(sourceMapProblems('@hana-id/core', 'dist/index.js.map', good)).toEqual([]);
-    expect(sourceMapProblems('@hana-id/web', 'dist/lib/client/a.js.map', { ...good, sources: ['../../../src/client/a.ts'] })).toEqual([]);
+  it('refuses the Tech Lead, decision numbers, sign-offs and plan references', () => {
+    for (const [text, what] of [
+      ['the Tech Lead checked it on 2026-12-22', 'the Tech Lead'],
+      ['const ROWS_FOR_TECH_LEAD = 1', 'the Tech Lead'],
+      ['awaiting sign-off', 'a sign-off'],
+      ['as decided (D1112)', 'a decision number'],
+      ['D71/D72', 'a decision number'],
+      ['the M5 plan', 'a plan reference'],
+      ['the opt-in (M3c)', 'a plan reference'],
+      ['plan section 7', 'a plan reference'],
+      ['Sui phase 3', 'a plan reference'],
+      ['question 13', 'a plan reference'],
+      ["piece B's own", 'a plan reference'],
+      ["on the plan's list", 'a plan reference'],
+    ] as const) {
+      expect(found(text), text).toEqual([`@hana-id/core: dist/a.d.ts names ${what}: ${text}`]);
+    }
   });
 
-  it('refuses absolute paths, file: URLs, a sourceRoot, sources outside src/ and missing contents', () => {
-    const m = (over: object) => sourceMapProblems('@hana-id/core', 'dist/a.js.map', { ...good, ...over });
-    expect(m({ sources: ['/Users/me/hana-id/packages/core/src/a.ts'] })).toEqual(['@hana-id/core: dist/a.js.map has an absolute source "/Users/me/hana-id/packages/core/src/a.ts"']);
-    expect(m({ sources: ['file:///home/runner/a.ts'] })).toEqual(['@hana-id/core: dist/a.js.map has an absolute source "file:///home/runner/a.ts"']);
-    expect(m({ sources: ['C:\\work\\a.ts'] })).toEqual(['@hana-id/core: dist/a.js.map has an absolute source "C:\\\\work\\\\a.ts"']);
-    expect(m({ sourceRoot: '/Users/me' })).toEqual(['@hana-id/core: dist/a.js.map has sourceRoot "/Users/me"']);
-    expect(m({ sources: ['../../envs/sandbox-dev.json'] })).toEqual([`@hana-id/core: dist/a.js.map has a source outside the package's src/: "../../envs/sandbox-dev.json"`]);
-    expect(m({ sourcesContent: [] })).toEqual(['@hana-id/core: dist/a.js.map does not inline its sources']);
-    expect(m({ sources: [], sourcesContent: [] })).toEqual(['@hana-id/core: dist/a.js.map names no sources']);
-    expect(sourceMapProblems('@hana-id/core', 'dist/a.js.map', 'x')).toEqual(['@hana-id/core: dist/a.js.map is not a source map']);
+  it('finds a note in every kind of file, a source map too, and one broken over two lines', () => {
+    for (const file of ['dist/a.js', 'dist/a.d.ts', 'README.md', 'package.json', 'LICENSE']) expect(found('Checked by the Tech Lead.', file)).toHaveLength(1);
+    expect(found('/**\n * off the list awaiting the Tech\n * Lead and on\n */')).toHaveLength(1);
+    expect(found('// see Sui phase\n// 3\n')).toHaveLength(1);
+    const map = JSON.stringify({ version: 3, sources: ['../src/a.ts'], sourcesContent: ['// checked by the Tech\n// Lead (D1172)\nexport const a = 1;\n'] });
+    expect(found(map, 'dist/a.js.map').map((p) => p.split(': ')[1])).toEqual(['dist/a.js.map names the Tech Lead', 'dist/a.js.map names a decision number']);
+  });
+
+  it('leaves encoded data, the allowed code and ordinary words alone', () => {
+    expect(found(`'${'Ab1+'.repeat(8)}/D123/${'x9Z='.repeat(4)}'`)).toEqual([]);
+    expect(found("'0xD1234567890abcdefD123'; '6F9619FF-D123-D011-B42D-00C04FC964FF'")).toEqual([]);
+    expect(found("KNOWN_TOKENS_AWAITING_TECH_LEAD; waitsOn: ['M5f']; type W = 'S5' | \"M5f\";")).toEqual([]);
+    expect(found('the free plan; per-phase ms; pieces of text; a question; technical leads; design offset')).toEqual([]);
+  });
+
+  it('allows only the exact text: the same words in a note are still refused', () => {
+    expect(found('KNOWN_TOKENS_AWAITING_TECH_LEAD: rows awaiting the Tech Lead')).toHaveLength(1);
+    expect(found('the vault part (piece M5f)')).toHaveLength(1);
+  });
+});
+
+describe('scriptCommentProblems', () => {
+  it('refuses a comment in packed JavaScript, whatever it says, but not a licence notice', () => {
+    expect(scriptCommentProblems('@hana-id/core', 'dist/a.js', '// a redirect nobody explained\nexport const a = 1;\n')).toEqual(['@hana-id/core: dist/a.js has a comment that is neither a licence notice nor a bundler annotation']);
+    expect(scriptCommentProblems('@hana-id/core', 'dist/a.js', '/*! MIT */\nexport const a = 1;\n')).toEqual([]);
+    expect(scriptCommentProblems('@hana-id/core', 'dist/a.d.ts', '/** Docs. */\nexport declare const a = 1;\n')).toEqual([]);
   });
 });
 

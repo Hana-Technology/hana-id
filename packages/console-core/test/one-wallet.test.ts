@@ -6,7 +6,9 @@ const G = { provider: 'google', sub: '110000000000000000001' } as const;
 const E = { provider: 'email', sub: `e1.${'a'.repeat(43)}` } as const;
 const P = { provider: 'passkey', sub: 'ab'.repeat(32) } as const;
 const markId = 'A'.repeat(22);
-const check = { v: 1, mode: 'on', scopeId: 's2', complete: true, markId, marks: [{ ...G, tokenEndMs: 5 }], joins: null, unread: false, noGoogleHere: false } as const;
+/** The smallest time a token's end may have: any later one passes. */
+const END = 1_000_000_000_000;
+const check = { v: 1, mode: 'on', scopeId: 's2', complete: true, markId, marks: [{ ...G, tokenEndMs: END }], joins: null, unread: false, noGoogleHere: false } as const;
 
 /** Every body with one key taken away, and with one key too many. */
 const broken = (body: Record<string, unknown>): Record<string, unknown>[] => [
@@ -18,7 +20,7 @@ const broken = (body: Record<string, unknown>): Record<string, unknown>[] => [
 describe('wallet-check', () => {
   it('takes one or two sign-ins, alone or joining an account', () => {
     expect(parseWalletCheckRequest(check)).toEqual(check);
-    for (const joins of [G, E, P]) expect(parseWalletCheckRequest({ ...check, mode: 'report', marks: [{ ...G, tokenEndMs: 5 }, { ...E, tokenEndMs: 0 }], joins }), joins.provider).not.toBeNull();
+    for (const joins of [G, E, P]) expect(parseWalletCheckRequest({ ...check, mode: 'report', marks: [{ ...G, tokenEndMs: END }, { ...E, tokenEndMs: END }], joins }), joins.provider).not.toBeNull();
   });
 
   it('refuses a missing or unknown key, and any value of the wrong shape', () => {
@@ -31,19 +33,24 @@ describe('wallet-check', () => {
       { markId: 'A'.repeat(21) },
       { markId: `${'A'.repeat(21)}=` },
       { marks: [] },
-      { marks: [{ ...G, tokenEndMs: 5 }, { ...G, sub: '2', tokenEndMs: 5 }] },
-      { marks: [{ ...G, tokenEndMs: 5 }, { ...E, tokenEndMs: 5 }, { ...G, sub: '3', tokenEndMs: 5 }] },
+      { marks: [{ ...G, tokenEndMs: END }, { ...G, sub: '2', tokenEndMs: END }], joins: G },
+      { marks: [{ ...G, tokenEndMs: END }, { ...E, tokenEndMs: END }, { ...G, sub: '3', tokenEndMs: END }], joins: G },
       { marks: [{ ...G }] },
       { marks: [{ ...G, tokenEndMs: -1 }] },
-      { marks: [{ ...G, tokenEndMs: 1.5 }] },
-      { marks: [{ ...G, tokenEndMs: 5, email: 'a' }] },
-      { marks: [{ ...P, tokenEndMs: 5 }] },
-      { marks: [{ provider: 'google', sub: 'a#b', tokenEndMs: 5 }] },
-      { marks: [{ provider: 'google', sub: '', tokenEndMs: 5 }] },
-      { marks: [{ provider: 'google', sub: 'a'.repeat(256), tokenEndMs: 5 }] },
-      { marks: [{ provider: 'email', sub: 'ana@example.com', tokenEndMs: 5 }] },
+      // In seconds: a token still in use would look long ended.
+      { marks: [{ ...G, tokenEndMs: 1_798_000_000 }] },
+      { marks: [{ ...E, tokenEndMs: END - 1 }] },
+      // Two sign-ins in one login always join an account.
+      { marks: [{ ...G, tokenEndMs: END }, { ...E, tokenEndMs: END }], joins: null },
+      { marks: [{ ...G, tokenEndMs: END + 0.5 }] },
+      { marks: [{ ...G, tokenEndMs: END, email: 'a' }] },
+      { marks: [{ ...P, tokenEndMs: END }] },
+      { marks: [{ provider: 'google', sub: 'a#b', tokenEndMs: END }] },
+      { marks: [{ provider: 'google', sub: '', tokenEndMs: END }] },
+      { marks: [{ provider: 'google', sub: 'a'.repeat(256), tokenEndMs: END }] },
+      { marks: [{ provider: 'email', sub: 'ana@example.com', tokenEndMs: END }] },
       { joins: { ...P, sub: 'x' } },
-      { joins: { ...G, tokenEndMs: 5 } },
+      { joins: { ...G, tokenEndMs: END } },
       { joins: undefined },
       { unread: 'no' },
       { noGoogleHere: 0 },

@@ -44,11 +44,15 @@ export interface WalletCheckRequest {
   scopeId: string;
   /** Every wallet opened in this scope since it was created has a mark (the API's own record). */
   complete: boolean;
-  /** 16 random bytes, base64url: one per attempt, never reused. */
+  /**
+   * 16 random bytes, base64url: one id per attempt. A second request, a retry of this very call included, takes a new
+   * one: whatever ends an attempt takes away every mark under its id, so with a shared id the end of one attempt could
+   * remove the mark that still stands for the other, and a second wallet could open.
+   */
   markId: string;
-  /** Each sign-in that would open or join a wallet, with the end of its own token. The one that signs in comes first. */
+  /** Each sign-in that would open or join a wallet, with the end of its own token in milliseconds. The one that signs in comes first. */
   marks: (CheckedSignIn & { tokenEndMs: number })[];
-  /** The account root it opens with a link; null: a wallet of its own. */
+  /** The account root it opens with a link (always there with two marks); null: a wallet of its own. */
   joins: { provider: 'google' | 'email' | 'passkey'; sub: string } | null;
   /** The API couldn't read this sign-in on NEAR. */
   unread: boolean;
@@ -104,6 +108,8 @@ export interface WalletImportAnswer {
 
 const v1 = z.literal(1);
 const ms = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** Past 2001 in milliseconds. A token's end in seconds would read as long ago, and a token still in use as ended. */
+const tokenEnd = ms.min(1_000_000_000_000);
 const markId = z.string().regex(/^[A-Za-z0-9_-]{22}$/u);
 /** Google's account ids: at most 255 ASCII characters, and never `#` (the identity keys' separator). */
 const googleSub = z.string().regex(/^[!-"$-~]{1,255}$/u);
@@ -120,7 +126,7 @@ const checkRequest = z
     complete: z.boolean(),
     markId,
     marks: z
-      .array(z.discriminatedUnion('provider', [z.object({ ...google, tokenEndMs: ms }).strict(), z.object({ ...email, tokenEndMs: ms }).strict()]))
+      .array(z.discriminatedUnion('provider', [z.object({ ...google, tokenEndMs: tokenEnd }).strict(), z.object({ ...email, tokenEndMs: tokenEnd }).strict()]))
       .min(1)
       .max(2)
       // An account takes one sign-in of each kind, so two of one kind can never be one login.
@@ -129,7 +135,9 @@ const checkRequest = z
     unread: z.boolean(),
     noGoogleHere: z.boolean(),
   })
-  .strict();
+  .strict()
+  // Two sign-ins in one login end in one account, so there is always a root they join.
+  .refine((r) => r.marks.length < 2 || r.joins !== null);
 
 const reason = z.enum(REFUSAL_REASONS);
 const person = z.literal(true).optional();

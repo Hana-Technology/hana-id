@@ -1,8 +1,8 @@
 // wallet-check, wallet-result and wallet-import as the API calls them: what stands against a new wallet, how the other
 // sign-in is judged on NEAR, and what is written, kept and taken back in every case.
 import { describe, expect, it } from 'vitest';
-import { NearChain } from '../src/chain.ts';
-import { directoryMarkId } from '../src/one-wallet.ts';
+import { NearChain, standingsCalls } from '../src/chain.ts';
+import { MAX_NEAR_CALLS, directoryMarkId } from '../src/one-wallet.ts';
 import { type GoogleAccount, GOOGLE_CLIENT, type Harness, env, harness, nonceFor, seedApp, sessionCommitment, uid } from './helpers.ts';
 import { HOUR, MIN, api, ask, check, confirm, marksOf, names, newEmail, newGoogle, newMarkId, newScope, opened, putMark, refusal, request, result, subOf } from './one-wallet-helpers.ts';
 
@@ -150,7 +150,7 @@ describe('a mark whose result NEAR never told us', () => {
     expect(await marksOf(scope)).toHaveLength(2);
   });
 
-  it('waiting to be linked, an account with members, or an account record alone: no replacement, though its token has ended', async () => {
+  it('waiting to be linked, or an account with members: no replacement, though its token has ended', async () => {
     const h = await harness();
     const a = await ended(h);
     blocksAt(h, h.clock.now + HOUR);
@@ -159,11 +159,30 @@ describe('a mark whose result NEAR never told us', () => {
     const b = await ended(h);
     h.chain.link(b.scope, ['google', b.g], ['passkey', PASSKEY]);
     expect(await ask(h, b.scope, ['email', b.e])).toEqual(refusal('has_wallet', { method: 'google' }));
-    const c = await ended(h);
-    h.chain.link(c.scope, ['google', c.g], ['passkey', PASSKEY]);
-    h.chain.unlink(c.scope, ['google', c.g], ['passkey', PASSKEY]);
-    expect(await ask(h, c.scope, ['email', c.e])).toEqual(refusal('unavailable'));
-    for (const s of [a, b, c]) expect(await names(s.scope)).toEqual([`google:${s.g}`]);
+    for (const s of [a, b]) expect(await names(s.scope)).toEqual([`google:${s.g}`]);
+  });
+
+  it('an account record left by a cancelled link, never a wallet: in use until its token has ended for certain, then as empty as no record; its mark stays', async () => {
+    const h = await harness();
+    for (const complete of [true, false]) {
+      const { scope, g, e, end, id } = await ended(h);
+      h.chain.link(scope, ['google', g], ['passkey', PASSKEY], false);
+      h.chain.unlink(scope, ['google', g], ['passkey', PASSKEY]);
+      blocksAt(h, end);
+      expect(await ask(h, scope, ['email', e], { complete })).toMatchObject(refusal('in_use', { method: 'google' }));
+      blocksAt(h, end + 1);
+      const first = request(h, scope, ['email', e], { complete });
+      expect(await check(h, first)).toEqual(opened('replaced'));
+      expect((await marksOf(scope)).map((m) => m.mark_id).sort()).toEqual([id, first.markId].sort());
+      // That login was never sent. The next one gets the same answer, in a scope that isn't complete too.
+      await result(h, scope, first.markId, 'not_sent');
+      expect(await ask(h, scope, ['email', e], { complete })).toEqual(opened('replaced'));
+      // A wallet opened from that account after all is seen as ever.
+      h.chain.open(scope, 'google', g);
+      expect(await ask(h, scope, ['email', newEmail()], { complete })).toEqual(opened('first'));
+      await result(h, scope, (await marksOf(scope)).find((m) => m.sign_in === `email:${e}`)!.mark_id, 'not_sent');
+      expect(await ask(h, scope, ['email', e], { complete })).toEqual(refusal('has_wallet', { method: 'google' }));
+    }
   });
 
   it('the first method is used again between the judgement and the write: the replacement is refused and removes nothing', async () => {
@@ -373,6 +392,20 @@ describe('links and removals', () => {
   });
 });
 
+describe('this sign-in itself', () => {
+  it('waits to be linked: told so, whatever the other one’s marks say', async () => {
+    const h = await harness();
+    for (const token_end_ms of [h.clock.now + HOUR, h.clock.now - MIN]) {
+      const { scope, g, e } = await pair(h);
+      blocksAt(h, h.clock.now);
+      await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms });
+      h.chain.link(scope, ['passkey', PASSKEY], ['google', g], false);
+      expect(await ask(h, scope, ['google', g])).toEqual(refusal('link_pending'));
+      expect(await names(scope)).toEqual([`email:${e}`]);
+    }
+  });
+});
+
 describe('the API couldn’t read the sign-in on NEAR', () => {
   it('a mark that has a wallet lets its owner in, unwritten; any other mark goes through the check; a link always does', async () => {
     const h = await harness();
@@ -425,6 +458,64 @@ describe('an older scope, where a wallet may have no mark', () => {
     expect(await ask(h, scope, ['email', more], { complete: false })).toEqual(refusal('unavailable'));
   });
 
+  it('an account record without a mark: somebody used that sign-in here unseen, so no certain answer', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    blocksAt(h, h.clock.now + HOUR);
+    h.chain.link(scope, ['google', g], ['passkey', PASSKEY], false);
+    h.chain.unlink(scope, ['google', g], ['passkey', PASSKEY]);
+    expect(await ask(h, scope, ['email', e], { complete: false })).toEqual(refusal('unavailable'));
+    expect(await marksOf(scope)).toEqual([]);
+  });
+
+  it('two judgements that need more NEAR calls than a request may make: stopped before them, with no certain answer', async () => {
+    const h = await harness();
+    const crowd = async (n: number) => {
+      const [scope, e] = [newScope(), newEmail()];
+      for (let i = 0; i < n; i++) await confirm(newGoogle(), e, 1);
+      h.chain.standingReads.length = 0;
+      // Somebody new appears at the address during every judgement but the last one allowed.
+      let late = 0;
+      h.chain.duringStandings = async () => void (late++ < 1 && (await confirm(newGoogle(), e, 2)));
+      const answer = await ask(h, scope, ['email', e], { complete: false });
+      h.chain.duringStandings = null;
+      expect(await names(scope)).toEqual(answer.result === 'open' ? [`email:${e}`] : []);
+      return { answer, calls: h.chain.standingReads.reduce((sum, r) => sum + standingsCalls(r.signIns.length, r.atBlock), 0) };
+    };
+    expect(await crowd(3)).toEqual({ answer: opened('first'), calls: 16 + 20 });
+    // 28 calls are made, and 32 more would be too many.
+    expect(await crowd(6)).toEqual({ answer: refusal('unavailable'), calls: 28 });
+    expect(MAX_NEAR_CALLS).toBeLessThanOrEqual(42);
+  });
+
+  it('a login with its link: its own two sign-ins don’t count among the eight others, also where a token’s end must be proved', async () => {
+    const h = await harness();
+    blocksAt(h, h.clock.now);
+    for (const [others, answer] of [[8, opened('joined')], [9, refusal('unavailable')]] as const) {
+      const { scope, g, e } = await pair(h);
+      h.chain.open(scope, 'google', g);
+      const more = Array.from({ length: others }, newGoogle);
+      for (const o of more) await confirm(o, e, 1);
+      await putMark(scope, `google:${more[0]!}`, { at_ms: 1, token_end_ms: 1 });
+      h.chain.standingReads.length = 0;
+      expect(await ask(h, scope, [['google', g], ['email', e]], { complete: false, joins: { provider: 'google', sub: g } }), String(others)).toEqual(answer);
+      expect(h.chain.standingReads.map((r) => standingsCalls(r.signIns.length, r.atBlock))).toEqual(others === 8 ? [MAX_NEAR_CALLS] : []);
+    }
+  });
+
+  it('a wallet we know of that NEAR doesn’t show, among many: read at a block at once where two reads would be too many calls', async () => {
+    const h = await harness();
+    blocksAt(h, h.clock.now);
+    for (const [many, blocks] of [[1, [false, true]], [7, [true]]] as const) {
+      const { scope, g, e } = await pair(h);
+      for (let i = 1; i < many; i++) await confirm(newGoogle(), e, 1);
+      await putMark(scope, `google:${g}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+      h.chain.standingReads.length = 0;
+      expect((await ask(h, scope, ['email', e], { complete: false })).result).toBe('open');
+      expect(h.chain.standingReads.map((r) => r.atBlock), String(many)).toEqual(blocks);
+    }
+  });
+
   it('a Google account first seen at the address while NEAR was being read is judged too', async () => {
     const h = await harness();
     const { scope, e } = await pair(h);
@@ -447,6 +538,11 @@ describe('an older scope, where a wallet may have no mark', () => {
     const honest = h.chain.identity.bind(h.chain);
     h.chain.identity = async (s, p, sub) => ({ ...(await honest(s, p, sub)), ...(p === 'email' ? { key: h.chain.ik(s, 'passkey', PASSKEY) } : {}) });
     expect(await ask(h, scope, ['google', g], { complete: false })).toEqual(refusal('unavailable'));
+    // A member whose account nobody names, waiting or active.
+    for (const status of ['member', 'pending'] as const) {
+      h.chain.identity = async (s, p, sub) => ({ ...(await honest(s, p, sub)), ...(p === 'email' ? { status, root: null } : {}) });
+      expect(await ask(h, scope, ['google', g], { complete: false }), status).toEqual(refusal('unavailable'));
+    }
     expect(await marksOf(scope)).toEqual([]);
   });
 });
@@ -529,6 +625,23 @@ describe('time and failures', () => {
     const res = await api(h, '/v1/email/wallet-check', request(h, scope, ['google', g]));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ code: 'internal', error: 'Internal error' });
+  });
+
+  it('the write lands but the database answers with an error: 5xx, and the mark is taken back', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    let landed = 0;
+    const batch = async (statements: D1PreparedStatement[]) => {
+      await env.DB.batch(statements);
+      landed = (await marksOf(scope)).length;
+      throw new Error('D1_ERROR: network connection lost');
+    };
+    h.deps.env = { ...h.deps.env, DB: { prepare: env.DB.prepare.bind(env.DB), batch } as unknown as D1Database };
+    expect((await api(h, '/v1/email/wallet-check', request(h, scope, ['google', g]))).status).toBe(500);
+    expect(landed).toBe(1);
+    expect(await marksOf(scope)).toEqual([]);
+    h.deps.env = { ...h.deps.env, DB: env.DB };
+    expect(await ask(h, scope, ['email', e])).toEqual(opened('first'));
   });
 
   it('an attempt’s id used twice: the second fails, and the first one’s mark stays', async () => {
@@ -615,6 +728,24 @@ describe('wallet-import', () => {
     // The email sign-in at that address now meets the wallet.
     h.chain.open(scope, 'google', known);
     expect(await ask(h, scope, ['email', await subOf(h, address)])).toEqual(refusal('has_wallet', { method: 'google' }));
+  });
+
+  it('an address the directory saw later than the one kept here counts too; an older one changes nothing', async () => {
+    const h = await harness();
+    const scope = newScope();
+    const directory = async (seen: number) => {
+      const [g, kept, listed] = [newGoogle(), `kept${uid()}@corp.example`, `listed${uid()}@corp.example`];
+      await confirm(g, await subOf(h, kept), 50);
+      await env.DB.prepare("INSERT INTO user_emails (provider, sub, email, email_verified, hosted, first_seen_ms, last_seen_ms) VALUES ('google', ?1, ?2, 1, 0, 5, ?3)").bind(g, listed, seen).run();
+      await importing(h, [{ scopeId: scope, provider: 'google', sub: g }]);
+      h.chain.open(scope, 'google', g);
+      return { kept: await subOf(h, kept), listed: await subOf(h, listed) };
+    };
+    const later = await directory(51);
+    for (const e of [later.kept, later.listed]) expect(await ask(h, scope, ['email', e])).toEqual(refusal('has_wallet', { method: 'google' }));
+    const older = await directory(49);
+    expect(await ask(h, scope, ['email', older.kept])).toEqual(refusal('has_wallet', { method: 'google' }));
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM google_addresses WHERE email_sub = ?1').bind(older.listed).first('n')).toBe(0);
   });
 
   it('counts the attempts of a span of time whose result is still unknown, per scope', async () => {

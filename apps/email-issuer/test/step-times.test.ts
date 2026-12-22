@@ -202,7 +202,25 @@ it('google-record: its own steps only', async () => {
   const app = await seedApp(h, { methods: 'google' });
   const r = await google(h, clock, app, account(), { path: 'record' });
   expect(r.body).toMatchObject({ accepted: true });
-  // `hint`: the address is stored before the answer, so a link asked for right after it finds it.
+  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130, scopeCached: false });
+  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, config: 200 });
+});
+
+it('google-record while the wallet check is on: the address is stored before the answer (`hint`), so a link asked for right after it finds it', async () => {
+  const { h, clock } = await slow();
+  const app = await seedApp(h, { methods: 'google' });
+  const api = h.deps.env.API!;
+  h.deps.env = {
+    ...h.deps.env,
+    API: {
+      ...api,
+      appByKey: async (i: { pk: string }) => {
+        const r = await api.appByKey(i);
+        return r.ok && r.app ? { ...r, app: { ...r.app, oneWallet: { on: true, complete: true } } } : r;
+      },
+    },
+  };
+  const r = await google(h, clock, app, account(), { path: 'record' });
   expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130 + 45, scopeCached: false });
   expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, hint: 45, config: 200 });
 });
@@ -215,7 +233,7 @@ describe('verify', () => {
     return { status: result.status, line: requestLines(lines)[0]! };
   };
 
-  it('the limit, the app, the Google records and the signing; each Google record found adds a round to `identities`', async () => {
+  it('the limit, the app, the Google records and the signing; however many Google records are found, they are read side by side', async () => {
     const { h, clock } = await slow();
     const app = await seedApp(h);
     const acc = account();
@@ -225,7 +243,7 @@ describe('verify', () => {
     expect(plain.line).not.toHaveProperty('scopeCached');
     await google(h, clock, app, acc);
     await google(h, clock, app, { ...account(), email: acc.email });
-    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340 * 2, sign: 7 });
+    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
   });
 });
 

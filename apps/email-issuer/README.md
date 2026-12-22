@@ -130,7 +130,7 @@ fetch); the RSA keys and HMAC keys are throwaway values made per run. `test/priv
 every flow for the address, the code, the `sub`, the tokens and the secrets (google-record and the directory's failure
 line included), and checks that a verified address is in `user_emails` and no other table;
 `test/one-wallet-sql.test.ts` runs each atomic step over the real migrations (300 pairs and 200 replacements at once, query plans),
-`test/one-wallet-check.test.ts` the private routes and the two providers' reads, `test/one-wallet-routes.test.ts` `google-seen`,
+`test/one-wallet-check.test.ts` the private routes and the two providers' reads, `test/one-wallet-random.test.ts` random use with a fixed seed, `test/one-wallet-routes.test.ts` `google-seen`,
 `google-match`, `google-record` and `verify` in each state of the check and every new log line;
 `test/step-times.test.ts` the step times on a simulated clock (what each step holds, what still runs side by side, that
 nothing but named steps, whole milliseconds and true or false can be written);

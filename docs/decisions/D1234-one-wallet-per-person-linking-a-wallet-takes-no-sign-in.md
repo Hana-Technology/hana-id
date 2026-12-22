@@ -17,10 +17,23 @@
   6. **Both methods of one address may be added to one wallet on the same day.** A sign-in that waits for the very account
      this attempt joins or opens doesn't stand in the way: whichever link is cancelled, the other's mark, link or wallet
      stops a second one. An email or Google account without a wallet opens it while its added sign-in still waits. Only when no
-     login of the waiting sign-in can be under way: one mark, older than a final block that still shows it waiting, is the
+     login of the waiting sign-in can be under way: one mark, 5 seconds older than a final block that still shows it waiting, is the
      link's own; with more, every token must have ended. This changes D1230, where any waiting sign-in refused.
   7. **NEAR unread and a mark "has a wallet"**: its owner gets in without the check only if no mark stands against the
      sign-in, and the login leaves a mark. The old mark stays when a sign-in is removed from a wallet. This changes D1230.
+  8. **A sign-in removed from a wallet a moment ago** (built on `fix/one-wallet-just-removed`). For 1 to 2 seconds the final
+     block still shows it in there, while it can already open a wallet of its own. So "active member" alone proves nothing:
+     - *The other sign-in* is an active member: it stands aside only if its newest mark is older than the final block. A
+       login after its removal would have left a newer one. Otherwise `other_sign_in_in_use`, for some seconds. This
+       holds for the account being joined, and for one this sign-in was removed from.
+     - *The sign-in itself* is an active member. The API asks about a member only when it couldn't read NEAR, or when its
+       newer block shows no membership. If it did read NEAR, the two differ: `unavailable`, right again in two seconds. If it
+       didn't, the usual judgement runs and the login leaves a mark; whatever stands against it is then `unavailable`,
+       never "use the other sign-in", since its owner most likely has this wallet.
+     - A wallet of a sign-in's own is for good, so that one still passes at once, without a mark.
+  9. **The clocks.** A mark has the email service's time, a block its producer's. A block counts as later than a mark only
+     from 5 seconds on. The service's clock may so be up to 5 seconds behind; Cloudflare's are within milliseconds. A
+     clock that is ahead only makes people wait longer, by as much as it is ahead.
 - **Details settled while building.**
   - The page tells the email service a Google address with `google-seen`. `google-record` can't: it wants an ID token
     made for the session, and the token of a link is made for the link.
@@ -39,7 +52,10 @@
 - **Limits accepted.** A link made straight on the contract isn't checked, as in D1231. Adding an email to a passkey's
   wallet whose own Google sign-in has no known address asks about that very account; "No" goes on.
   Somebody with both sign-ins in one wallet waits ("try again") while neither the API nor the email service can read NEAR. A
-  second sign-in added within seconds of the first, before its link is in a final block, is told `other_sign_in_in_use`.
+  second sign-in added within seconds of the first, before its link is in a final block and some seconds past its mark (about 7 in all), is told `other_sign_in_in_use`.
+  An ordinary member is never asked about while the API reads NEAR, so none of point 8 reaches them. While it can't, an owner
+  waits ("try again") only if their address also has another wallet, a sign-in still waiting to join, or one that signed in
+  within the last seconds.
 - Address impact: **none**.
 
 Amends: D1230, D1231

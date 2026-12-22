@@ -5837,7 +5837,10 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   link is never reported as a wallet, so a cancelled one locks nobody out: the other method opens once the link's token has
   ended. **Both methods of one address may wait for the same account**; whichever link is cancelled, that sign-in meets the
   other's mark, link or wallet, and opens none of its own. This holds only if no login of the waiting one is under way, so the
-  second is refused while a mark could be such a login's. A refused add gives the app's and the global place back, so
+  second is refused while a mark could be such a login's. **A sign-in removed a moment ago** still looks like a member in the
+  final block: another sign-in is not let through on its membership while it has a mark newer than that block (less 5 seconds
+  for the clocks), and it gets no certain answer itself while the API's newer block and the final one differ (D1234). Tests:
+  the exact cases in `one-wallet-check.test.ts`, and 600 random people in `one-wallet-removed-random.test.ts` (fixed seeds, never retried). A refused add gives the app's and the global place back, so
   refused ones can't use up other people's; the account's own 3 a minute and 20 a day stay. Cancel and unlink don't read the switch. Tests: `apps/api/test/one-wallet-link.test.ts`, `passkey-links.test.ts`;
   `apps/email-issuer/test/one-wallet-check.test.ts` ("a sign-in being added to a wallet"), `one-wallet-routes.test.ts`.
   **Personal data:** `one_wallet_unchecked` holds sign-in pseudonyms (`sub`) of people who opened a wallet unchecked, 400

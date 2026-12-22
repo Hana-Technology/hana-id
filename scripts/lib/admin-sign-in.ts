@@ -11,6 +11,7 @@ import {
   SIGN_IN_METHODS,
   type SignInMethods,
   type SignInScope,
+  emailOffScopeProblem,
   emailOnlyScopeProblem,
   googleMaybeUsedSql,
   scopeLoginMethodsSql,
@@ -84,6 +85,10 @@ export function planLoginMethods(
   }
   if (to === 'email' && change.length) {
     const problem = ctx.scope ? emailOnlyScopeProblem(scopeId, ctx.scope) : SIGN_IN_EMAIL_NOT_READY;
+    if (problem) throw new CliError(`Scope ${scopeId}: ${problem}`);
+  }
+  if (to === 'google' && change.length) {
+    const problem = ctx.scope ? emailOffScopeProblem(scopeId, ctx.scope) : 'the contract doesn’t have it, so nothing shows that Google sign-in works there.';
     if (problem) throw new CliError(`Scope ${scopeId}: ${problem}`);
   }
   const lines = apps.map((a) => {

@@ -7,6 +7,7 @@ import {
   SIGN_IN_EMAIL_STAYS,
   SIGN_IN_GOOGLE_ON_CHAIN,
   SIGN_IN_GOOGLE_STAYS,
+  SIGN_IN_LAST_METHOD,
   SIGN_IN_NO_GOOGLE_YET,
   SIGN_IN_PASSKEY_NEEDS_GOOGLE,
   SIGN_IN_SAME_METHODS,
@@ -30,6 +31,7 @@ let db: DatabaseSync;
 let out: string[];
 let scope: SignInScope | null;
 let now: number;
+let readScope: () => Promise<SignInScope | null>;
 let ids: ReturnType<typeof testIds>;
 /** Runs just before a command's write. */
 let before: (() => void) | null;
@@ -38,6 +40,7 @@ beforeEach(() => {
   db = newHotDb();
   out = [];
   scope = EMAIL_ONLY;
+  readScope = async () => scope;
   ids = testIds();
   before = null;
   now = NOW;
@@ -57,7 +60,7 @@ const settings = (app: string, argv: string[], m: Manifest = env) =>
   appSettings(m, app, parseCli(argv, { strings: ['login-methods', 'reason', 'persistence', 'passkey'], booleans: ['yes'] }), 'local D1 test', {
     ...common,
     scopeClients: async () => null,
-    scopeSignIn: async () => scope,
+    scopeSignIn: () => readScope(),
     readFile: () => '',
     newRequestId: ids.request,
     newChangeId: ids.change,
@@ -131,6 +134,21 @@ describe('app:settings --login-methods', () => {
     await refuses('google', SIGN_IN_EMAIL_STAYS, on);
     await settings('app_a', ['--login-methods', 'google,email', ...WHY, '--yes'], on);
     expect(rows().map((r) => r[1])).toEqual(['google,email', 'google,email']);
+  });
+
+  it('Google alone only where the scope takes Google; a scope that can’t be read refuses, and says so', async () => {
+    app('app_a', 'google,email');
+    const run = () => settings('app_a', ['--login-methods', 'google', ...WHY, '--yes']);
+    await expect(run()).rejects.toThrow(`Scope s4: ${SIGN_IN_LAST_METHOD}`);
+    scope = null;
+    await expect(run()).rejects.toThrow('the contract doesn’t have it');
+    readScope = async () => Promise.reject(new Error('NEAR RPC gave no answer to get_scope'));
+    await expect(run()).rejects.toThrow('NEAR RPC gave no answer to get_scope');
+    expect(rows()).toEqual([['app_a', 'google,email', 0]]);
+    expect(history()).toEqual([]);
+    readScope = async () => ({ ...EMAIL_ONLY, allow_shared: true });
+    await run();
+    expect(rows()).toEqual([['app_a', 'google', 1]]);
   });
 
   it('a passkey stays beside Google', async () => {

@@ -1,7 +1,7 @@
 // Email login in the API (docs/email-login-build-plan.md batch 6, docs/email-login-spec.md "API changes"): email tokens
 // on /v1/sessions and /v1/login, the D137 proof of possession on /v1/sessions, /v1/login's link precheck (D133), the
 // email-login panics as errors, GET /v1/app's sign-in methods, and the link relays with share revocation.
-import { supportIdOf } from '@hana-id/console-core';
+import { SIGN_IN_SAME_METHODS, supportIdOf } from '@hana-id/console-core';
 import { identitySub } from '@hana-id/core/identity';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,9 +13,10 @@ import { sessionStanding } from '../src/session-standing.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { autoLinkNonce, createProofPayload, linkAccountNonce, linkChangeNonce, linkNewNonce, linkedCkdPayload, sessionNonce, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { EMAIL_ISS, type EmailChain, emailAud, emailEnv, emailSigner, emailToken, ikSync, issuer, setLoginMethods, withEmail } from './email-helpers.ts';
-import { MINUTE_WAIT_LIMIT_MS, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
+import { type SeededApp, MINUTE_WAIT_LIMIT_MS, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
 import { appKey, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { panic } from './near-mock.ts';
+import { appRow, consoleRpc, member, newOrg } from './rpc-helpers.ts';
 import { ledger } from './usage-ledger.ts';
 import { RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 
@@ -26,8 +27,8 @@ const newAud = (): string => `${uid()}.apps.googleusercontent.com`;
 const G_SUB = '1234567890';
 
 /** An app with its own Google client and email on (D1 and chain), on a chain that runs the combined call. */
-async function setup(methods = 'google,email') {
-  const app = await seedApp();
+async function setup(methods = 'google,email', seeded?: SeededApp) {
+  const app = seeded ?? (await seedApp());
   const aud = newAud();
   const near = withEmail(withCombinedCall(chain({ [aud]: app.scope })), [app.scope]);
   // create_session for an email token (the chain() mock reads a compact JWT's aud): the email path.
@@ -58,6 +59,36 @@ async function emailUsage(appId: string): Promise<{ email_sessions: number; link
 }
 
 const sessions = (app: { key: string }, req: unknown, bindings: Partial<typeof env> = emailEnv()) => call('/v1/sessions', { headers: appHeaders(app), body: req, env: bindings });
+
+describe('the emergency stop for one of several apps that share a wallet', () => {
+  it('the partner suspends it, though email can’t be turned off for it alone: its sign-ins stop, the other app’s go on; resuming brings it back', async () => {
+    const a = await seedApp();
+    const b = await seedApp({ scope: a.scope });
+    const org = newOrg();
+    await env.DB.prepare('UPDATE scopes SET org_id = ?2 WHERE scope_id = ?1').bind(a.scope, org).run();
+    const { near } = await setup('google,email', a);
+    await setLoginMethods(b.id, 'google,email');
+    const signIn = async (app: SeededApp): Promise<[number, unknown]> => {
+      const res = await sessions(app, await emailSessionBody(app.scope));
+      return [res.status, (await body(res)).code];
+    };
+    const suspend = (suspended: boolean) => consoleRpc().setSuspended({ ...member(), orgId: org, appId: a.id, suspended });
+    expect(await signIn(a)).toEqual([200, undefined]);
+    const other = await appRow(b.id);
+
+    expect(await consoleRpc().turnOff({ ...member(), orgId: org, appId: a.id, what: 'email', expectedVersion: 0 })).toMatchObject({ ok: false, code: 'conflict', error: SIGN_IN_SAME_METHODS });
+    expect(await suspend(true)).toEqual({ ok: true, suspendedBy: 4 });
+    const sent = near.sent.length;
+    expect(await signIn(a)).toEqual([403, 'app_suspended']);
+    expect(near.sent).toHaveLength(sent);
+    expect(await signIn(b)).toEqual([200, undefined]);
+    expect(await appRow(b.id)).toEqual(other);
+
+    expect(await suspend(false)).toEqual({ ok: true, suspendedBy: 0 });
+    expect(await signIn(a)).toEqual([200, undefined]);
+    expect((await appRow(a.id)).login_methods).toBe('google,email');
+  });
+});
 
 describe('POST /v1/sessions: email tokens and the proof of possession (D137)', () => {
   it('an email sign-in’s session must end at least a minute from now and at most 24 hours less a minute (D973): refused 400 outside, nothing relayed; relayed just inside', async () => {

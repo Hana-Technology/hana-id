@@ -6,8 +6,8 @@
 // What a partner sees (D296): on-chain owners that are members of the org by their user id and address (the org's own
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
-import { clientProofNonce, scopeIdInput } from '@hana-id/console-core';
-import type { Actor } from '@hana-id/console-core';
+import { clientProofNonce, googleRemovalWarning, scopeIdInput } from '@hana-id/console-core';
+import type { Actor, GoogleRemovalWarning, ScopeSignIn } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
 import { NearUnavailable, type ScopeView, viewScope } from './near.ts';
@@ -24,6 +24,12 @@ export async function scopeOfOrg(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   if (!scopeIdInput.safeParse(scopeId).success) return false;
   const r = await env.API.listApps({ ...ctx, orgId });
   return r.ok && r.apps.some((a) => a.scopeId === scopeId);
+}
+
+/** The API's word on signing in on the org's scope; null when it doesn't answer (an API before this method, or down). */
+export async function scopeSignInOf(env: Env, ctx: RpcCtx, orgId: string, scopeId: string): Promise<ScopeSignIn | null> {
+  const r = await env.API.scopeSignIn({ ...ctx, orgId, scopeId }).catch(() => null);
+  return r?.ok ? r : null;
 }
 
 export interface OwnerSet {
@@ -76,7 +82,10 @@ export interface ScopeAnswer {
     id: string;
     actionNonce: number;
     allowShared: boolean;
-    clients: { provider: string; aud: string }[];
+    /** `googleRemovalWarning`, on Google clients only: what to warn before this one is removed, or null for none. */
+    clients: { provider: string; aud: string; googleRemovalWarning?: GoogleRemovalWarning | null }[];
+    /** The same before shared login is turned off (null while it is off). */
+    sharedLoginRemovalWarning: GoogleRemovalWarning | null;
     owners: DecodedOwner[];
     pending: { id: number; change: Record<string, unknown>; unlockAt: number; executable: boolean }[];
   };
@@ -88,7 +97,8 @@ export interface ScopeAnswer {
   now: number;
 }
 
-export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number): ScopeAnswer {
+export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number, signIn: ScopeSignIn | null): ScopeAnswer {
+  const apps = signIn?.activeApps ?? null;
   const decoded = s.owners.map((o) => decodeOwner(o, owners));
   const onChainSubs = new Set(s.owners.flatMap((o) => ('Oidc' in o && o.Oidc.provider === 'google' ? [o.Oidc.sub] : [])));
   const missingOnChain = owners.subs.filter((sub) => !onChainSubs.has(sub)).map((sub) => ({ userId: owners.members.get(sub)!.userId, email: owners.members.get(sub)!.email }));
@@ -99,7 +109,8 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
       id: s.id,
       actionNonce: s.action_nonce,
       allowShared: s.allow_shared,
-      clients: s.clients.map(([provider, aud]) => ({ provider, aud })),
+      clients: s.clients.map(([provider, aud]) => ({ provider, aud, ...(provider === 'google' ? { googleRemovalWarning: googleRemovalWarning(s.id, s, { client: aud }, apps) } : {}) })),
+      sharedLoginRemovalWarning: s.allow_shared ? googleRemovalWarning(s.id, s, 'shared_login', apps) : null,
       owners: decoded,
       pending: s.pending.map((p) => ({ id: p.id, change: decodeChange(p.change, owners), unlockAt: p.unlock_at_ms, executable: p.unlock_at_ms <= now })),
     },
@@ -121,7 +132,8 @@ export async function scopeRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   }
   if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
   const now = Date.now();
-  return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now));
+  const [owners, signIn] = await Promise.all([orgOwnerSet(env, orgId, now), scopeSignInOf(env, ctx, orgId, scopeId)]);
+  return json(200, scopeAnswer(s, owners, mySub, now, signIn));
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/gu, (c) => `&#${c.charCodeAt(0)};`);

@@ -11,7 +11,8 @@ import type { Env } from './env.ts';
 import { TOKEN_EXP_SKEW_MS } from './handlers.ts';
 import { keyObserver } from './key-observations.ts';
 import { isHomeRetireJti } from '@hana-id/core/home';
-import { appLoginMethods } from './login-methods.ts';
+import type { App } from './apps.ts';
+import { appLoginMethods, parseLoginMethods } from './login-methods.ts';
 import { logStaleJwks } from './log.ts';
 
 export interface LoginToken {
@@ -51,13 +52,13 @@ export type LoginTokenResult = { ok: true; token: LoginToken } | { ok: false; st
 const EMAIL_KEY_PENDING_RETRY_S = 30;
 
 /**
- * Either for one app (`appId`: an email token needs `email` in its login methods), or `anyLoginMethod`: an email token is
- * accepted whatever any app's `login_methods` say. `/v1/link/cancel` and `/unlink` only remove a sign-in method, which
+ * Either for one app (`app`, the gate's row: a token needs its own method, `google` or `email`, in the app's login
+ * methods), or `anyLoginMethod`: a token is accepted whatever any app's `login_methods` say. `/v1/link/cancel` and `/unlink` only remove a sign-in method, which
  * must stay possible after a partner turns email off (review L6), and Hana Home has no app at all (a Home identity
- * outlives a suspended or deleted app, D463), so there `appId` is simply not given. It is required otherwise, so the
+ * outlives a suspended or deleted app, D463), so there `app` is simply not given. It is required otherwise, so the
  * app-less case can't be reached by forgetting it.
  */
-export type LoginTokenOptions = ({ appId: string; anyLoginMethod?: boolean } | { appId?: undefined; anyLoginMethod: true }) & {
+export type LoginTokenOptions = ({ app: Pick<App, 'id' | 'login_methods'>; anyLoginMethod?: boolean } | { app?: undefined; anyLoginMethod: true }) & {
   exec?: ExecutionContext | undefined;
   /** D1006: what `warmGoogleKeys` returned to this same request (never one from another request). */
   keysAhead?: Promise<void> | null | undefined;
@@ -67,6 +68,8 @@ export type LoginTokenOptions = ({ appId: string; anyLoginMethod?: boolean } | {
  * Verifies `jwt` (see the top of this file). Every refusal is an answer (a chain read that fails is 502
  * near_unavailable, a D1 read 503 config_unavailable); it throws only on an unexpected error. An email token is refused (`login_method_disabled`) for an app whose
  * `login_methods` doesn't list `email`: until a partner turns email on, no email token reaches the chain through it.
+ * A Google token likewise for an app without `google`, even where its scope takes Google on chain. The email check reads
+ * D1 afresh (turning email off holds at once); the Google one uses the gate's row, so a Google sign-in costs no read more.
  */
 export async function verifyLoginToken(env: Env, jwt: string, now: number, opts: LoginTokenOptions): Promise<LoginTokenResult> {
   if (isJsonForm(jwt)) {
@@ -83,7 +86,7 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
     }
     let methods;
     try {
-      methods = opts.anyLoginMethod ? ['email'] : await appLoginMethods(env.DB, opts.appId as string);
+      methods = opts.anyLoginMethod ? ['email'] : await appLoginMethods(env.DB, opts.app!.id);
     } catch {
       return { ok: false, status: 503, code: 'config_unavailable', error: 'App config is unavailable, try again' };
     }
@@ -105,6 +108,9 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
   // held to its own claim set by verifyEmailToken.
   const claim = disallowedClaim(jwt);
   if (claim !== null) return { ok: false, status: 400, code: 'token_has_pii', error: 'The ID token carries a claim outside the allow-list', data: { claim } };
+  if (!opts.anyLoginMethod && !parseLoginMethods(opts.app!.login_methods).includes('google')) {
+    return { ok: false, status: 403, code: 'login_method_disabled', error: 'Google sign-in is not turned on for this app' };
+  }
   const t = verified.token;
   return { ok: true, token: { provider: t.provider, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: t.kid, email: false } };
 }

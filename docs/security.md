@@ -438,6 +438,12 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **Relayer allowlists** per pool in the Worker and in the object; gas only from `gas.ts`; receiver always
   `SIGNER_ACCOUNT`. The session pool also relays the three link methods (batch 6); no pool relays an owner,
   governance or updater method (`GOVERNANCE_METHODS`, tested).
+- **A Google token needs `google` in the app's `login_methods`** (`403 login_method_disabled`; `login-token.ts`, D1228), on
+  every API route that takes one for an app (`/v1/sessions`, `/v1/login`, the wallet lookup
+  within 30 s of the change, an added link), even where the scope still takes Google on chain. Removing a link or a passkey
+  is not held to it. The email issuer's `google-match` and `google-record` don't check the list for Google; a sign-in still
+  has to pass the API's check.
+  A direct contract caller isn't bound by it.
 - **Email tokens** (batch 6, `email-token.ts`, D231): checked against the manifest's email keys (never fetched, so a
   compromised issuer Worker can't change what the API accepts) and the on-chain signer policy (`get_self_issued`:
   every kid a listed signer's active key, `required` distinct signers), in the issuer's exact serialization, with
@@ -1723,9 +1729,22 @@ actor only, its input can't even name a platform actor), and staff never confirm
   event redelivered after its key was purged (7 days, against SendGrid's 24-hour retry window) would count again.
 - Turning email login on or off is in force at once for a scope whose client already exists (D444, accepted). The out-of-band signal
   is a mail of its own (D444 as amended 2026-11-09) to the alias and the org's security contacts from the admin Worker's 5-minute feed:
-  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in). It rides the feed's cursor, so
+  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in; with several apps on
+  one wallet, whose methods change together, the partner suspends the app or asks Journear). It rides the feed's cursor, so
   it is at-least-once and within the run's call budget; it gives notice and adds no delay. It covers `settings.changed` rows with
   `loginMethods`, whoever wrote them (a console owner or Hana staff), since the row is written by the API.
+- **An email-only app has Google really off (D1228).** It can become one only on a scope the contract takes no Google
+  sign-in for (read uncached at that moment: no Google client, shared login off, none waiting), so Google is refused by the
+  contract and not only hidden. It is refused once anything shows that anyone signed in on the scope, since a sign-in isn't
+  recorded with its method everywhere: a person who used Google would lose their way to that wallet. Adding Google back is
+  refused by the API until the env's `addGoogleToEmailOnly` is on, in the settings and in the owner actions it relays,
+  because a person would get a second wallet. Those owner actions are refused as soon as one app on the scope is email only,
+  whatever the others offer, and no app goes email only beside one that offers Google. **"Google can't be turned off once
+  used" holds for the app's setting, not for the wallet settings**: an on-chain owner can still remove the last Google client
+  or turn shared login off at any time, the safety action for a misused client. The API doesn't refuse it; the console's
+  answer names the one warning that is true (docs/api.md, `googleRemovalWarning`). Residual: a scope's on-chain owner can call the contract directly and add a
+  Google client or shared login after the timelock; the app still offers email only (`GET /v1/app`), and the change notices
+  go out as for any scope change.
 - `ConsoleIssuerRpc` is bound only by the console Worker (a gen test checks every Worker's bindings) and has no route. Its
   `clientProof` keeps the staff route's checks and audits every mint (`email_admin_audit`, `partner-console`), 20 per scope a day;
   a proof binds one scope and action nonce, and only an on-chain owner's token can use it (the contract checks it). A

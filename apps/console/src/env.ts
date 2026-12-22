@@ -18,6 +18,8 @@ import type {
   LedgerInput,
   LedgerRow,
   ListAppsInput,
+  ScopeSignIn,
+  ScopeSignInInput,
   ListChangesInput,
   OwnerActionInput,
   PendingUpgradesInput,
@@ -62,6 +64,8 @@ export interface ConsoleRpcClient {
   listApps(c: ListAppsInput): Answer<{ apps: AppSummary[] }>;
   /** The app view (batch C9) and the logo upload's read of its settings version and current logo (batch C11). */
   getApp(c: GetAppInput): Answer<{ app: AppDetail }>;
+  /** What the wallet settings' apps offer, and whether Google may have been used there or may be added. */
+  scopeSignIn(c: ScopeSignInInput): Answer<ScopeSignIn>;
   listChanges(c: ListChangesInput): Answer<{ changes: AppChange[] }>;
   cancelChangeByLink(c: CancelChangeByLinkInput): Answer<{ change: GuardedChange }>;
   /** The logo upload (batch C11, logo.ts): the pointer. */

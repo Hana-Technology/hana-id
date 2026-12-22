@@ -205,7 +205,7 @@ describe('scope:register --email-only', () => {
     expect(Object.values(chain.scopes).some((s) => JSON.stringify(s.clients).includes('email'))).toBe(false);
   });
 
-  it('the last vote loses the race: the failed proposal says nothing was registered', async () => {
+  it('the last vote loses the race: the failed proposal says nothing was registered', { retry: 0 }, async () => {
     await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
     await vote(0, ['--member', A, '--yes']);
     const rpc = chain.rpc();

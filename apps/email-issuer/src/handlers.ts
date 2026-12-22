@@ -856,17 +856,21 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 /**
  * These Google accounts, the latest first, judged with the address; `opens`: it opens a wallet here, or waits to be
- * linked. Two calls each and two for the address, every one made again when the first NEAR provider is down, and a request
+ * linked; `waits`: it waits to be linked, and the email sign-in has no wallet and waits for none itself. Two calls each and two for the address, every one made again when the first NEAR provider is down, and a request
  * may make 50 outside calls: so only the latest ten are read, 44 calls at worst. A request that ran out of calls would keep
  * the owner of an email wallet out for good. Nobody gets a second wallet through the rest: the check right before a login
  * is sent looks at every account, and refuses if it can't read them all.
  */
-async function judgeGoogleAccounts({ deps, times }: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
+async function judgeGoogleAccounts({ deps, times }: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean; waits: boolean }[]> {
   if (known.length === 0) return [];
   const [email, ...accounts] = await timed(times, 'identities', () =>
     Promise.all([readSide(deps, times, scopeId, EMAIL_PROVIDER, emailSubValue), ...known.slice(0, MAX_GOOGLE_ACCOUNTS).map((sub) => readSide(deps, times, scopeId, 'google', sub))]),
   );
-  return accounts.map((google) => ({ googleSub: google.sub, judged: judge(scopeId, google, email), opens: reaches(google.identity) || google.identity.status === 'pending' }));
+  const unopened = email.identity.status === 'own' && !email.identity.opened;
+  return accounts.map((google) => {
+    const pending = google.identity.status === 'pending';
+    return { googleSub: google.sub, judged: judge(scopeId, google, email), opens: reaches(google.identity) || pending, waits: pending && unopened };
+  });
 }
 
 /** Reads G, E and their accounts and judges the case (spec "The four cases"). */
@@ -1011,6 +1015,10 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
       // passkey wallet's sentence must never sit beside.
       return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner, ...(linkTicket ? { linkTicket, sub } : {}), ...(passkeyRoot && caseB.length === 0 ? { root: 'passkey' } : {}) }, { appId: app.id, purpose: rec.purpose, decision: 'case_b' }));
     }
+    // The Google account at this address waits to be linked to a wallet, which the address will then open: no token, or it
+    // would open a second one meanwhile. An email sign-in that waits itself still gets its token: it opens nothing (the API
+    // and the contract refuse it), and it is what the window needs to offer "cancel this link".
+    if (app.oneWallet?.on === true && accounts.some((a) => a.waits)) return fail(ctx, 409, 'link_pending', 'The Google sign-in with this address waits to be linked to a wallet');
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'session');
     // The login address, sealed for the session the challenge was started for (D438); none for a record from before.
     const sealed = rec.seal ? await sealedFor(ctx, app.id, { sessionPublicKey: Uint8Array.from(rec.seal.sessionPublicKey), expiresAtMs: rec.seal.expiresAtMs }, email, 'email') : {};

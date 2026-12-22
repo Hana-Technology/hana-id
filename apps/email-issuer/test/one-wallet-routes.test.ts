@@ -379,6 +379,56 @@ describe('a sign-up’s backup address that has a Google wallet', () => {
   });
 });
 
+describe('a code at an address whose link still waits', () => {
+  const PASSKEY: [string, string] = ['passkey', 'ef'.repeat(32)];
+  const code = async (h: Harness, app: TestApp, email: string) => {
+    const s = await h.call('/v1/email/start', { pk: app.pk, email, purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });
+    const v = await h.call('/v1/email/verify', { challengeId: ((await s.json()) as { challengeId: string }).challengeId, code: h.sender.codeFor(email) });
+    return { status: v.status, body: (await v.json()) as Record<string, unknown> };
+  };
+  /** An address two Google accounts have shown, `first` before `latest`. */
+  const at = async (state: { on: boolean; complete: boolean } | undefined) => {
+    const h = await harness();
+    const app = await seedApp(h, { methods: 'google,email' });
+    setOneWallet(h, state);
+    const email = `wait${uid()}@example.com`;
+    const sub = await subOf(h, email);
+    const [first, latest] = [newGoogle(), newGoogle()];
+    for (const [i, g] of [first, latest].entries()) {
+      await confirm(g, sub, h.clock.now + i);
+      await env.DB.prepare('INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, 0, ?4)').bind(app.scope, sub, g, h.clock.now + i).run();
+    }
+    return { h, app, email, sub, first, latest };
+  };
+
+  it('its Google sign-in waits: 409 link_pending and no token, only while the check is on', async () => {
+    for (const [name, state] of STATES) {
+      const s = await at(state);
+      s.h.chain.link(s.app.scope, PASSKEY, ['google', s.first], false);
+      const { status, body } = await code(s.h, s.app, s.email);
+      if (name === 'on') expect([status, body.code, 'idToken' in body]).toEqual([409, 'link_pending', false]);
+      else expect([status, body.googleWallet, typeof body.idToken], name).toEqual([200, false, 'string']);
+    }
+  });
+
+  it('the address has a wallet all the same, its own or another Google account’s: that one goes on', async () => {
+    const own = await at(ON);
+    own.h.chain.link(own.app.scope, PASSKEY, ['google', own.first], false);
+    own.h.chain.open(own.app.scope, 'email', own.sub);
+    expect(await code(own.h, own.app, own.email)).toMatchObject({ status: 200, body: { googleWallet: false, idToken: expect.any(String) as string } });
+    const other = await at(ON);
+    other.h.chain.link(other.app.scope, PASSKEY, ['google', other.first], false);
+    other.h.chain.open(other.app.scope, 'google', other.latest);
+    expect(await code(other.h, other.app, other.email)).toMatchObject({ status: 200, body: { googleWallet: true } });
+  });
+
+  it('the email sign-in itself waits: its token as ever, which opens nothing and lets the window offer to cancel the link', async () => {
+    const s = await at(ON);
+    s.h.chain.link(s.app.scope, PASSKEY, ['email', s.sub], false);
+    expect(await code(s.h, s.app, s.email)).toMatchObject({ status: 200, body: { googleWallet: false, idToken: expect.any(String) as string } });
+  });
+});
+
 describe('asking for a code says nothing about the address', () => {
   it('an address with a wallet and one never seen: the same answer, and NEAR is asked about neither', async () => {
     const h = await harness();

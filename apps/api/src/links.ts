@@ -2,7 +2,7 @@
 // vault or the auth origin's pages (never a partner page), relayed through the session pool like logins, each with its
 // own per-IP and per-app limits (adding and removing apart, so a flood of adds can never block a cancel):
 //
-//   POST /v1/link         {accountJwt, newJwt, epoch, salt}   → link_identity   200 {result: {effectiveAtMs}, nearTx}
+//   POST /v1/link         {accountJwt, newJwt, epoch, salt, noGoogleHere?} → link_identity 200 {result: {effectiveAtMs}, nearTx}
 //   POST /v1/link/cancel  {jwt, memberKey, epoch, salt}        → cancel_link     200 {result: null, nearTx}
 //   POST /v1/link/unlink  {jwt, memberKey, epoch, salt}        → unlink_identity 200 {result: null, nearTx}
 //
@@ -10,6 +10,12 @@
 // state rule the contract checks is prechecked from the API's own chain reads (link-precheck.ts), so a malformed,
 // replayed or stale request costs no gas. After a success the account's vault shares in the scope are revoked, so the
 // account's other devices sign in again and see the change. No token, sub or identity key is ever logged.
+//
+// ONE WALLET PER PERSON (one-wallet.ts): an add goes through the same check as a login that opens a new wallet, in every
+// state of the switch: the added sign-in's address may already lead to another wallet through the person's other method.
+// While the check decides, the account's side must have a wallet already: an account without one that holds a waiting
+// link would open its wallet later, by the added sign-in, when the address may have got another one. Nothing here ever
+// says "has a wallet" of the added sign-in: its link waits a day, and the hourly job says so once it has started.
 //
 // A PASSKEY as the account's side or the actor (docs/passkey-spec.md piece 6, P5-b; the contract takes one since
 // layout v7, D1013: `accountJwt` of `/v1/link`, `jwt` of `/v1/link/cancel` and `/unlink`). Its ORDINARY proof for
@@ -28,28 +34,32 @@
 // OFF unless `PASSKEYS` is on and the contract is layout v7 (`passkeyLinksOn`, as retire.ts's routes): otherwise a passkey proof is not
 // a token, so the body is refused exactly as before (`400 bad_request`, today's words), and nothing is read for it.
 import { PASSKEY_PROVIDER, isPasskeyProofText, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
-import { type Ctx, type OwnerActionWindow, appGate, chainGate, chainGateResponse, checkClientScope, done, hitAll, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, relayFailure, settle } from './handlers.ts';
+import { type Ctx, type OwnerActionWindow, appGate, chainGate, chainGateResponse, checkClientScope, done, hitAll, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, relayFailure, settle, timed } from './handlers.ts';
 import { recalledPanic, requestKey } from './panic-cache.ts';
 import type { Limit } from './rate-limiter.ts';
 import { beginUsage, finishUsageOnThrow } from './usage/event.ts';
 import type { App } from './apps.ts';
 import { fromHex, hex, sha256 } from './bytes.ts';
 import { inBackground, syncAccount } from './directory/sync.ts';
+import { isJsonForm } from './email-token.ts';
 import { countEmailUsage } from './email-usage.ts';
 import { countLinkUsage } from './link-usage.ts';
 import type { Env } from './env.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, accountRootIk, checkKey, roomFor } from './link-precheck.ts';
-import { type AccountView, type IdentityView, getAccount, getIdentity } from './link-views.ts';
+import { type AccountView, type IdentityView, getAccount, getIdentity, parseIdentity } from './link-views.ts';
 import { log } from './log.ts';
 import { type LoginToken, verifyLoginToken } from './login-token.ts';
 import { appLoginMethods } from './login-methods.ts';
+import { RpcHealth, VIEW_TIMEOUT_MS, nearRpcEndpoint, rpcEndpoints } from './near/rpc.ts';
+import { NewWalletAttempt, newWalletRefusal, readSwitch, signInToMark } from './one-wallet.ts';
 import { type RelaySlot, passkeyIpBlocked, passkeyStopped, reservePasskeyRelay } from './passkey/limits.ts';
 import { relayOnPasskey } from './passkey/relay.ts';
 import { passkeyLinksOn, passkeyRequestKey, passkeysOn, verifyPasskeyLogin } from './passkey/verify.ts';
 import type { RelayResult } from './relayer-key.ts';
-import { relay } from './relayer-pool.ts';
+import { type PoolRelayResult, relay } from './relayer-pool.ts';
 import { identityKey, linkAccountNonce, linkChangeNonce, linkNewNonce } from './session-crypto.ts';
+import { noWalletYet } from './session-standing.ts';
 import { MAX_BODY, isPasskeyProofShape, isToken } from './validate.ts';
 import { cutOffSql } from './vault/floor-sql.ts';
 import { BLANK_SHARE } from './vault/shares.ts';
@@ -103,23 +113,26 @@ export const isEpoch = (v: unknown): v is number => Number.isSafeInteger(v) && (
 export const isMemberKey = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/u.test(v);
 const onlyKeys = (o: Record<string, unknown>, keys: string[]): boolean => Object.keys(o).length === keys.length && keys.every((k) => k in o);
 
-type LinkBody = { kind: 'link'; accountJwt: string; newJwt: string; epoch: number; salt: number[] } | { kind: 'cancel' | 'unlink'; jwt: string; memberKey: string; epoch: number; salt: number[] };
+type LinkBody = { kind: 'link'; accountJwt: string; newJwt: string; epoch: number; salt: number[]; noGoogleHere: boolean } | { kind: 'cancel' | 'unlink'; jwt: string; memberKey: string; epoch: number; salt: number[] };
 
 /**
  * The body, exactly its fields. `passkeys` (the env takes a passkey proof on these routes: `PASSKEYS` on and a v7
  * contract) lets the acting side, `accountJwt` or `jwt`, be a passkey proof's text; without it the answers are the
- * ones from before passkeys, word for word.
+ * ones from before passkeys, word for word. `/v1/link` may also carry `noGoogleHere: true` when it adds an email sign-in,
+ * as `/v1/login` does (its person answered "No" to "Used Google here before?"): for the check only, never relayed.
  */
 export function toLinkBody(endpoint: LinkEndpoint, body: unknown, passkeys = false): LinkBody | { error: string } {
   if (!isObj(body)) return { error: 'Body must be a JSON object' };
   const acting = (v: unknown): v is string => isToken(v) || (passkeys && isPasskeyProofShape(v));
   if (endpoint === LINK_ENDPOINT) {
-    if (!onlyKeys(body, ['accountJwt', 'newJwt', 'epoch', 'salt'])) return { error: 'Body must be {"accountJwt", "newJwt", "epoch", "salt"}' };
+    const { noGoogleHere, ...required } = body;
+    if (!onlyKeys(required, ['accountJwt', 'newJwt', 'epoch', 'salt'])) return { error: 'Body must be {"accountJwt", "newJwt", "epoch", "salt"}' };
     const { accountJwt, newJwt, epoch, salt } = body;
     if (!acting(accountJwt) || !isToken(newJwt)) return { error: passkeys ? 'accountJwt must be an ID token or a passkey proof, and newJwt an ID token' : 'accountJwt and newJwt must be ID tokens' };
     if (!isEpoch(epoch)) return { error: 'epoch must be a u64' };
     if (!isSalt(salt)) return { error: 'salt must be 16 to 64 bytes' };
-    return { kind: 'link', accountJwt, newJwt, epoch, salt };
+    if (noGoogleHere !== undefined && !(noGoogleHere === true && isJsonForm(newJwt))) return { error: 'noGoogleHere is true, with an email token as newJwt only' };
+    return { kind: 'link', accountJwt, newJwt, epoch, salt, noGoogleHere: noGoogleHere === true };
   }
   if (!onlyKeys(body, ['jwt', 'memberKey', 'epoch', 'salt'])) return { error: 'Body must be {"jwt", "memberKey", "epoch", "salt"}' };
   const { jwt, memberKey, epoch, salt } = body;
@@ -151,8 +164,35 @@ async function read(env: Env, scopeId: string, token: LoginToken): Promise<Who |
   return { token, identity, account };
 }
 
-/** link_identity's rules in the contract's order (links.rs), from the chain now. Also returns the account root. */
-async function precheckLink(env: Env, scopeId: string, a: LoginToken, n: LoginToken, epoch: number, salt: Uint8Array): Promise<LinkRefusal | { root: { provider: string; sub: string } }> {
+/** The identity opens a wallet: its own, or as an active member of an account. */
+const reachesWallet = (i: IdentityView): boolean => i.status === 'member' || (i.status === 'own' && i.opened);
+
+/**
+ * Why the account's side may not take another sign-in while the check decides: it has no wallet (`wallet_not_open`), or
+ * NEAR gives no certain answer (`near_unavailable`). Read at the final block, on the first two providers, each on its
+ * own, and they must agree. Null when it has one.
+ */
+async function accountNotOpen(env: Env, scopeId: string, a: { provider: string; sub: string }): Promise<LinkRefusal | null> {
+  const args = { scope_id: scopeId, provider: a.provider, sub: a.sub };
+  try {
+    const key = hex(await identityKey(scopeId, a.provider, a.sub));
+    const [one, two] = await Promise.all(
+      rpcEndpoints(env)
+        .slice(0, 2)
+        .map(async (url) => {
+          const view = parseIdentity(await nearRpcEndpoint(url, { health: new RpcHealth(), viewTimeoutMs: VIEW_TIMEOUT_MS }).view<unknown>(env.SIGNER_ACCOUNT, 'get_identity', args, 'final'));
+          if (view.key !== key) throw new Error('get_identity: another identity');
+          return reachesWallet(view);
+        }),
+    );
+    return noWalletYet({ confirmed: one !== undefined && (two === undefined || two === one), opened: one === true });
+  } catch {
+    return noWalletYet({ confirmed: false });
+  }
+}
+
+/** link_identity's rules in the contract's order (links.rs), from the chain now. Also returns the account root, and whether the account's side opens a wallet. */
+async function precheckLink(env: Env, scopeId: string, a: LoginToken, n: LoginToken, epoch: number, salt: Uint8Array): Promise<LinkRefusal | { root: { provider: string; sub: string }; hasWallet: boolean }> {
   const config = await getConfig(env);
   if (!config.links_open) return { status: 409, code: 'links_unavailable', error: 'Links wait until the owner accepts the wallets opened before v3' };
   const [who, added] = await Promise.all([read(env, scopeId, a), read(env, scopeId, n)]);
@@ -179,7 +219,7 @@ async function precheckLink(env: Env, scopeId: string, a: LoginToken, n: LoginTo
   const room = roomFor(who.account, who.account?.root.provider ?? a.provider, n.provider);
   if (room) return room;
   if (epoch !== (who.account?.epoch ?? 0)) return refused('stale_epoch', 'Wrong epoch');
-  return { root: who.account?.root ?? rootRef };
+  return { root: who.account?.root ?? rootRef, hasWallet: reachesWallet(who.identity) };
 }
 
 /**
@@ -433,7 +473,11 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
 
   // The contract's own rules, from the chain now.
   const salt = Uint8Array.from(body.salt);
-  let checked: LinkRefusal | { root: { provider: string; sub: string } };
+  // The switch of the check before a new wallet, read beside them for an add; and while it is on, whether the account's
+  // side has a wallet at all.
+  const switchRead = body.kind === 'link' ? settle(readSwitch(env, app.scope_id)) : null;
+  const notOpenRead = switchRead?.then((s) => (s.ok && s.value.state === 'on' ? accountNotOpen(env, app.scope_id, tokens[0]!) : null));
+  let checked: LinkRefusal | { root: { provider: string; sub: string }; hasWallet?: boolean };
   try {
     checked =
       body.kind === 'link'
@@ -443,6 +487,8 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     checked = unavailable;
   }
   if ('status' in checked) return done(ctx, checked.status, { error: checked.error, code: checked.code, ...(checked.reason ? { reason: checked.reason } : {}) });
+  const notOpen = await notOpenRead;
+  if (notOpen) return reject(ctx, notOpen.status, notOpen.code, notOpen.error);
   lap(ctx, 'checks');
 
   const call =
@@ -473,33 +519,69 @@ async function linkEndpoint(request: Request, env: Env, endpoint: LinkEndpoint, 
     }
   };
   const rootIk = hex(await identityKey(app.scope_id, checked.root.provider, checked.root.sub));
-  const limited = await linkLimits(env, ctx, app, add, rootIk);
-  if (limited) {
-    await unclaim();
-    return limited;
-  }
-
-  // A passkey proof's relay takes an open-relay slot for this address and a pool (the existing brake), given back
-  // unless the contract refuses a proof this API verified. An add: the app's pool, as a sign-in. A cancel or unlink:
-  // the wallet's own pool, which no other wallet's relays fill.
-  let slot: Extract<RelaySlot, { ok: true }> | null = null;
-  if (passkey) {
-    let taken: RelaySlot;
-    try {
-      taken = await reservePasskeyRelay(env, request, add ? app : { id: `link-change:${app.scope_id}:${rootIk}` }, requestId);
-    } catch {
-      await unclaim();
-      return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+  let attempt: NewWalletAttempt | null = null;
+  let result: RelayResult;
+  try {
+    // An add asks whether this would be the person's second wallet beside its own limits, both waited for whichever says
+    // no first, and nothing is sent unless both said yes. The account's side is marked too when it has no wallet yet: only
+    // possible while the check doesn't decide, and once it does, that account must not look as if nobody had used it.
+    if (body.kind === 'link' && switchRead) {
+      attempt = new NewWalletAttempt(env, exec, { requestId, endpoint: ctx.endpoint, appId: app.id, scopeId: app.scope_id }, switchRead, {
+        signIns: [tokens[1]!, ...(checked.hasWallet ? [] : [tokens[0]!])].map(signInToMark).filter((x) => x !== null),
+        joins: checked.root,
+        unread: false,
+        noGoogleHere: body.noGoogleHere,
+        matchFirst: Promise.resolve(false),
+        linkWaits: true,
+      });
     }
-    if (!taken.ok) {
+    const limitsRead = settle(linkLimits(env, ctx, app, add, rootIk));
+    const verdict = attempt ? await timed(ctx, 'walletCheck', attempt.verdict) : null;
+    if (verdict) ctx.walletCheck = verdict.open ? verdict.how : verdict.reason;
+    const limits = await limitsRead;
+    if (!limits.ok) throw limits.error;
+    if (limits.value) {
       await unclaim();
-      const error = taken.limit === 'ip' ? 'Too many passkey sign-ins from this network at once, try again shortly' : 'Too many passkey sign-ins for this app at once, try again shortly';
-      return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
+      return limits.value;
     }
-    slot = taken;
-  }
+    if (verdict && !verdict.open) {
+      // The person may answer a question, or fetch the address, and send the same tokens again.
+      await unclaim();
+      const no = newWalletRefusal(verdict);
+      return done(ctx, no.status, no.body, no.headers);
+    }
 
-  const result: RelayResult = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app }) : await relay(env, 'session', call, requestId);
+    // A passkey proof's relay takes an open-relay slot for this address and a pool (the existing brake), given back
+    // unless the contract refuses a proof this API verified. An add: the app's pool, as a sign-in. A cancel or unlink:
+    // the wallet's own pool, which no other wallet's relays fill.
+    let slot: Extract<RelaySlot, { ok: true }> | null = null;
+    if (passkey) {
+      let taken: RelaySlot;
+      try {
+        taken = await reservePasskeyRelay(env, request, add ? app : { id: `link-change:${app.scope_id}:${rootIk}` }, requestId);
+      } catch {
+        await unclaim();
+        return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
+      }
+      if (!taken.ok) {
+        await unclaim();
+        const error = taken.limit === 'ip' ? 'Too many passkey sign-ins from this network at once, try again shortly' : 'Too many passkey sign-ins for this app at once, try again shortly';
+        return done(ctx, 429, { error, code: 'rate_limited', reason: 'passkey_busy' }, { 'retry-after': '5' });
+      }
+      slot = taken;
+    }
+
+    // The attempt hears the relay's own end, whatever becomes of this request.
+    const sent = (relayed: Promise<PoolRelayResult>): Promise<PoolRelayResult> => {
+      attempt?.sent(relayed, (r) => r.ok);
+      return relayed;
+    };
+    result = slot && passkey ? await relayOnPasskey(env, request, exec, { requestId, endpoint: ctx.endpoint }, call, { slot, proof: passkey, pairWasInForce, app, sent }) : await sent(relay(env, 'session', call, requestId));
+  } finally {
+    // Whatever ended this request before its relay, a throw included: nothing was sent, so the mark is taken back.
+    attempt?.abandon();
+    await attempt?.settled();
+  }
   lapRelay(ctx, result);
   if (!result.ok && NOT_EXECUTED.has(result.code)) await unclaim();
   if (!result.ok) return relayFailure(ctx, env, result, panicKey);

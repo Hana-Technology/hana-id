@@ -1,4 +1,5 @@
-// One wallet per person: the check before a new Google or email wallet opens (POST /v1/login).
+// One wallet per person: the check before a new Google or email wallet opens (POST /v1/login), or a sign-in is added to
+// a wallet (POST /v1/link).
 //
 // A person who used Google here and comes back by email (or the other way round) would open a second, empty wallet. The
 // email issuer knows which Google account and which email address belong together, so before this API sends the first
@@ -85,9 +86,9 @@ export function signInToMark(t: { provider: string; sub: string; expMs: number }
 }
 
 export interface NewWalletAsk {
-  /** The sign-ins that would open or join a wallet, the one that logs in first. */
+  /** The sign-ins that would open or join a wallet: the one that logs in first, or the one being added. */
   signIns: SignInToMark[];
-  /** The account root the login opens with its link; null: a wallet of its own. */
+  /** The account root the login opens with its link, or the one a sign-in is added to; null: a wallet of its own. */
   joins: { provider: string; sub: string } | null;
   /** The chain didn't say whether this sign-in has a wallet. */
   unread: boolean;

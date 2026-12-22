@@ -208,6 +208,8 @@ export interface LinkBody {
   newJwt: string;
   epoch: number;
   salt: number[];
+  /** Adding email only: the person answered "No" to "Used Google here before?" (after `409 google_wallet_unknown`). */
+  noGoogleHere?: true;
 }
 
 /** `POST /v1/link/cancel`, `/v1/link/unlink` (cancel_link, unlink_identity). `memberKey`: hex identity key. */

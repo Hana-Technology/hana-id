@@ -491,7 +491,7 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
   if (c.finalMs <= end) return 'in_use';
   // An account record without members and without a wallet (a link proposed, then cancelled) is as empty as none: only a
   // new token of that sign-in could make something of it. A login with one leaves a mark of its own; adding a sign-in to the
-  // account (`/v1/link`) leaves none for the account's side, so the API must refuse that while this side has no wallet.
+  // account (`/v1/link`) leaves none for the account's side, so the API refuses that while this side has no wallet.
   return root === c.joinsKey ? 'joined' : 'replaced';
 }
 

@@ -456,6 +456,94 @@ describe('links and removals', () => {
   });
 });
 
+describe('a sign-in being added to a wallet (`/v1/link`: one mark, and the account it joins)', () => {
+  /** A Google wallet, and an email sign-in to add to it whose address another Google account has shown. */
+  const adding = async (h: Harness) => {
+    const { scope, g: other, e } = await pair(h);
+    const wallet = newGoogle();
+    await confirm(wallet, newEmail(), h.clock.now);
+    h.chain.open(scope, 'google', wallet);
+    await putMark(scope, `google:${wallet}`, { at_ms: 1, token_end_ms: 2, has_wallet: 1 });
+    return { scope, other, e, wallet, joins: { joins: { provider: 'google' as const, sub: wallet } } };
+  };
+
+  it('while the address’s other method signs in at the same moment: never both, whichever comes first', { retry: 0 }, async () => {
+    const h = await harness();
+    for (let i = 0; i < 20; i++) {
+      const { scope, other, e, joins } = await adding(h);
+      const add = () => ask(h, scope, ['email', e], joins);
+      const login = () => ask(h, scope, ['google', other]);
+      const both = await Promise.all(i % 2 ? [add(), login()] : [login(), add()]);
+      expect(both.filter((a) => a.result === 'open').length, JSON.stringify(both)).toBeLessThanOrEqual(1);
+      expect(await marksOf(scope)).toHaveLength(1 + both.filter((a) => a.result === 'open').length);
+      // One after the other from here on, so somebody always gets in.
+      if (both.every((a) => a.result === 'refused')) expect((await login()).result).toBe('open');
+    }
+  });
+
+  it('two wallets add the two methods of one address at once: never both', { retry: 0 }, async () => {
+    const h = await harness();
+    for (let i = 0; i < 20; i++) {
+      const { scope, other, e, joins } = await adding(h);
+      const second = newEmail();
+      h.chain.open(scope, 'email', second);
+      const both = await Promise.all([ask(h, scope, ['email', e], joins), ask(h, scope, ['google', other], { joins: { provider: 'email', sub: second } })]);
+      expect(both.filter((a) => a.result === 'open').length, JSON.stringify(both)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('a waiting link keeps the other method out for as long as it waits; cancelled, the other method opens once the token has ended', async () => {
+    const h = await harness();
+    for (const complete of [true, false]) {
+      const { scope, other, e, wallet, joins } = await adding(h);
+      const google = () => ask(h, scope, ['google', other], { complete });
+      expect(await ask(h, scope, ['email', e], { ...joins, complete })).toMatchObject({ result: 'open', marked: true });
+      const end = h.clock.now + 10 * MIN;
+      blocksAt(h, h.clock.now);
+      // Sent, not on NEAR yet.
+      expect(await google()).toMatchObject(refusal('in_use', { method: 'email' }));
+      h.chain.link(scope, ['google', wallet], ['email', e], false);
+      expect(await google()).toEqual(refusal('link_pending'));
+      h.clock.now = end + HOUR;
+      await confirm(other, e, h.clock.now);
+      blocksAt(h, h.clock.now);
+      expect(await google()).toEqual(refusal('link_pending'));
+      // Cancelled within the token's life and after it.
+      h.chain.unlink(scope, ['google', wallet], ['email', e]);
+      blocksAt(h, end);
+      expect(await google()).toMatchObject(refusal('in_use', { method: 'email' }));
+      blocksAt(h, end + 1);
+      expect(await google()).toEqual(opened('replaced'));
+      // The email sign-in then meets the new wallet, and doesn't open a second one.
+      h.chain.open(scope, 'google', other);
+      expect(await ask(h, scope, ['email', e], { complete })).toEqual(refusal('has_wallet', { method: 'google' }));
+    }
+  });
+
+  it('once it has started, the other method is told where the wallet is', async () => {
+    const h = await harness();
+    const { scope, other, e, wallet, joins } = await adding(h);
+    await ask(h, scope, ['email', e], joins);
+    h.chain.link(scope, ['google', wallet], ['email', e]);
+    expect(await ask(h, scope, ['google', other])).toEqual(refusal('has_wallet', { method: 'email' }));
+  });
+
+  it('why the account must have a wallet: added before that, nothing says the account’s own sign-in was used, and a second wallet passes', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    const b = newEmail();
+    expect(await ask(h, scope, ['email', b], { joins: { provider: 'google', sub: g } })).toMatchObject({ result: 'open' });
+    h.chain.link(scope, ['google', g], ['email', b], false);
+    expect(await ask(h, scope, ['email', e])).toEqual(opened('first'));
+    // With a mark of the account's own sign-in (what the API leaves while the check doesn't decide) it is seen.
+    const t = await pair(h);
+    await putMark(t.scope, `google:${t.g}`, { how: 'list', at_ms: 1, token_end_ms: 2 });
+    h.chain.link(t.scope, ['google', t.g], ['email', newEmail()], false);
+    blocksAt(h, h.clock.now);
+    expect(await ask(h, t.scope, ['email', t.e])).toEqual(refusal('has_wallet', { method: 'google' }));
+  });
+});
+
 describe('this sign-in itself', () => {
   it('waits to be linked: told so, whatever the other one’s marks say', async () => {
     const h = await harness();

@@ -3200,13 +3200,14 @@ session-pool call, from the NEP-297 lines of receipts the signer executed.
 bound only by the email issuer (service binding `API`, `apps/email-issuer/scripts/gen-wrangler.ts`). It replaced the
 issuer's read-write `APP_DB` binding of this D1 (D251, readiness row 7.1d): the issuer binds no API D1. It has no
 actor, budget or breaker (the issuer's own per-IP and per-app limits run first, as they did over `APP_DB`), and only
-three methods, each one strict object in (`@hana-id/console-core` `issuer-apps.ts`) and one or two SELECTs:
+four methods, each one strict object in (`@hana-id/console-core` `issuer-apps.ts`) and one or two SELECTs:
 
 | Method | Input | Answer |
 |---|---|---|
 | `appByKey` | `{pk}` (`pk_test_` / `pk_live_` + base58) | `{ok: true, app: IssuerApp \| null}`: by the gate's model (an `app_keys` row not revoked or in its rotation grace on the API's clock, an undeleted app); `null` for an unknown, revoked or deleted app's key |
 | `appById` | `{appId}` (`[A-Za-z0-9_-]{1,96}`) | `{ok: true, app: IssuerApp \| null}`: an undeleted app |
 | `scopeHasEmailApp` | `{scopeId}` (`[a-z0-9]{1,64}`) | `{ok: true, hasEmailApp}`: an active, undeleted app of the scope with email on (at most 50 apps read) |
+| `isGoogleClient` | `{clientId}` (`[!-~]{1,255}`) | `{ok: true, known}`: an undeleted app set it as its own Google client (`apps.google_web_client_id`, a suspended app's too); which app is never said |
 
 `IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId, signupBackupOn}`: `active`
 needs no suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment;

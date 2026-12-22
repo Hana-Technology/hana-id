@@ -1,4 +1,4 @@
-// IssuerRpc (src/rpc/issuer.ts, D434): the email issuer's three read-only app lookups, by the gate's model, with strict
+// IssuerRpc (src/rpc/issuer.ts, D434): the email issuer's four read-only app lookups, by the gate's model, with strict
 // inputs and no caller clock; before migration 0010 no app has email on. Moved from the issuer's own tests of its
 // APP_DB readers (apps/email-issuer/test/codes.test.ts), which the issuer's suite now covers end to end over the real
 // service binding (apps/email-issuer/vitest.config.ts). That it only reads is a source check
@@ -15,7 +15,7 @@ const rpc = (e: typeof env = env): IssuerRpc => new IssuerRpc(createExecutionCon
 const emailOn = (id: string) => env.DB.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?1").bind(id).run();
 
 describe('IssuerRpc', () => {
-  it('has exactly the three reads (no other public method a compromised issuer could call)', () => {
+  it('has exactly the four reads (no other public method a compromised issuer could call)', () => {
     const own = Object.getOwnPropertyNames(IssuerRpc.prototype).filter((n) => n !== 'constructor');
     expect(own.sort()).toEqual([...ISSUER_RPC_METHODS].sort());
   });
@@ -104,6 +104,20 @@ describe('IssuerRpc', () => {
     expect(await rpc().scopeHasEmailApp({ scopeId: 'snone' })).toEqual({ ok: true, hasEmailApp: false });
   });
 
+  it('isGoogleClient: only a client an undeleted app set as its own; never which app', async () => {
+    const app = await seedApp();
+    const clientId = `${uid()}.apps.googleusercontent.com`;
+    expect(await rpc().isGoogleClient({ clientId })).toEqual({ ok: true, known: false });
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?2 WHERE id = ?1').bind(app.id, clientId).run();
+    expect(await rpc().isGoogleClient({ clientId })).toEqual({ ok: true, known: true });
+    expect(await rpc().isGoogleClient({ clientId: clientId.toUpperCase() })).toEqual({ ok: true, known: false });
+    // Suspended: its client is still ours. Deleted: no longer.
+    await env.DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(app.id).run();
+    expect(await rpc().isGoogleClient({ clientId })).toEqual({ ok: true, known: true });
+    await env.DB.prepare('UPDATE apps SET deleted_at = 1 WHERE id = ?1').bind(app.id).run();
+    expect(await rpc().isGoogleClient({ clientId })).toEqual({ ok: true, known: false });
+  });
+
   it('refuses malformed or extra input (bad_request) and never reads with it', async () => {
     const app = await seedApp();
     for (const bad of [undefined, null, 'pk', {}, { pk: 'x' }, { pk: app.key, now: 0 }, { pk: app.key, appId: app.id }]) {
@@ -111,6 +125,7 @@ describe('IssuerRpc', () => {
     }
     for (const bad of [{}, { appId: "app_x' OR 1=1" }, { appId: 'a'.repeat(97) }, { appId: app.id, extra: 1 }]) expect(await rpc().appById(bad)).toMatchObject({ ok: false, code: 'bad_request' });
     for (const bad of [{}, { scopeId: 'S-1' }, { scopeId: app.scope, limit: 100 }]) expect(await rpc().scopeHasEmailApp(bad)).toMatchObject({ ok: false, code: 'bad_request' });
+    for (const bad of [undefined, {}, { clientId: '' }, { clientId: 'a b' }, { clientId: 'a'.repeat(256) }, { clientId: 'x', appId: app.id }]) expect(await rpc().isGoogleClient(bad)).toMatchObject({ ok: false, code: 'bad_request' });
   });
 
   it('a D1 failure is `internal`, and nothing it throws escapes', async () => {
@@ -119,6 +134,7 @@ describe('IssuerRpc', () => {
     expect(await broken.appByKey({ pk: newKey() })).toEqual({ ok: false, code: 'internal' });
     expect(await broken.appById({ appId: 'app_x' })).toEqual({ ok: false, code: 'internal' });
     expect(await broken.scopeHasEmailApp({ scopeId: 's1' })).toEqual({ ok: false, code: 'internal' });
+    expect(await broken.isGoogleClient({ clientId: 'x' })).toEqual({ ok: false, code: 'internal' });
   });
 });
 

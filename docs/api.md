@@ -5411,7 +5411,7 @@ directory (D269).
 - The vault calls it once per login, gives up after 30 s and never retries; any failure is dropped and never reaches
   the login (`packages/web/src/vault/login.ts` `recordGoogle`).
 
-### `POST /v1/email/google-seen` · E · built, nothing calls it yet (D1230)
+### `POST /v1/email/google-seen` · E · built, called by `/login/callback` (D1230)
 
 `{accessToken}`, from the auth origin → always `202 {accepted: true}` once the shape (`400 bad_request`) and the limit
 pass: 30 a minute per IP in a window of its own (`ip:seen:1m`, `429`). The sign-in window's head start: Google's answer

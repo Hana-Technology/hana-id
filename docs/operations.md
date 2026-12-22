@@ -3302,7 +3302,9 @@ Accepted isn't recorded: a wallet from before contract v3 that never signed in a
    of the older build has ended, and `status` says that **0** sign-ins "must go before one-wallet:on". The job sends up to
    1,000 an hour. In `status`, `would:no_address` should be near zero (it counts old pages that can't give Google's address),
    and `would:has_wallet` says whom the check would have stopped.
-4. `one-wallet:on`. If it stops half-way, new wallets stay refused: run it again, it carries on.
+4. `one-wallet:on`. If it stops half-way, new wallets stay refused: run it again, it carries on. Then add to
+   `integration.md`, under "Email and Google together", titled "One person, one wallet": "Google and email with the same
+   address open the same wallet. Passkeys can open a separate one."
 5. `one-wallet:complete` for scopes nobody has used. Scopes made from now on are complete by themselves.
 
 A brand-new environment: steps 1 to 4 before its first app is made.

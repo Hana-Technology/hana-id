@@ -205,6 +205,32 @@ describe('scope:register --email-only', () => {
     expect(Object.values(chain.scopes).some((s) => JSON.stringify(s.clients).includes('email'))).toBe(false);
   });
 
+  it('two people registering email only at once: the loser hears that another scope was first, never that theirs is registered', { retry: 0 }, async () => {
+    const rpc = chain.rpc();
+    const other = { id: 'sc', owners: [{ Oidc: { provider: 'google', sub: SUB_2 } }], clients: [['email', 'email:sc']], allow_shared: false };
+    const theirs = async (...a: Parameters<typeof rpc.sendTx>) => {
+      chain.scopes.sc ??= other as never;
+      chain.nextScope = 13;
+      return rpc.sendTx(...a);
+    };
+    const err = await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), { ...deps(), rpc: () => ({ ...rpc, sendTx: theirs as typeof rpc.sendTx }) }).then(() => '', (e: Error) => e.message);
+    expect(err).toContain('names scope sc, but the next scope is now sd');
+    expect(err).toContain('Run scope:register --email-only again');
+    expect(err).not.toContain('is registered');
+    expect(chain.scopes.sc).toEqual(other);
+  });
+
+  it('our own registration went through and the command failed after it: it says the scope is registered', async () => {
+    const rpc = chain.rpc();
+    const lost = async (...a: Parameters<typeof rpc.sendTx>) => {
+      const r = await rpc.sendTx(...a);
+      if (chain.scopes.sc) throw new Error('connection lost');
+      return r;
+    };
+    const err = await scopeRegister(m, cli([...EMAIL_ARGS, '--approve-with', B, '--yes']), { ...deps(), rpc: () => ({ ...rpc, sendTx: lost as typeof rpc.sendTx }) }).then(() => '', (e: Error) => e.message);
+    expect(err).toBe('Scope sc is registered, but the command failed after that: connection lost');
+  });
+
   it('the last vote loses the race: the failed proposal says nothing was registered', { retry: 0 }, async () => {
     await scopeRegister(m, cli([...EMAIL_ARGS, '--yes']), deps());
     await vote(0, ['--member', A, '--yes']);

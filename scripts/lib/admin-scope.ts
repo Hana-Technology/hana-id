@@ -102,7 +102,7 @@ export async function scopeRegister(m: Manifest, args: Args, deps: ScopeRegister
     r = await sendOwnerCall(m, call, opts, { rpc, log, home: deps.home, secretsRoot: deps.secretsRoot });
   } catch (err) {
     if (!born) throw err;
-    if (await bornWithEmail(rpc, m.signer, born)) throw new Error(`Scope ${born} is registered, but the command failed after that: ${(err as Error).message}`);
+    if (await bornWithEmail(rpc, m.signer, born, owners)) throw new Error(`Scope ${born} is registered, but the command failed after that: ${(err as Error).message}`);
     const next = await nextScopeId(rpc, m.signer);
     if (next === born) throw err;
     throw new Error(`${staleScopeLine(born, next)} ${RUN_REGISTER_AGAIN}`);

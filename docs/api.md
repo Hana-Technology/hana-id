@@ -5513,8 +5513,8 @@ D340): 365 × 100 + 37 × 2 ≈ 36,574 a year, ≈ 3.7% (testnet: no real funds)
 
 Issuer D1 (`apps/email-issuer/migrations/0001_init.sql`, `0002_user_emails.sql`, `0003_directory_audit.sql`): `email_issuance(jti, app_id, purpose, kid, iat)` (24 months,
 D90; the pruning job is a batch C13 follow-up), `email_hints(scope_id, email_sub, google_sub, hosted, updated_at_ms)`
-(kept while the scope exists, D122, D1227: nothing deletes a row; a hosted one always counts, a non-hosted one for 180
-days after its last login, D199), `email_suppressions(email_key = HMAC(K_sup, exact normalized address), reason
+(kept with no end date; nothing deletes them, not even when a scope has no app left: D122, D1227; a
+hosted one always counts, a non-hosted one for 180 days after its last login, D199), `email_suppressions(email_key = HMAC(K_sup, exact normalized address), reason
 bounce|complaint, at_ms)` (K_sup derived from K_sub), `email_admin_audit(id, at_ms, staff, action
 client_proof|unlock|unsuppress|revoke_tickets|user_search|user_view|support_lookup, ticket (1–64; null only on a
 user_search), scope_id?, action_nonce?, jti?, subject?, detail? JSON)` (rebuilt by 0003 with every row kept; indexes

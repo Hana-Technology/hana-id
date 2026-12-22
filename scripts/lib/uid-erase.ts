@@ -18,7 +18,8 @@
 //                                share of it once the wallet directory sees that identity in no other scope (as the
 //                                issuer's user_emails below; none when the tables aren't there yet)
 //   the issuer's user directory  the email issuer's D1 (D269): the identities' user_email_apps rows of the scope, and
-//                                each identity's user_emails row once it has no app row left (D276's `user:erase`)
+//                                each identity's user_emails row once it has no app row left (D276's `user:erase`).
+//                                Its match records (email_hints) are NOT erased; the plan says so
 //   the apps signed in on        the API's D1 (migration 0030, D919): the users' end_user_apps rows (which apps of a
 //                                shared scope they used, with each app's own User ID and Support ID; none when the
 //                                table isn't there yet)
@@ -419,6 +420,7 @@ export function formatPlan(p: Plan, where: string): string[] {
       ? "  sponsored none: the API's D1 has no evm_sponsor_sends (migration 0022 not applied)"
       : `  sponsored ${p.sponsorSends} sponsored EVM send audit row(s) deleted, by these users and their wallet address(es) (the API's D1, D848)`,
     p.issuer ? `  issuer    ${p.issuer.apps} app row(s) of the scope deleted, ${p.issuer.emails} address row(s) deleted (no app row left in another scope)` : '  issuer    none (this env has no email issuer)',
+    ...(p.issuer ? ["  matches   NOT erased: the person's match records (email_hints in the issuer's D1) stay"] : []),
   ];
   const unknown = p.account.keys.length - p.identities.length;
   if (unknown > 0) lines.push(`  note      ${unknown} identit${unknown === 1 ? 'y' : 'ies'} of the account have no known sub: their own uids from before the link can't be computed (their rows under the account's uid are erased)`);

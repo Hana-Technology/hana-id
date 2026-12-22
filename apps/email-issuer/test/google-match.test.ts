@@ -511,6 +511,65 @@ describe('the four cases', () => {
     expect((await match(h, app, lapsedAccount, { linkTicket: login.linkTicket! })).body.emailToken).toBeUndefined();
   });
 
+  it('a hint that is no longer Google-hosted at a later login starts to lapse: not offered 181 days on', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `hn${uid()}@corp.example`;
+    const acc = gAccount(email, { hd: 'corp.example' });
+    await match(h, app, acc);
+    h.chain.open(app.scope, 'google', acc.sub);
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([1]);
+    await match(h, app, { ...acc, hd: 'other.example' });
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([0]);
+    h.clock.now += 181 * DAY;
+    const login = await emailLogin(h, app, email);
+    expect(login.googleWallet).toBe(false);
+    expect(login.idToken).toBeDefined();
+  });
+
+  it('a hint that becomes Google-hosted at a later login stops lapsing: still offered 181 days on', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `nh${uid()}@corp.example`;
+    const acc = gAccount(email, { hd: 'other.example' });
+    await match(h, app, acc);
+    h.chain.open(app.scope, 'google', acc.sub);
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([0]);
+    await match(h, app, { ...acc, hd: 'corp.example' });
+    expect((await hintsOf(app)).map((r) => r.hosted)).toEqual([1]);
+    h.clock.now += 181 * DAY;
+    const login = await emailLogin(h, app, email);
+    expect(login.googleWallet).toBe(true);
+    expect(login.idToken).toBeUndefined();
+  });
+
+  it('the exact limit: a non-hosted hint of 180 days is not offered, one of a millisecond less is', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    for (const [age, offered] of [[180 * DAY, false], [180 * DAY - 1, true]] as const) {
+      const email = `ex${uid()}@corp.example`;
+      const acc = gAccount(email, { hd: 'other.example' });
+      await putHint(app, await sub(h, email), acc.sub, 0, h.clock.now - age);
+      h.chain.open(app.scope, 'google', acc.sub);
+      expect((await emailLogin(h, app, email)).googleWallet, `${age} ms`).toBe(offered);
+    }
+  });
+
+  it('of five hints that count, the newest is always among those read', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    // Both ways round, so neither the table's own order (by Google sub) nor the order of writing can find it.
+    for (const newest of [0, 4]) {
+      const email = `or${uid()}@corp.example`;
+      const eSub = await sub(h, email);
+      const subs = Array.from({ length: 5 }, (_, i) => `30${newest}${i}`);
+      for (const [i, g] of subs.entries()) await putHint(app, eSub, g, 0, h.clock.now - (1 + Math.abs(i - newest)) * DAY);
+      // Only the newest one's Google identity has a wallet.
+      h.chain.open(app.scope, 'google', subs[newest]!);
+      expect((await emailLogin(h, app, email)).googleWallet, `newest ${newest}`).toBe(true);
+    }
+  });
+
   it('a Google login with the address brings its own kept hint back, in the same row', async () => {
     const h = await harness();
     const app = await seedApp(h);

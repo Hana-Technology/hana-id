@@ -27,9 +27,10 @@
   a later piece. The first record could have lapsed on about 2027-05-02. No migration.
 - **Why.** A second wallet looks like lost money and can never be merged. A deleted record is evidence that can't be
   recovered, so the deletion stops first.
-- **Cost.** One small row per scope, address and Google account stays as long as the scope: the address only as a keyed
-  code, with the Google account's number. Nothing removes it today, an erasure request included (`uid-erase` never
-  covered it); before, a record of an address Google doesn't host went by itself some time after 180 days. Open:
+- **Cost.** One small row per scope, address and Google account: the address only as a keyed code, with the Google
+  account's number. The rows are kept with no end date; nothing deletes them, not even when a scope has no app left, nor
+  an erasure request (`uid-erase` never covered them, and now says so). Before, a record of an address Google doesn't
+  host went by itself some time after 180 days. Whether an erasure should remove them is open:
   `docs/mainnet-readiness.md` 9.8.
 - **Rejected.** A picker of several wallets (a partner's app sees each wallet as another user, and one stolen sign-in
   would open them all); joining on weaker evidence (the wrong person is worse than an empty wallet).

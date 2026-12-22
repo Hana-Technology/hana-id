@@ -9448,7 +9448,8 @@ What isn't automatic, by design:
   `admin <env> retention:issuer`, run after each month's job. Its `user_emails` rows have no expiry (D269); an erasure
   request removes them with `uid-erase`.
 - **The email issuer's match records** (`email_hints`: a scope, a keyed code of an address, a Google account's number;
-  no address): kept while the scope exists (D122, D1227). No job deletes them, and neither does `retention:issuer`.
+  no address): kept with no end date; nothing deletes them, not even when a scope has no app left (D122, D1227). That
+  includes the monthly job, `retention:issuer` and `uid-erase`.
 - **An end user's erasure request**: `uid-erase` (below), per scope. The plan also names scopes where the user has only a Hana Home derive (a `key_exported` row with no directory row, D543): run it for each. It can miss a member's Home derive under a different root in another scope if that scope's directory sync also failed (D543).
 - **D1 Time Travel and Neon point-in-time restore** keep deleted rows for their own windows (30 days and the plan's).
 
@@ -9545,7 +9546,7 @@ erasure; to confirm (the Tech Lead). `ops.erasures` records the consents' count 
   internal id; rows of other users that carry only an address from the (since deleted) wallet rows can't be found any
   more and age out after 24 months.
 - **The match records stay** (`email_hints` in the issuer's D1): `uid-erase` neither counts nor deletes the person's
-  rows, and since D1227 none lapses out of the table by itself. Whether an erasure should remove them is open
+  rows, and its plan says so (the `matches` line); since D1227 none lapses out of the table by itself. Whether an erasure should remove them is open
   (`docs/mainnet-readiness.md` 9.8): without them the same person can end up with a second wallet.
 - **Nothing on chain changes** (D366): the identities, the account and the paths stay, so the user's wallets are the
   same. If they log in through Hana again, new rows are written; a new request covers those.

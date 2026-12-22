@@ -169,12 +169,48 @@ describe('an email-only app', () => {
     ownersAndChanges(await page('/orgs/org_a/scopes/s1', email({ drift: true, scope: { pending: [SET_OWNERS] } })));
   });
 
-  it('how users sign in left unread: says so, with no Google control; the owners and the waiting changes stay', async () => {
-    const unread: Setup = { methods: 'google,email', scope: both, scopeEmailOnly: false, unread: true, drift: true };
-    const text = await page('/orgs/org_a/scopes/s1', { ...unread, scope: { ...both, pending: [SET_OWNERS] } });
-    expect(document.querySelector('main')!.textContent).toContain('Couldn’t read how users sign in. Try again.');
-    expect(text).not.toMatch(/google clients?\b|shared login|button: Remove/iu);
+  const UNREAD = 'Couldn’t read how users sign in. Try again.';
+
+  it('how users sign in left unread: says so, with its email sign-in and nothing about Google', async () => {
+    const text = await page('/orgs/org_a/scopes/s1', email({ scopeEmailOnly: false, unread: true }));
+    const main = document.querySelector('main')!;
+    expect(main.textContent).toContain(UNREAD);
+    expect(main.textContent).toContain('Journear’s email sign-in email:s1');
+    // Remove is offered, so what comes after it is said too.
+    expect(main.textContent).toMatch(OWN_ACCOUNT);
+    expect(text.replace(OWN_ACCOUNT, '')).not.toMatch(/google|shared client|shared login/iu);
+  });
+
+  it('an app with Google, how users sign in left unread: Google can still be stopped at once, with its warnings, and not added', async () => {
+    const scope = { ...both, clients: [{ ...both.clients[0], googleRemovalWarning: 'stops_all_sign_in' }, both.clients[1]], sharedLoginRemovalWarning: 'locks_out_google_users', pending: [SET_OWNERS] };
+    const unread: Setup = { methods: 'google,email', scope, scopeEmailOnly: false, unread: true, drift: true };
+    const text = await page('/orgs/org_a/scopes/s1', unread);
+    const main = document.querySelector('main')!;
+    expect(main.textContent).toContain(UNREAD);
+    expect(main.textContent).toContain(`Google sign-in ${GOOGLE}`);
+    expect(main.textContent).toContain('Journear’s email sign-in email:s1');
+    expect(text).not.toMatch(/Add your own Google client|Propose turning shared login on|Propose adding the client|client-proof/u);
     ownersAndChanges(text);
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    const stops: [HTMLElement, string, string, Record<string, unknown>][] = [
+      [screen.getAllByRole('button', { name: 'Remove' })[0]!, 'Remove at once (confirm with Google)', 'This stops all sign-in, email too.', { method: 'remove_client', aud: GOOGLE }],
+      [screen.getByRole('button', { name: 'Turn shared login off' }), 'Turn it off at once (confirm with Google)', 'People who use Google to sign in will be locked out.', { method: 'disable_shared_login' }],
+    ];
+    for (const [open, confirm, warning, params] of stops) {
+      fireEvent.click(open);
+      expect(main.textContent).toContain(warning);
+      vi.mocked(fetch).mockClear();
+      fireEvent.click(screen.getByRole('button', { name: confirm }));
+      await waitFor(() => {
+        const sent = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === 'POST');
+        expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ kind: 'owner_action', params: { scopeId: 's1', ...params } });
+      });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Execute' })).toHaveProperty('disabled', false));
+      const keep = screen.queryByRole('button', { name: 'Keep' });
+      if (keep) fireEvent.click(keep);
+    }
+    // Shared login off: nothing offers to turn it on.
+    expect(await page('/orgs/org_a/scopes/s1', { ...unread, scope: { ...scope, allowShared: false } })).not.toMatch(/shared login/iu);
     // "Try again." reads the page again.
     setUp({ ...unread, unread: false });
     fireEvent.click(screen.getByRole('button', { name: 'Try again.' }));

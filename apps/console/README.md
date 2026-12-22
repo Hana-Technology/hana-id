@@ -133,8 +133,9 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   sign-in, email too." or "People who use Google to sign in will be locked out. Turning it back on can take 24 hours.".
   It never blocks; without the field nothing extra shows. A client is
   named by its provider: Google, Journear's email or passkey client, otherwise the raw provider. When the API doesn't
-  say how users sign in (`signInUnread`), "Couldn’t read how users sign in. Try again." stands in place of the Google
-  controls; the owners and the waiting changes stay. Its long buttons take a second line on a phone (`.btn-wrap`).
+  say how users sign in (`signInUnread`), "Couldn’t read how users sign in. Try again." shows with what the chain
+  itself says: each client with **Remove**, and **Turn shared login off** while it is on, so an owner can stop a misused
+  client at once. Only what adds Google is left out; the owners and the waiting changes stay. Its long buttons take a second line on a phone (`.btn-wrap`).
 - **An email-only app** (`settings.loginMethods` is `email`; `isEmailOnly`, `pages/Apps.tsx`; D1228): its pages say
   nothing about Google for its users. The Overview says "How users sign in: Email only" in place of the Google client,
   **Login & sessions** has no Google web client, and the Wallet settings page (its answer's `emailOnly`: the contract

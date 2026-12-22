@@ -102,7 +102,7 @@ export interface ScopeAnswer {
   youAreOnChainOwner: boolean;
   /** Email is the only way to sign in here (`emailOnlyScope`): the page then shows nothing about Google. */
   emailOnly: boolean;
-  /** The API didn't say how users sign in: the page says so, and offers no sign-in control. */
+  /** The API didn't say how users sign in: the page says so, and offers only what stops a way to sign in. */
   signInUnread: boolean;
   /** The Worker's clock when it judged `executable` (the page measures its own clock against it, D701). */
   now: number;

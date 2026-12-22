@@ -113,4 +113,17 @@ describe("the guide's swap page", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(p.note.textContent).toBe(`Sent: ${HASH}. Keep this page open.`);
   });
+
+  it('a build that fails after sending says nothing: "Try again" never hides the hash', async () => {
+    const p = page({ swapStatus: async () => 'pending' });
+    await p.clicks['#prepare']!();
+    let fail = (_: Error) => {};
+    p.swap.buildSwap.mockImplementationOnce(() => new Promise((_, no) => (fail = no)));
+    void p.clicks['#prepare']!();
+    void p.clicks['#swap']!();
+    await vi.advanceTimersByTimeAsync(0);
+    fail(new Error('Sodax is away'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(p.note.textContent).toBe(`Sent: ${HASH}. Keep this page open.`);
+  });
 });

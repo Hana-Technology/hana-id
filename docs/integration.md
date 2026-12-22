@@ -3019,7 +3019,7 @@ prepare.addEventListener('click', async () => {
     built = next;
     note.textContent = 'Ready to swap';
   } catch (e) {
-    failed(e);
+    if (!locked) failed(e);
   }
 });
 
@@ -3063,9 +3063,11 @@ swap.addEventListener('click', async () => {
 
 - **The money leaves at `sendSwap`; the swap finishes only once Sodax has the hash.** If `submitToSodax` fails, call it
   again with the same hash. Never send a second transaction for the same swap.
-- **Before you go live, save the hash and the built swap** (in `localStorage`, for example) before `submitToSodax`: a reload
-  loses both, and the lock. When the page loads, lock again and finish a saved swap. JSON can't hold the built swap's
-  bigints: turn them into strings and back.
+- **Before you swap real money, add this: save the built swap** (in `localStorage`, for example) just before `sendSwap`, with
+  no `await`, and add the hash when it arrives. A reload loses both, and the lock, so the user could pay twice. When the
+  page loads, lock again if a swap is saved: with a hash, finish it; without one, tell the user to check basescan.org.
+  Delete it only when the swap is solved or wasn't sent. JSON can't hold the built swap's bigints: turn them into strings
+  and back.
 - **From a token such as USDC**, Sodax needs an approval first, if `sodax.swaps.isAllowanceValid` says no. `buildApproveTxs`
   gives an `approveTx` and, for some tokens, a `resetTx`. Send `resetTx` first if there is one, then `approveTx`, then
   the swap. After each of the first two, wait with the same provider's `waitForTransactionReceipt`, and go on only if the

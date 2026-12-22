@@ -50,10 +50,10 @@ export interface Judgement {
 }
 
 /** An active member reaches its root's wallet; a pending one none; an identity outside every account its own. */
-const reaches = (i: IdentityView): boolean => i.status === 'member' || (i.status === 'own' && i.opened);
+export const reaches = (i: IdentityView): boolean => i.status === 'member' || (i.status === 'own' && i.opened);
 
 /** The root identity key (hex) of an identity: its account's root, or itself. */
-function rootIk(scopeId: string, s: Side): string {
+export function rootIk(scopeId: string, s: Side): string {
   if (s.identity.status === 'own') return s.identity.key;
   const r = s.identity.root;
   if (!r) throw new Error('a member without a root');

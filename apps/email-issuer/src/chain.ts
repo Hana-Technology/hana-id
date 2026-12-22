@@ -61,6 +61,12 @@ export interface RetirementView {
 /** The two RPC providers gave different answers for one account: neither is believed (as the vault's notice read, D962). */
 export class ChainDisagreement extends ChainUnavailable {}
 
+/** One sign-in as both providers show it. */
+export interface Standing {
+  identity: IdentityView;
+  account: AccountView | null;
+}
+
 export interface Chain {
   /** `fresh`: skip the 60 s cache (client proofs read the current `action_nonce`). */
   scope(scopeId: string, fresh?: boolean, seen?: ChainSeen): Promise<ScopeView | null>;
@@ -86,6 +92,14 @@ export interface Chain {
    * removal notice is sent only on this read (docs/passkey-spec.md "Removing a passkey", section 6).
    */
   accountOnBoth(scopeId: string, provider: string, sub: string): Promise<AccountView | null>;
+  /**
+   * `identity` and `account` of several sign-ins, asked of the first two RPC providers side by side, each on its own (no
+   * failover inside a read): their answers must be the same, else `ChainDisagreement`. With one provider configured, that
+   * one is asked. `atBlock`: each provider first names its own final block, and every read is made at that very block;
+   * `finalMs` is then the earlier of the two blocks' own times, so whatever could only happen before `finalMs` is in the
+   * answer. Without it `finalMs` is null. `signal` ends the reads early (`ChainUnavailable`).
+   */
+  standingsOnBoth(scopeId: string, signIns: readonly { provider: string; sub: string }[], opts: { atBlock: boolean; signal?: AbortSignal }): Promise<{ standings: Standing[]; finalMs: number | null }>;
 }
 
 const isU64 = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
@@ -106,6 +120,16 @@ export function parseAccount(raw: unknown): AccountView | null {
     retirement = { requestedBy: r.requested_by, requestedAtMs: r.requested_at_ms, effectiveAtMs: r.effective_at_ms, inForce: r.in_force };
   }
   return { root: { provider: raw.root.provider, sub: raw.root.sub }, members, epoch: raw.epoch as number, unlinked, ...(retirement ? { retirement } : {}) };
+}
+
+/** `get_identity`'s answer, shape-checked. Throws `ChainUnavailable`. */
+function parseIdentity(raw: unknown): IdentityView {
+  if (!isObj(raw) || !isHex32(raw.key) || !['own', 'member', 'pending'].includes(raw.status as string) || typeof raw.opened !== 'boolean' || !Number.isSafeInteger(raw.account_epoch)) {
+    throw new ChainUnavailable('get_identity: unexpected answer');
+  }
+  const root = raw.root === null || raw.root === undefined ? null : isRef(raw.root) ? raw.root : undefined;
+  if (root === undefined) throw new ChainUnavailable('get_identity: unexpected root');
+  return { key: raw.key, status: raw.status as IdentityView['status'], opened: raw.opened, root, accountEpoch: raw.account_epoch as number };
 }
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -132,18 +156,25 @@ export class NearChain implements Chain {
   }
 
   /** `view` over the given providers only (one: no failover). */
-  private async viewOn(rpcs: readonly string[], method: string, args: Record<string, unknown>, seen?: ChainSeen): Promise<unknown> {
-    const body = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 'email-issuer',
-      method: 'query',
-      params: { request_type: 'call_function', finality: 'final', account_id: this.signer, method_name: method, args_base64: base64Encode(new TextEncoder().encode(JSON.stringify(args))) },
-    });
+  private async viewOn(rpcs: readonly string[], method: string, args: Record<string, unknown>, seen?: ChainSeen, at: { block?: string; signal?: AbortSignal | undefined } = {}): Promise<unknown> {
+    const params = { request_type: 'call_function', ...(at.block === undefined ? { finality: 'final' } : { block_id: at.block }), account_id: this.signer, method_name: method, args_base64: base64Encode(new TextEncoder().encode(JSON.stringify(args))) };
+    const result = await this.ask(rpcs, 'query', params, seen, at.signal);
+    if (result.error !== undefined || !Array.isArray(result.result)) throw new ChainUnavailable(`view ${method} failed`);
+    try {
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(result.result as number[])));
+    } catch {
+      throw new ChainUnavailable(`view ${method} returned no JSON`);
+    }
+  }
+
+  /** One JSON-RPC call over the given providers: the first `result` object any of them answers with. */
+  private async ask(rpcs: readonly string[], method: string, params: Record<string, unknown>, seen?: ChainSeen, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 'email-issuer', method, params });
     for (const [i, rpc] of rpcs.entries()) {
       if (i > 0) seen?.rpcFailover();
       let parsed: unknown;
       try {
-        const res = await this.fetcher(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+        const res = await this.fetcher(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(RPC_TIMEOUT_MS)]) : AbortSignal.timeout(RPC_TIMEOUT_MS) });
         if (!res.ok) {
           await res.body?.cancel().catch(() => undefined);
           continue;
@@ -152,14 +183,7 @@ export class NearChain implements Chain {
       } catch {
         continue;
       }
-      const result = isObj(parsed) && isObj(parsed.result) ? parsed.result : null;
-      if (!result) continue;
-      if (result.error !== undefined || !Array.isArray(result.result)) throw new ChainUnavailable(`view ${method} failed`);
-      try {
-        return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(Uint8Array.from(result.result as number[])));
-      } catch {
-        throw new ChainUnavailable(`view ${method} returned no JSON`);
-      }
+      if (isObj(parsed) && isObj(parsed.result)) return parsed.result;
     }
     throw new ChainUnavailable('no RPC answered');
   }
@@ -214,13 +238,7 @@ export class NearChain implements Chain {
   }
 
   async identity(scopeId: string, provider: string, sub: string, seen?: ChainSeen): Promise<IdentityView> {
-    const raw = await this.view('get_identity', { scope_id: scopeId, provider, sub }, seen);
-    if (!isObj(raw) || !isHex32(raw.key) || !['own', 'member', 'pending'].includes(raw.status as string) || typeof raw.opened !== 'boolean' || !Number.isSafeInteger(raw.account_epoch)) {
-      throw new ChainUnavailable('get_identity: unexpected answer');
-    }
-    const root = raw.root === null || raw.root === undefined ? null : isRef(raw.root) ? raw.root : undefined;
-    if (root === undefined) throw new ChainUnavailable('get_identity: unexpected root');
-    return { key: raw.key, status: raw.status as IdentityView['status'], opened: raw.opened, root, accountEpoch: raw.account_epoch as number };
+    return parseIdentity(await this.view('get_identity', { scope_id: scopeId, provider, sub }, seen));
   }
 
   async account(scopeId: string, provider: string, sub: string, seen?: ChainSeen): Promise<AccountView | null> {
@@ -239,5 +257,34 @@ export class NearChain implements Chain {
     const [a, b] = await Promise.all(urls.map(async (url) => parseAccount(await this.viewOn([url], 'get_account', args))));
     if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) throw new ChainDisagreement('get_account: the providers differ');
     return a ?? null;
+  }
+
+  /** The final block of one provider: what `block_id` takes, and the block's own time (the clock the contract reads). */
+  private async finalBlock(rpc: string, signal?: AbortSignal): Promise<{ hash: string; timeMs: number }> {
+    const { header } = await this.ask([rpc], 'block', { finality: 'final' }, undefined, signal);
+    const nanos = isObj(header) ? header.timestamp_nanosec : undefined;
+    if (!isObj(header) || typeof header.hash !== 'string' || header.hash.length === 0 || typeof nanos !== 'string' || !/^[0-9]{16,20}$/u.test(nanos)) throw new ChainUnavailable('block: unexpected answer');
+    return { hash: header.hash, timeMs: Number(BigInt(nanos) / 1_000_000n) };
+  }
+
+  async standingsOnBoth(scopeId: string, signIns: readonly { provider: string; sub: string }[], opts: { atBlock: boolean; signal?: AbortSignal }): Promise<{ standings: Standing[]; finalMs: number | null }> {
+    const answers = await Promise.all(
+      this.rpcs.slice(0, 2).map(async (rpc) => {
+        const block = opts.atBlock ? await this.finalBlock(rpc, opts.signal) : null;
+        const at = { ...(block ? { block: block.hash } : {}), signal: opts.signal };
+        const standings = await Promise.all(
+          signIns.map(async ({ provider, sub }): Promise<Standing> => {
+            const args = { scope_id: scopeId, provider, sub };
+            const [identity, account] = await Promise.all([this.viewOn([rpc], 'get_identity', args, undefined, at), this.viewOn([rpc], 'get_account', args, undefined, at)]);
+            return { identity: parseIdentity(identity), account: parseAccount(account) };
+          }),
+        );
+        return { standings, timeMs: block?.timeMs ?? null };
+      }),
+    );
+    const [a, b] = answers;
+    if (!a) throw new ChainUnavailable('no RPC configured');
+    if (b && JSON.stringify(a.standings) !== JSON.stringify(b.standings)) throw new ChainDisagreement('get_identity, get_account: the providers differ');
+    return { standings: a.standings, finalMs: a.timeMs === null ? null : Math.min(a.timeMs, b?.timeMs ?? a.timeMs) };
   }
 }

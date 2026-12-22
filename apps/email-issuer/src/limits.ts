@@ -137,6 +137,11 @@ export const IP_MATCH_LIMITS: Limit[] = [{ name: 'ip:match:10m', windowMs: 10 * 
  * calls one of the two, never both: an app with email login google-match, one without google-record.
  */
 export const IP_RECORD_LIMITS: Limit[] = [{ name: 'ip:record:10m', windowMs: 10 * MIN, max: 120 }];
+/**
+ * `google-seen` per IP: every Google sign-in's window sends it once, before anyone knows the app, so it has a window of
+ * its own and a short one. Junk costs one call to Google each; a refused one only makes that person's check wait.
+ */
+export const IP_SEEN_LIMITS: Limit[] = [{ name: 'ip:seen:1m', windowMs: MIN, max: 30 }];
 /** The SendGrid webhook per IP (it posts batches; L5). */
 export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 10 * MIN, max: 120 }];
 /** Staff actions (client proofs, unlocks, unsuppressions, revocations together) per staff member. */
@@ -211,15 +216,6 @@ export const LINK_TOKEN_LIMITS: Limit[] = [{ name: 'link:1h', windowMs: HOUR, ma
  * time only), so its page can say "expired" or "already used" rather than "not valid" for a week (D866).
  */
 export const LINK_TOMBSTONE_MS = 7 * DAY;
-/**
- * A hint for a non-Google-hosted address counts only while its Google identity logged in with that address within the
- * last 180 days: a stale Google account still holding an old address can't steer the address's new owner for ever. An
- * older one is kept, and never offered. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox).
- * Lapsed rows are never deleted, so this limit is all that keeps them out: raising it, or adding a reader of the table
- * without the filter, brings every old row back at once.
- */
-export const NON_HOSTED_HINT_TTL_MS = 180 * DAY;
-
 /**
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a
  * changed set applies to the counters already there: they are keyed by window name, never by max) and the per-IP

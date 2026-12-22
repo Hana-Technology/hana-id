@@ -268,7 +268,7 @@ describe('purpose-bound nonces and the app gate', () => {
 
   it('an API that can’t answer fails the request closed: 503 api_unavailable, no mail, nothing minted (D434)', async () => {
     const refuse = async () => ({ ok: false as const, code: 'internal' as const });
-    for (const API of [undefined, { appByKey: refuse, appById: refuse, scopeHasEmailApp: refuse }, { appByKey: () => Promise.reject(new Error('no such entrypoint')), appById: refuse, scopeHasEmailApp: refuse }]) {
+    for (const API of [undefined, { appByKey: refuse, appById: refuse, scopeHasEmailApp: refuse, isGoogleClient: refuse }, { appByKey: () => Promise.reject(new Error('no such entrypoint')), appById: refuse, scopeHasEmailApp: refuse, isGoogleClient: refuse }]) {
       const h = await harness({ env: { ...env, ENV_NAME: `t-${crypto.randomUUID().slice(0, 8)}`, API } });
       const app = await seedApp(h);
       const r = await start(h, { pk: app.pk, email: 'down@example.com', purpose: 'session', commitment: sessionCommitment(app.scope, h.clock.now).json });

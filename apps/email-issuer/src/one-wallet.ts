@@ -1,0 +1,510 @@
+// One wallet per person: Google and email with the same address open the same wallet in one scope. Right before the API
+// sends a login that would open a new wallet, it asks here. The answer rests on two tables (migrations/0007): the
+// addresses Google confirmed, and one mark per attempt to open a wallet. In one database transaction the attempt writes
+// its own mark only if no mark of the other sign-in stands against it, so of two sign-ins at the same moment one always
+// sees the other. Four rules hold everywhere:
+//
+//   1. a mark goes only through the attempt that wrote it, if that attempt sent nothing;
+//   2. any other mark is replaced only once its token can no longer be used AND NEAR, read after that moment, shows
+//      nothing for its sign-in; the write then looks the marks up again and stands only if they are the judged ones;
+//   3. "complete" (every wallet of the scope has a mark) is what the API says, never a guess made here;
+//   4. no certain answer means no new wallet.
+//
+// Nothing here logs or returns a `sub`, an address, a mark's id or the marks that were judged.
+import { WALLET_CHECK_ANSWER_MS, type RefusalReason, type WalletCheckAnswer, type WalletCheckRequest, type WalletImportAnswer, type WalletImportRequest, type WalletResultRequest } from '@hana-id/console-core';
+import { emailSub, normalizeEmail } from '@hana-id/email';
+import { base64UrlEncode, sha256, toHex, utf8 } from './bytes.ts';
+import { type Standing, ChainUnavailable } from './chain.ts';
+import { type Judgement, type Side, judge, reaches, rootIk } from './decide.ts';
+import type { Deps } from './deps.ts';
+import { EMAIL_PROVIDER, PASSKEY_PROVIDER, identityKey } from './layouts.ts';
+import { log } from './log.ts';
+import { type StepTimes, timed } from './timing.ts';
+
+/** How old Google's word about an address may be when a new Google wallet opens (the SQL below says 900000 too). */
+export const ADDRESS_FRESH_MS = 15 * 60_000;
+/** A late address (the window sends it beside the login): looked for this often, for this long. */
+const ADDRESS_WAIT_MS = 1000;
+const ADDRESS_POLL_MS = 150;
+/** More other sign-ins than this can't be read in time: no certain answer. */
+export const MAX_OTHERS = 8;
+/** A mark whose result is still unknown after this counts as "NEAR never told us". */
+const UNKNOWN_AFTER_MS = 2 * 60_000;
+
+type Provider = 'google' | 'email';
+interface SignIn {
+  provider: Provider;
+  sub: string;
+}
+const signInOf = (s: { provider: string; sub: string }): string => `${s.provider}:${s.sub}`;
+const other = (p: Provider): Provider => (p === 'google' ? 'email' : 'google');
+
+// ---- the SQL ----
+//
+// ?1 scope, ?2 the sign-in's sub, ?3 the attempt's mark id, ?4 now, ?5 the judged set, ?6 the token's end, ?7 1 when the
+// person said "No" to "Used Google here before?", ?8 the Google sign-in whose wallet is being joined, or ''.
+
+/** What stands against a Google sign-in: marks of the email sign-in at its latest address. */
+const AGAINST_GOOGLE = `FROM wallet_marks m WHERE m.scope_id = ?1 AND m.mark_id <> ?3
+  AND m.sign_in = 'email:' || (SELECT email_sub FROM google_addresses WHERE google_sub = ?2 ORDER BY seen_ms DESC, email_sub LIMIT 1)`;
+/** What stands against an email sign-in: marks of every Google account that ever showed the address. */
+const AGAINST_EMAIL = `FROM google_addresses a JOIN wallet_marks m
+  ON m.scope_id = ?1 AND m.sign_in = 'google:' || a.google_sub WHERE a.email_sub = ?2 AND m.mark_id <> ?3`;
+const against = (p: Provider): string => (p === 'google' ? AGAINST_GOOGLE : AGAINST_EMAIL);
+/** Those marks as one ordered text: what is compared, as a whole, inside the write. */
+const setOf = (p: Provider): string => `(SELECT COALESCE(GROUP_CONCAT(k), '') FROM (SELECT k FROM (SELECT m.sign_in || '/' || m.mark_id AS k ${against(p)}) ORDER BY k))`;
+
+const WRITE_GOOGLE = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms)
+SELECT ?1, 'google:' || ?2, ?3, 'check', ?4, ?6
+ WHERE EXISTS (SELECT 1 FROM google_addresses WHERE google_sub = ?2 AND seen_ms > ?4 - 900000) AND ${setOf('google')} = ?5`;
+const WRITE_EMAIL = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms)
+SELECT ?1, 'email:' || ?2, ?3, 'check', ?4, ?6
+ WHERE (?7 = 1 OR NOT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND no_address = 1 AND sign_in <> ?8)) AND ${setOf('email')} = ?5`;
+/** Right after the write, in the same batch: the marks judged over go, only if this attempt's own mark was written. */
+const DROP_OVER = `DELETE FROM wallet_marks WHERE scope_id = ?1 AND has_wallet = 0 AND mark_id IN (SELECT substr(value, -22) FROM json_each(?2))
+   AND sign_in || '/' || mark_id IN (SELECT value FROM json_each(?2)) AND EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND mark_id = ?3)`;
+/** A mark with no condition: report mode here; staff's copy of the list uses the same rule for `no_address`. */
+const WRITE_REPORT = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms, no_address)
+SELECT ?1, ?2 || ':' || ?3, ?4, 'report', ?5, ?6,
+       CASE WHEN ?2 = 'google' AND NOT EXISTS (SELECT 1 FROM google_addresses WHERE google_sub = ?3) THEN 1 ELSE 0 END`;
+const RESULT_WALLET = 'UPDATE wallet_marks SET has_wallet = 1 WHERE scope_id = ?1 AND mark_id = ?2';
+const RESULT_NOT_SENT = "DELETE FROM wallet_marks WHERE scope_id = ?1 AND mark_id = ?2 AND has_wallet = 0 AND how IN ('check', 'report')";
+
+/** The SQL as the tests run it, statement by statement. */
+export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT };
+
+/**
+ * Google confirmed `emailSubValue` for `googleSub`, asked by a request that started at `seenMs`. Both statements always
+ * go together: once an account has an address, no mark of it may still say "address unknown". An older request that
+ * lands later never makes the row look newer than it is, nor older.
+ */
+export const addressStatements = (db: D1Database, googleSub: string, emailSubValue: string, seenMs: number): D1PreparedStatement[] => [
+  db.prepare('INSERT INTO google_addresses (google_sub, email_sub, seen_ms) VALUES (?1, ?2, ?3) ON CONFLICT (google_sub, email_sub) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)').bind(googleSub, emailSubValue, seenMs),
+  db.prepare("UPDATE wallet_marks SET no_address = 0 WHERE sign_in = 'google:' || ?1 AND no_address = 1").bind(googleSub),
+];
+
+/** Every Google account that ever showed the address, the latest first. */
+export async function googleAccountsAt(db: D1Database, emailSubValue: string): Promise<string[]> {
+  const r = await db.prepare('SELECT google_sub FROM google_addresses WHERE email_sub = ?1 ORDER BY seen_ms DESC, google_sub').bind(emailSubValue).all<{ google_sub: string }>();
+  return r.results.map((x) => x.google_sub);
+}
+
+// ---- marks as they are read ----
+
+interface Mark {
+  key: string;
+  signIn: string;
+  atMs: number;
+  tokenEndMs: number;
+  hasWallet: boolean;
+}
+interface MarkRow {
+  sign_in: string;
+  mark_id: string;
+  at_ms: number;
+  token_end_ms: number;
+  has_wallet: number;
+}
+const markOf = (r: MarkRow): Mark => ({ key: `${r.sign_in}/${r.mark_id}`, signIn: r.sign_in, atMs: r.at_ms, tokenEndMs: r.token_end_ms, hasWallet: r.has_wallet === 1 });
+const MARK_COLUMNS = 'm.sign_in, m.mark_id, m.at_ms, m.token_end_ms, m.has_wallet';
+
+/** What the database says about one of the attempt's sign-ins. */
+interface Seen {
+  /** The marks against it, as the write compares them. */
+  set: string;
+  marks: Mark[];
+  /** The other sign-ins known at its address, with or without a mark. */
+  known: string[];
+  /** Google: its address is known and recent enough to open a new wallet. Email: always true. */
+  fresh: boolean;
+}
+interface Snapshot {
+  seen: Seen[];
+  /** A Google wallet of this scope has no known address (the one being joined left out). */
+  noAddress: boolean;
+}
+
+/** The Google sign-in whose wallet is joined, as `?8` takes it. */
+const joinedGoogle = (req: WalletCheckRequest): string => (req.joins?.provider === 'google' ? signInOf(req.joins) : '');
+
+const READS_PER_SIGN_IN = 4;
+function readStatements(db: D1Database, req: WalletCheckRequest): D1PreparedStatement[] {
+  return [
+    ...req.marks.flatMap(({ provider, sub }) => [
+      db.prepare(`SELECT ${setOf(provider)} AS s`).bind(req.scopeId, sub, req.markId),
+      db.prepare(`SELECT ${MARK_COLUMNS} ${against(provider)}`).bind(req.scopeId, sub, req.markId),
+      provider === 'google'
+        ? db.prepare('SELECT email_sub AS sub FROM google_addresses WHERE google_sub = ?1 ORDER BY seen_ms DESC, email_sub LIMIT 1').bind(sub)
+        : db.prepare('SELECT google_sub AS sub FROM google_addresses WHERE email_sub = ?1').bind(sub),
+      provider === 'google' ? db.prepare('SELECT MAX(seen_ms) AS seen FROM google_addresses WHERE google_sub = ?1').bind(sub) : db.prepare('SELECT NULL AS seen'),
+    ]),
+    db.prepare('SELECT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND no_address = 1 AND sign_in <> ?2) AS x').bind(req.scopeId, joinedGoogle(req)),
+  ];
+}
+
+function snapshotOf(req: WalletCheckRequest, results: D1Result[], now: number): Snapshot {
+  const rows = <T>(i: number): T[] => (results[i]?.results ?? []) as T[];
+  return {
+    seen: req.marks.map((m, i) => {
+      const at = i * READS_PER_SIGN_IN;
+      const seenMs = rows<{ seen: number | null }>(at + 3)[0]?.seen ?? null;
+      return {
+        set: rows<{ s: string }>(at)[0]!.s,
+        marks: rows<MarkRow>(at + 1).map(markOf),
+        known: rows<{ sub: string }>(at + 2).map((r) => signInOf({ provider: other(m.provider), sub: r.sub })),
+        fresh: m.provider === 'email' || (seenMs !== null && seenMs > now - ADDRESS_FRESH_MS),
+      };
+    }),
+    noAddress: rows<{ x: number }>(req.marks.length * READS_PER_SIGN_IN)[0]?.x === 1,
+  };
+}
+
+// ---- the check ----
+
+const refused = (reason: RefusalReason, more: { method?: Provider; root?: 'passkey'; person?: true } = {}): WalletCheckAnswer => ({ v: 1, result: 'refused', reason, ...more });
+type How = 'first' | 'replaced' | 'joined' | 'anyway';
+const open = (how: How | 'known', marked = true): WalletCheckAnswer => ({ v: 1, result: 'open', marked, how });
+
+const removeOwn = (deps: Deps, req: { scopeId: string; markId: string }): Promise<unknown> => deps.env.DB.prepare(RESULT_NOT_SENT).bind(req.scopeId, req.markId).run();
+
+/** Takes this attempt's own marks back when it was refused. One that stays only makes the other sign-in wait for the token's end. */
+async function removeOwnQuietly(deps: Deps, req: WalletCheckRequest): Promise<void> {
+  try {
+    await removeOwn(deps, req);
+  } catch {
+    log({ event: 'wallet_mark_left', outcome: 'error', scopeId: req.scopeId }, 'warn');
+  }
+}
+
+/**
+ * Whether the attempt may open a wallet. Throws only when the database fails (the caller answers 5xx, and the API then
+ * opens nothing); anything unsure on NEAR, or not finished in time, is `unavailable`.
+ */
+export async function walletCheck(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest): Promise<WalletCheckAnswer> {
+  if (req.mode === 'report') return report(deps, times, req);
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WALLET_CHECK_ANSWER_MS)));
+  const work = decide(deps, times, req, stop.signal);
+  try {
+    const answer = await Promise.race([work, late]);
+    if (answer) return answer;
+    // Out of time: the answer is no, so whatever the work still writes is taken back once it has finished.
+    stop.abort();
+    deps.waitUntil(work.then(() => undefined, () => undefined).then(() => removeOwnQuietly(deps, req)));
+    return refused('unavailable');
+  } catch (err) {
+    // A write that failed may still have landed. Not one that broke a constraint: the database took none of it, and the
+    // mark under this id is then another request's.
+    if (!/constraint/iu.test(err instanceof Error ? err.message : '')) deps.waitUntil(removeOwnQuietly(deps, req));
+    throw err;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest, signal: AbortSignal): Promise<WalletCheckAnswer> {
+  const db = deps.env.DB;
+  const now = deps.now();
+  const batch = <T>(statements: D1PreparedStatement[], take: (r: D1Result[]) => T): Promise<T> => timed(times, 'marks', async () => take(await db.batch(statements)));
+  const read = (): Promise<Snapshot> => batch(readStatements(db, req), (r) => snapshotOf(req, r, now));
+  /** The write on the judged sets, with the marks that are over; passed only if every sign-in's own mark was written. */
+  const write = async (sets: readonly string[], over: readonly string[]): Promise<{ passed: boolean; after: Snapshot }> => {
+    const writes = req.marks.map((m, i) => {
+      const base = [req.scopeId, m.sub, req.markId, now, sets[i]!, m.tokenEndMs] as const;
+      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, req.noGoogleHere ? 1 : 0, joinedGoogle(req));
+    });
+    const drop = over.length > 0 ? [db.prepare(DROP_OVER).bind(req.scopeId, JSON.stringify(over), req.markId)] : [];
+    const r = await batch([...writes, ...drop, ...readStatements(db, req)], (x) => x);
+    const wrote = r.slice(0, writes.length).filter((x) => x.meta.changes === 1).length;
+    if (wrote > 0 && wrote < writes.length) await removeOwnQuietly(deps, req);
+    return { passed: wrote === writes.length, after: snapshotOf(req, r.slice(writes.length + drop.length), now) };
+  };
+
+  // NEAR couldn't be read by the API. Only a wallet we know of lets its owner in without the check: any other mark means
+  // "go through the check". A login that joins an account always goes through it, since it writes something new.
+  if (req.unread && !req.joins) {
+    const mine = signInOf(req.marks[0]!);
+    const known = await timed(times, 'marks', () => db.prepare('SELECT 1 AS x FROM wallet_marks WHERE scope_id = ?1 AND sign_in = ?2 AND has_wallet = 1 LIMIT 1').bind(req.scopeId, mine).first());
+    if (known) return open('known', false);
+  }
+
+  // The usual new person, in a scope where every wallet has a mark: one write, nothing read on NEAR.
+  let state: Snapshot;
+  if (req.complete && !req.joins) {
+    const first = await write(req.marks.map(() => ''), []);
+    if (first.passed) return open('first');
+    state = first.after;
+  } else {
+    state = await read();
+  }
+
+  // At most two judgements, and one more turn when only the address was late.
+  for (let judged = 0, turn = 0; turn < 4 && !signal.aborted; turn++) {
+    if (state.seen.some((s) => !s.fresh)) {
+      const waited = await timed(times, 'address', () => waitForAddress(read, state, signal));
+      if (waited.seen.some((s) => !s.fresh)) return refused('no_address');
+      state = waited;
+    }
+    // In a scope where a wallet may have no mark, every sign-in known at the address is read on NEAR too.
+    const others = state.seen.map((s) => othersOf(s, req.complete));
+    let how: How = 'first';
+    let over: string[] = [];
+    if (others.some((o) => o.size > 0)) {
+      if (judged++ >= 2) break;
+      const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, signal));
+      if (verdict.kind === 'known') return open('known', false);
+      if (verdict.kind === 'refused') return verdict.waiting ? { ...verdict.answer, ...(await firstTimeBlocked(deps, times, req.scopeId, verdict.waiting)) } : verdict.answer;
+      how = verdict.how;
+      over = verdict.over;
+    }
+    // Nothing stands against the email sign-in itself, but a Google wallet here has no known address: ask the person.
+    const asks = (s: Snapshot): boolean => s.noAddress && !req.noGoogleHere && req.marks.some((m) => m.provider === 'email');
+    if (asks(state)) return refused('google_unknown');
+    if (signal.aborted) break;
+    const { passed, after } = await write(state.seen.map((s) => s.set), over);
+    if (passed) {
+      // A sign-in that appeared at the address since NEAR was read, in a scope where it may have a wallet without a mark.
+      const missed = !req.complete && after.seen.some((s, i) => s.known.some((k) => !others[i]!.has(k)));
+      if (!missed) return open(how);
+      await removeOwnQuietly(deps, req);
+    }
+    state = after;
+  }
+  return refused('unavailable');
+}
+
+/** Google's answer about the address may still be on its way: look again for up to a second. */
+async function waitForAddress(read: () => Promise<Snapshot>, from: Snapshot, signal: AbortSignal): Promise<Snapshot> {
+  let state = from;
+  for (let waited = 0; waited < ADDRESS_WAIT_MS && !signal.aborted; waited += ADDRESS_POLL_MS) {
+    await new Promise((resolve) => setTimeout(resolve, ADDRESS_POLL_MS));
+    state = await read();
+    if (state.seen.every((s) => s.fresh)) break;
+  }
+  return state;
+}
+
+/** The other sign-ins to judge, each with its marks. */
+function othersOf(s: Seen, complete: boolean): Map<string, Mark[]> {
+  const out = new Map<string, Mark[]>(complete ? [] : s.known.map((k) => [k, []]));
+  for (const m of s.marks) out.set(m.signIn, [...(out.get(m.signIn) ?? []), m]);
+  return out;
+}
+
+/** The first time a mark of an unknown result keeps another sign-in waiting (counted as one person held up). */
+async function firstTimeBlocked(deps: Deps, times: StepTimes | undefined, scopeId: string, signIns: readonly string[]): Promise<{ person?: true }> {
+  const now = deps.now();
+  const r = await timed(times, 'marks', () =>
+    deps.env.DB.prepare('UPDATE wallet_marks SET blocked_ms = ?3 WHERE scope_id = ?1 AND sign_in IN (SELECT value FROM json_each(?2)) AND has_wallet = 0 AND blocked_ms IS NULL AND at_ms < ?4')
+      .bind(scopeId, JSON.stringify(signIns), now, now - UNKNOWN_AFTER_MS)
+      .run(),
+  );
+  return r.meta.changes > 0 ? { person: true } : {};
+}
+
+// ---- judging the other sign-ins on NEAR ----
+
+type Verdict =
+  | { kind: 'refused'; answer: WalletCheckAnswer; waiting?: string[] }
+  | { kind: 'pass'; how: How; over: string[] }
+  /** The sign-in itself has its wallet already: nothing new is opened. */
+  | { kind: 'known' };
+
+/** One other sign-in's standing, the first that fits. `unproved`: over by our clock, still to be proved by a block. */
+type One = 'unavailable' | 'link_pending' | 'has_wallet' | 'in_use' | 'unproved' | 'joined' | 'anyway' | 'replaced' | 'first';
+
+const splitSignIn = (s: string): SignIn => {
+  const i = s.indexOf(':');
+  return { provider: s.slice(0, i) as Provider, sub: s.slice(i + 1) };
+};
+
+async function judgeOthers(deps: Deps, req: WalletCheckRequest, others: readonly Map<string, Mark[]>[], signal: AbortSignal): Promise<Verdict> {
+  const now = deps.now();
+  const all = new Set(others.flatMap((o) => [...o.keys()]));
+  if (all.size > MAX_OTHERS) return { kind: 'refused', answer: refused('unavailable') };
+  const inRequest = new Set(req.marks.map(signInOf));
+  const over = (marks: readonly Mark[]): boolean => marks.length > 0 && marks.every((m) => m.tokenEndMs <= now);
+  // A block's time is needed only to prove that a token has ended, and is one more trip. A sign-in known to have a wallet
+  // is first read without it: NEAR nearly always shows that wallet.
+  const needsProof = others.some((o) => [...o].some(([k, marks]) => !inRequest.has(k) && over(marks) && !marks.some((m) => m.hasWallet)));
+  try {
+    const first = await judgeOnce(deps, req, others, inRequest, now, needsProof, signal);
+    return first === 'unproved' ? ((await judgeOnce(deps, req, others, inRequest, now, true, signal)) as Verdict) : first;
+  } catch (err) {
+    if (err instanceof ChainUnavailable) return { kind: 'refused', answer: refused('unavailable') };
+    throw err;
+  }
+}
+
+async function judgeOnce(
+  deps: Deps,
+  req: WalletCheckRequest,
+  others: readonly Map<string, Mark[]>[],
+  inRequest: ReadonlySet<string>,
+  now: number,
+  atBlock: boolean,
+  signal: AbortSignal,
+): Promise<Verdict | 'unproved'> {
+  const names = [...new Set([...inRequest, ...others.flatMap((o) => [...o.keys()])])];
+  const { standings, finalMs } = await deps.chain.standingsOnBoth(req.scopeId, names.map(splitSignIn), { atBlock, signal });
+  const sides = new Map<string, Side>();
+  names.forEach((name, i) => {
+    const s = standings[i] as Standing;
+    const who = splitSignIn(name);
+    // The key each answer reports must be this sign-in's own: an answer about another identity decides nothing.
+    if (s.identity.key !== toHex(identityKey(req.scopeId, who.provider, who.sub))) throw new ChainUnavailable('get_identity: another identity');
+    if (s.identity.status !== 'own' && !s.identity.root) throw new ChainUnavailable('get_identity: a member without a root');
+    sides.set(name, { sub: who.sub, identity: s.identity, account: s.account });
+  });
+  if (req.marks.length === 1 && !req.joins && reaches(sides.get(signInOf(req.marks[0]!))!.identity)) return { kind: 'known' };
+
+  const joinsKey = req.joins ? toHex(identityKey(req.scopeId, req.joins.provider, req.joins.sub)) : null;
+  const found: { one: One; name: string; marks: Mark[]; passkey: boolean }[] = [];
+  req.marks.forEach((m, i) => {
+    const own = sides.get(signInOf(m))!;
+    for (const [name, marks] of others[i]!) {
+      const them = sides.get(name)!;
+      const google = m.provider === 'google' ? own : them;
+      const email = m.provider === 'google' ? them : own;
+      const one = judgeOne({ own, them, marks, joinsKey, inRequest: inRequest.has(name), finalMs, now, scopeId: req.scopeId, judged: () => judge(req.scopeId, google, email) });
+      found.push({ one, name, marks, passkey: (them.identity.root ?? them.account?.root)?.provider === PASSKEY_PROVIDER });
+    }
+  });
+  const having = (one: One) => found.filter((f) => f.one === one);
+  const methodOf = (name: string): Provider => splitSignIn(name).provider;
+  if (having('unavailable').length > 0) return { kind: 'refused', answer: refused('unavailable') };
+  if (having('link_pending').length > 0) return { kind: 'refused', answer: refused('link_pending') };
+  const [wallet] = having('has_wallet');
+  if (wallet) return { kind: 'refused', answer: refused('has_wallet', { method: methodOf(wallet.name), ...(wallet.passkey ? { root: 'passkey' } : {}) }) };
+  const waiting = having('in_use');
+  if (waiting.length > 0) return { kind: 'refused', answer: refused('in_use', { method: methodOf(waiting[0]!.name) }), waiting: waiting.map((f) => f.name) };
+  if (having('unproved').length > 0) return 'unproved';
+  const how = (['joined', 'anyway', 'replaced'] as const).find((h) => having(h).length > 0) ?? 'first';
+  return { kind: 'pass', how, over: having('replaced').flatMap((f) => f.marks.filter((x) => !x.hasWallet).map((x) => x.key)) };
+}
+
+function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: string | null; inRequest: boolean; finalMs: number | null; now: number; scopeId: string; judged: () => Judgement }): One {
+  const { own, them } = c;
+  // A link takes up to a day to become active: its login has ended long before, and there is no wallet to see yet.
+  if (them.identity.status === 'pending' || own.identity.status === 'pending') return 'link_pending';
+  const root = rootIk(c.scopeId, them);
+  const rootWithMembers = them.identity.status === 'own' && them.account !== null && them.account.members.length > 0;
+  if (reaches(them.identity) || rootWithMembers) {
+    // The same account: the one this login joins, or the one both sign-ins are in.
+    if (root === c.joinsKey || root === rootIk(c.scopeId, own)) return 'joined';
+    return c.judged().decision === 'unlinked' ? 'anyway' : 'has_wallet';
+  }
+  // No wallet to see. This login's own two sign-ins never stand against each other: they end in one account or nowhere.
+  if (c.inRequest) return 'joined';
+  if (c.marks.length === 0) return them.account === null ? 'first' : 'unavailable';
+  const end = Math.max(...c.marks.map((m) => m.tokenEndMs));
+  // Our own clock may only say "not yet"; that a token has ended is the word of a final block's time, on both providers,
+  // and the reads above were made at that very block.
+  if (end > c.now) return 'in_use';
+  if (c.finalMs === null) return 'unproved';
+  if (c.finalMs <= end) return 'in_use';
+  if (root === c.joinsKey) return 'joined';
+  return them.account === null ? 'replaced' : 'unavailable';
+}
+
+// ---- report ----
+
+/** Report only: the mark is always written, nobody is refused, and the answer says what the check would have said, from the marks alone. */
+async function report(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest): Promise<WalletCheckAnswer> {
+  const db = deps.env.DB;
+  const now = deps.now();
+  const writes = req.marks.map((m) => db.prepare(WRITE_REPORT).bind(req.scopeId, m.provider, m.sub, req.markId, now, m.tokenEndMs));
+  const r = await timed(times, 'marks', () => db.batch([...writes, ...readStatements(db, req)]));
+  const state = snapshotOf(req, r.slice(writes.length), now);
+  const same = new Set([...req.marks.map(signInOf), ...(req.joins ? [signInOf(req.joins)] : [])]);
+  const marks = state.seen.flatMap((s) => s.marks).filter((m) => !same.has(m.signIn));
+  const waiting = marks.filter((m) => !m.hasWallet && m.tokenEndMs > now);
+  const answer = { v: 1, result: 'open', marked: true, how: 'first' } as const;
+  if (marks.some((m) => m.hasWallet)) return { ...answer, would: 'has_wallet' };
+  if (waiting.length > 0) return { ...answer, would: 'in_use', ...(await firstTimeBlocked(deps, times, req.scopeId, [...new Set(waiting.map((m) => m.signIn))])) };
+  if (state.seen.some((s) => !s.fresh)) return { ...answer, would: 'no_address' };
+  if (state.noAddress && !req.noGoogleHere && req.marks.some((m) => m.provider === 'email')) return { ...answer, would: 'google_unknown' };
+  return answer;
+}
+
+// ---- google-match: what the marks say beside NEAR ----
+
+/** The marks of the email sign-in in a scope, for google-match (which writes none). */
+export const emailMarksStatement = (db: D1Database, scopeId: string, emailSubValue: string): D1PreparedStatement =>
+  db.prepare(`SELECT ${MARK_COLUMNS} FROM wallet_marks m WHERE m.scope_id = ?1 AND m.sign_in = 'email:' || ?2`).bind(scopeId, emailSubValue);
+
+export type MatchCheck = 'clear' | 'match' | 'in_use' | 'pending' | 'unsure';
+
+/** How the check would most likely answer a Google sign-in, for the window only: the login's own check decides. */
+export function matchCheck(decision: Judgement['decision'], markRows: readonly unknown[], now: number): MatchCheck {
+  if (decision === 'pending') return 'pending';
+  if (decision === 'case_a') return 'match';
+  if (decision !== 'none') return 'clear';
+  const live = (markRows as MarkRow[]).map(markOf).filter((m) => m.tokenEndMs > now);
+  // A wallet we know of that NEAR doesn't show yet: its login has only just ended.
+  if (live.some((m) => m.hasWallet)) return 'unsure';
+  return live.length > 0 ? 'in_use' : 'clear';
+}
+
+// ---- how a login ended ----
+
+export async function walletResult(deps: Deps, req: WalletResultRequest): Promise<void> {
+  if (req.outcome === 'not_sent') await removeOwn(deps, req);
+  else await deps.env.DB.prepare(RESULT_WALLET).bind(req.scopeId, req.markId).run();
+}
+
+// ---- wallets from before the check ----
+
+/** A directory mark's id comes from its sign-in, so importing the same wallet again adds nothing. */
+export const directoryMarkId = (signIn: string): string => base64UrlEncode(sha256(utf8(`hana-id/directory-mark/v1/${signIn}`))).slice(0, 22);
+
+/** The wallet directory's sign-ins: each gets a mark that says "has a wallet", and a Google one its address if we know it. */
+export async function walletImport(deps: Deps, req: WalletImportRequest): Promise<WalletImportAnswer> {
+  const db = deps.env.DB;
+  const now = deps.now();
+  const statements: D1PreparedStatement[] = [];
+  const googleSubs = [...new Set(req.signIns.filter((s) => s.provider === 'google').map((s) => s.sub))];
+  if (googleSubs.length > 0) {
+    const { results } = await db
+      .prepare(
+        `SELECT sub, email, last_seen_ms FROM user_emails WHERE provider = 'google' AND email_verified = 1 AND sub IN (SELECT value FROM json_each(?1))
+           AND NOT EXISTS (SELECT 1 FROM google_addresses a WHERE a.google_sub = user_emails.sub)`,
+      )
+      .bind(JSON.stringify(googleSubs))
+      .all<{ sub: string; email: string; last_seen_ms: number }>();
+    if (results.length > 0) {
+      const keys = await deps.keys();
+      for (const row of results) {
+        const r = normalizeEmail(row.email);
+        if (r.ok) statements.push(...addressStatements(db, row.sub, await emailSub(keys.sub, r.email), row.last_seen_ms));
+      }
+    }
+  }
+  const signIns = req.signIns.map((s) => ({ scope: s.scopeId, signIn: signInOf(s), markId: directoryMarkId(signInOf(s)) }));
+  const list = JSON.stringify(signIns);
+  const added = statements.length;
+  statements.push(
+    db
+      .prepare(
+        `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, at_ms, token_end_ms, has_wallet, no_address)
+         SELECT j.value ->> 'scope', j.value ->> 'signIn', j.value ->> 'markId', 'directory', ?2, 0, 1,
+                CASE WHEN j.value ->> 'signIn' GLOB 'google:*' AND NOT EXISTS (SELECT 1 FROM google_addresses WHERE google_sub = substr(j.value ->> 'signIn', 8)) THEN 1 ELSE 0 END
+           FROM json_each(?1) j
+          WHERE NOT EXISTS (SELECT 1 FROM wallet_marks m WHERE m.scope_id = j.value ->> 'scope' AND m.sign_in = j.value ->> 'signIn')
+         ON CONFLICT DO NOTHING RETURNING scope_id, sign_in`,
+      )
+      .bind(list, now),
+    db.prepare("UPDATE wallet_marks SET has_wallet = 1 WHERE has_wallet = 0 AND (scope_id, sign_in) IN (SELECT value ->> 'scope', value ->> 'signIn' FROM json_each(?1))").bind(list),
+    db
+      .prepare("SELECT scope_id, COUNT(*) AS n FROM wallet_marks WHERE has_wallet = 0 AND at_ms >= ?1 AND at_ms < ?2 AND how IN ('check', 'report') GROUP BY scope_id ORDER BY scope_id")
+      .bind(req.countFromMs, req.countToMs),
+  );
+  const r = await db.batch(statements);
+  const fresh = new Set((r[added]!.results as { scope_id: string; sign_in: string }[]).map((x) => `${x.scope_id} ${x.sign_in}`));
+  return {
+    v: 1,
+    unmarked: signIns.flatMap((s, i) => (fresh.has(`${s.scope} ${s.signIn}`) ? [i] : [])),
+    unknown: (r[added + 2]!.results as { scope_id: string; n: number }[]).map((x) => ({ scopeId: x.scope_id, count: x.n })),
+  };
+}

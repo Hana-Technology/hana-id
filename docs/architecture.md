@@ -986,7 +986,8 @@ and `session_key_in_use` in parallel → relay `create_session` (100 Tgas) → c
 `apps/api/src/links.ts` (batch 6; the web calls them from batch 8): from the vault or the auth origin only, gate kinds
 `link` / `link-change` (adds and removals in separate windows) → the tokens verified and in the app's scope → the
 contract's nonce and state rules from fresh chain reads (`link_new` / `link_account` / `link_change` over the account
-root, the epoch, has-wallet, room, who may cancel or unlink) → relay `link_identity` (250 Tgas), `cancel_link` or
+root, the epoch, has-wallet, room, who may cancel or unlink) → for an add, the check before a new wallet ("One wallet per
+person: the API's side", D1234) → relay `link_identity` (250 Tgas), `cancel_link` or
 `unlink_identity` (150) through the session pool → revoke the account's vault shares in every app of the scope (the
 root path at `key_index` 0..63, D233), so its other devices sign in again → after the answer, the wallet directory's
 identities from a fresh `get_account` of the root ("Wallet directory", D314).
@@ -4465,6 +4466,9 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
 - **Who isn't asked.** A login without a link whose wallet NEAR shows: no call, no wait, whatever the state. The switch is
   read beside the chain reads and waited for only where it is needed. Two logins of people who have a wallet are asked
   about: one that links another sign-in, and one while NEAR can't be read (the issuer lets in whom it knows).
+- **Adding a sign-in** (`/v1/link`, `links.ts`, D1234) goes through the same check: the added sign-in is marked, joining the
+  account's root. While the switch is `on` an account without a wallet takes none (read at the final block on both NEAR
+  providers). The link then waits a day: no result is reported, and the hourly job says "has a wallet" once it started.
 - **The doors beside `/v1/login`.** `/v1/sessions`, an unused session at `/v1/derive`, and Passport Home open wallets that
   exist and never a new one, in every state. What is made straight on the contract without the API is out of reach.
 - **The switch** is one row in the API's D1, read fresh for each new wallet (20 s at most between read and use), and

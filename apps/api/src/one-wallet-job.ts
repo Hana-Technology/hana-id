@@ -171,11 +171,14 @@ async function notListed(env: Env, rows: DirectoryRow[]): Promise<DirectoryRow[]
   return rows.filter((_, i) => !listed.has(i));
 }
 
-/** Set, not added: a run repeated in the same hour counts the same marks again. One statement for every scope. */
+/**
+ * Set, not added: a run repeated in the same hour counts the same marks again. One statement for every scope. A link that
+ * waits its day has no result yet, but nothing about it is unknown: those are taken off.
+ */
 async function countUnknown(env: Env, hour: number, unknown: readonly { scopeId: string; count: number }[]): Promise<void> {
   const some = unknown.filter((u) => u.count > 0);
   if (some.length === 0) return;
-  await env.DB.prepare("INSERT INTO one_wallet_hours (hour_ms, who, metric, count) SELECT ?1, value ->> 0, 'unknown', value ->> 1 FROM json_each(?2) WHERE true ON CONFLICT (hour_ms, who, metric) DO UPDATE SET count = excluded.count")
+  await env.DB.prepare("INSERT INTO one_wallet_hours (hour_ms, who, metric, count) SELECT ?1, value ->> 0, 'unknown', MAX(0, (value ->> 1) - COALESCE((SELECT h.count FROM one_wallet_hours h WHERE h.hour_ms = ?1 AND h.who = value ->> 0 AND h.metric = 'link_waits'), 0)) FROM json_each(?2) WHERE true ON CONFLICT (hour_ms, who, metric) DO UPDATE SET count = excluded.count")
     .bind(hour, JSON.stringify(some.map((u) => [u.scopeId, u.count])))
     .run();
 }
@@ -200,7 +203,7 @@ async function alerts(env: Env, at: number, row: SwitchRow): Promise<void> {
   const closed = at - row.changed_at;
   if (row.state === 'closing' && closed > (row.ready_at === null ? CLOSING_FIRST_ALERT_MS : CLOSING_ALERT_MS)) await raise('closing', now, { minutes: Math.floor(closed / 60_000) });
   // The hour that ended and the one that runs: what is over the line already isn't left for the next run.
-  const { results } = await env.DB.prepare("SELECT hour_ms, metric, SUM(count) AS n FROM one_wallet_hours WHERE hour_ms IN (?1, ?2) AND (metric = 'new' OR metric LIKE 'refused:%') GROUP BY hour_ms, metric")
+  const { results } = await env.DB.prepare("SELECT hour_ms, metric, SUM(count) AS n FROM one_wallet_hours WHERE hour_ms IN (?1, ?2) AND (metric IN ('new', 'link') OR metric LIKE 'refused:%') GROUP BY hour_ms, metric")
     .bind(now - HOUR_MS, now)
     .all<{ hour_ms: number; metric: string; n: number }>();
   for (const hour of [now - HOUR_MS, now]) {

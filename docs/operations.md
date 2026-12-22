@@ -3290,8 +3290,9 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
 API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`.
 
-**Switching it on, the first time.** Not before the linking piece (1e of the plan: `/v1/link` checked too) is live: until
-then a sign-in added to a wallet leaves no mark, and the check could let that person open a second one. And only where the
+**Switching it on, the first time.** Not before the linking piece is live, its server part (`/v1/link` checked too, D1234) and
+its pages: an API without it leaves no mark for a sign-in added to a wallet, and older pages don't know the new answers of
+`/v1/link`. While the check is on, a wallet page can't add a sign-in to an account without a wallet (`wallet_not_open`). And only where the
 owner has accepted the contract's unrecorded wallets (`unrecorded_wallets` false, "Email login on sandbox-dev" step 7).
 Accepted isn't recorded: a wallet from before contract v3 that never signed in again stays invisible to the check.
 
@@ -3328,7 +3329,11 @@ each reason and hour, with counts and scopes only:
 | `unmarked_wallet` | a wallet first seen while the check was on that it never saw |
 
 `unmarked_wallet` can also be a person whose wallet is older than the wallet directory, signing in for the first time since.
-It can come an hour late, when the job's call or its database failed.
+It can come an hour late, when the job's call or its database failed, and twice for one wallet when the switch changes in the
+seconds the job runs.
+
+**Reading the counts.** `new` is logins sent for a new wallet, `link` sign-ins added to one; `refused:` and `would:` cover both.
+`unknown` is attempts nobody knows the end of. A link that went out and waits its day isn't among them: `link_waits` counts those.
 
 **Reading `would:google_unknown` in `report`.** It counts the people `on` would ask "Used Google here before?". Somebody who
 joins the wallet their email sign-in already has is left out when a mark shows that wallet; `on` reads NEAR for it instead, so

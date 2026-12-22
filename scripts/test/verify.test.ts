@@ -1268,7 +1268,10 @@ describe('a failing run shows more at once, and records no more than before', ()
   it('pnpm --no-bail runs every package after a failed one, names each failed one, and still fails', () => {
     const dir = testTempDir('hana-verify-no-bail-');
     writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n');
-    writeFileSync(join(dir, 'package.json'), '{"name":"root","private":true}');
+    // The repo's own pnpm: outside the repo a machine's `pnpm` can be another version, which skips the packages after a
+    // failed one that depend on it.
+    const { packageManager } = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as { packageManager: string };
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'root', private: true, packageManager }));
     const pkg = (name: string, script: string, dependencies = {}) => {
       mkdirSync(join(dir, 'packages', name), { recursive: true });
       writeFileSync(join(dir, 'packages', name, 'package.json'), JSON.stringify({ name, version: '1.0.0', scripts: { test: script }, dependencies }));

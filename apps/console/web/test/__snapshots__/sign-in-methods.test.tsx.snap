@@ -1,0 +1,453 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`an app with Google reads as it did before email-only apps > a change: email off 1`] = `
+"a: Back to Wallet
+h1: Change the app’s session settings
+h2: What will be applied
+p: App Wallet:
+th: Setting
+th: Now
+th: Becomes
+td: Email login
+td: on (Google and email)
+td: off (Google only)
+td: Google web client
+td: 123-abc.apps.googleusercontent.com
+td: Journear’s shared client
+p: Back to Wallet
+a: Back to Wallet"
+`;
+
+exports[`an app with Google reads as it did before email-only apps > a change: email on 1`] = `
+"a: Back to Wallet
+h1: Change the app’s session settings
+h2: What will be applied
+p: App Wallet:
+th: Setting
+th: Now
+th: Becomes
+td: Email login
+td: off (Google only)
+td: on (Google and email)
+td: Google web client
+td: Journear’s shared client
+td: 123-abc.apps.googleusercontent.com
+p: Back to Wallet
+a: Back to Wallet"
+`;
+
+exports[`an app with Google reads as it did before email-only apps > email login, off 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Email login
+p: Let users sign in with a code sent to their email, as well as with Google.
+dt: Status
+dd: Off
+span: Off
+p: Turn email login on for this app
+p: This app’s own setting, in force as soon as you confirm it with a fresh Google sign-in. Users see email next to Google once step 2 is done too.
+button: Review and confirm with Google
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example.
+p: Add email sign-in to your wallet settings
+p: Your wallet settings (shared by the apps that give each user the same wallet) list the ways users can sign in, kept on the NEAR blockchain and shown on the wallet settings page. This step adds Journear’s email sign-in there (client ID: email:s1). An on-chain owner proposes it; it then waits a set period, during which any on-chain owner can cancel it; after that, any owner clicks “Execute the change”.
+a: wallet settings page
+p: Do step 1 first.
+h2: Email deliverability
+p: Your app’s own mail per day: only counts, never an address.
+p: No mail sent yet
+p: Sent, bounced and complained codes appear here per day once users sign in with email. Addresses are never shown."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > email login, on 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Email login
+p: Let users sign in with a code sent to their email, as well as with Google.
+dt: Status
+dd: On
+span: On
+p: Users of this app can sign in with a code sent to their email. You see a user’s email address only if they share it with your app (Login & sessions).
+button: Turn email login off for this app
+h2: Email deliverability
+p: Your app’s own mail per day: only counts, never an address.
+p: No mail sent yet
+p: Sent, bounced and complained codes appear here per day once users sign in with email. Addresses are never shown."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > email login, on, viewer 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+p: You’re a viewer: you can see this app’s setup, and only owners can change it.
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Email login
+p: Let users sign in with a code sent to their email, as well as with Google.
+dt: Status
+dd: On
+span: On
+p: Users of this app can sign in with a code sent to their email. You see a user’s email address only if they share it with your app (Login & sessions).
+p: Only owners can turn email login off.
+h2: Email deliverability
+p: Your app’s own mail per day: only counts, never an address.
+p: No mail sent yet
+p: Sent, bounced and complained codes appear here per day once users sign in with email. Addresses are never shown."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > email login, one step left 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Email login
+p: Let users sign in with a code sent to their email, as well as with Google.
+dt: Status
+dd: One step left
+span: One step left
+p: Turn email login on for this app
+p: This app’s own setting, in force as soon as you confirm it with a fresh Google sign-in. Users see email next to Google once step 2 is done too.
+p: Add email sign-in to your wallet settings
+p: Your wallet settings (shared by the apps that give each user the same wallet) list the ways users can sign in, kept on the NEAR blockchain and shown on the wallet settings page. This step adds Journear’s email sign-in there (client ID: email:s1). An on-chain owner proposes it; it then waits a set period, during which any on-chain owner can cancel it; after that, any owner clicks “Execute the change”.
+a: wallet settings page
+button: Review and confirm with Google
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example.
+button: Turn email login off for this app
+h2: Email deliverability
+p: Your app’s own mail per day: only counts, never an address.
+p: No mail sent yet
+p: Sent, bounced and complained codes appear here per day once users sign in with email. Addresses are never shown."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > login and sessions, owner 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Login & sessions
+p: How long a user stays signed in to this app once they log in. A change takes effect once you confirm it with Google.
+label: Stay signed in across reloadsOn: the wallet survives a reload or a new tab. Off: users log in on every page load.
+field: 
+label: Session length
+field: 
+label: Idle timeout
+field: 
+label: Google web clientOptional
+field: Journear’s shared client
+legend: Email sharing
+label: OffUsers are never asked, and you never see their email. The default.
+field: 
+label: When the app asksUsers are asked when your app calls requestEmailSharing().
+field: 
+label: At first loginUsers are asked once, the first time they sign in to this app.
+field: 
+p: Users see their address and choose Share email or Not now. You see it only once they share it, and they can stop sharing at any time.
+p: The Google clients and on-chain owners of this app’s wallet settings are on the wallet settings page.
+a: wallet settings page
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > login and sessions, viewer 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+p: You’re a viewer: you can see this app’s setup, and only owners can change it.
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Login & sessions
+p: How long a user stays signed in to this app once they log in.
+dt: Session persistence
+dd: Kept across reloads
+dt: Session length
+dd: 12 h
+dt: Idle timeout
+dd: 30 min
+dt: Google web client
+dd: Journear’s shared client
+dt: Email sharing
+dd: Off
+p: The Google clients and on-chain owners of this app’s wallet settings are on the wallet settings page.
+a: wallet settings page
+p: Only owners can change the session settings."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > overview, Google and email, its own client 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Getting started
+p: The steps of the partner guide (integration.md, sent with the SDK). The console ticks what it can see.
+p: Allow your app’s web addresses To do
+span: To do
+p: The wallet loads only on the exact web addresses you allow. Manage web addresses
+a: Manage web addresses
+p: Copy your publishable key Done
+span: Done
+p: It is public: ship it in your page. Your web addresses are what protect it. Manage keys
+a: Manage keys
+p: Install the SDK In your code
+span: In your code
+p: Install the tarballs Journear sent you (guide, section 2), with the version in their file names:
+button: Copy
+p: Create the client and log in from a click In your code
+span: In your code
+p: Guide, sections 3 and 4. This is a test app: use test networks only (section 12).
+button: Copy
+p: Let your page frame the Journear vault In your code
+span: In your code
+p: Add the vault’s origin to your Content-Security-Policy frame-src, allow popups, and don’t send Cross-Origin-Opener-Policy: same-origin (guide, section 5).
+p: Optional: a logo (Branding), your own Google client (guide, section 6), an auto-approve policy (Signing, section 9), and verifying the identity token on your backend (section 15).
+a: Branding
+a: Signing
+h2: Login & sessions
+a: Change
+dt: Stay signed in across reloads
+dd: Yes
+dt: Session length
+dd: 12 h
+dt: Idle timeout
+dd: 30 min
+dt: Google client
+dd: 123-abc.apps.googleusercontent.com
+h2: Signing
+a: Change
+dt: Auto-approve policy
+dd: None: users approve every request
+dt: Raw signing
+dd: Off
+dt: Environment
+dd: Test: test networks only"
+`;
+
+exports[`an app with Google reads as it did before email-only apps > overview, Google only 1`] = `
+"a: Apps
+h1: WWallet
+span: Test
+span: Active
+button: Copy
+button: Copy
+a: Overview
+a: Web addresses (origins)
+a: Keys
+a: Login & sessions
+a: Email login
+a: Signing
+a: Request labels
+a: Branding
+a: Suspend
+h2: Getting started
+p: The steps of the partner guide (integration.md, sent with the SDK). The console ticks what it can see.
+p: Allow your app’s web addresses To do
+span: To do
+p: The wallet loads only on the exact web addresses you allow. Manage web addresses
+a: Manage web addresses
+p: Copy your publishable key Done
+span: Done
+p: It is public: ship it in your page. Your web addresses are what protect it. Manage keys
+a: Manage keys
+p: Install the SDK In your code
+span: In your code
+p: Install the tarballs Journear sent you (guide, section 2), with the version in their file names:
+button: Copy
+p: Create the client and log in from a click In your code
+span: In your code
+p: Guide, sections 3 and 4. This is a test app: use test networks only (section 12).
+button: Copy
+p: Let your page frame the Journear vault In your code
+span: In your code
+p: Add the vault’s origin to your Content-Security-Policy frame-src, allow popups, and don’t send Cross-Origin-Opener-Policy: same-origin (guide, section 5).
+p: Optional: a logo (Branding), your own Google client (guide, section 6), an auto-approve policy (Signing, section 9), and verifying the identity token on your backend (section 15).
+a: Branding
+a: Signing
+h2: Login & sessions
+a: Change
+dt: Stay signed in across reloads
+dd: Yes
+dt: Session length
+dd: 12 h
+dt: Idle timeout
+dd: 30 min
+dt: Google client
+dd: Journear’s shared client
+h2: Signing
+a: Change
+dt: Auto-approve policy
+dd: None: users approve every request
+dt: Raw signing
+dd: Off
+dt: Environment
+dd: Test: test networks only"
+`;
+
+exports[`an app with Google reads as it did before email-only apps > the apps list 1`] = `
+"h1: Apps
+p: Each app has its own origins, keys and settings. Apps that share wallet settings give each user the same wallet.
+a: WWalletapp_1TestActive0 web addressesNo changes waiting
+span: Test
+span: Active"
+`;
+
+exports[`an app with Google reads as it did before email-only apps > wallet settings, Google client and email 1`] = `
+"a: Apps
+h1: Wallet settings
+p: Settings shared by the apps that give each user the same wallet, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.
+p: ID: s1 Copy · read from the NEAR blockchain just now
+button: Copy
+h2: On-chain owners
+p: The Google accounts and NEAR accounts allowed to change these wallet settings.
+li: me@partner.example
+h2: Google clients
+p: Your own Google clients that users sign in through (and Journear’s email client, once added).
+button: Remove
+button: Remove
+p: Shared login (Journear’s shared Google clients): on
+button: Turn shared login off
+h3: Add your own Google client
+p: Your own client shows your app on Google’s consent screen (partner guide, section 6). Adding it waits a set period first; then any owner clicks Execute below.
+label: The client id
+field: 123-abc.apps.googleusercontent.com
+label: Paste the token it shows
+field: 
+label: I understand the token becomes public on the NEAR blockchain
+field: 
+button: Propose adding the client (confirm with Google)
+h2: Changes waiting to take effect
+p: None.
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > wallet settings, shared login 1`] = `
+"a: Apps
+h1: Wallet settings
+p: Settings shared by the apps that give each user the same wallet, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.
+p: ID: s1 Copy · read from the NEAR blockchain just now
+button: Copy
+h2: On-chain owners
+p: The Google accounts and NEAR accounts allowed to change these wallet settings.
+li: me@partner.example
+h2: Google clients
+p: Your own Google clients that users sign in through (and Journear’s email client, once added).
+li: None of its own.
+p: Shared login (Journear’s shared Google clients): on
+p: Shared login can’t be turned off while there is no Google client of your own: users would have no way to sign in.
+h3: Add your own Google client
+p: Your own client shows your app on Google’s consent screen (partner guide, section 6). Adding it waits a set period first; then any owner clicks Execute below.
+label: The client id
+field: 123-abc.apps.googleusercontent.com
+label: Paste the token it shows
+field: 
+label: I understand the token becomes public on the NEAR blockchain
+field: 
+button: Propose adding the client (confirm with Google)
+h2: Changes waiting to take effect
+p: None.
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example."
+`;
+
+exports[`an app with Google reads as it did before email-only apps > wallet settings, shared login off 1`] = `
+"a: Apps
+h1: Wallet settings
+p: Settings shared by the apps that give each user the same wallet, kept on the NEAR blockchain: who can change them, which Google clients users sign in through, and changes waiting to take effect. A change made here waits a set period, during which any on-chain owner can cancel it; then any owner clicks Execute to make it take effect. A change marked “at once” takes effect straight away.
+p: ID: s1 Copy · read from the NEAR blockchain just now
+button: Copy
+h2: On-chain owners
+p: The Google accounts and NEAR accounts allowed to change these wallet settings.
+li: me@partner.example
+h2: Google clients
+p: Your own Google clients that users sign in through (and Journear’s email client, once added).
+button: Remove
+button: Remove
+p: Shared login (Journear’s shared Google clients): off
+button: Propose turning shared login on (confirm with Google)
+h3: Add your own Google client
+p: Your own client shows your app on Google’s consent screen (partner guide, section 6). Adding it waits a set period first; then any owner clicks Execute below.
+label: The client id
+field: 123-abc.apps.googleusercontent.com
+label: Paste the token it shows
+field: 
+label: I understand the token becomes public on the NEAR blockchain
+field: 
+button: Propose adding the client (confirm with Google)
+h2: Changes waiting to take effect
+p: None.
+p: Next you review the change, then confirm it with a fresh Google sign-in as me@partner.example."
+`;

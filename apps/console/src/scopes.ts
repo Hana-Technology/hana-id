@@ -7,7 +7,7 @@
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
 import { clientProofNonce, scopeIdInput } from '@hana-id/console-core';
-import type { Actor } from '@hana-id/console-core';
+import type { Actor, ScopeSignIn } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
 import { NearUnavailable, type ScopeView, viewScope } from './near.ts';
@@ -24,6 +24,12 @@ export async function scopeOfOrg(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   if (!scopeIdInput.safeParse(scopeId).success) return false;
   const r = await env.API.listApps({ ...ctx, orgId });
   return r.ok && r.apps.some((a) => a.scopeId === scopeId);
+}
+
+/** The API's word on signing in on the org's scope; null when it doesn't answer (an API before this method, or down). */
+export async function scopeSignInOf(env: Env, ctx: RpcCtx, orgId: string, scopeId: string): Promise<ScopeSignIn | null> {
+  const r = await env.API.scopeSignIn({ ...ctx, orgId, scopeId }).catch(() => null);
+  return r?.ok ? r : null;
 }
 
 export interface OwnerSet {

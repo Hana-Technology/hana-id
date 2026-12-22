@@ -78,6 +78,16 @@ export function addGoogleProblem(from: SignInMethods, to: SignInMethods, addGoog
   return addGoogleOn ? null : SIGN_IN_NO_GOOGLE_YET;
 }
 
+/** What the database says about signing in on a scope (ConsoleRpc `scopeSignIn`). */
+export interface ScopeSignIn {
+  /** What each of its apps offers (not deleted), in id order. */
+  methods: SignInMethods[];
+  /** Someone may have signed in with Google there (`googleMaybeUsedSql`): true when unsure. */
+  googleMaybeUsed: boolean;
+  /** False where an app there is email only and the env's `addGoogleToEmailOnly` switch is off: Google can't be let in. */
+  canAddGoogle: boolean;
+}
+
 export interface SignInChange {
   from: SignInMethods;
   to: SignInMethods;
@@ -104,9 +114,12 @@ export function signInChangeProblem(c: SignInChange): string | null {
     if (c.passkey) return SIGN_IN_PASSKEY_NEEDS_GOOGLE;
   }
   // Apps that offer the same must go on doing so. Apps that already differ (from before this rule) may come closer to
-  // each other one at a time, but none may drop to Google alone beside one with email.
+  // each other one at a time, but none may drop to Google alone beside one with email, or to email alone beside one with
+  // Google.
   if (c.others.length > 0 && c.others.every((o) => o === c.from)) return SIGN_IN_SAME_METHODS;
   if (c.to === 'google' && c.others.some((o) => has(o, 'email'))) return SIGN_IN_SAME_METHODS;
+  // Email alone means no Google anywhere on the wallet settings: not beside an app that still offers it.
+  if (c.to === 'email' && c.others.some((o) => has(o, 'google'))) return SIGN_IN_SAME_METHODS;
   return null;
 }
 

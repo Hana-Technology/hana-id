@@ -80,6 +80,10 @@ describe('a change', () => {
     expect(change('google,email', 'google', { others: ['email'] })).toBe(SIGN_IN_SAME_METHODS);
     expect(change('google,email', 'google', { others: ['google'] })).toBeNull();
   });
+  it('none goes email only beside an app that still offers Google', () => {
+    for (const others of [['google'], ['google', 'google,email'], ['email', 'google']] as const) expect(change('google,email', 'email', { others: [...others] })).toBe(SIGN_IN_SAME_METHODS);
+    expect(change('google,email', 'email', { others: ['email'] })).toBeNull();
+  });
   it('no change is always fine', () => {
     for (const m of SIGN_IN_METHODS) expect(change(m, m, { others: [m], googleMaybeUsed: true, passkey: true })).toBeNull();
   });

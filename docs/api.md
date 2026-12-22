@@ -2793,7 +2793,7 @@ No app key. `{"method", "args"}` only, `args` exactly as the contract takes them
 | 409 | `shared_login_disabled` / `last_client` | `disable_shared_login` |
 | 400 / 409 | `invalid_client_proof` / `client_registered`, `shared_client` | `AddClient`: the proof's signature, its `(provider, aud)`, and its nonce = `client_proof_nonce(signer, scope_id, action_nonce)` |
 | 409 | `shared_login_enabled` | `SetAllowShared` already on |
-| 409 | `google_not_available` | `SetAllowShared`, or `AddClient` of a Google client, for a scope whose apps (not deleted, at least one) are all email only, without `ADD_GOOGLE_TO_EMAIL_ONLY` (D1228) |
+| 409 | `google_not_available` | `SetAllowShared`, or `AddClient` of a Google client, for a scope with an email-only app (not deleted), whatever its other apps offer, without `ADD_GOOGLE_TO_EMAIL_ONLY` (D1228) |
 | 400 | `token_has_pii` | the `auth` token or the `client_proof` has a claim outside the allow-list (`data: {claim}`, D274) |
 | 409 | `token_used` | this exact token was reserved before |
 | 503 / 502 | `issuer_keys_unavailable` / `near_unavailable` | JWKS / chain read failed |
@@ -3030,6 +3030,7 @@ take `system` only (the crons). Any other actor is `forbidden`. The console's me
 | `ConsoleRpc` method | What it does |
 |---|---|
 | `listApps`, `getApp`, `listChanges` | The org's apps (summaries; `pendingChanges` counts only changes not yet in force, D701; `sharedScope` since D925, the scope is marked shared, which the Users screen reads to offer its owners the search across apps), one app in detail (origins with their ASCII and decoded forms and `idn`, settings in force, and (D915) `sharedScope` (the scope is marked shared), `createdByKind` (`hana` or `platform`) and `sharedWallet` (either: no auto-approve policy, and the screens hide the policy editor), open changes with the status in force now: a `pending` change whose `active_from` has passed is answered `active` before the hourly job records it, and of two `policy_set` changes in force only the latest by `active_from` reads `active`, the older `ended`, D701; every key), the org's `app_changes` newest first (`beforeSeq`, `limit` ≤ 200) |
+| `scopeSignIn` (D1228) | `{orgId, scopeId}` → `{methods, googleMaybeUsed, canAddGoogle}`: what each of the scope's apps offers (not deleted), whether anyone may have signed in with Google there (true when unsure), and whether Google may be let in (false with an email-only app there, without `ADD_GOOGLE_TO_EMAIL_ONLY`). One read, no chain; another org's scope is `not_found` |
 | `removeOrigins` | Immediate: the rows go; an `origin_add` in force ends, one not yet in force is cancelled; `origins_version` + 1 |
 | `frameOnlyOrigins` (D934) | `{appId, origins: [1–20], expectedVersion}` → `{version}`; refused `conflict` when it would leave the app no web address that isn't frame-only (`NO_ANYWHERE_ORIGIN`, also in the commit predicate): those web addresses of the app (in force or waiting) work only inside its other web addresses from the next page load: a tightening, immediate, like a removal (no step-up; open in a frozen org; counted by the breaker); `origins_version` + 1; one `origin.frame_only` row (`origins` with `wasInForce`). `bad_request` for one that isn't the app's or the localhost wildcard, `conflict` for one already frame-only. Never the other way: migration 0035 refuses clearing the flag in place; the way back is `removeOrigins` and a new add, which waits as any |
 | `turnOff` (`policy` / `raw_sign` / `email`) | Immediate: the columns cleared, pending values dropped, the guarded changes ended or cancelled; `settings_version` + 1; nothing on → no write. `email` is `conflict` for an email-only app, for an app whose scope takes no Google on chain, and for an app whose scope has another app with email ("Sign-in methods", below) |
@@ -3152,8 +3153,8 @@ the console's server and the staff CLI; each refusal is `conflict` with its sent
   would add Google doesn't count. When the chain can't be read, `updateSettings` is `near_unavailable` and the staff CLI
   refuses; `turnOff`, the emergency stop, waits at most 3 s for it and goes on.
 - **Apps on one scope**: an app whose scope's other apps offer the same can't change alone (staff change them together:
-  `app:settings --login-methods`). Where they already differ, email may be added, and never taken from one app while
-  another has it. An app alone on its scope is unaffected.
+  `app:settings --login-methods`). Where they already differ, email may be added, never taken from one app while
+  another has it, and no app goes email only while another offers Google. An app alone on its scope is unaffected.
 - **A new app** offers what the scope's other apps offer (everything, where they differ). The first app of a scope gets
   `email` when the scope has our email client and takes no Google, `google,email` with our email client and Google,
   else `google`. The platform's create reads no chain: with no app left it offers what the deleted ones did.

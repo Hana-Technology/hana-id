@@ -237,6 +237,28 @@ describe('apps that share a wallet', () => {
     expect(await methodsOf(c.id)).toBe('google');
   });
 
+  it('apps that already differ: none goes email only while another offers Google', async () => {
+    onChain();
+    const a = await freshApp({ methods: 'google,email' });
+    const b = await sibling(a);
+    expect(await set(a, 'email')).toMatchObject(refused(SIGN_IN_SAME_METHODS));
+    await setMethods(b, 'email');
+    expect(await set(a, 'email')).toEqual({ ok: true, version: 1 });
+  });
+
+  it('scopeSignIn: what the apps offer, whether Google may have been used and may be added; another org’s scope is not found', async () => {
+    const a = await freshApp({ methods: 'google,email' });
+    const b = await sibling(a);
+    const ask = (rpc = consoleRpc(clock), orgId = a.org) => rpc.scopeSignIn({ ...member(), orgId, scopeId: a.scope });
+    expect(await ask()).toEqual({ ok: true, methods: expect.arrayContaining(['google', 'google,email']), googleMaybeUsed: false, canAddGoogle: true });
+    await setMethods(b, 'email');
+    expect(await ask()).toMatchObject({ canAddGoogle: false });
+    expect(await ask(withEnv({ ADD_GOOGLE_TO_EMAIL_ONLY: 'on' }))).toMatchObject({ canAddGoogle: true });
+    await env.DB.prepare('UPDATE apps SET first_login_at = 5, deleted_at = 6 WHERE id = ?1').bind(b.id).run();
+    expect(await ask()).toEqual({ ok: true, methods: ['google,email'], googleMaybeUsed: true, canAddGoogle: true });
+    expect(await ask(undefined, newOrg())).toMatchObject({ ok: false, code: 'not_found' });
+  });
+
   it('another app of the scope changed between the read and the write: nothing is written', async () => {
     onChain(both);
     const a = await freshApp({ methods: 'google,email' });

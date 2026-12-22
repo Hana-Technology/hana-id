@@ -2,7 +2,7 @@
 // the deliverability, a viewer, another org's app, NEAR down), turning email on (a fresh sign-in, through updateSettings)
 // and off (the kill switch: a second click, a frozen org too), and the scope's email client as an owner action (the
 // issuer mints the proof, a fresh sign-in sends it; refused when it can't work).
-import { SIGN_IN_EMAIL_STAYS, SIGN_IN_LAST_METHOD, SIGN_IN_NO_GOOGLE_YET, ownerActionNonce } from '@hana-id/console-core';
+import { SIGN_IN_EMAIL_STAYS, SIGN_IN_LAST_METHOD, SIGN_IN_NO_GOOGLE_YET, newPublishableKey, ownerActionNonce } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
@@ -136,7 +136,11 @@ describe('an app that offers email alone', () => {
     expect(await refusal(m, params(app.id, 'google'))).toEqual([409, SIGN_IN_EMAIL_STAYS]);
     const owner = (change: object) => ({ kind: 'owner_action', params: { scopeId: app.scope, method: 'propose_change', change } });
     expect(await refusal(m, owner({ kind: 'SetAllowShared' }))).toEqual([409, SIGN_IN_NO_GOOGLE_YET]);
+    // One email-only app is enough, whatever the others on the same wallet settings offer.
     await hot.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?").bind(app.id).run();
+    await hot.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, login_methods) VALUES (?1, 'Beside', ?2, ?3, ?4, 'active', 'free', 'email')").bind(`${app.id}b`, app.scope, app.org, newPublishableKey('test')).run();
+    expect(await refusal(m, owner({ kind: 'SetAllowShared' }))).toEqual([409, SIGN_IN_NO_GOOGLE_YET]);
+    await hot.prepare('UPDATE apps SET deleted_at = 5 WHERE id = ?').bind(`${app.id}b`).run();
     expect((await refusal(m, owner({ kind: 'SetAllowShared' })))[1]).not.toBe(SIGN_IN_NO_GOOGLE_YET);
   });
 

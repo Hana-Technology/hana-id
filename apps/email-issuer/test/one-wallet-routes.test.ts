@@ -6,6 +6,14 @@ import { type GoogleAccount, GOOGLE_CLIENT, type Harness, SHARED_CLIENT, type Te
 import { HOUR, api, ask, confirm, marksOf, newGoogle, newMarkId, newScope, putMark, request, subOf } from './one-wallet-helpers.ts';
 
 const ON = { on: true, complete: true };
+/** The switch's four states as the API tells them (only `on` is `on: true`), and an API from before the switch. */
+const STATES = [
+  ['before the switch', undefined],
+  ['off', { on: false, complete: false }],
+  ['report', { on: false, complete: true }],
+  ['closing', { on: false, complete: true }],
+  ['on', ON],
+] as const;
 const account = (email: string, over: Partial<GoogleAccount> = {}): GoogleAccount => ({ sub: newGoogle(), email, ...over });
 /** An account whose token carries no address at all (its person took the email permission away). */
 const withoutAddress = (): GoogleAccount => account(undefined as unknown as string);
@@ -130,7 +138,7 @@ describe('google-seen', () => {
   });
 });
 
-describe('google-record stores the address before it answers', () => {
+describe('google-record stores the address', () => {
   it('verified: stored, hosted or not; unverified: not; the table failing never fails the call', async () => {
     const h = await harness();
     const app = await seedApp(h, { methods: 'google' });
@@ -197,6 +205,73 @@ describe('google-match', () => {
     }
   });
 
+  it('an app with Google only is refused as ever in every state but "on": 403, Google not asked, nothing written, mailed or minted', async () => {
+    for (const [state, oneWallet] of STATES) {
+      const h = await harness();
+      const app = await seedApp(h, { methods: 'google', scope: { email: true } });
+      setOneWallet(h, oneWallet);
+      for (const extra of [{}, { link: false }, { confirmed: true }]) {
+        const acc = account(`st${uid()}@gmail.com`);
+        const e = await subOf(h, acc.email);
+        h.chain.open(app.scope, 'email', e);
+        await putMark(app.scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+        const asked = h.google.requests.length;
+        const r = await match(h, app, acc, extra);
+        const label = `${state} ${JSON.stringify(extra)}`;
+        if (state === 'on') {
+          expect(r, label).toMatchObject({ status: 200, body: { decision: 'case_a', check: 'match', address: 'known' } });
+          expect(await addresses(acc.sub), label).toHaveLength(1);
+          continue;
+        }
+        expect(r, label).toEqual({ status: 403, body: { error: 'Email login is not enabled for this app', code: 'email_not_enabled' } });
+        expect(h.google.requests.length, label).toBe(asked);
+        expect(await addresses(acc.sub), label).toEqual([]);
+        expect(h.sender.sent, label).toEqual([]);
+        expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM email_hints WHERE google_sub = ?1').bind(acc.sub).first('n'), label).toBe(0);
+        expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM user_emails WHERE sub = ?1').bind(acc.sub).first('n'), label).toBe(0);
+      }
+    }
+  });
+
+  it('an app with email login gets the same decision, token and refusals in every state', async () => {
+    for (const [state, oneWallet] of STATES) {
+      const h = await harness();
+      const app = await seedApp(h);
+      setOneWallet(h, oneWallet);
+      const acc = account(`em${uid()}@gmail.com`);
+      const e = await subOf(h, acc.email);
+      h.chain.open(app.scope, 'email', e);
+      await putMark(app.scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+      expect((await match(h, app, acc)).body, state).toEqual({
+        decision: 'case_a',
+        googleHosted: true,
+        linkable: true,
+        check: 'match',
+        address: 'known',
+        sealedEmail: expect.any(String),
+        emailToken: expect.any(String),
+        linkImmediate: true,
+      });
+    }
+  });
+
+  it('a Google-only app’s link code stops working when the check goes off before it is used', async () => {
+    for (const [state, oneWallet] of STATES) {
+      const h = await harness();
+      const app = await seedApp(h, { methods: 'google', scope: { email: true } });
+      setOneWallet(h, ON);
+      const acc = account(`gs${uid()}@corp.example`);
+      const e = await subOf(h, acc.email);
+      await putMark(app.scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+      h.chain.open(app.scope, 'email', e);
+      const { challenge } = (await match(h, app, acc, { confirmed: true })).body as { challenge: { challengeId: string } };
+      await h.call('/v1/email/resend', { challengeId: challenge.challengeId });
+      setOneWallet(h, oneWallet);
+      const v = await h.call('/v1/email/verify', { challengeId: challenge.challengeId, code: h.sender.codeFor(acc.email) });
+      expect(v.status, state).toBe(state === 'on' ? 200 : 403);
+    }
+  });
+
   it('an app with Google only: a match is told, but no token, code or mail before `confirmed`; hosted, then a link token', async () => {
     const h = await harness();
     const app = await seedApp(h, { methods: 'google', scope: { email: true } });
@@ -245,8 +320,11 @@ describe('google-match', () => {
   it('an app with Google only whose scope has no email client on chain: the match is told and can’t be linked', async () => {
     const h = await harness();
     const app = await seedApp(h, { methods: 'google', scope: { email: false } });
+    setOneWallet(h, ON);
     const acc = account(`nc${uid()}@gmail.com`);
-    h.chain.open(app.scope, 'email', await subOf(h, acc.email));
+    const e = await subOf(h, acc.email);
+    h.chain.open(app.scope, 'email', e);
+    await putMark(app.scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
     const { body } = await match(h, app, acc, { confirmed: true });
     expect(body).toMatchObject({ decision: 'case_a', linkable: false });
     expect(body.emailToken).toBeUndefined();

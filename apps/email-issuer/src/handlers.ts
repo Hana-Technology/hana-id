@@ -213,7 +213,8 @@ const valueOf = <T>(r: Settled<T>): T => {
  * `("email", "email:" + scope_id)` on chain (cached 60 s). `earlyScope` (google-match only, D983): the scope read may
  * start beside the lookup, for the scope id remembered for `pk` (early-scope.ts); the checks, their order and their
  * answers are the same, and a failing early read is never slower to fail than the read made after the lookup.
- * `emailOptional` (google-match only): an app without email login passes too, with no word about its scope's email client.
+ * `emailOptional` (google-match only): while the wallet check is on, an app without email login passes too, with no word
+ * about its scope's email client. While it isn't on, such an app is refused as ever.
  */
 async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; emailOptional?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
@@ -232,7 +233,7 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; ema
     const failedBefore = early?.read.failedYet() ?? false;
     if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
     if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
-    if (!app.emailOn && !opts.emailOptional) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
+    if (!app.emailOn && !(opts.emailOptional && app.oneWallet?.on === true)) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
     const scope =
       early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => readScope(app.scopeId)) : await readScope(app.scopeId);
     if (app.emailOn && !scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(app.scopeId))) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
@@ -957,8 +958,9 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (fromHomeRetire(rec)) return homeRetireVerified(ctx, cid, rec);
   const app = await timed(ctx.times, 'app', () => appById(deps.env.API, rec.appId));
   // A link that a Google sign-in of an app without email login started needs its code read here, whatever the app's own
-  // methods are: it joins that Google sign-in to the wallet and signs nobody in with email.
-  if (!app?.active || !(app.emailOn || (rec.purpose === 'auto_link' && rec.autoLink?.emailOff === true)) || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
+  // methods are: it joins that Google sign-in to the wallet and signs nobody in with email. Only while the check is on.
+  const linkOnly = rec.purpose === 'auto_link' && rec.autoLink?.emailOff === true && app?.oneWallet?.on === true;
+  if (!app?.active || !(app.emailOn || linkOnly) || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
   // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
   if (rec.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
   const email = await decryptEmail(cid, rec.emailEnc);
@@ -1677,8 +1679,8 @@ async function activeApp(ctx: Ctx, pk: unknown): Promise<{ ok: true; app: Issuer
  * google-match (checkGoogleSignIn: the ID token, its nonce over the session commitment, tokeninfo, userinfo) and the
  * same CORS (the vault's origin); its own per-IP limit (IP_RECORD_LIMITS). It answers `{accepted: true}`, with no
  * match data (no decision, no hint, no token; only `sealedEmail` for a Google-verified address, D438), then records
- * after the answer. The address is stored before the answer too (`google_addresses`), because the page may ask for a link
- * right after it. Nothing is matched, minted or mailed; the access token is never revoked or stored (D265).
+ * after the answer. The address is stored too (`google_addresses`): before the answer while the wallet check is on, because
+ * the page may ask for a link right after it, else after the answer. Nothing is matched, minted or mailed; the access token is never revoked or stored (D265).
  */
 export async function handleGoogleRecord(request: Request, ctx: Ctx): Promise<Response> {
   const parsed = await readJson(request, MAX_BODY);
@@ -1691,11 +1693,16 @@ export async function handleGoogleRecord(request: Request, ctx: Ctx): Promise<Re
   if (!checked.ok) return checked.response;
   recordGoogleSignIn(ctx, checked.value);
   const { info, googleSub, now, app } = checked.value;
-  try {
-    await timed(ctx.times, 'hint', () => storeAddress(ctx.deps, googleSub, info, now));
-  } catch {
-    log({ event: 'address_write_failed', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', appId: app.id }, 'warn');
-  }
+  const store = async (): Promise<void> => {
+    try {
+      await storeAddress(ctx.deps, googleSub, info, now);
+    } catch {
+      log({ event: 'address_write_failed', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', appId: app.id }, 'warn');
+    }
+  };
+  // Only the check needs the address this early; while it isn't on, nobody waits for the write.
+  if (app.oneWallet?.on === true) await timed(ctx.times, 'hint', store);
+  else ctx.deps.waitUntil(store());
   return ok(ctx, 200, { accepted: true, ...(await sealedGoogle(ctx, checked.value)) }, { appId: checked.value.app.id });
 }
 

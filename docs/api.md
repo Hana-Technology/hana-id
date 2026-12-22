@@ -5031,8 +5031,9 @@ the API's apps through `IssuerRpc` (above; no API D1 binding, D434); it writes n
 - **The app gate** (`start`, `google-match`): `pk` → the API's app through `IssuerRpc.appByKey`, by the gate's model (D233): an `app_keys` row
   not revoked or still in its rotation grace, of an app not deleted (`401 invalid_key`); active only with
   `suspended_by = 0` and `status = 'active'` (`403 app_suspended`); `login_methods` lists `email`
-  (`403 email_not_enabled`; the API's migration 0010, absent = email off; `google-match` alone takes an app without
-  email login too, and skips the client check below for it); `apps.publishable_key` is never read; and the scope holds the client `("email", "email:" + scope_id)` on chain (cached 60
+  (`403 email_not_enabled`; the API's migration 0010, absent = email off; `google-match`
+  alone, and only while the wallet check is on (`oneWallet.on`, D1230), takes an app without email login too, and skips
+  the client check below for it); `apps.publishable_key` is never read; and the scope holds the client `("email", "email:" + scope_id)` on chain (cached 60
   s; `409 no_email_client`). The commitment's `scopeId` must be the app's (`400 scope_mismatch`). On google-match only
   (D983), that `get_scope` starts beside the lookup when this isolate remembers the key's scope id from the last gate
   that passed for it here (after the per-IP limit and the key's shape, as the lookup); the lookup decides every answer
@@ -5205,7 +5206,8 @@ answer and never changing it; errors and `409`s record nothing.
   password, then sign in to “App” with this email to remove it. Don’t add money to that wallet." It goes even if
   the sign-up then never lands.
 - `auto_link` (a challenge google-match prepared; the one purpose an app without email login has, and only when
-  google-match prepared it for such an app after `confirmed`): the join is read from the chain now; `200 {idToken, googleWallet:
+  google-match prepared it for such an app after `confirmed` and the wallet check is still on, else `403
+  email_not_enabled`): the join is read from the chain now; `200 {idToken, googleWallet:
   false, decision: "case_a", linkImmediate: true, deviceTicket}`, or `409 link_refused {decision}` when the case moved
   on. A link notice goes to the address.
 
@@ -5221,7 +5223,8 @@ was just used and NEAR shows no wallet yet), `pending`, or `unsure`. `address`: 
 lowercased, sealed (`@hana-id/email` sealed.ts, src `google`) for the app and the commitment's session key and expiry; a
 sealing failure is logged `seal_failed` and only drops the field.
 
-1. The app gate, which here takes an app without email login too (D1230); the Google ID token is RS256 against Google's JWKS, `iss` Google's, `aud` one of the app's Google
+1. The app gate, which here takes an app without email login too while the wallet check is on (D1230; in every other
+   state it is `403 email_not_enabled` as ever); the Google ID token is RS256 against Google's JWKS, `iss` Google's, `aud` one of the app's Google
    clients (its scope's own, only its web client when it set one; shared clients in an `allow_shared` scope), unexpired
    (`400 google_token_invalid`), and its nonce is the commitment's session nonce (`400 nonce_mismatch`).
 2. `tokeninfo` (POST): the access token's `aud` (and `azp`) is the ID token's, its `sub` the ID token's; `userinfo`:
@@ -5250,7 +5253,7 @@ sealing failure is logged `seal_failed` and only drops the field.
    bound to this address's `sub` and to this Google identity (`linkImmediate` = Google-hosted). Any presented ticket
    is spent. A link notice goes to the address. `case_a` not Google-hosted (linkable): `challenge: {challengeId,
    expiresAtMs, to: "a…@domain"}`, a prepared `auto_link` challenge whose first code `resend` sends (D195); none for a
-   suppressed mailbox or one the mailbox limits refuse. **In an app without email login** none of these comes, and no
+   suppressed mailbox or one the mailbox limits refuse. **In an app without email login** (only while the wallet check is on) none of these comes, and no
    mail goes, before the page sends `confirmed: true` (its person said "Link and continue"), and `linkable` is true only
    if the scope lists its email client on chain (D1230).
 
@@ -5285,8 +5288,8 @@ directory (D269).
   google-record, never both), `429` with `retry-after`.
 - The answer carries no match data (no decision, no hosted flag, no hint, no token, no challenge); nothing is matched,
   minted, mailed or hinted. After it, google-match's step 6 (the directory row), best effort.
-- A verified address is stored in `google_addresses` before the answer (D1230), so a link asked for right after it finds
-  it. A failure logs `address_write_failed` (app only) and changes no answer.
+- A verified address is stored in `google_addresses` (D1230): before the answer while the wallet check is on, so a link
+  asked for right after it finds it, else after the answer. A failure logs `address_write_failed` (app only) and changes no answer.
 - The vault calls it once per login, gives up after 30 s and never retries; any failure is dropped and never reaches
   the login (`packages/web/src/vault/login.ts` `recordGoogle`).
 
@@ -5660,7 +5663,7 @@ and true or false, and drops anything else (`test/step-times.test.ts`):
 | `config` | yes | yes | links, Passport Home codes | `get_config`: the shared Google clients (cached 60 s), and a fresh read before a link |
 | `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them |
 | `tokeninfo`, `userinfo` | yes | yes | | Google's two calls, side by side |
-| `hint` | yes | yes | sign-in codes | the issuer's D1: the address's write, or (`verify`) the read of the Google accounts |
+| `hint` | yes | while the wallet check is on | sign-in codes | the issuer's D1: the address's write, or (`verify`) the read of the Google accounts |
 | `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` makes one such round per Google account found, side by side (at most 4 while the wallet check is not on). For Passport Home's removal code, `get_account` on two providers |
 | `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
 

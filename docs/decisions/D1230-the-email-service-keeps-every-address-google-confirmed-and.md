@@ -18,7 +18,9 @@
   6. **While the check is not on, nothing changes.** An email login goes by `email_hints` with its old query: its own
      scope, the latest four, 180 days for an address Google doesn't host. Off and report behave alike.
      `email_hints` is therefore written until **every** environment has the check on. Only with the check on does an
-     email login go by `google_addresses`, with no time limit and in every scope.
+     email login go by `google_addresses`, with no time limit and in every scope. Only then does `google-match` take an app
+     without email login (else 403 as ever), and does `google-record` store the address before it answers (else after).
+     Reporting needs neither: `google-record` and `google-seen` give it the addresses.
   7. **The window tells the email service first** (`google-seen`): Google's answer reaches the sign-in window about a
      second before the wallet page signs in. Google alone says whose the token is; every outcome has the same answer.
 - **What it changes in earlier decisions.**
@@ -28,13 +30,13 @@
   - D255: "refused when the match can't be checked" is enforced here for every app, also one without email login.
   - D269: matching still never reads the user directory. One exception: importing wallets from before the check takes a
     Google account's address from it, only if Google had verified it.
-  - D270: `google-record` also stores the address, before it answers.
+  - D270: `google-record` also stores the address.
 - **Details settled while building.**
   - The Google wallet a login is joining never makes that login's email be asked "Used Google here before?".
   - In report, the reasons come in one order, from the marks alone: has a wallet, in use, no address, a Google wallet with
     no known address. So report may count a little too many.
   - A Google sign-in that doesn't share its address is refused as today (400) unless the check is on; then it is told so.
-  - An app without email login can be told of a match. No token, code or mail comes before its person says "Link and
+  - With the check on, an app without email login can be told of a match. No token, code or mail comes before its person says "Link and
     continue".
   - A sign-up's backup address that has a Google wallet gets no token, only while the check is on.
 - **Why.** Two sign-ins at the same moment can't be told apart by looking first and writing after; only one transaction

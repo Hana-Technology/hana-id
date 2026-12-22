@@ -1159,6 +1159,7 @@ describe('D983: the scope read starts beside the app lookup', () => {
     const { h, state, reads } = await setup();
     const cases: [string, (app: TestApp) => Promise<unknown>, number, string][] = [
       ['suspended', (a) => env.API_TEST_DB.prepare('UPDATE apps SET suspended_by = 4 WHERE id = ?1').bind(a.id).run(), 403, 'app_suspended'],
+      ['email off', (a) => env.API_TEST_DB.prepare("UPDATE apps SET login_methods = 'google' WHERE id = ?1").bind(a.id).run(), 403, 'email_not_enabled'],
       ['key revoked', (a) => env.API_TEST_DB.prepare('UPDATE app_keys SET revoked_at = ?2 WHERE key = ?1').bind(a.pk, Date.now() - 1).run(), 401, 'invalid_key'],
       ['lookup failing', async () => void (state.fail = true), 503, 'api_unavailable'],
     ];

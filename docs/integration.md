@@ -318,7 +318,7 @@ They are ESM with TypeScript declarations; the JavaScript isn't minified, and ha
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
 `/decode` declarations reference Node's `Buffer` through `@stellar/stellar-base`: if you import those, add
 `@types/node` or keep `skipLibCheck`. Each package carries a README with these steps. Each release is checked by
-installing the tarballs into a fresh project outside Journear's repository, type-checking and importing them there.
+installing the packages into a fresh project outside Journear's repository, type-checking and importing them there.
 
 **Environments are built in.** `@hana-id/web` contains the configuration of every Journear Passport deployment it was released
 for (Journear Passport origins, NEAR accounts, RPC, pinned MPC key; all public values), and you pick one by name with
@@ -890,7 +890,7 @@ USDC bridge from those three networks completes with your test key.
    client** (nothing to set up in Google Cloud), and add your origins in the portal: each exact origin your app runs on
    (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. Copy the publishable
    key `pk_test_…` from the app's page.
-2. Install the tarballs above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
+2. Install the packages above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
 3. Allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, and your RPCs in
    `connect-src` ([section 5](#5-your-page-origins-csp-popups)).
 4. Create the client with `environment: 'sandbox-dev'`, and bind the adapters to test networks for the parts you can

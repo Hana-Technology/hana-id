@@ -15796,7 +15796,8 @@ D1195 point 1 and D1202.
      install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
      of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
      (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
-2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+2. First the two checks of [Publish a version to npm](#publish-a-version-to-npm) step 1, on the commit to be tagged. Then
+   tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
@@ -15874,7 +15875,8 @@ package folder would skip pnpm's rewrite and ship `workspace:^` and the `src/` e
 script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts` checks all of this, the four
 versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
 for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
-manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
+manual trigger only, no expression inside a `run` block, the sums, the skip), and runs its Publish step as a dry run with
+the real npm. `pnpm pack` rewrites `workspace:^` to
 `^<version>`; `pack:check` refuses a tarball that still has one, or whose dependency keys aren't sorted, or that a second
 pack doesn't reproduce byte for byte, and a bare import in a packed `.js` or `.d.ts` that
 its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
@@ -16028,16 +16030,31 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 Every version, 0.10.0 included; steps 4 and 7 are for 0.10.0 only. `<x>` is the version, for example `0.10.0`. No npm
 login on your machine and no token.
 
-1. **The tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
-2. **Dry run.** GitHub → Actions → **Publish SDK packages** → Run workflow:
+**0.10.0 is not on npm.** Its publish on 2026-12-22 failed at the Publish step, before any package went out: the workflow
+ran `npm publish "packs/…"`, and npm reads a bare `packs/<name>` as the GitHub repository of that name. The line now says
+`./packs/…`, but the tag `sdk-v0.10.0` holds the old one: a run uses the workflow file of its tag, and a pushed tag
+can't change. So running it again on that tag fails the same way.
+
+1. **Before tagging, on the commit to be tagged**, both must pass:
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts exec vitest run test/npm-publish.test.ts
+   corepack pnpm run pack:check
+   ```
+
+   The first runs the workflow's own Publish step as a dry run with the real npm and made-up tarballs. The dry run in
+   step 2 finds the same kind of mistake, but only once the tag is pushed, and then it takes a new version to fix.
+
+   **Then the tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
+2. **Dry run.** Never skip it. GitHub → Actions → **Publish SDK packages** → Run workflow:
    - **Use workflow from** → Tags → `sdk-v<x>` (a branch is refused);
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run → **Review deployments** → tick
-   `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
-   four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
-   whether the trusted publishers are linked.
+3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
+   **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
+   made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
+   published. A dry run doesn't show whether the trusted publishers are linked.
 4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
    within 2 days. First check that nothing else was published:
 

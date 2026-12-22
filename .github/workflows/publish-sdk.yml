@@ -220,5 +220,6 @@ jobs:
           flags=(--provenance --access "$NPM_ACCESS" --tag "$DIST_TAG")
           if [ "$DRY_RUN" = "true" ]; then flags+=(--dry-run); fi
           for p in "${todo[@]}"; do
-            npm publish "packs/hana-id-$p-$VERSION.tgz" "${flags[@]}"
+            # With ./ in front: npm reads a bare packs/<name> as the GitHub repository packs/<name>.
+            npm publish "./packs/hana-id-$p-$VERSION.tgz" "${flags[@]}"
           done

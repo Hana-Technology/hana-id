@@ -8,6 +8,7 @@
 // D1156: a 4001 that ended an approval says why in `data.reason` (core USER_REJECTED_REASONS), for an SDK of
 // REJECT_REASON_SDK_MIN or later; an older SDK gets the 4001 without it, exactly as before.
 import { ApiError, ErrorCode, type HanaErrorCode, type ProtocolError, type UserRejectedReason, apiRequestIdOf, sessionKeyFailure } from '@hana-id/core';
+import { NEW_WALLET_CODES } from './one-wallet.ts';
 
 /** The generic refusal line (signing.ts's malformed request; the test-send check's refusals): the reason says why. */
 export const REQUEST_NOT_SIGNED = 'The request could not be signed';
@@ -139,6 +140,8 @@ function apiErrorAsVault(e: ApiError): VaultError {
     case 'unsupported_issuer':
       return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
     default:
+      // The check before a new wallet: its answers are the sign-in window's to act on, never the partner page's to read.
+      if ((NEW_WALLET_CODES as readonly string[]).includes(e.code)) return new VaultError('api_unavailable', 'The Journear API could not complete the request');
       if (e.status === 401) return new VaultError('token_invalid', 'The sign-in token was refused', { api: status });
       if (e.status === 429) return new VaultError('rate_limited', 'Too many requests, try again later');
       return new VaultError('api_unavailable', 'The Journear API could not complete the request', { api: status });

@@ -5,7 +5,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SUPPORT_ID_SDK_MIN } from '@hana-id/core';
 import { openRecordStore, recordKey } from '../../src/vault/record.ts';
-import { APP_ID, Browser, ENV, type Google, HOUR, SCOPE, type Tab, answer, google, login, openApproval, readyTab, sleepReal } from './harness.ts';
+import { APP_ID, Browser, ENV, type Google, HOUR, SCOPE, type Tab, answer, google, login, openApproval, readyTab, returning, sleepReal } from './harness.ts';
 
 const CODE = 'HANA-2750-G5HM';
 const NEW_SDK = SUPPORT_ID_SDK_MIN;
@@ -39,8 +39,7 @@ const status = async (t: Tab) => (await t.request('hana_status')).result as Reco
 /** `NONE`: the API sends no supportId at all. */
 const NONE = Symbol('none');
 
-async function loggedIn(supportId: unknown = CODE, o: Parameters<typeof readyTab>[1] = {}) {
-  const browser = new Browser();
+async function loggedIn(supportId: unknown = CODE, o: Parameters<typeof readyTab>[1] = {}, browser = new Browser()) {
   browser.backend.supportId = supportId === NONE ? undefined : supportId;
   const first = await tab(browser, o);
   const { reply } = await login(first, g);
@@ -55,7 +54,7 @@ describe('Support ID from the API, for an SDK that takes it', () => {
   });
 
   it('the split flow takes it from /v1/sessions', async () => {
-    const { first, result } = await loggedIn(CODE, { loginFlow: 'split' });
+    const { first, result } = await loggedIn(CODE, { loginFlow: 'split' }, returning(new Browser()));
     expect(first.browser.backend.count('/v1/sessions')).toBe(1);
     expect(result.supportId).toBe(CODE);
     expect((await status(first)).supportId).toBe(CODE);

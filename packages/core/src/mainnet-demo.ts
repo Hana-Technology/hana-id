@@ -47,7 +47,7 @@ import { KNOWN_TOKENS, KNOWN_TOKENS_AWAITING_TECH_LEAD, type KnownTokenEntry } f
 import { SODAX_HUB_DESTINATION, SODAX_NETWORKS, SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
-import type { SodaxPayee } from './sodax-payees.ts';
+import { type SodaxPayee, feeUnits } from './sodax-payees.ts';
 import { type SodaxSpend, sodaxEvmDepositSpend, sodaxSonicIntentSpend, sodaxSonicRouteSpend, sodaxStellarDepositSpend } from './sodax-spend.ts';
 import { SODAX_SONIC_BRIDGE_TOKENS, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
@@ -811,7 +811,7 @@ function sodaxCall<A extends DemoAsset>(ctx: BridgeContext, spend: SodaxSpend<A>
 }
 
 /** What the window shows of a call: the recipient as the call names it, one partner fee read. Never binds anything. */
-const forDisplay = (ctx: BridgeContext) => ({ listing: ctx.demo, receivers: 'shown' as const, fees: 'read' as const, nowMs: ctx.nowMs });
+const forDisplay = (ctx: BridgeContext) => ({ listing: ctx.demo, receivers: 'shown' as const, fees: 'read' as const, bridgeFee: 'read' as const, nowMs: ctx.nowMs });
 const routeOf = (r: { readonly kind: string; readonly swap?: SodaxSwap; readonly bridge?: DemoBridge }): DemoSodaxCall['route'] => (r.swap ? { swap: r.swap } : r.bridge ? { bridge: r.bridge } : null);
 
 // ---- EVM ----
@@ -1261,12 +1261,19 @@ export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAdd
     });
     return evm === undefined ? wallets : [evm, sodaxSonicRouterWallet(evm), ...wallets];
   };
-  const stranger = pays.find((p) => {
-    const mine = p.at === 'hub' ? (ownOn('evm') === undefined ? [] : onHub()) : [ownOn(p.at)].filter((x) => x !== undefined);
+  const hubWallets = onHub();
+  const strangers = pays.filter((p) => {
+    const mine = p.at === 'hub' ? (ownOn('evm') === undefined ? [] : hubWallets) : [ownOn(p.at)].filter((x) => x !== undefined);
     return mine.length > 0 && !mine.some((x) => same(p.at, x, p.address));
   });
+  // Fees to anyone but the user, all together: half or more of what is spent is no longer a fee, but where the money
+  // goes. The one who gets the most is named.
+  const fees = strangers.flatMap((p) => (p.fee === undefined ? [] : [{ address: p.address, fee: p.fee }]));
+  const most = fees.reduce((sum, p) => sum + p.fee, 0n) * 2n >= feeUnits(amount, decimals) ? fees.reduce<(typeof fees)[number] | undefined>((top, p) => (p.fee > (top?.fee ?? 0n) ? p : top), undefined) : undefined;
+  const stranger = strangers.find((p) => p.fee === undefined) ?? most;
   const only: DemoSodaxView = { chain: family, sends, route: null, paysOther: stranger?.address ?? null };
-  if (!route) return only;
+  // A swap of nothing (a fee can be all of it) gets the user nothing, whatever it says comes out.
+  if (!route || ('swap' in route && route.swap.inputAmount === 0n)) return only;
   const { toChain, recipient } = 'swap' in route ? route.swap : route.bridge;
   const kind = toChain === SODAX_HUB_DESTINATION.name ? 'evm' : SODAX_NETWORKS.find((n) => n.name === toChain)?.kind;
   const out = tokensOn(toChain).find(({ token: t, asset }) =>
@@ -1275,11 +1282,13 @@ export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAdd
   if (kind === undefined || !out) return only;
   const mine = ownOn(kind);
   const receiverIs = mine === undefined ? 'unknown' : same(kind, mine, recipient) ? 'user' : 'someone_else';
+  // The user's own Sodax wallet on Sonic is nobody else, but not where they'd look for it either: no card says who gets it.
+  if (receiverIs === 'someone_else' && toChain === SODAX_HUB_DESTINATION.name && hubWallets.some((w) => eq(w, recipient))) return only;
   // Someone else named anywhere else in the call: never a card that says the user gets it.
   if (receiverIs !== 'someone_else' && stranger) return only;
   const from = family === 'stellar' ? 'Stellar' : MAINNET_DEMO_WITH_SONIC.evm[(a.network as { chainId: number }).chainId]?.name;
-  // A bridge delivers exactly what it takes, in the token's units on each network.
-  const got = 'swap' in route ? route.swap.minOutputAmount : (amount * 10n ** BigInt(out.asset.decimals)) / 10n ** BigInt(decimals);
+  // A bridge delivers exactly what it takes, in the token's units on each network; with a partner fee, the rest.
+  const got = 'swap' in route ? route.swap.minOutputAmount : route.bridge.fee ? route.bridge.fee.delivered : (amount * 10n ** BigInt(out.asset.decimals)) / 10n ** BigInt(decimals);
   return {
     ...only,
     route: {
@@ -1289,7 +1298,7 @@ export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAdd
       gets: { symbol: out.asset.symbol, decimals: out.asset.decimals, token: out.token, amount: got, atLeast: 'swap' in route },
       receiver: recipient,
       receiverIs,
-      fee: 'swap' in route ? (route.swap.fee?.amount ?? null) : null,
+      fee: ('swap' in route ? route.swap.fee : route.bridge.fee)?.amount ?? null,
     },
   };
 }

@@ -6,22 +6,24 @@
 // Pure, and never throws: a part that can't be read names nobody, and says nothing about the others. It decides
 // nothing and binds nothing; the window compares each address with the user's own (mainnet-demo.ts demoSodaxView).
 import { type AbiType, type AbiValue, decodeAbiParameters, parseFunctionSignature } from './decode/abi.ts';
+import { STRKEY_VERSION, encodeStrKey } from './addresses.ts';
 import { from0xHex, toHex } from './bytes.ts';
 import { SODAX_HUB_ASSETS } from './sodax-hub-assets.ts';
 import { SODAX_BRIDGE_VAULTS, SODAX_HUB_DESTINATION, SODAX_NETWORKS } from './sodax-networks.ts';
-import { ERC20_TRANSFER, HUB_CALLS, SODAX, SODAX_CREATE_INTENT, SODAX_SPOKE_TRANSFER, addressOf, bytesOf, decodeOr, ownRecipient, reading, uintOf, unknownCall } from './sodax-deposit.ts';
+import { ERC20_APPROVE, ERC20_TRANSFER, HUB_CALLS, SODAX, SODAX_CREATE_INTENT, SODAX_SPOKE_TRANSFER, addressOf, bytesOf, decodeOr, ownRecipient, reading, uintOf, unknownCall } from './sodax-deposit.ts';
 
 export interface SodaxPayee {
   /** Where the address is: a network's own, or `hub`, Sonic, where a user also has Sodax wallets. */
   readonly at: 'hub' | 'evm' | 'stellar' | 'solana' | 'sui';
   readonly address: string;
+  /** Only named for a fee: how much, in feeUnits. Whether that is a fee or most of the money, the window decides. */
+  readonly fee?: bigint;
 }
 
-/** What the call takes: an amount beside which a fee is small or most of it. */
-export interface SodaxSpent {
-  readonly amount: bigint;
-  readonly decimals: number;
-}
+/** A bridge vault's token, which Sodax's SDK pays a bridge's partner fee in, has 18 decimals whatever it holds. */
+const FEE_DECIMALS = 18;
+/** `amount` of a token with `decimals` in the units every fee is given in: 18 decimals, the most a listed token has. */
+export const feeUnits = (amount: bigint, decimals: number): bigint => amount * 10n ** BigInt(FEE_DECIMALS - decimals);
 
 const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
@@ -33,11 +35,18 @@ function named(read: () => readonly SodaxPayee[]): readonly SodaxPayee[] {
 
 /** `hex` as an address on the network with relay id `relayId`. */
 function onNetwork(relayId: bigint, hex: string): SodaxPayee {
-  if (relayId === BigInt(SODAX_HUB_DESTINATION.relayChainId)) return { at: 'hub', address: ownRecipient(hex, 'evm', 'shown') };
+  if (relayId === BigInt(SODAX_HUB_DESTINATION.relayChainId)) return onHub(hex);
   const kind = SODAX_NETWORKS.find((n) => BigInt(n.relayChainId) === relayId)?.kind ?? unknownCall('a network Journear doesn’t list');
+  if (kind === 'evm') return { at: kind, address: evmAddress(hex) };
+  if (kind === 'stellar' && from0xHex(hex).length === 40 && hex.toLowerCase().startsWith(STELLAR_CONTRACT_PREFIX)) return { at: kind, address: encodeStrKey(STRKEY_VERSION.contract, from0xHex(hex).subarray(8)) };
   return { at: kind, address: ownRecipient(hex, kind, 'shown') };
 }
-const onHub = (address: string): SodaxPayee => ({ at: 'hub', address: ownRecipient(address, 'evm', 'shown') });
+const onHub = (address: string): SodaxPayee => ({ at: 'hub', address: evmAddress(address) });
+
+/** The first 8 bytes of an SCV_ADDRESS holding a contract: type 18, contract. */
+const STELLAR_CONTRACT_PREFIX = '0x0000001200000001';
+/** An EVM address, as its 20 bytes or as a word (12 zero bytes before them). */
+const evmAddress = (hex: string): string => ownRecipient(/^0x0{24}[0-9a-f]{40}$/iu.test(hex) ? `0x${hex.slice(26)}` : hex, 'evm', 'shown');
 
 // ---- an intent ----
 
@@ -74,14 +83,11 @@ function decoded(types: readonly AbiType[], data: Uint8Array): AbiValue[] {
   }
 }
 
-/** Half or more of what the call takes: no longer a fee beside a swap or bridge, but where the money goes. */
-const takesMost = (fee: bigint, spent: bigint): boolean => fee > 0n && fee * 2n >= spent;
-
 /**
  * Who a swap's intent names: where it pays out, whoever its delivery data names, its creator (who can cancel it), the
- * address a refund goes to, and the receiver of a fee that takes most of it.
+ * address a refund goes to, and the receiver of each fee, in the input token's `decimals`.
  */
-export function intentPayees(items: readonly AbiValue[], spent: SodaxSpent): readonly SodaxPayee[] {
+export function intentPayees(items: readonly AbiValue[], decimals: number): readonly SodaxPayee[] {
   const entries = (type: number) => intentEntries(from0xHex(bytesOf(items[13]))).filter((e) => e.type === type);
   return [
     ...named(() => [onNetwork(uintOf(items[9]), bytesOf(items[11]))]),
@@ -91,8 +97,7 @@ export function intentPayees(items: readonly AbiValue[], spent: SodaxSpent): rea
     ...named(() =>
       entries(INTENT_DATA_FEE)
         .map((e) => feeEntryOf(e.data))
-        .filter((f) => takesMost(f.amount, spent.amount))
-        .map((f) => onHub(f.receiver)),
+        .map((f) => ({ ...onHub(f.receiver), fee: feeUnits(f.amount, decimals) })),
     ),
   ];
 }
@@ -102,22 +107,28 @@ export function intentPayees(items: readonly AbiValue[], spent: SodaxSpent): rea
 const ERC20_TRANSFER_FROM = parseFunctionSignature('transferFrom(address,address,uint256)');
 /** Wrapped S's own: how Sodax's SDK pays S out on Sonic. */
 const WITHDRAW_TO = parseFunctionSignature('withdrawTo(address,uint256)');
-/** A bridge vault's token, which Sodax's SDK pays a bridge's partner fee in, has 18 decimals whatever it holds. */
-const VAULT_DECIMALS = 18;
+const WRAPPED_S = '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38';
+/** The hub contracts of Sodax's a call may let take a token: its intents contract and its vaults. */
+const SODAX_SPENDERS: readonly string[] = [SODAX.intents, ...SODAX_BRIDGE_VAULTS.map((v) => v.vault)];
 
-/** Who a list of hub calls (a deposit's `data`, or a `route`'s from Sonic) names, each call read on its own. */
-export function hubCallPayees(calls: readonly AbiValue[], spent: SodaxSpent): readonly SodaxPayee[] {
-  return calls.flatMap((c) => named(() => callPayees(c, spent)));
+/**
+ * Who a list of hub calls (a deposit's `data`, or a `route`'s from Sonic) names, each call read on its own; `decimals`
+ * are the spent token's, which a swap's fee is in.
+ */
+export function hubCallPayees(calls: readonly AbiValue[], decimals: number): readonly SodaxPayee[] {
+  return calls.flatMap((c) => named(() => callPayees(c, calls, decimals)));
 }
 
-function callPayees(call: AbiValue, spent: SodaxSpent): readonly SodaxPayee[] {
+function callPayees(call: AbiValue, list: readonly AbiValue[], decimals: number): readonly SodaxPayee[] {
   if (call.kind !== 'tuple') return [];
   const target = addressOf(call.items[0]);
+  // The hub's coin sent with no call. Wrapped S gives the sender its token for it.
+  if (bytesOf(call.items[2]) === '0x') return uintOf(call.items[1]) > 0n && !eq(target, WRAPPED_S) ? [onHub(target)] : [];
   const data = from0xHex(bytesOf(call.items[2]));
   const args = (of: typeof ERC20_TRANSFER): AbiValue[] | null => (`0x${toHex(data.subarray(0, 4))}` === of.selector ? decodeOr(of, data, 'a hub call that doesn’t decode') : null);
   if (eq(target, SODAX.intents)) {
     const intent = args(SODAX_CREATE_INTENT)?.[0];
-    return intent?.kind === 'tuple' ? intentPayees(intent.items, spent) : [];
+    return intent?.kind === 'tuple' ? intentPayees(intent.items, decimals) : [];
   }
   if (eq(target, SODAX.bridge.hubAssetManager)) {
     const out = args(SODAX_SPOKE_TRANSFER);
@@ -127,21 +138,29 @@ function callPayees(call: AbiValue, spent: SodaxSpent): readonly SodaxPayee[] {
     const relayId = SODAX_NETWORKS.find((n) => n.id === network)?.relayChainId ?? unknownCall('a token Journear doesn’t list');
     return [onNetwork(BigInt(relayId), bytesOf(out[1]))];
   }
+  const allowed = args(ERC20_APPROVE);
+  if (allowed) {
+    const spender = addressOf(allowed[0]);
+    // A contract the same list calls takes the token to do its work (Sodax's other products): what that is, is
+    // unread, not a payment. Anyone else may simply take it.
+    const works = SODAX_SPENDERS.some((s) => eq(s, spender)) || list.some((c) => c.kind === 'tuple' && c.items[0]?.kind === 'address' && eq(c.items[0].value, spender));
+    return works || uintOf(allowed[1]) === 0n ? [] : [onHub(spender)];
+  }
   const moved = args(ERC20_TRANSFER) ?? args(WITHDRAW_TO) ?? args(ERC20_TRANSFER_FROM)?.slice(1);
   if (!moved) return [];
   // A bridge's partner fee is a transfer of the vault's own token; every other transfer is a payment.
-  const fee = SODAX_BRIDGE_VAULTS.some((v) => eq(v.vault, target));
-  return fee && !takesMost(uintOf(moved[1]), spent.amount * 10n ** BigInt(VAULT_DECIMALS - spent.decimals)) ? [] : [onHub(addressOf(moved[0]))];
+  const to = onHub(addressOf(moved[0]));
+  return [SODAX_BRIDGE_VAULTS.some((v) => eq(v.vault, target)) ? { ...to, fee: uintOf(moved[1]) } : to];
 }
 
 /** Who a deposit names: the Sodax wallet it is credited to (`to`), then whoever its hub calls (`data`) do. */
-export function depositPayees(to: string, data: string, spent: SodaxSpent): readonly SodaxPayee[] {
+export function depositPayees(to: string, data: string, decimals: number): readonly SodaxPayee[] {
   const hex = (h: string): string => (h.startsWith('0x') ? h : `0x${h}`);
   return [
     ...named(() => [onHub(hex(to))]),
     ...named(() => {
       const [calls] = decodeAbiParameters(HUB_CALLS, from0xHex(hex(data)));
-      return calls?.kind === 'array' ? hubCallPayees(calls.items, spent) : [];
+      return calls?.kind === 'array' ? hubCallPayees(calls.items, decimals) : [];
     }),
   ];
 }

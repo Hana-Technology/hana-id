@@ -5270,8 +5270,7 @@ export class Vault {
     // when the receiver isn't the user's own wallet.
     const demoRead = demo && mainnetDemo && (subject.chain === 'evm' || subject.chain === 'stellar') ? assessMainnetDemo(subject, mainnetDemo.nowMs, mainnetDemo.prices, { wallets: signingAddresses }, undefined, undefined, mainnetDemoConfig(mainnetDemo.sonic)) : null;
     const demoSodax = demoRead?.ok ? demoRead.sodax : undefined;
-    const demoPaysOn = demoSodax?.pays.find((p) => p.at === 'solana' || p.at === 'sui')?.at ?? subject.chain;
-    const ownAddresses = demoSodax ? demoOwnAddresses(signingAddresses, demoPaysOn) : this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
+    const ownAddresses = demoSodax ? demoOwnAddresses(signingAddresses, demoSodax.pays.some((p) => p.at === 'solana' || p.at === 'sui')) : this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
     // M6g: a Solana deposit is shown only with the wide form and its details: without the wide form (the window's own
     // reading couldn't bind the receivers) it is refused here, before any popup.
     if (solanaDeposit && (ownAddresses.wide === null || ownAddresses.sodaxData === undefined)) throw solanaReload();

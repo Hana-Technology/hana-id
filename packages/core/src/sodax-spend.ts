@@ -56,7 +56,7 @@ const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase(
 export function sodaxEvmDepositSpend<A extends SodaxListedAsset>(tx: DecodedEvmTx, chainId: number, listing: SodaxAssetListing<A, A>): SodaxSpend<A> | SodaxUnread {
   return reading(() => {
     const { asset, native, token, amount, extraNativeValue, to, data } = evmDepositSpend(tx, chainId, listing);
-    return { kind: 'spend', asset, token: native ? null : token, amount, extraNativeValue, pays: depositPayees(to, data, { amount, decimals: asset.decimals }) };
+    return { kind: 'spend', asset, token: native ? null : token, amount, extraNativeValue, pays: depositPayees(to, data, asset.decimals) };
   });
 }
 
@@ -71,7 +71,7 @@ export function sodaxStellarDepositSpend<A extends SodaxListedAsset>(tx: Stellar
     const call = op.hostFunction;
     const { asset, contract, amount, to, data } = stellarDepositSpend(call, signer, listing);
     checkDepositAuth(op.auth, call, contract, signer, call.contract, amount);
-    return { kind: 'spend', asset, token: contract === listing.stellar.native.assetContract ? null : contract, amount, extraNativeValue: 0n, pays: depositPayees(to, data, { amount, decimals: asset.decimals }) };
+    return { kind: 'spend', asset, token: contract === listing.stellar.native.assetContract ? null : contract, amount, extraNativeValue: 0n, pays: depositPayees(to, data, asset.decimals) };
   });
 }
 
@@ -87,10 +87,10 @@ export function sodaxSonicIntentSpend<H extends SodaxListedAsset>(tx: DecodedEvm
     const relayId = uintOf(items[9]);
     const toNetwork = SODAX_NETWORKS.find((n) => BigInt(n.relayChainId) === relayId) ?? null;
     // S goes with the transaction, so its value is exactly what leaves.
-    if (eq(token, ZERO_ADDRESS)) return { kind: 'spend', asset: hub.native, token: null, amount: tx.value, extraNativeValue: 0n, toNetwork, pays: intentPayees(items, { amount: tx.value, decimals: hub.native.decimals }) };
+    if (eq(token, ZERO_ADDRESS)) return { kind: 'spend', asset: hub.native, token: null, amount: tx.value, extraNativeValue: 0n, toNetwork, pays: intentPayees(items, hub.native.decimals) };
     const asset = tokenOf(ownTokens(hub), token);
     const amount = uintOf(items[4]) + intentFee(from0xHex(bytesOf(items[13])));
-    return { kind: 'spend', asset, token, amount, extraNativeValue: tx.value, toNetwork, pays: intentPayees(items, { amount, decimals: asset.decimals }) };
+    return { kind: 'spend', asset, token, amount, extraNativeValue: tx.value, toNetwork, pays: intentPayees(items, asset.decimals) };
   });
 }
 
@@ -123,7 +123,7 @@ export function sodaxSonicRouteSpend<H extends SodaxListedAsset>(tx: DecodedEvmT
     if (!pulls.every((p) => eq(p.token, first.token))) return unknownCall('a bridge that takes more than one token');
     const data = tx.data.toLowerCase();
     const amount = pulls.reduce((sum, p) => sum + p.amount, 0n);
-    return { kind: 'spend', token: first.token, asset: first.asset, amount, extraNativeValue: tx.value, pays: hubCallPayees(calls.items, { amount, decimals: first.asset.decimals }), toHeldNetwork: SOLANA_SUI_HUB_ASSETS.some((a) => data.includes(a)) };
+    return { kind: 'spend', token: first.token, asset: first.asset, amount, extraNativeValue: tx.value, pays: hubCallPayees(calls.items, first.asset.decimals), toHeldNetwork: SOLANA_SUI_HUB_ASSETS.some((a) => data.includes(a)) };
   });
 }
 

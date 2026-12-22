@@ -4,13 +4,14 @@
 // (startApprovePage) reading the bytes itself. Every network the mainnet demo signs on, a swap and a bridge, and every
 // place in the call that can name a stranger. The requests are the SDK's own (core's fixtures), remade for the
 // session's addresses and changed in one place each.
-import { STELLAR_MAINNET_PASSPHRASE, checksumEvmAddress } from '@hana-id/core';
+import { STELLAR_MAINNET_PASSPHRASE, checksumEvmAddress, parseSolanaAddress, solanaAddress } from '@hana-id/core';
 import { sodaxHubWalletOf, sodaxSonicRouterWallet } from '@hana-id/core/mainnet-demo';
 import type { PreviewRun, PreviewSource } from '@hana-id/core/evm-preview';
 import { StrKey, xdr } from '@stellar/stellar-base';
 import { type Hex, concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters } from 'viem';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import FROM_SONIC_BRIDGES from '../../../core/test/fixtures/sodax-sonic-bridge-sdk-built.json' with { type: 'json' };
+import { SODAX_BRIDGE_VAULTS } from '../../../core/src/sodax-networks.ts';
 import FROM_SONIC_SWAPS from '../../../core/test/fixtures/sodax-sonic-sdk-built.json' with { type: 'json' };
 import TO_SONIC_BRIDGES from '../../../core/test/fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import TO_SONIC_SWAPS from '../../../core/test/fixtures/sodax-sonic-payouts.json' with { type: 'json' };
@@ -20,7 +21,7 @@ import { startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { FakeWindow as PageWin, asWindow, remoteWindow, resetDom } from './helpers.ts';
 import { evmTx } from '../vault/chains.ts';
-import { Browser, ENV, type FakeWindow, type Google, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from '../vault/harness.ts';
+import { Browser, ENV, type FakeWindow, type Google, SOLANA_RPC, SOLANA_RPC_FALLBACK, SUI_GRAPHQL, SUI_GRAPHQL_FALLBACK, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from '../vault/harness.ts';
 
 const NOW = Date.UTC(2026, 10, 10);
 const RPC = (name: string) => Object.freeze({ rpc: `https://${name}-a.example`, rpcFallback: `https://${name}-b.example.net` });
@@ -54,6 +55,7 @@ const INTENT = parseAbi([
   'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data))',
 ]);
 const TOKEN = parseAbi(['function transfer(address to, uint256 amount)', 'function transferFrom(address from, address to, uint256 amount)']);
+const APPROVE = parseAbi(['function approve(address spender, uint256 amount)']);
 
 const CHAIN_ID = { Base: 8453, Arbitrum: 42161, Sonic: 146 } as const;
 const hubWallet = (from: Source, u: User): string =>
@@ -139,6 +141,21 @@ const bridgeFee = (from: Source, share: bigint) => (calls: HubCall[]): HubCall[]
   const whole = 10n ** 18n * (from === 'Sonic' ? 5n : 1n);
   return [...calls.slice(0, at), [calls[at]![0], 0n, encodeFunctionData({ abi: TOKEN, functionName: 'transfer', args: [PARTNER_FEE, (whole * share) / 100n] })], ...calls.slice(at)];
 };
+/** The same as the SDK builds it: the withdrawal is the rest, and what is delivered is that in whole units, rounded down. */
+const bridgeFeeTaken = (c: Captured, from: Source, fee18: bigint, to: Hex = PARTNER_FEE) => (calls: HubCall[]): HubCall[] => {
+  const [withdraw, pay] = calls.slice(-2) as [HubCall, HubCall];
+  const vault = parseAbi(['function withdraw(address asset, uint256 amount)']);
+  const [asset, all] = decodeFunctionData({ abi: vault, data: withdraw[2] }).args;
+  const rest = all - fee18;
+  const down = (whole: bigint): bigint => rest / (all / whole);
+  const paid: Hex = /→ Sonic/u.test(c.name)
+    ? (([user, whole]) => encodeFunctionData({ abi: TOKEN, functionName: 'transfer', args: [user as Hex, down(whole as bigint)] }))(decodeFunctionData({ abi: TOKEN, data: pay[2] }).args)
+    : (([token, user, whole, extra]) => encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [token, user, down(whole), extra] }))(decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: pay[2] }).args);
+  return [...calls.slice(0, -2), sendVault(withdraw[0], to, fee18), [withdraw[0], 0n, encodeFunctionData({ abi: vault, functionName: 'withdraw', args: [asset, rest] })], [pay[0], 0n, paid]];
+};
+/** All a bridge of these fixtures moves, in the vault's token. */
+const WHOLE = (from: Source): bigint => 10n ** 18n * (from === 'Sonic' ? 5n : 1n);
+const sendVault = (vault: Hex, to: Hex, amount: bigint): HubCall => [vault, 0n, encodeFunctionData({ abi: TOKEN, functionName: 'transfer', args: [to, amount] })];
 const swapFee = (share: bigint): Change => ({ intent: (i) => ({ inputAmount: i.inputAmount - (i.inputAmount * share) / 100n, data: feeEntry((i.inputAmount * share) / 100n, PARTNER_FEE) }) });
 
 /** What the window must say: the red line with this whole address, the red "can't check" line, the amber fee line, or none. */
@@ -177,11 +194,35 @@ for (const from of SOURCES) {
       add('a small partner fee, the rest to the user', from, c, { intent: (i) => ({ inputAmount: (i.inputAmount * 999n) / 1000n, data: feeEntry(i.inputAmount / 1000n, PARTNER_FEE) }) }, 'none', 'You get');
       add('a partner fee of 49%', from, c, swapFee(49n), { fee: '49' }, 'You get');
       add('a partner fee of 60%', from, c, swapFee(60n), { someoneElse: PARTNER_FEE });
+      // Up to all of it: then the swap itself is of nothing.
+      const feeTo = (share: bigint, to: (u: User) => string): Change => ({ intent: (i, u) => ({ inputAmount: i.inputAmount - (i.inputAmount * share) / 100n, data: feeEntry((i.inputAmount * share) / 100n, to(u)) }) });
+      add('a partner fee of 99%', from, c, feeTo(99n, () => PARTNER_FEE), { someoneElse: PARTNER_FEE });
+      add('a partner fee of 100%', from, c, feeTo(100n, () => PARTNER_FEE), { someoneElse: PARTNER_FEE });
+      add('a fee of 99% to the user’s own Sodax wallet', from, c, feeTo(99n, (u) => hubWallet(from, u)), { fee: '99' }, 'You get');
+      add('a fee of 100% to the user’s own Sodax wallet', from, c, feeTo(100n, (u) => hubWallet(from, u)), 'can’t check');
+      add('a swap of nothing, with no fee', from, c, { intent: () => ({ inputAmount: 0n }) }, 'can’t check');
+      add('two fees of 40% in one list', from, c, { intent: (i) => ({ inputAmount: i.inputAmount / 5n, data: listed(...[HOOK, PARTNER_FEE].map((to, n) => ({ dataType: 1, data: `0x${feeEntry((i.inputAmount * 2n) / 5n + BigInt(n), to).slice(4)}` as Hex }))) }) }, { someoneElse: PARTNER_FEE });
+      add('a stranger’s address written as 32 bytes', from, c, { intent: () => ({ dstChain: 30n, dstAddress: concatHex([`0x${'00'.repeat(12)}`, OTHER]) }) }, { someoneElse: OTHER });
+      add('the user’s own address written as 32 bytes', from, c, { intent: (_i, u) => ({ dstChain: 30n, dstAddress: concatHex([`0x${'00'.repeat(12)}`, u.evm as Hex]) }) }, 'can’t check');
+      add('a Stellar contract’s address', from, c, { intent: () => ({ dstChain: 27n, dstAddress: `0x0000001200000001${'ab'.repeat(32)}` }) }, { someoneElse: StrKey.encodeContract(Buffer.alloc(32, 0xab)) });
+      add('a network Journear doesn’t list', from, c, { intent: () => ({ dstChain: 9999n, dstAddress: OTHER }) }, 'can’t check');
       add('a delivery hook naming a stranger', from, c, { intent: () => ({ data: delivery(OTHER) }) }, /→ Stellar/u.test(c.name) ? 'can’t check' : { someoneElse: OTHER });
       add('paid to a hook’s contract, for the user', from, c, { intent: (_i, u) => ({ dstAddress: /→ Stellar/u.test(c.name) ? stellarBytes(OTHER_STELLAR) : HOOK, data: delivery(u.evm) }) }, { someoneElse: /→ Stellar/u.test(c.name) ? OTHER_STELLAR : HOOK });
       add('delivery data nobody can read, to the user', from, c, { intent: () => ({ data: '0x031234' }) }, 'can’t check');
     } else {
-      add('a partner fee of 1%, the rest to the user', from, c, { calls: bridgeFee(from, 1n) }, 'can’t check');
+      add('a partner fee of 1%, the rest to the user', from, c, { calls: bridgeFeeTaken(c, from, WHOLE(from) / 100n) }, 'none', 'You get');
+      add('a partner fee of 49%', from, c, { calls: bridgeFeeTaken(c, from, (WHOLE(from) * 49n) / 100n) }, { fee: '49' }, 'You get');
+      add('a partner fee of 1% that the payout ignores', from, c, { calls: bridgeFee(from, 1n) }, 'can’t check');
+      add('a partner fee of half', from, c, { calls: bridgeFeeTaken(c, from, WHOLE(from) / 2n) }, { someoneElse: PARTNER_FEE });
+      add('two fees of 1%', from, c, { calls: (calls) => [...calls.slice(0, -2), sendVault(calls.at(-2)![0], PARTNER_FEE, WHOLE(from) / 100n), ...bridgeFeeTaken(c, from, WHOLE(from) / 100n)(calls).slice(-3)] }, 'can’t check');
+      add('a partner fee of 1% and a stranger’s address', from, c, { calls: (calls) => deliverTo(c)(bridgeFeeTaken(c, from, WHOLE(from) / 100n)(calls)) }, paid, 'They get');
+      add('three transfers of 33% to one stranger', from, c, { calls: (calls) => [...calls.slice(0, -2), ...[0, 1, 2].map(() => sendVault(calls.at(-2)![0], PARTNER_FEE, (WHOLE(from) * 33n) / 100n)), ...calls.slice(-2)] }, { someoneElse: PARTNER_FEE });
+      add('three transfers of 33% to three strangers, the most to one', from, c, { calls: (calls) => [...calls.slice(0, -2), ...[HOOK, PARTNER_FEE, OTHER].map((to) => sendVault(calls.at(-2)![0], to, (WHOLE(from) * (to === PARTNER_FEE ? 34n : 33n)) / 100n)), ...calls.slice(-2)] }, { someoneElse: PARTNER_FEE });
+      add('two transfers of 24%, the rest unread', from, c, { calls: (calls) => [...calls.slice(0, -2), ...[0, 1].map(() => sendVault(calls.at(-2)![0], PARTNER_FEE, (WHOLE(from) * 24n) / 100n)), ...calls.slice(-2)] }, 'can’t check');
+      add('60% back to the user’s own Sodax wallet', from, c, { calls: (calls, u) => [...calls.slice(0, -2), sendVault(calls.at(-2)![0], hubWallet(from, u) as Hex, (WHOLE(from) * 60n) / 100n), ...calls.slice(-2)] }, 'can’t check');
+      add('a stranger let take the token on Sonic', from, c, { calls: (calls) => [...calls, [calls[0]![0], 0n, encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [OTHER, 1_000_000n] })]] }, { someoneElse: OTHER });
+      add('a contract let take the token, and called', from, c, { calls: (calls) => [...calls, [HOOK, 0n, '0x12345678'], [calls[0]![0], 0n, encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [HOOK, 1_000_000n] })]] }, 'can’t check');
+      add('S sent to a stranger on Sonic', from, c, { calls: (calls) => [...calls, [OTHER, 1n, '0x']] }, { someoneElse: OTHER });
       add('a partner fee of 60%', from, c, { calls: bridgeFee(from, 60n) }, { someoneElse: PARTNER_FEE });
     }
     // Two things wrong: the line that names who gets the money wins over the softer one.
@@ -200,6 +241,7 @@ for (const from of SOURCES) {
 for (const from of SPOKES) {
   const c = NAMES.swap[from];
   const their = hubWallet(from, THEM);
+  add('a deposit into a stranger’s Sodax wallet written as 32 bytes', from, c, { to: () => `0x${'00'.repeat(12)}${their.slice(2)}` }, { someoneElse: their });
   add('a plain deposit into a stranger’s Sodax wallet', from, c, { to: () => their, data: '0x' }, { someoneElse: their });
   add('calls nobody can read, from a stranger’s Sodax wallet', from, c, { to: () => their, data: '0x1234' }, { someoneElse: their });
   add('a plain deposit into the user’s own', from, c, { data: '0x' }, 'can’t check');
@@ -210,6 +252,9 @@ for (const from of SPOKES) {
       const off = sonic ? '' : ', Sonic off';
       add(`${kind} to a stranger on Sonic${off}`, from, s, paysOther(kind, s), { someoneElse: OTHER }, sonic ? 'They get' : null, sonic);
       if (kind === 'swap') add(`${kind} to a stranger’s Sodax wallet on Sonic${off}`, from, s, { intent: () => ({ dstAddress: their as Hex }) }, { someoneElse: their }, sonic ? 'They get' : null, sonic);
+      if (kind === 'swap')
+        for (const [whose, of] of [['', from], [' for Sonic', 'Sonic']] as const) add(`swap to the user’s own Sodax wallet${whose} on Sonic${off}`, from, s, { intent: (_i, u) => ({ dstAddress: hubWallet(of, u) as Hex }) }, 'can’t check', null, sonic);
+      else if (sonic) add('a partner fee of 1%, the rest to the user', from, s, { calls: bridgeFeeTaken(s, from, WHOLE(from) / 100n) }, 'none', 'You get');
       add(`${kind} to the user on Sonic${off}`, from, s, {}, sonic ? 'none' : 'can’t check', sonic ? 'You get' : null, sonic);
     }
   }
@@ -308,6 +353,36 @@ describe('a Sodax swap or bridge that isn’t the user’s: the window says so',
       await openWindow(popup, env, UNAVAILABLE);
       checkWindow(c);
     });
+  });
+
+  // The window is told every address of the user's on Solana and Sui, whichever the call names first.
+  it.each([
+    ['the user’s own Sui address, then a stranger on Solana', 'sui'],
+    ['the user’s own Solana address, then a stranger on Sui', 'solana'],
+  ] as const)('%s: the stranger is named', async (_name, mine) => {
+    const env: HanaEnv = Object.freeze({
+      ...SONIC_ON,
+      solana: { network: 'devnet' as const, rpc: SOLANA_RPC, rpcFallback: SOLANA_RPC_FALLBACK },
+      sui: { network: 'testnet' as const, graphql: SUI_GRAPHQL, graphqlFallback: SUI_GRAPHQL_FALLBACK },
+    });
+    const { t, user } = await session(env);
+    const own = user as User & { solana: string; sui: string };
+    const theirs = mine === 'sui' ? 'solana' : 'sui';
+    const asset = (network: string): Hex => SODAX_BRIDGE_VAULTS.flatMap((v) => v.members).find((m) => m.network === network)!.hubAsset as Hex;
+    const bytes = { sui: own.sui as Hex, solana: `0x${Buffer.from(parseSolanaAddress(own.solana)).toString('hex')}` as Hex };
+    const pay = (to: Hex, network: string, amount: bigint) => (calls: HubCall[]): HubCall => [calls.at(-1)![0], 0n, encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [asset(network), to, amount, '0x'] })];
+    const stranger = `0x${'07'.repeat(32)}` as Hex;
+    const [method, params] = requestOf('Base', NAMES.bridge.Base, user, { calls: (calls) => [pay(bytes[mine], mine, 1n)(calls), pay(stranger, theirs, 1_000_000n)(calls)] });
+    const reply = t.request(method, params);
+    await waitLauncher(t, 'Review in Journear Passport');
+    const popup = openApproval(t, { takes: true });
+    const m = await popup.next('hana:approve-request');
+    expect(m.ownAddresses).toEqual({ evm: own.evm, stellar: own.stellar, solana: own.solana, sui: own.sui });
+    await openWindow(popup, env, UNAVAILABLE);
+    expect(red()).toHaveLength(1);
+    expect(red()[0]!.endsWith(`To${theirs === 'sui' ? stranger : solanaAddress(Buffer.from(stranger.slice(2), 'hex'))}`), red()[0]).toBe(true);
+    answer(t, popup, m, false);
+    await reply;
   });
 
   // Whatever the test run finds, and with the reject-first build too, the line stays as it is, once.

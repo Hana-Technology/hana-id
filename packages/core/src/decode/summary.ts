@@ -316,7 +316,7 @@ export interface DemoSodaxView {
     /** The partner fee, part of what is sent. */
     readonly fee: bigint | null;
   } | null;
-  /** The first address the call names as paid or credited that isn't the user's own; null when there is none to name. */
+  /** An address the call names as paid or credited that isn't the user's own; null when there is none to name. */
   readonly paysOther: string | null;
 }
 

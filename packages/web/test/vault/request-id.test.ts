@@ -44,7 +44,7 @@ describe('an error from an API answer carries its request ID', () => {
     const browser = new Browser();
     browser.backend.overrides.set('/v1/login', () => refusal(401, 'invalid_token', UUID));
     const t = await tab(browser);
-    expect((await login(t, g)).reply.error).toEqual({ code: 'token_invalid', message: 'The Google token was refused', data: { api: '401 invalid_token', requestId: UUID } });
+    expect((await login(t, g)).reply.error).toEqual({ code: 'token_invalid', message: 'The sign-in token was refused', data: { api: '401 invalid_token', requestId: UUID } });
   });
 
   it('a not-executed /v1/login resent once and refused again: api_unavailable with the second answer’s ID', async () => {
@@ -176,7 +176,7 @@ describe('an SDK before the field', () => {
       const b2 = new Browser();
       b2.backend.overrides.set('/v1/login', () => refusal(401, 'invalid_token', UUID));
       const t2 = await tab(b2, { sdk });
-      expect((await login(t2, g)).reply.error).toEqual({ code: 'token_invalid', message: 'The Google token was refused', data: { api: '401 invalid_token' } });
+      expect((await login(t2, g)).reply.error).toEqual({ code: 'token_invalid', message: 'The sign-in token was refused', data: { api: '401 invalid_token' } });
     });
   }
 

@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+// @ts-expect-error plain JavaScript, no types (as in verify.test.ts)
+import { workspacePackages } from '../verify.mjs';
 
 type Step = { id?: string; uses?: string; with?: Record<string, unknown>; if?: string; run?: string; env?: Record<string, unknown> };
 type Job = { strategy?: { 'fail-fast'?: unknown; matrix?: Record<string, unknown> }; needs?: unknown; if?: string; 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
@@ -146,46 +148,83 @@ describe('ci.yml', () => {
     for (const { id, s } of uploads) expect(s.if, id).toMatch(/^failure\(\)/u);
   });
 
-  it('runs Playwright as one job per browser, side by side, none cancelling the others (2026-12-21)', () => {
+  it('runs Playwright as one job per browser and quarter, side by side, none cancelling the others (D1203, D1224)', () => {
     const pw = w.jobs?.playwright;
     expect(pw?.needs).toBe('changes');
     expect(pw?.if).toBe("needs.changes.outputs.e2e == 'true'");
     expect(pw?.strategy?.['fail-fast']).toBe(false);
-    expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}' });
-    // Each browser alone, with time for the install, the build and a retry on a 4-vCPU runner, under the hour cap.
-    expect(pw?.['timeout-minutes']).toBe(55);
+    expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}', shard: [1, 2, 3, 4] });
+    expect(pw?.['timeout-minutes']).toBe(40);
     const runs = (pw?.steps ?? []).map((s) => s.run ?? '');
     expect(runs).toContain('pnpm exec playwright install --with-deps "$BROWSER"');
-    expect(runs).toContain('pnpm run e2e --forbid-only --project "$BROWSER"');
+    // Every quarter of `[1, 2, 3, 4]` out of 4: together the whole suite.
+    expect(runs).toContain('pnpm run e2e --forbid-only --project "$BROWSER" --shard "$SHARD/4"');
+    expect((pw?.steps ?? []).find((s) => s.run?.includes('$SHARD'))?.env?.SHARD).toBe('${{ matrix.shard }}');
     for (const s of pw?.steps ?? []) if (s.run?.includes('$BROWSER')) expect(s.env?.BROWSER, s.run).toBe('${{ matrix.browser }}');
-    // upload-artifact refuses a name another job of the run already used: one per browser and attempt.
+    // upload-artifact refuses a name another job of the run already used: one per browser, quarter and attempt.
     const upload = (pw?.steps ?? []).find((s) => s.uses?.startsWith('actions/upload-artifact@'));
-    expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}');
+    expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.run_attempt }}');
   });
 
-  it('runs every package’s tests and both anvil lanes whatever fails, and still fails the job (2026-12-22)', () => {
+  /** The TypeScript job's matrix: one part without `packages` (the typecheck and the anvil lanes), then the test groups. */
+  const parts = (w.jobs?.typescript?.strategy?.matrix?.include ?? []) as { part: string; packages?: string }[];
+
+  it('tests every workspace package that has a `test` script in exactly one group, a new package too (D1224)', () => {
+    const all = workspacePackages() as { name: string; dir: string }[];
+    const tested = all.filter(({ dir }) => (JSON.parse(readFileSync(join(repoRoot, dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts?.test !== undefined).map((p) => p.name);
+    expect(tested.length).toBeGreaterThan(20);
+    const groups = parts.filter((p) => p.packages !== undefined).map((p) => {
+      const filters = p.packages!.split(' ').map((f) => {
+        // Whole package names only, so what pnpm selects can be told here: no pattern, folder, `...` or git range.
+        const m = /^--filter=(!?)(@hana-id\/[a-z0-9-]+)$/u.exec(f);
+        expect(m, f).not.toBeNull();
+        expect(all.map((x) => x.name), `${f} names no package`).toContain(m![2]);
+        return { not: m![1] === '!', name: m![2]! };
+      });
+      const named = filters.map((f) => f.name);
+      // pnpm: only exclusions select every other package; a group never mixes the two.
+      expect(new Set(filters.map((f) => f.not)).size, p.packages).toBe(1);
+      return { part: p.part, exclusive: filters[0]!.not, has: (name: string) => named.includes(name) !== filters[0]!.not };
+    });
+    for (const name of [...tested, '@hana-id/a-new-package']) expect(groups.filter((g) => g.has(name)).map((g) => g.part), name).toHaveLength(1);
+    expect(groups.filter((g) => g.exclusive)).toHaveLength(1);
+  });
+
+  it('typechecks, runs both anvil lanes and every group’s tests whatever fails, and still fails the job (2026-12-22, D1224)', () => {
     const ts = w.jobs?.typescript;
     const all = ts?.steps ?? [];
-    const runs = all.map((s) => s.run ?? '');
+    expect(ts?.strategy?.['fail-fast']).toBe(false);
+    expect(Object.keys(ts?.strategy?.matrix ?? {})).toEqual(['include']);
+    expect(parts.filter((p) => p.packages === undefined)).toHaveLength(1);
+    const step = (run: string) => all.find((s) => s.run === run);
+    expect(step('pnpm install --frozen-lockfile')).toEqual({ id: 'install', run: 'pnpm install --frozen-lockfile' });
+    expect(step('pnpm -r typecheck')?.if).toBe('${{ !matrix.packages }}');
     // `--no-bail`: pnpm goes on to the other packages after one fails, and exits non-zero at the end.
-    expect(runs).toContain('pnpm -r --no-bail test');
-    expect(runs).not.toContain('pnpm -r test');
-    expect(all.find((s) => s.run === 'pnpm install --frozen-lockfile')?.id).toBe('install');
-    // After a failed step too, never after a failed install or in a cancelled run. No `continue-on-error` and no
-    // `|| true`: a failed step fails the job.
-    const lanes = all.filter((s) => /^pnpm (-r --no-bail test|--filter @hana-id\/(api|core) run test:anvil)$/u.test(s.run ?? ''));
-    expect(lanes).toHaveLength(3);
-    for (const s of lanes) expect(s.if, s.run).toBe("${{ !cancelled() && steps.install.outcome == 'success' }}");
+    expect(step('pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test')).toEqual({
+      if: '${{ matrix.packages }}', run: 'pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test', env: { PACKAGES: '${{ matrix.packages }}' },
+    });
+    // After a failed typecheck too, never after a failed install or in a cancelled run.
+    for (const p of ['api', 'core']) expect(step(`pnpm --filter @hana-id/${p} run test:anvil`)?.if, p).toBe("${{ !cancelled() && steps.install.outcome == 'success' && !matrix.packages }}");
+    // No `continue-on-error` and no `|| true`: a failed step fails the job.
     for (const s of all) {
       expect((s as Record<string, unknown>)['continue-on-error'], s.run).toBeUndefined();
       expect(s.run ?? '', s.run).not.toMatch(/\|\|\s*(true|:)/u);
     }
-    // The order: install, typecheck, the tests, then the anvil lanes.
-    const at = (run: string) => runs.indexOf(run);
-    expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('pnpm -r typecheck'));
-    expect(at('pnpm -r typecheck')).toBeLessThan(at('pnpm -r --no-bail test'));
-    expect(at('pnpm -r --no-bail test')).toBeLessThan(at('pnpm --filter @hana-id/api run test:anvil'));
-    expect(ts?.['timeout-minutes']).toBe(45);
+    expect(ts?.['timeout-minutes']).toBe(30);
+  });
+
+  it('runs every sandbox test file in exactly one part, and the API’s sandbox tests beside the one that builds the stamps wasm (D1224)', () => {
+    const e2e = w.jobs?.e2e;
+    expect(e2e?.strategy?.['fail-fast']).toBe(false);
+    const include = (e2e?.strategy?.matrix?.include ?? []) as { part: string; targets: string; api?: boolean }[];
+    const targets = include.flatMap((p) => [...p.targets.matchAll(/--test (\S+)/gu)].map((m) => m[1]));
+    const testFiles = readdirSync(join(repoRoot, 'contracts', 'integration-tests', 'tests')).filter((f) => f.endsWith('.rs')).map((f) => f.slice(0, -3));
+    expect(targets.sort()).toEqual(testFiles.sort());
+    expect(include.filter((p) => p.targets.includes('--lib'))).toHaveLength(1);
+    const run = (e2e?.steps ?? []).find((s) => s.run?.startsWith('cargo test'));
+    expect(run).toEqual({ run: 'cargo test --locked $TARGETS -- --test-threads=8', env: { TARGETS: '${{ matrix.targets }}' } });
+    expect(include.filter((p) => p.api).map((p) => p.targets.includes('--test stamps'))).toEqual([true]);
+    expect((e2e?.steps ?? []).find((s) => s.run === 'pnpm --filter @hana-id/api run test:sandbox')?.if).toBe('${{ matrix.api }}');
   });
 
   it('cancels a superseded run of the same PR, never a run on a pushed branch', () => {

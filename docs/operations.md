@@ -892,6 +892,19 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
    `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
 
+   **Pages that open an app without Google: the API and both page Workers before the first such app.** The usual order
+   (the API, then `deploy:pages`: the vault, then the sign-in pages) is safe for every app with Google, whose messages
+   are unchanged. For an app without Google each piece must be this build:
+   - *A sign-in window older than the vault* ignores a message without a Google client and stops after 15 s ("didn't
+     answer"). `deploy:pages` puts the vault out first, so this holds between its two deploys. Don't create an app
+     without Google, or switch one to email alone, before `deploy-check <env>` shows both page Workers on the build.
+   - *An older vault* refuses such an app (`api_unavailable`), as before.
+   - *An API older than the pages* answers an app that lists Google and lost its client as if it had none, and the
+     pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
+     these pages are out.
+   - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
+     together with the sign-in pages.
+
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
    network its name in `rpcFallbackSpareOperators` at the same place). Check first that the new endpoint answers a
@@ -4435,7 +4448,7 @@ loopback port with `--base-fee 10000000 --slots-in-an-epoch 4`, so `safe` is hea
 also on failure). Without `anvil` and `cast` on the PATH every test skips and says why; `HANA_ANVIL_REQUIRED=1` makes
 that a failure. `pnpm verify` runs it (required) when the change touches sponsorship code (`EVM_SPONSOR_INPUTS` in
 `scripts/verify.mjs`: the handlers, the relayer, core's `evm-sponsor`, the delegate, the migrations, the lane itself)
-and anvil is installed, and always under `--full`; CI's TypeScript job (which installs Foundry) runs it too.
+and anvil is installed, and always under `--full`; CI's `TypeScript (typecheck, anvil lanes)` job (which installs Foundry) runs it too.
 
 What it checks, each on chain (receipts, logs, account code, both nonces, balances) and in the service's records
 (audit row, billing record, budgets, the relayer's verdict at confirmed depth, the reconciler):
@@ -4711,9 +4724,10 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
-  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
-  fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (6.81
+  million on Sepolia, whose reads also ask for the slot number; 8.8 million on an Arbitrum chain; the engine's whole
+  round in one request: a cap between about 23.5 and 30.2 million, on Sepolia
+  23.6 and 30.4, fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
   three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
@@ -4730,8 +4744,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
-- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way, in a simulated block like the
-  engine's. A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way (the engine's own,
+  `SLOT_READER_CODE`), in a simulated block like the engine's. On Sepolia the engine reads it in every run too, so a
+  provider that fails here gives no preview at all (`unavailable (malformed)` in the lines below). A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
   where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
   fails), and `slot number: ok, not on this chain (its blocks have none,
   and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic
@@ -5196,7 +5211,9 @@ is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; 
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
-limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+limit and its source in a comment, before it can be a candidate; it gets the `slotNumbers` mark only once its upgrade
+with slot numbers (EIP-7843) is live and the probe's `slot number` line shows one on both endpoints, because a marked
+chain whose blocks have none gives no previews at all): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
 or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
 altogether. In order, each step a person's:
 
@@ -5428,7 +5445,7 @@ dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) run
 id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
 which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
-TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
+`TypeScript (typecheck, anvil lanes)` job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
@@ -6196,7 +6213,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written, or not within 1 s (blocked storage, a stuck IndexedDB, a very busy device), or another tab signed in at the same moment | the sign-in only waits for the email check, about 1 s later than one that waits from the start. Once on a busy device or with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
@@ -12043,8 +12060,8 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
    It prints `google,email` for the app.
 
-   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
-   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   Both, although the test signs in by email only: the scope is shared with apps that have Google, and a wallet page from
+   before "Pages that open an app without Google" (above) refuses the settings of an app without it. Trouble there: the sign-in window closes after about a second with
    "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
@@ -15522,6 +15539,54 @@ Warm stage split: create = checks 0.2 s + relay 2.2 s (chain ~0.6 s); derive = r
 sandbox with the mock MPC, not yet on testnet: ≈ 20.5 Tgas in the signer's receipt and 22–23 Tgas in all with a
 Google token (`docs/contract-interface.md` "Gas of the email login calls" and "Upgrades"; 100 Tgas attached).
 
+### The email issuer's step times
+
+Where a slow Google sign-in's email check spends its time. Run this, then sign in:
+
+```sh
+corepack pnpm --dir apps/email-issuer exec wrangler tail <emailIssuer.cloudflare.workerName> --format json --search google-match
+```
+
+**A tail event can carry the user's IP address: read it on the screen, don't save or share the output.** The line
+itself holds no address, person or token, so it is what to copy. `--search google-record` and
+`--search /v1/email/verify` show the other two requests that carry times. The `request` line, with made-up numbers:
+
+```json
+{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":1057,"phases":{"limit":44,"app":45,"scope":238,"keys":60,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
+```
+
+| Look at | Means |
+|---|---|
+| `latencyMs` against the browser's `matchRtt` | the difference is what the issuer never sees: the network, a preflight, and the Worker starting |
+| `limit` | the per-IP limiter object: tens of ms awake, more when it was asleep or new |
+| `app` | the lookup in the API (a service binding and one D1 read), the API Worker's start included |
+| `scope`, `config` | NEAR `get_scope` and `get_config`; about 0 when the instance read them in the last 60 s. `config` adds up two reads when a link is possible: the second is always fresh |
+| `keys` | Google's public keys; about 0 when the instance holds them (1 hour) |
+| `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
+| `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
+| `sign` | only when a token was made: in practice its D1 write |
+| `firstInInstance` true | the first timed request of this Worker instance: usually nothing was cached yet |
+| `scopeCached` false | `get_scope` was read from NEAR |
+| `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
+
+**What overlaps in `google-match`.** The order is `limit`, `app`, `scope`, `config`, `keys`, then the larger of
+`tokeninfo` and `userinfo`, then the larger of `hint` and `identities`, then a second `config` and `sign` for a link.
+Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
+when the app allows Journear's shared Google clients (otherwise it runs beside what follows, and is missing from the
+line if it had not finished). In `google-record`, `config` always runs beside `scope`.
+
+**What the numbers can't show.** Inside a Worker the clock stands still while code runs and moves only when an answer
+from outside arrives. So:
+
+- Our own computing (checking a signature, signing, hashing) reads 0 where it happens. It is counted in the next step
+  that waits for something, and is lost when nothing waits after it.
+- A step that needed nothing from outside reads 0: "held", not "not done".
+- The Worker's own start is before the clock begins. `firstInInstance` hints at it but doesn't measure it.
+- Waits with no name are only in `latencyMs`: reading the request's body, a link ticket, preparing a code for an
+  address Google doesn't host and, in `verify`, the challenge and mailbox objects (most of its trips).
+
+Nothing is switched on: the fields are there from the first issuer deploy that carries them.
+
 ## Common failures
 
 | Symptom | Cause | Fix |
@@ -15562,7 +15627,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
 | `vault_unavailable` on a partner page (`data.reason`) | `csp_frame_src`: the page's CSP; `no_answer` (after one retry, about 3 s; `data.origin` is the page's origin: compare it with the app's origins in force, D427): the vault page refused the frame (origin not in force, key unknown or suspended, wrong env build) or its script didn't run; `frame_timeout` / `ready_timeout`: network or cold Workers, often right after a deploy (D262) | fix the origin or CSP; for timeouts, reload, and check the `vault_page` and `/v1/vault/unlock` latencies in the request log |
 | A login's `app` stage takes seconds (`pk_test_` timings) | the `GET /v1/app` the vault asked after `ready` was still out: `appServer*` say whether the API (D1, the registry views) or the network took the time (D261) | look at the `/v1/app` request log line's `phases` and `colo`; a stalled RPC view now fails after 8 s (every view, logins included) and `/v1/app` is asked once more |
-| `409 no_google_client` on `/v1/app` | scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
+| `409 no_google_client` on `/v1/app` | the app lists Google (with email on or not), and its scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
 | `admin`: "No wrangler config in apps/api" | `wrangler.jsonc` missing | `corepack pnpm --filter @hana-id/api run gen <env>` |
 | `admin user:*`: "No wrangler config in apps/email-issuer" | the issuer's `wrangler.jsonc` missing (local D1 only) | `corepack pnpm --filter @hana-id/email-issuer gen <env> --d1-id <issuer uuid>` |
 | `admin user:* --remote`: "No Cloudflare credentials" | not logged in to wrangler, and no `CLOUDFLARE_API_TOKEN` | `corepack pnpm --dir apps/email-issuer exec wrangler login` |
@@ -16065,10 +16130,10 @@ login on your machine and no token.
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
   near build non-reproducible-wasm` for `hana-signer`, `hana-guestbook` and `hana-stamps`; the EVM delegate (`forge
   fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, Foundry 1.5.1 from its
-  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r --no-bail test`
-  (every package's tests whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
+  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, every package's tests
+  in four jobs side by side (whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
-  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
+  beside the typecheck, required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser and quarter of the suite, side by side, D1203, D1224); sandbox e2e in two jobs
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
   usual duration are in the table under "What runs when" below. A newer push to the same PR cancels the run it
@@ -16132,23 +16197,51 @@ login on your machine and no token.
   `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
   usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
   holds a file, so the package selection its tests ask for takes less than half the time it did.
+- **CI names the tests close to their time limit** (2026-12-22, `scripts/vitest-slow.mjs`): a test that uses most of
+  its limit passes until a runner is slow, then fails as "Test timed out". On GitHub Actions (`GITHUB_ACTIONS=true`,
+  set by GitHub; nothing in `ci.yml`), every vitest config's `verifyRetry()` adds a reporter that compares each finished
+  test's time with its own limit. At 60% or more the test gets a warning on the run's page (the 5 nearest to their
+  limit of each vitest run; GitHub shows ten a step) and a line in its job's summary ("Slow tests: <package>", at most
+  50 a vitest run, the nearest to its limit first). It never fails a run, and local runs and `pnpm verify` print
+  nothing new. What to do with a named test: split it, move its set-up into a hook, or, when its time is one real wait
+  or process start, give it a longer limit with the reason beside it (the bullet above).
+  - vitest counts a test's `beforeEach` and `afterEach` in its time, though each hook has its own limit, so a test
+    with a long hook can be named while its own part is short. Hooks themselves are not checked: vitest gives a
+    reporter no hook times.
+  - A test that waits on purpose for 60% or more of its limit goes in `WAITS_ON_PURPOSE` in that file, with why; the
+    list is empty today. `scripts/test/vitest-slow.test.ts` fails when an entry names no test, and when a vitest
+    upgrade no longer gives a reporter each test's limit (it reads vitest's internal `task.timeout`).
+  - The warning is written `##[warning …]`, not `::warning …::`: GitHub's runner reads `::` only at the start of a
+    line, and `pnpm -r` puts the package's name before each line when packages run side by side. For the same reason
+    vitest's own `::error` lines from such a step are in the log only, not on the run's page.
 - **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
   that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
   render already shows the change in force (the clock has passed it) one step before its effect sends the request, so
   a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
   first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
   (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
-- **The TypeScript job runs every package's tests, whatever fails** (2026-12-22): `pnpm -r --no-bail test`. Without
+- **CI's long jobs run in parallel parts** (D1224, 2026-12-22), so a run takes about 10 min when runners are free
+  (a run on `next` took 32 to 50 before). A plain `strategy.matrix`, `fail-fast` off, in `ci.yml`:
+  - `TypeScript (…)`: the typecheck with the two anvil lanes, and four groups of packages: `api`; `core`; `web` and
+    `scripts`; all the others. The last group is written as "every package but those four" (`--filter=!…`), so a new
+    package is tested without a change to CI. `scripts/test/workflows.test.ts` fails unless every workspace package
+    with a `test` script is in exactly one group. To move a package out of the last group, name it in another group
+    and exclude it in the last. Two packages run at a time (`--workspace-concurrency=2`), each with vitest's 3 workers
+    on the runner's 4 cores; four at a time was 12 workers and made tests wait past their time limits.
+  - `Playwright (<browser> <n>/4)`: Playwright's `--shard`.
+  - `Sandbox e2e (…)`: `e2e` and `governance`; then the other test files and the API's `test:sandbox`. They no longer
+    wait for the contract job. A new file in `contracts/integration-tests/tests/` must be added to one of the two
+    (`targets`); the same test fails until it is.
+  - **The limit is 20 jobs at once** for the whole organisation (GitHub's free plan). A run with everything is 25 jobs
+    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer (2026-12-22, with four other runs: a PR's run took 14
+    min, some of its jobs waiting up to 7). The Rust cache of the two sandbox jobs is one, saved by the second.
+- **Every package's tests run, whatever fails** (2026-12-22): `pnpm -r … --no-bail test` in each group. Without
   `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
-  the rest (run 50926539523: one chance failure in `packages/email`, and most packages' tests never finished). With
-  it pnpm runs every package, lists each failed one under "Summary: N fails, M passes" at the end of the step's log,
-  and exits non-zero (checked with pnpm 11.3.0 on a four-package workspace with two failing packages: exit 1, all four
-  ran; exit 0 when all pass). The tests and the two anvil lanes also run after a failed step before them (`if: ${{
-  !cancelled() && steps.install.outcome == 'success' }}`: not after a failed install, not in a cancelled run), and a
-  failed step still fails the job: no `continue-on-error`. So a failed run now takes as long as a green one (the test
-  step 22 to 27 min, the job 26 to 32 min on 2026-12-21, under its 45-minute limit). Locally `pnpm -r test` still
-  stops at the first failed package; add `--no-bail` to see them all. `scripts/test/workflows.test.ts` holds the
-  step's shape.
+  the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
+  passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
+  after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
+  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
   short: three letters turn up in 55 characters of base64url about once in 5,000 runs (`packages/email`'s sealed
@@ -16232,8 +16325,8 @@ login on your machine and no token.
        `disabled_manually`).
     4. A first run, everything on `next`: `gh workflow run CI -R Hana-Technology/hana-id --ref next` (a manual run runs
        every job and all three browsers). `gh run list -R Hana-Technology/hana-id --workflow ci.yml --limit 1` gives
-       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 35-60 min wall clock: the
-       sandbox e2e waits for the contract job, each browser's Playwright job about 20-35 min. If every job fails within
+       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 10 min when runners
+       are free (D1224), longer when other runs share the 20 jobs. If every job fails within
        seconds with no steps run and a note about billing or a spending limit, it is the $0 stop budget (above): untick
        "stop usage", keep the alerts, re-run, and tell the assistant.
     5. Then tell the assistant the run id. It reads the results without changing anything:
@@ -16241,10 +16334,10 @@ login on your machine and no token.
        `gh run view <id> -R Hana-Technology/hana-id --log-failed` (the failed steps' logs only),
        `gh run view <id> -R Hana-Technology/hana-id --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`
        (each job's duration, to set the timeouts from), and for a Playwright failure the report artifact:
-       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<attempt>` (kept 3 days). It
+       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<quarter>-<attempt>` (kept 3 days). It
        fixes what failed in a PR into `next`; that PR's own run then checks the fix (Chromium only on a PR, so a
        WebKit or Firefox fix is confirmed by the push after the merge, or by another manual run). A job that ran out
-       of time is split further (Playwright: `--shard`), not given more than the 60-minute cap.
+       of time is split further (D1224), not given more than the 60-minute cap.
     The first runs' known risks (none of them could be checked without a runner, 2026-12-21): the jobs' durations on
     a 4-vCPU runner (only the 2026-11-04 runs, with far fewer tests, were measured: Playwright 13 min for all three
     browsers, TypeScript 10 min, sandbox e2e 21 min); Linux-only and timing failures in the Playwright suite (it has
@@ -16295,6 +16388,13 @@ login on your machine and no token.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
     more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
     browsers on every runner.
+    The Signature stamp's Continue that opened no window, on Linux WebKit only (`stamps.spec.ts`, runs 50826122783 and
+    50966119484; fixed in `fix/ci-webkit-stamps`), was a click on a moving page. A notice came in above the passport in
+    the same render as Continue and pushed it down 66 px; the browser scrolls a scrolled page back for that (scroll
+    anchoring), at once on macOS, but in both traces only during the click, so the button (44 px high) was no longer
+    under the pointer. No window opened and nothing was signed. The site no longer sends that notice, and the test
+    checks that the passport stays where it is. When a click "is done" in a trace and nothing happened, compare the
+    page's scroll position in the snapshots before and after it.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the
@@ -16542,6 +16642,13 @@ login on your machine and no token.
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,
     `window-leaves.test.ts`).
+    An e2e test that says a Google sign-in goes ahead of google-match loads its page with a patient vault
+    (`patientVault` in `instant-signin-steps.ts`): there the vault's 1 s limit on this browser's store and its 300 ms
+    grace for the two NEAR providers are 60 s, because running out of either makes the sign-in wait, which is right for
+    a user and says nothing about the order the test checks. A test whose next sign-in needs the linked sign-in's
+    remembered word waits until the store has it (`waitWordRemembered`): it is written after login() resolved and after
+    the wallet's record (2026-12-22, `signin-no-email-wait.spec.ts`: a store write over 1 s at a load of 97). The
+    limits themselves are tested on the vault's own suite (`member-ahead.test.ts`, `match-not-awaited.test.ts`).
   - **One retry for a failing test (D985).** A test that fails gets one more try. A test that passes on it doesn't fail
     the run, but the step's result says `pass (N passed only on a retry)` and the run ends with a block every line of
     which starts with `!!!`, headed `PASSED ONLY ON A RETRY`, naming each such test and its step. Each one is a flaky
@@ -16835,33 +16942,33 @@ login on your machine and no token.
   and has no skip switch of its own. It runs the `--quick` tier only: the default tier before a merge stays the rule.
 - What runs when (D383, D857). Minutes are free while the repository is public, but CI still runs only the jobs a
   change can affect, so a PR's checks come back quickly and a docs-only change skips the heavy jobs. The `changes` job
-  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are expected ones on
-  a standard 4-vCPU runner (the last runs before D387, 2026-11-04, plus what was added since); every job has a
+  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are measured on
+  a standard 4-vCPU runner (2026-12-22); every job has a
   `timeout-minutes`:
 
   | Job | Runs when | Usually | Timeout |
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
-  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
-  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
+  | gitleaks (history + rule self-test), dependency advisories, TypeScript (five jobs side by side: typecheck with the anvil lanes, and four groups of packages' tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories under 1 min; TypeScript 4–9 min each | 10, 10, 30 each |
+  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
-  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 10 min when runners are free | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
-  cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count
+  cancelled (a newer push to the same PR; on a branch, only a waiting run is replaced: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
   push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
-  kind) is caught on the merge that brought it. Each browser is its own job, `Playwright (<browser>)`, from the
+  kind) is caught on the merge that brought it. Each browser has its own four jobs, `Playwright (<browser> <n>/4)`, from the
   `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,
-  so one browser's failure doesn't cancel the others (D1203). On a CI runner the config uses 2 workers, one retry,
+  so one job's failure doesn't cancel the others (D1203, D1224). On a CI runner the config uses 2 workers, one retry,
   `failOnFlakyTests`, and gives the local stack 5 minutes to build and start (2 locally). D857's `ci.yml` has no `schedule`: GitHub runs one only from the
   default branch's copy (`develop`), and the pushes now cover what the nightly did; `develop` has carried that file
   since 2026-12-01, so nothing runs nightly. On a Playwright
   failure the run keeps the HTML report with the failed tests' traces as the artifact
-  `playwright-report-<browser>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
+  `playwright-report-<browser>-<quarter>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
   dropped (rerun the test locally for one). A new file the Rust tests read outside `contracts/` must be added to
   `RUST_EXTERNAL_INPUTS` in `scripts/ci-changes.mjs`; `scripts/test/ci-changes.test.ts` fails if a repo-root path read
   by the Rust tests is missing.

@@ -443,7 +443,10 @@ export function startStamps(deps: StampsDeps): StampsApp {
   c.on('launcher', ({ visible: shown, label, clickable }) => {
     // D807: a collect whose approval now waits on the launcher shows its own Continue in the slot.
     if (working !== null) working = { ...working, waiting: shown && clickable };
-    if (shown && clickable) {
+    // The slot's own words and button are the hint then: a notice too would push the passport down the moment Continue
+    // appears, and a click on it could miss (WebKit scrolled the page back only during that click).
+    const inSlot = working?.waiting === true && route.kind === 'mine';
+    if (shown && clickable && !inSlot) {
       launcherNotice = `Click “${label}” on the Journear Passport button at the bottom right of the page to continue.`;
       notice = { kind: 'info', text: launcherNotice };
     } else if (launcherNotice !== null && notice?.text === launcherNotice) {

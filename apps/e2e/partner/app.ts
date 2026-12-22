@@ -237,6 +237,8 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
   linkAccount: (method: 'google' | 'email') => hana.linkAccount({ method }),
   revokeOtherDevices: () => hana.revokeOtherDevices(),
   identityToken: (maxAgeMs?: number) => hana.getIdentityToken(maxAgeMs === undefined ? {} : { maxAgeMs }),
+  // Email sharing (the app asks to see the person's email, on its own button).
+  emailSharing: () => hana.requestEmailSharing(),
   requestAutoApprove: () => hana.requestAutoApprove(),
   signRaw: (params: Parameters<typeof hana.signRaw>[0]) => hana.signRaw(params),
   stellarSignMessage: (message: string) => hana.stellar.signMessage(message),

@@ -74,6 +74,8 @@ interface Run {
   /** Resolves the relay read with any payload (an email token: batch 8b). */
   deliverPayload(make: (params: Record<string, unknown>) => Promise<RelayPayload>): Promise<void>;
   loginBodies: LoginBody[];
+  /** The key IDs asked of Google's keys, in order. */
+  jwksAsked: string[];
   /** What the injected Clipboard API was asked to write, in order (it is never read). */
   clipboardWrites: string[];
   /** Whether events count as user gestures from now on. */
@@ -87,6 +89,7 @@ function run(
     chain?: 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
     address?: string;
     config?: AppConfig;
+    getApp?: () => Promise<AppConfig>;
     loginPath?: string;
     gesture?: boolean;
     sessionExpiresAtMs?: number;
@@ -95,6 +98,8 @@ function run(
     /** The second provider's get_identity (D263), when it differs from the first's; `null`: no second provider. */
     secondIdentity?: ((provider: string, sub: string) => Record<string, unknown> | undefined) | null;
     emailKeys?: { kid: string; n: string; e: string }[];
+    /** The scope the chain says the email client belongs to (default: this one). */
+    emailScope?: string;
     /** Raw `get_issuer_keys` / `get_self_issued` answers (W-L2), instead of the ones made from `emailKeys`. */
     rawEmailViews?: { keys?: unknown; policy?: unknown };
     /** The Clipboard API (default: one that records each write); null: the browser has none. */
@@ -114,7 +119,7 @@ function run(
   let resolveRead: (v: RelayReadResponse | null) => void = () => {};
   const loginBodies: LoginBody[] = [];
   const api = {
-    getApp: vi.fn(async () => o.config ?? appConfig()),
+    getApp: vi.fn(o.getApp ?? (async () => o.config ?? appConfig())),
     emailPreview: vi.fn(async () => 'unused@example.com'),
     writeRelay: vi.fn(),
     readRelay: vi.fn(
@@ -135,7 +140,7 @@ function run(
     async (method: string, args: unknown): Promise<unknown> => {
       const a = args as { provider: string; sub: string; scope_id: string; aud: string };
       if (method === 'get_identity') return identity?.(a.provider, a.sub) ?? { key: identityKeyHex(a.scope_id, a.provider, a.sub), status: 'own', opened: true, account_epoch: 0 };
-      if (method === 'scope_for_client') return SCOPE;
+      if (method === 'scope_for_client') return o.emailScope ?? SCOPE;
       if (method === 'get_issuer_keys') return o.rawEmailViews && 'keys' in o.rawEmailViews ? o.rawEmailViews.keys : (o.emailKeys ?? null);
       if (method === 'get_self_issued') {
         if (o.rawEmailViews && 'policy' in o.rawEmailViews) return o.rawEmailViews.policy;
@@ -154,13 +159,17 @@ function run(
   let gesture = o.gesture ?? true;
   let focus = true;
   const clipboardWrites: string[] = [];
+  const jwksAsked: string[] = [];
   const clipboard = o.clipboard === undefined ? { writeText: vi.fn(async (t: string) => void clipboardWrites.push(t)) } : o.clipboard;
   const page = startExportPage({
     win,
     env: o.env ?? ENV,
     api,
     near,
-    jwks: async (kid) => (kid === signer.jwk.kid ? signer.jwk : null),
+    jwks: async (kid) => {
+      jwksAsked.push(kid);
+      return kid === signer.jwk.kid ? signer.jwk : null;
+    },
     sleep: async () => {},
     isGesture: () => gesture,
     clipboard,
@@ -192,6 +201,7 @@ function run(
     api: api as never,
     page,
     loginBodies,
+    jwksAsked,
     clipboardWrites,
     setGesture(v) {
       gesture = v;
@@ -266,7 +276,7 @@ function continueToReveal(): ReturnType<typeof revealControls> {
 /** Context accepted → click → child hello → auth-params sent. */
 async function signIn(r: Run): Promise<void> {
   await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-  click(button(/Sign in with Google/u));
+  click(button(/Sign in again to continue/u));
   await vi.waitFor(() => expect(r.win.opened).toHaveLength(1));
   // The window opens the child before any await and answers its (repeated) hello once its session is ready.
   expect(r.win.opened).toHaveLength(1);
@@ -526,6 +536,75 @@ describe('/export resolves the path through get_identity (batch 7) and takes an 
     });
     expect(await r.page.settled).toBe('confirm');
     expect(r.loginBodies[0]?.jwt.startsWith('{"payload":')).toBe(true);
+  });
+
+  describe('an app without Google (its settings list email alone)', () => {
+    const emailOnlyApp = () => appConfig({ google: null, loginMethods: ['email'], email: { aud: `email:${SCOPE}` } });
+
+    it('says a code will be sent, offers the child email alone, and exports the email wallet', async () => {
+      const issuer = await emailIssuerSigner();
+      const r = run({ env: EMAIL_ENV, config: emailOnlyApp(), address: addressFor('stellar', E_PATH), loginPath: E_PATH, emailKeys: [issuer.chainKey] });
+      await vi.waitFor(() => expect(r.page.state).toBe('ready'));
+      expect(pageText()).toContain('To be sure it’s you, enter a new code sent to your email.');
+      expect(pageText()).not.toMatch(/google/iu);
+      await signInAgain(r);
+      expect(parseWindowMessage(r.child.received[0], ['hana:auth-params'])).toMatchObject({ clientId: null, mode: null, methods: ['email'] });
+      await r.deliverPayload(async (p) => {
+        const now = Math.floor(Date.now() / 1000);
+        return { idToken: await issuer.token({ iss: EMAIL_ENV.emailIss, aud: `email:${SCOPE}`, sub: E_SUB, iat: now, exp: now + 600, nonce: p.nonce, jti: 'j' }) };
+      });
+      expect(await r.page.settled).toBe('confirm');
+      expect(pageText()).not.toMatch(/google/iu);
+    });
+
+    it('refuses a Google token, however good, before /v1/login', async () => {
+      const r = run({ env: EMAIL_ENV, config: emailOnlyApp() });
+      await signInAgain(r);
+      await r.deliver();
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('token_invalid');
+      expect(r.api.login).not.toHaveBeenCalled();
+      expect(r.jwksAsked).toEqual([]);
+      expect(pageText()).not.toMatch(/google/iu);
+    });
+
+    it('an email client the chain gives to another scope: config_mismatch, nothing sent to /v1/login', async () => {
+      const issuer = await emailIssuerSigner();
+      const r = run({ env: EMAIL_ENV, config: emailOnlyApp(), address: addressFor('stellar', E_PATH), loginPath: E_PATH, emailKeys: [issuer.chainKey], emailScope: 'other' });
+      await signInAgain(r);
+      await r.deliverPayload(async (p) => {
+        const now = Math.floor(Date.now() / 1000);
+        return { idToken: await issuer.token({ iss: EMAIL_ENV.emailIss, aud: `email:${SCOPE}`, sub: E_SUB, iat: now, exp: now + 600, nonce: p.nonce, jti: 'j' }) };
+      });
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('config_mismatch');
+      expect(r.api.login).not.toHaveBeenCalled();
+    });
+
+    it('the API’s no_login_method says so, and never “try again”', async () => {
+      const r = run({ env: EMAIL_ENV, getApp: async () => Promise.reject(new ApiError(409, 'no_login_method', 'x', null, null)) });
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('login_method_unavailable');
+      expect(pageText()).toContain('This app has no way to sign in right now.');
+      expect(pageText()).not.toMatch(/try again/iu);
+    });
+
+    it('an odd error from the child is not called Google’s', async () => {
+      const r = run({ env: EMAIL_ENV, config: emailOnlyApp() });
+      await signInAgain(r);
+      await r.deliver({ error: 'access_denied' });
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('token_invalid');
+      expect(pageText()).not.toMatch(/google/iu);
+    });
+
+    it('with no email sign-in in this build there is nothing to sign in with: stopped before any window', async () => {
+      const r = run({ env: ENV, config: emailOnlyApp() });
+      expect(await r.page.settled).toBe('error');
+      expect(r.page.errorCode).toBe('login_method_unavailable');
+      expect(pageText()).toContain('This app has no way to sign in right now.');
+      expect(r.win.opened).toEqual([]);
+    });
   });
 
   it('an email token for another session (or without the chain’s key) is refused', async () => {
@@ -840,7 +919,7 @@ describe('/export', () => {
   it('refuses to start without a user gesture', async () => {
     const r = run({ gesture: false });
     await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-    click(button(/Sign in with Google/u));
+    click(button(/Sign in again to continue/u));
     await flush();
     expect(r.win.opened).toEqual([]);
   });
@@ -902,7 +981,7 @@ describe('/export', () => {
   it('answers auth-hello only from the child it opened, on authOrigin', async () => {
     const r = run();
     await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-    click(button(/Sign in with Google/u));
+    click(button(/Sign in again to continue/u));
     await vi.waitFor(() => expect(r.page.awaitingChild).toBe(true));
     r.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.authOrigin, remoteWindow());
     r.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.vaultOrigin, r.child);
@@ -921,7 +1000,7 @@ describe('/export', () => {
       const r = run();
       r.win.openResult = null;
       await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-      click(button(/Sign in with Google/u));
+      click(button(/Sign in again to continue/u));
       await vi.waitFor(() => expect(r.win.opened).toHaveLength(1));
       expect(pageText()).toContain('blocked');
       r.win.openResult = r.child;
@@ -942,7 +1021,7 @@ describe('/export', () => {
       const spy = vi.spyOn(crypto.subtle, 'generateKey').mockImplementation((() => Promise.reject(new DOMException('a platform message', name))) as typeof crypto.subtle.generateKey);
       const r = run();
       await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-      click(button(/Sign in with Google/u));
+      click(button(/Sign in again to continue/u));
       await vi.waitFor(() => expect(r.page.state).toBe('error'));
       expect(r.page.errorCode).toBe('derive_failed');
       expect(pageText()).toContain(text);
@@ -956,14 +1035,14 @@ describe('/export', () => {
   it('opens the child popup synchronously in the click, before any await', async () => {
     const r = run();
     await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-    click(button(/Sign in with Google/u));
+    click(button(/Sign in again to continue/u));
     expect(r.win.opened).toHaveLength(1);
   });
 
   it('offers a new attempt when the child popup is closed before it connects', async () => {
     const r = run();
     await vi.waitFor(() => expect(r.page.state).toBe('ready'));
-    click(button(/Sign in with Google/u));
+    click(button(/Sign in again to continue/u));
     await vi.waitFor(() => expect(r.page.awaitingChild).toBe(true));
     r.child.closed = true;
     await vi.waitFor(() => expect(r.page.state).toBe('ready'), { timeout: 3000 });

@@ -7,12 +7,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { summarizeApproval } from '../../src/decode/summary.ts';
 import type { DecodedEvmTx } from '../../src/decode/evm.ts';
 import { KNOWN_TOKENS, type KnownTokenList } from '../../src/known-tokens.ts';
-import { PERMIT2_ADDRESS } from '../../src/evm-preview/limits.ts';
-import { READER_HEADER_WORDS } from '../../src/evm-preview/reader.ts';
+import { PERMIT2_ADDRESS, READ_GAS } from '../../src/evm-preview/limits.ts';
+import { READER_HEADER_WORDS, SLOT_READER_CODE } from '../../src/evm-preview/reader.ts';
+import { fetchTransport } from '../../src/evm-preview/transport.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun, PreviewTransport } from '../../src/evm-preview/types.ts';
 import { previewKind, previewView, previewWanted } from '../../src/evm-preview/view.ts';
-import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain } from './lane.ts';
+import { COINBASE, LISTED_EURC, LISTED_USDC, OTHER, SEPOLIA, SKIP, USER, at, type Chain, data, decodedByTheDecoder, startChain, withSlots } from './lane.ts';
 
 const ROUTER = at('router');
 const TOKEN_B = at('token-b');
@@ -358,6 +359,39 @@ describe.skipIf(SKIP !== null)('EVM preview engine on anvil', () => {
     };
     const run = await preview(await chain.tx(OTHER, '0x', 1n, { gas: 21_000n }), USER, [a, tampering]);
     expect(run).toEqual({ kind: 'disagree' });
+  });
+
+  describe('the slot number a contract reads (SLOTNUM), on a chain whose blocks have one', () => {
+    /** This node, reading `opcode` where the engine's code has SLOTNUM (lane.ts `withSlots`; the lane's own is NUMBER, right). */
+    const reading = (opcode: string, seen?: Parameters<typeof withSlots>[2]) => withSlots({ ...fetchTransport(chain.anvil.url), name: `local-${opcode}` }, opcode, seen);
+    const swap = () => chain.tx(ROUTER, data('Router', 'swap', [LISTED_USDC, 1_000n, TOKEN_B, 2_000n]));
+
+    it('the right one: the run every other test here has, in both rounds', async () => {
+      const run = await preview(await swap());
+      expect(changes(run)).toEqual({ [lc(LISTED_USDC)]: -1_000n, [lc(TOKEN_B)]: 2_000n });
+    });
+
+    it.each([['zero', '5f'], ['another number (the time)', '42']])('a wrong one from one provider is refused: %s', async (_, opcode) => {
+      const [a] = chain.transports();
+      expect(await preview(await swap(), USER, [a, reading(opcode)])).toEqual({ kind: 'unavailable', why: 'malformed' });
+    });
+
+    it('no such opcode (this anvil\'s own SLOTNUM): refused, and only that one call is lost, at no more than its gas', async () => {
+      const good: NonNullable<Parameters<typeof withSlots>[2]> = {};
+      const bad: NonNullable<Parameters<typeof withSlots>[2]> = {};
+      expect(await preview(await swap(), USER, [reading('43', good), reading(SLOT_READER_CODE.slice(2, 4), bad)])).toEqual({ kind: 'unavailable', why: 'malformed' });
+      for (const i of [0, 2]) {
+        const [g, x] = [good.last?.calls[i], bad.last?.calls[i]];
+        expect([g?.status, x?.status]).toEqual(['0x1', '0x1']);
+        // Everything before the last query's 4 words is the same; that query failed.
+        expect(x?.returnData.slice(0, -256)).toBe(g?.returnData.slice(0, -256));
+        expect(BigInt(`0x${g?.returnData.slice(-256, -192)}`)).toBe(1n);
+        expect(x?.returnData.slice(-256)).toBe('0'.repeat(256));
+        const lost = BigInt(x?.gasUsed ?? 0) - BigInt(g?.gasUsed ?? 0);
+        expect(lost).toBeGreaterThan(90_000n);
+        expect(lost).toBeLessThanOrEqual(BigInt(READ_GAS));
+      }
+    });
   });
 
   it('a provider that ignores an override (prevRandao zero inside the EVM) is refused', async () => {

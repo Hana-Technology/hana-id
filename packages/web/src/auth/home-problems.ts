@@ -13,7 +13,7 @@ export interface HomeProblem {
 
 export const UNREACHABLE = 'Passport Home is not reachable right now. Nothing on screen was lost. Try again in a moment.';
 const NOT_COVERED = 'Journear can’t open this wallet from here. If the app still runs, use the app itself.';
-const TOKEN_REFUSED = 'Journear couldn’t check your Google sign-in. Sign in again to retry.';
+const TOKEN_REFUSED = 'Journear couldn’t check your sign-in. Sign in again.';
 
 /** The sentence for a code: the API's refusals, and the codes the page itself gives to what it stops. */
 const PROBLEM_TEXT: Readonly<Record<string, string>> = Object.freeze({

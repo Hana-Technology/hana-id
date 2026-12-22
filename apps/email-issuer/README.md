@@ -99,6 +99,7 @@ alert it sends from its alarm (`DIRECTORY_READ_POLICY`, `DIRECTORY_ALERT_DELIVER
 | `src/domain.ts`, `src/ip.ts` | the recipient domain's cap (registrable domain, exempt consumer providers); IP subjects and their /24, /56, /48 prefixes |
 | `src/jws.ts`, `src/signer.ts`, `src/kms.ts` | JWS JSON minting with a self-check; the Worker-secret signer; the KMS adapter (aws4fetch) |
 | `src/sender.ts`, `src/sendgrid.ts`, `src/outbox.ts`, `src/mail.ts`, `src/labels.ts` | the sender interface, SendGrid v3, the `local*`-only outbox stub, the per-purpose mail texts: each a text part and a designed HTML part from `@hana-id/brand/email` (D670: no link in a code mail, the code never in the subject or the preview line, D671; one button in the link notice, unlock and confirm mails, D675; the env banner on testnet from `ENV_LABEL` and `NEAR_NETWORK`, and the logo from `FILES_ORIGIN`, D685, all written by `gen`; fixed headings and unlinked app names, D687; names breaking the app-name rule shown as "an app", D686, the rule refusing "Hana", "Journear" and "Passport Home", D765; the names "Journear Passport", "Journear" and "Passport Home" and the design system's look, D765) |
+| `src/log.ts`, `src/timing.ts` | the log line's named fields, and the step times on the `request` line of `google-match`, `google-record` and `verify` (`latencyMs`, `phases`, `firstInInstance`, `scopeCached`, `rpcFailover`; durations and yes/no only). How to read them: `docs/operations.md` "The email issuer's step times" |
 | `src/google.ts`, `src/chain.ts`, `src/apps.ts`, `src/access.ts`, `src/webhook.ts` | Google (ID token, tokeninfo, userinfo; the access token is never revoked, D265), NEAR views, the app lookup, Cloudflare Access, SendGrid's signed events |
 | `scripts/gen-contract-fixture.ts` | writes `contracts/hana-signer/src/issuer_tokens_fixture.json` (tokens from this code, for the contract's unit tests), deterministically from a public test seed; `scripts/test/gen-contract-fixture.test.ts` checks the committed file matches |
 | `migrations/0001_init.sql` | the issuer's D1: `email_issuance`, `email_hints`, `email_suppressions`, `email_admin_audit` |
@@ -126,6 +127,8 @@ The tests reach no network: Google, NEAR, SendGrid and KMS are fakes; the `API` 
 fetch); the RSA keys and HMAC keys are throwaway values made per run. `test/privacy.test.ts` greps every log line of
 every flow for the address, the code, the `sub`, the tokens and the secrets (google-record and the directory's failure
 line included), and checks that a verified address is in `user_emails` and no other table;
+`test/step-times.test.ts` the step times on a simulated clock (what each step holds, what still runs side by side, that
+nothing but named steps, whole milliseconds and true or false can be written);
 `test/sealed-email.test.ts` the sealed email (which answers carry it, what it opens to, never logged),
 `test/directory-verify.test.ts` covers which `verify` answers record, `test/google-record.test.ts` google-record and
 google-match's directory write, `test/directory.test.ts` the upserts in both arrival orders, `test/directory-rpc.test.ts`

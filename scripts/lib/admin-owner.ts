@@ -23,7 +23,8 @@ import { checkFunctionKey, signerFullAccessAllowed } from './deploy-plan.ts';
 import { fetchGoogleJwks, usableKeys } from './jwks.ts';
 import { type AccessKeyListEntry, describePermission, type NearRpc, TGAS } from './near.ts';
 import { registeredScopeId } from './admin-scope.ts';
-import { castVoteTx, describeOwnerCall, isOwnerMethod, type OwnerCall, type OwnerTxDeps, type OwnerTxOptions, sendOwnerCall } from './owner-tx.ts';
+import { RUN_REGISTER_AGAIN, namedScopeId, nextScopeId, staleScopeLine } from './admin-scope-id.ts';
+import { castVoteTx, describeOwnerCall, isOwnerMethod, type OwnerCall, type OwnerTxDeps, type OwnerTxOptions, sendOwnerCall, voteCommands } from './owner-tx.ts';
 import { approvers, type DaoProposal, decodeFunctionCall, decodeMemberChange, isOpen, policyProblems, recentProposals, type SputnikPolicy, votesNeeded } from './sputnik.ts';
 
 export const OWNER_DRY_RUN_LINE = 'Dry run: re-run with --yes to send.';
@@ -493,6 +494,13 @@ export async function ownerVoteCmd(m: Manifest, idText: string, args: Args, deps
   // rejection is always allowed.
   if (action === 'VoteApprove') {
     for (const c of decodeFunctionCall(p.kind) ?? []) {
+      // A scope registered with its email client names its own id: once another scope took that id, the vote would only
+      // fail, so it isn't cast and the proposal is to be rejected.
+      if (c.receiver === m.signer && c.method === 'admin_register_scope') {
+        const named = namedScopeId((c.args as { clients?: unknown } | null)?.clients);
+        const next = named === null ? null : await nextScopeId(deps.rpc, m.signer);
+        if (named !== next) throw new Error([staleScopeLine(named!, next!), ...rejectLines(m, dao, id, p, policy, member), RUN_REGISTER_AGAIN].join('\n'));
+      }
       if (c.receiver === m.signer && c.method === 'set_exit_clients') await assertExitListKeeps(m, (c.args as { clients?: unknown } | null)?.clients, args.list('retire-exit-client'), deps);
     }
   }
@@ -510,11 +518,24 @@ export async function ownerVoteCmd(m: Manifest, idText: string, args: Args, deps
     status === 'Approved'
       ? `#${id} approved and executed.`
       : status === 'Failed'
-        ? `#${id} reached the threshold but its call failed (status Failed).`
+        ? `#${id} reached the threshold but its call failed (status Failed).${reg && namedScopeId((reg as { clients?: unknown }).clients) ? ` Nothing was registered. ${RUN_REGISTER_AGAIN}` : ''}`
         : status === 'Rejected'
           ? `#${id} rejected: it will not execute (the proposer's bond is refunded).`
           : `#${id} is ${status}.`,
   );
+}
+
+/**
+ * How to reject an open proposal: rejecting needs as many votes as approving, and a member who voted can't vote again. So
+ * the commands of enough members who haven't, `member` first; or, with too few of them left, that it can be left alone.
+ */
+function rejectLines(m: Manifest, dao: string, id: number, p: DaoProposal, policy: SputnikPolicy, member: string): string[] {
+  const group = (policy.roles[0]?.kind as { Group?: string[] } | undefined)?.Group ?? [];
+  const votes = p.votes ?? {};
+  const missing = votesNeeded(policy.default_vote_policy.threshold, group.length) - Object.values(votes).filter((v) => v === 'Reject').length;
+  const free = [member, ...group.filter((a) => a !== member)].filter((a) => !votes[a]);
+  if (free.length < missing) return ['Too few members are left to reject this proposal. Leave it: it can’t register anything.'];
+  return [missing > 1 ? `Reject this proposal. It takes ${missing} members, one command each:` : 'Reject this proposal:', ...voteCommands(m, dao, id, free.slice(0, missing), 'VoteReject')];
 }
 
 export async function ownerProposalsCmd(m: Manifest, args: Args, deps: AdminOwnerDeps): Promise<void> {

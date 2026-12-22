@@ -189,6 +189,10 @@ network with it on is refused, and both `gen`s refuse it in a testnet env not na
 `sandbox-dev` (D1074, 2026-12-15). It changes no app by itself, and it must not go on before the env's contract is at
 layout v6: `docs/operations.md` "Longer sessions (up to 7 days): the switch and the order" has the order.
 
+`addGoogleToEmailOnly` (optional; D1228): `{ "enabled": true }` lets Google be added to an app that offers email alone (the
+API's var `ADD_GOOGLE_TO_EMAIL_ONLY = "on"`; the staff CLI reads the same switch). Absent or `false`: refused. Off in every
+env until a person gets one wallet whichever way they sign in, and that build is deployed there.
+
 `passkey` (optional, testnet only; passkey-spec.md piece 6, P5-a): `{ "rpId": "<host>" }`, the env's passkey domain,
 which must be exactly the host of `authOrigin` (never a parent name; a manifest without `authOrigin` is refused), and
 only beside `rpcFallback` (piece 6-1: the vault reads every passkey fact from two NEAR providers) and `emailIssuer`

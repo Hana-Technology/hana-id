@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { DatabaseSync as Sqlite } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CLOSING_WAIT_MS, COPY_PAGE, OLD_SERVER_MS, type OneWalletDeps, READY_AFTER_MS, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from '../lib/admin-one-wallet.ts';
+import { signInOfScopeSql } from '../lib/admin-sign-in.ts';
 import { createAppWrite } from '../lib/admin-sql.ts';
 import { newHotDb, seedHotApp } from './hot-db.ts';
 
@@ -370,8 +371,9 @@ describe('reset and status', () => {
   it("app:create marks a new scope as known to the check only while it is on, and never an existing scope", () => {
     const create = (n: number, scopeId: string, opts: { createScope: boolean; sharedWallet?: boolean; userIds?: 'app' }) => {
       const key = `pk_test_${'1'.repeat(20)}${n}`;
-      const app = { id: `app_new${n}`, name: 'New', orgId: 'org_legacy', scopeId, environment: 'test' as const, keyId: `key_new${n}`, publishableKey: key, plan: 'free', origins: [] };
-      run(api, createAppWrite(app, { ...opts, now: clock, actor: { id: 'cli:tester' } as never, requestId: `cli_create${n}` }).statements.join(';\n'));
+      const app = { id: `app_new${n}`, name: 'New', orgId: 'org_legacy', scopeId, environment: 'test' as const, keyId: `key_new${n}`, publishableKey: key, plan: 'free', loginMethods: 'google' as const, origins: [] };
+      const siblings = String(run(api, signInOfScopeSql(scopeId))[0]!.methods);
+      run(api, createAppWrite(app, { ...opts, siblings, now: clock, actor: { id: 'cli:tester' } as never, requestId: `cli_create${n}` }).statements.join(';\n'));
     };
     const known = () => (api.prepare('SELECT scope_id, how FROM one_wallet_scopes ORDER BY scope_id').all() as { scope_id: string; how: string }[]).map((r) => `${r.scope_id} ${r.how}`);
     ['off', 'report', 'closing'].forEach((st, i) => {

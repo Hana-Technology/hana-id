@@ -6,7 +6,7 @@
 // same app:create created).
 import { randomUUID } from 'node:crypto';
 import { userInfo } from 'node:os';
-import { type Environment, MAX_APP_ORIGINS, SHARED_SCOPE_TEST_ONLY, newId, newPublishableKey } from '@hana-id/console-core';
+import { type Environment, MAX_APP_ORIGINS, SHARED_SCOPE_TEST_ONLY, type SignInScope, newAppSignIn, newId, newPublishableKey, scopeLoginMethods } from '@hana-id/console-core';
 import { hanaOwnOrigins, type Manifest } from '@hana-id/env';
 import {
   type AppRow,
@@ -48,6 +48,7 @@ import {
   writeCommand,
 } from './admin-sql.ts';
 import { APP_USER_IDS_COLUMN_SQL, ONE_WALLET_TABLE_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint } from './admin-settings.ts';
+import { parseLoginMethodsArg, signInOfScopeSql } from './admin-sign-in.ts';
 import { type Args, CliError } from './cli.ts';
 import { newAppId } from './pk.ts';
 
@@ -83,7 +84,8 @@ export interface AppCmdDeps {
   /** Runs SQL on the env's D1 (local or remote) and returns the rows of every statement, concatenated. */
   d1: (statement: string) => Record<string, unknown>[];
   /** Whether the scope is registered on the env's signer. */
-  scopeOnChain: (scopeId: string) => Promise<boolean>;
+  /** The scope as the chain has it (its clients, shared login and waiting changes); null when it isn't registered. */
+  scopeOnChain: (scopeId: string) => Promise<SignInScope | null>;
   now: () => number;
   log: (line: string) => void;
   actor: CliActor;
@@ -177,6 +179,10 @@ function assertAssignedLongEnough(m: M, scope: Pick<ScopeRow, 'scope_id' | 'assi
 
 /**
  * app:create --org <org> --name <name> --scope <id> [--environment test|live] --origin <o>… [--plan free] [--shared-wallet]
+ *            [--login-methods google|email|google,email]
+ *
+ * The app's ways to sign in are those of the scope's other apps, and for a scope's first app what the scope takes on
+ * chain (console-core `newAppSignIn`); `--login-methods` states them, and is refused when it doesn't fit.
  *
  * `--shared-wallet` (D915 after PR 145's review): a new scope is created marked as shared by several partners' apps, in
  * the same write as its first row; an existing scope must already be marked. Test scopes only.
@@ -191,7 +197,9 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
   // D931: on a shared wallet an app is created with no web address (staff add them in the admin portal, four eyes).
   const origins = originArgs(args, true);
   const now = deps.now();
-  if (!(await deps.scopeOnChain(scopeId))) throw new Error(`Scope ${scopeId} is not registered on ${m.signer} (admin.ts ${m.name} scope:register …)`);
+  const askedMethods = parseLoginMethodsArg(args);
+  const onChain = await deps.scopeOnChain(scopeId);
+  if (!onChain) throw new Error(`Scope ${scopeId} is not registered on ${m.signer} (admin.ts ${m.name} scope:register …)`);
   await deps.requireC3Api();
   if (!deps.d1(planExistsSql(plan)).length) throw new Error(`No plan "${plan}" in ${where}`);
   const scope = (deps.d1(scopeSql(scopeId)) as unknown as ScopeRow[])[0];
@@ -215,6 +223,9 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
       throw new Error(`Scope ${scopeId} exists and isn't marked as shared: mark it from one of its apps in the admin portal ("Mark the scope as shared"), which checks their auto-approve policies`);
     }
   }
+  const siblings = String(deps.d1(signInOfScopeSql(scopeId))[0]?.methods ?? '[]');
+  const signIn = newAppSignIn({ asked: askedMethods, others: scopeLoginMethods(siblings), scopeId, scope: onChain });
+  if (!signIn.ok) throw new CliError(signIn.problem);
   const requestId = deps.ids.request();
   const app = {
     id: deps.ids.app(),
@@ -225,6 +236,7 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
     keyId: deps.ids.key(),
     publishableKey: deps.ids.publishableKey(environment),
     plan,
+    loginMethods: signIn.methods,
     origins: origins.map((origin) => ({ changeId: deps.ids.change(), origin })),
   };
   const userIdsColumn = Number(deps.d1(APP_USER_IDS_COLUMN_SQL)[0]?.n ?? 0) > 0;
@@ -236,11 +248,12 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
   if (!origins.length && !marked) throw new CliError('At least one --origin is required');
   const userIds = userIdsColumn ? (marked ? 'app' : 'scope') : undefined;
   const beforeOneWallet = !(Number(deps.d1(ONE_WALLET_TABLE_SQL)[0]?.n ?? 0) > 0);
-  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId, sharedWallet, ...(userIds ? { userIds } : {}), ...(beforeOneWallet ? { beforeOneWallet } : {}) }))) throw new Error(STALE_WRITE);
+  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId, siblings, sharedWallet, ...(userIds ? { userIds } : {}), ...(beforeOneWallet ? { beforeOneWallet } : {}) }))) throw new Error(STALE_WRITE);
   // D919: what the write gave the app, read back (the mark could have been set meanwhile).
   const ownIds = userIdsColumn && (deps.d1(appUserIdsSql(app.id))[0]?.user_ids ?? null) === 'app';
   deps.log(`${at(now)} Created app ${app.id} "${printable(name)}" (org ${orgId}, ${environment} scope ${scopeId}${scope ? '' : ', new'}${sharedWallet ? ', shared by several partners’ apps: no auto-approve' : ''}${ownIds ? ', its own User IDs' : ''}, plan ${plan}) in ${where}`);
   deps.log(`Publishable key: ${app.publishableKey}`);
+  deps.log(`Sign-in methods: ${app.loginMethods}`);
   deps.log(`Origins (staff proposals, not in force until announced${scope ? ' and appChangeDelayMs has passed' : '; the no_session waiver applies while the scope has no login'}):`);
   for (const o of app.origins) deps.log(`  ${o.changeId}  ${o.origin}`);
   for (const o of app.origins) deps.log(`  ${announceHint(m, o.changeId)}`);

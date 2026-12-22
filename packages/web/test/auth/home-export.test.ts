@@ -1584,7 +1584,7 @@ describe('refusals read as Hana’s own sentences', () => {
     [503, 'home_directory_unavailable', 'Passport Home is not reachable right now.'],
     [503, 'rate_limiter_unavailable', 'Passport Home is not reachable right now.'],
     [422, 'ckd_failed', 'Journear couldn’t open your wallet this time. Nothing was shown. Sign in again to retry.'],
-    [400, 'nonce_mismatch', 'Journear couldn’t check your Google sign-in. Sign in again to retry.'],
+    [400, 'nonce_mismatch', 'Journear couldn’t check your sign-in. Sign in again.'],
     [400, 'some_new_code', 'Something went wrong. Try again.'],
   ])('%i %s', async (status, code, sentence) => {
     const h = start({ login: () => refusal(status, code) });
@@ -2847,6 +2847,11 @@ describe('H10: email users (D463)', () => {
     // Both methods offered.
     expect(document.getElementById('home-sign-in')?.textContent).toBe('Continue with Google');
     expect(document.getElementById('home-sign-in-email')?.textContent).toBe('Continue with email');
+    // Two equal buttons, Google then email: the same look, neither the main one, and none focused for the person.
+    const buttons = [...document.querySelectorAll('button[id^="home-sign-in"]')];
+    expect(buttons.map((b) => [b.id, b.className])).toEqual([['home-sign-in', 'jp-provider'], ['home-sign-in-email', 'jp-provider']]);
+    expect(buttons).not.toContain(document.activeElement);
+    expect(document.getElementById('home-signed-out-how')?.textContent).toContain('Sign in the way you do in those apps.');
     await h.toAppByEmail('User@Example.com');
     expect(h.win.opened).toEqual([]);
     expect(issuer.starts).toHaveLength(1);

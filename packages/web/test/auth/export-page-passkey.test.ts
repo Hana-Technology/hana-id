@@ -680,7 +680,7 @@ describe('/export: every other wallet is as before', () => {
     await ready(r);
     expect(document.querySelector('#export-passkey-intro')).toBeNull();
     expect(text()).toContain('To be sure it’s you, sign in with Google again first.');
-    click(button(/^Sign in with Google to continue$/u));
+    click(button(/^Sign in again to continue$/u));
     expect(r.win.opened.map((w) => w.url)).toEqual([`${ENV.authOrigin}/login?mode=export`]);
     expect(r.device.calls).toEqual([]);
   });

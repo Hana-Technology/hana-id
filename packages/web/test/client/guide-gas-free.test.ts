@@ -74,8 +74,10 @@ describe('docs/integration.md "When sign-in doesn\'t finish"', () => {
   const vault = readFileSync(new URL('../../src/vault/login.ts', import.meta.url), 'utf8');
 
   it("names the login_cancelled reasons the vault sends, and link_remove's sentence is the SDK's", () => {
+    // Google's two reasons are with the rest of what only a Google app needs, in section 6.
+    const s6 = part('## 6. Google client: shared or your own', '## 7. App settings');
     for (const reason of ['popup_closed', 'link_remove', 'email_consent_declined', 'google_account_mismatch']) {
-      expect(s4).toContain(`\`${reason}\``);
+      expect(reason === 'popup_closed' || reason === 'link_remove' ? s4 : s6).toContain(`\`${reason}\``);
       expect(vault).toMatch(new RegExp(`'login_cancelled'[^\\n]*(?:reason: '${reason}'|\\{ reason \\})`, 'u'));
     }
     expect(vault).toContain("const reason = problem === 'declined' ? 'email_consent_declined' : 'google_account_mismatch';");

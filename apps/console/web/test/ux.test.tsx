@@ -589,8 +589,9 @@ describe('empty states and the app overview', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy client code' })));
     expect(writeText).toHaveBeenCalledWith(clientSnippet('pk_live_k9', 'sandbox-dev'));
     expect(String((writeText.mock.calls[0] as unknown[])[0])).toContain("environment: 'sandbox-dev',");
-    // The install step keeps the version placeholder (the console can't know which release Hana sent).
-    expect(screen.getByText('npm install ./hana-id-core-<version>.tgz ./hana-id-web-<version>.tgz')).toBeTruthy();
+    // The install step installs from npm by name: no version to fill in.
+    expect(screen.getByText('Install the packages from npm:')).toBeTruthy();
+    expect(screen.getByText('npm install @hana-id/core @hana-id/web')).toBeTruthy();
   });
 
   it('without a usable environment name, the snippet keeps the placeholder and says where the name comes from', async () => {

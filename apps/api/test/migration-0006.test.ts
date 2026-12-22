@@ -254,10 +254,11 @@ describe('0006 on a sandbox-dev-shaped database (0001–0005 and 0008 applied, t
     // wrangler applies the unapplied files in name order: here 0006 alone, after 0008 (as batch C3's deploy did; later
     // files came with later batches).
     await applyD1Migrations(db, ALL.filter((m) => m.name < '0009'));
-    // getAppByKey now reads 0016's marker, 0030's mode and 0035's frame-only flag: this block checks 0006's answers
+    // getAppByKey now reads 0010's methods, 0016's marker, 0030's mode and 0035's frame-only flag: this block checks 0006's answers
     // with today's read, then the last test drops them.
     await db.prepare('ALTER TABLE apps ADD COLUMN first_login_at INTEGER').run();
     await db.prepare("ALTER TABLE apps ADD COLUMN user_ids TEXT NOT NULL DEFAULT 'scope'").run();
+    await db.prepare("ALTER TABLE apps ADD COLUMN login_methods TEXT NOT NULL DEFAULT 'google'").run();
     await db.prepare('ALTER TABLE app_origins ADD COLUMN frame_only INTEGER NOT NULL DEFAULT 0').run();
   });
 
@@ -356,6 +357,7 @@ describe('0006 on a sandbox-dev-shaped database (0001–0005 and 0008 applied, t
   it('then the later files apply in name order (0009 batch C4, 0010 email login, 0011 the wallet directory, 0012 the last token sighting, 0013 the mainnet demo and user events, 0014 email sharing, 0015 link counts, 0016 the Home list, 0017 vault consents, 0019 NEAR wallets), every app Google-only and sharing no email', async () => {
     await db.prepare('ALTER TABLE apps DROP COLUMN first_login_at').run();
     await db.prepare('ALTER TABLE apps DROP COLUMN user_ids').run();
+    await db.prepare('ALTER TABLE apps DROP COLUMN login_methods').run();
     await db.prepare('ALTER TABLE app_origins DROP COLUMN frame_only').run();
     await applyD1Migrations(db, ALL);
     const { results } = await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>();

@@ -715,6 +715,7 @@ describe('settings', () => {
 
   it('passkey-spec.md piece 6, P5-a: the partner sets the Google and email part only; a passkey in the column stays, and the console never shows it', async () => {
     const app = await orgApp();
+    chain({ 'web.apps.googleusercontent.com': app.scope });
     const s = (x: Record<string, unknown>, v: number) => consoleRpc(clock).updateSettings({ ...member(), orgId: app.org, appId: app.id, expectedVersion: v, ...x });
     const shown = async () => (await ok(consoleRpc().getApp({ ...member(), orgId: app.org, appId: app.id }))).app.settings.loginMethods;
     const column = async () => (await appRow(app.id)).login_methods;

@@ -15,13 +15,28 @@ import { NETWORK_TEARDOWN, answerOutbound } from '../../scripts/vitest-network.m
 // other host is refused (scripts/vitest-network.mjs).
 const outbound = answerOutbound({ 'https://www.googleapis.com/oauth2/v3/certs': () => new Response('test stand-in: Google JWKS down', { status: 503 }) });
 
+/**
+ * The API Worker's own chain reads: `get_scope` answers a scope that takes Google (a Google client) and has our email
+ * client, so staff can turn an app's email on and off here; any other view fails, NEAR down, as the tests expect.
+ */
+const apiOutbound = answerOutbound({
+  'https://www.googleapis.com/oauth2/v3/certs': () => new Response('test stand-in: Google JWKS down', { status: 503 }),
+  'https://rpc.test.invalid/': async (request) => {
+    const { id, params } = (await request.json()) as { id: string; params: { method_name?: string; args_base64?: string } };
+    if (params.method_name !== 'get_scope') return new Response('test stand-in: NEAR down', { status: 502 });
+    const { scope_id } = JSON.parse(Buffer.from(params.args_base64!, 'base64').toString('utf8')) as { scope_id: string };
+    const scope = { id: scope_id, owners: [], clients: [['google', 'client-1.apps.googleusercontent.com'], ['email', `email:${scope_id}`]], pending: [], action_nonce: 0, created_at_ms: 1, allow_shared: false };
+    return Response.json({ jsonrpc: '2.0', id, result: { result: [...Buffer.from(JSON.stringify(scope))], logs: [], block_height: 1, block_hash: 'test' } });
+  },
+});
+
 // The admin Worker under test runs from its generated config (bindings, assets, cron), without Hyperdrive: the tests
 // swap in an in-memory ops store (src/ops.ts `opsSource`), and test-ops/ runs the store's SQL on PGlite. Its `API` and
 // `CONSOLE` service bindings reach the real API and console Workers (bundled here with wrangler's dry run) as auxiliary
 // Workers under the names the config binds, so every staff route and cron step crosses real service bindings into the
 // real `AdminRpc` and `StaffRpc`. The tests share both Workers' D1s (HOT_DB, CONSOLE_TEST_DB) to seed and inspect them.
 // Nothing reaches a network: the Access certs, SendGrid and NEAR RPC are answered by stubs of the isolate's fetch; the
-// API's own NEAR RPC is an invalid host.
+// API's own NEAR RPC is an invalid host, answered for `get_scope` alone (apiOutbound).
 //
 // C8b: the `ISSUER` binding reaches the real email issuer Worker's DirectoryRpc (bundled the same way), on its own D1
 // (ISSUER_TEST_DB, shared for seeding the directory) and RateLimiter objects. The issuer checks each staff call's Access
@@ -82,7 +97,7 @@ export default defineConfig(async () => {
           workers: [
             {
               name: TEST_MANIFEST.cloudflare.workerName,
-              outboundService: outbound,
+              outboundService: apiOutbound,
               modules: true,
               scriptPath: apiScript,
               compatibilityDate: COMPATIBILITY_DATE,

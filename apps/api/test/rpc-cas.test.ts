@@ -344,6 +344,7 @@ describe('the hot-DB budget', () => {
       ['listApps', (rpc) => rpc.listApps({ ...member(), orgId: app.org })],
       ['getApp', (rpc) => rpc.getApp({ ...member(), orgId: app.org, appId: app.id })],
       ['listChanges', (rpc) => rpc.listChanges({ ...member(), orgId: app.org, limit: 50 })],
+      ['scopeSignIn', (rpc) => rpc.scopeSignIn({ ...member(), orgId: app.org, scopeId: app.scope })],
       ['removeOrigins', (rpc) => rpc.removeOrigins({ ...member(), orgId: app.org, appId: app.id, remove: [SECOND], expectedVersion: 2 })],
       // D934: a tightening, as a removal: its plan read and a batch of three.
       ['frameOnlyOrigins', async (rpc) => rpc.frameOnlyOrigins({ ...member(), orgId: app.org, appId: app.id, origins: ['https://pending2.example.com'], expectedVersion: (await appRow(app.id)).origins_version as number })],

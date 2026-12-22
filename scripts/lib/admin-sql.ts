@@ -19,6 +19,7 @@ import {
   normaliseOrigin as normaliseOriginCore,
   OriginError,
   originProblem,
+  scopeLoginMethodsSql,
 } from '@hana-id/console-core';
 import { sql } from './sql.ts';
 
@@ -308,6 +309,8 @@ export interface NewApp {
   keyId: string;
   publishableKey: string;
   plan: string;
+  /** `apps.login_methods`. */
+  loginMethods: string;
   origins: { changeId: string; origin: string }[];
 }
 
@@ -316,10 +319,13 @@ export interface NewApp {
  * meanwhile stops the write before anything else runs), the app with its first key (`apps.publishable_key` = that key,
  * kept for the legacy column), the origins as staff proposals (`active_from` NULL; the `no_session` waiver candidate
  * only on a scope this call creates, granted or not at the announcement), and the ledger. The 0006 triggers refuse
- * another org or environment for an existing scope. Nothing to guard: every row is new.
+ * another org or environment for an existing scope. Guarded by the scope's other apps' ways to sign in as read
+ * (`siblings`, admin-sign-in.ts `signInOfScopeSql`): were they changed meanwhile, no app is inserted and the key's insert
+ * stops the write.
  */
-export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string; sharedWallet?: boolean; userIds?: 'scope' | 'app'; beforeOneWallet?: boolean }): HotWrite {
+export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: number; actor: CliActor; requestId: string; siblings: string; sharedWallet?: boolean; userIds?: 'scope' | 'app'; beforeOneWallet?: boolean }): HotWrite {
   const { now, actor, requestId } = opts;
+  const sameSignIn = `${scopeLoginMethodsSql(sql`${app.scopeId}`)} = ${sql`${opts.siblings}`}`;
   const s: string[] = [];
   if (opts.createScope && opts.sharedWallet) {
     // D915 after PR 145's review: the new scope marked as shared in its first row, with the mark's own ledger row.
@@ -341,8 +347,8 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
     // D967: both forms name the session limits (DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS; columns of migration
     // 0003), as AdminRpc.createApp does, never the columns' DEFAULTs.
     opts.userIds
-      ? sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${app.scopeId} AND s.app_user_ids = ${opts.userIds === 'app' ? 1 : 0}`
-      : sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms) VALUES (${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS})`,
+      ? sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, login_methods, user_ids) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, ${app.loginMethods}, CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${app.scopeId} AND s.app_user_ids = ${opts.userIds === 'app' ? 1 : 0}` + ` AND ${sameSignIn}`
+      : sql`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, login_methods) SELECT ${app.id}, ${app.name}, ${app.scopeId}, ${app.orgId}, ${app.publishableKey}, ${'active'}, ${app.plan}, ${now}, ${app.origins.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, ${app.loginMethods}` + ` WHERE ${sameSignIn}`,
     sql`INSERT INTO app_keys (id, app_id, key, created_by, created_at) VALUES (${app.keyId}, ${app.id}, ${app.publishableKey}, ${actor.id}, ${now})`,
   );
   const waiver = opts.createScope ? 'no_session' : null;
@@ -359,7 +365,7 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
       appId: app.id,
       scopeId: app.scopeId,
       kind: 'app.created',
-      detail: { name: app.name, plan: app.plan, environment: app.environment, keyId: app.keyId, scopeCreated: opts.createScope, waiver, origins: app.origins, ...(opts.userIds ? { userIds: opts.userIds } : {}), ...(opts.sharedWallet ? { appUserIds: true } : {}) },
+      detail: { name: app.name, plan: app.plan, environment: app.environment, keyId: app.keyId, scopeCreated: opts.createScope, waiver, origins: app.origins, ...(opts.userIds ? { userIds: opts.userIds } : {}), ...(opts.sharedWallet ? { appUserIds: true } : {}), ...(app.loginMethods === 'google' ? {} : { loginMethods: app.loginMethods }) },
       actor,
       requestId,
     }),

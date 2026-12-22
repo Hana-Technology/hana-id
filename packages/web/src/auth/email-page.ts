@@ -233,7 +233,7 @@ export type EmailStage =
   | 'removal_result';
 
 /** What the user saw last that the vault should hear if they cancel now (D245), or why the step can't go on. */
-type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable';
+type Reason = 'email_cancelled' | 'email_code_invalid' | 'email_challenge_expired' | 'email_rate_limited' | 'email_unavailable' | 'email_other_wallet';
 
 export interface EmailPage {
   readonly stage: EmailStage;
@@ -843,6 +843,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     return { notice: err.code, text: TEXT.failed(err.code), transient: false };
   }
 
+  /** The app offers Google beside email. Without it no sentence here may send the person to Google. */
+  const googleOffered = ctx.methods.includes('google');
+
+  /** An app without Google, and an address whose wallet Google opened: the app hears that, not "email is off". */
+  const otherWallet = () => void abandon('email_other_wallet', 'Sign-in stopped', 'You can’t sign in to this app with this email yet.', 'login_method_unavailable');
+
   const unavailable = (err: unknown) => {
     // Piece 6-4: on the sign-up backup's step the sign-up goes on: the address screen says why (its code), and its
     // Cancel skips the backup.
@@ -850,7 +856,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       notice = err instanceof ApiError ? err.code : 'login_method_unavailable';
       return showAddress(TEXT.failed(notice));
     }
-    void abandon('email_unavailable', 'Email sign-in unavailable', 'Email sign-in isn’t available for this app right now. Close this window and try another way to sign in.', 'login_method_unavailable');
+    void abandon('email_unavailable', 'Email sign-in unavailable', googleOffered ? 'Email sign-in isn’t available for this app right now. Close this window and try another way to sign in.' : 'Email sign-in isn’t available right now. Close this window and try again later.', 'login_method_unavailable');
   };
 
   async function sendCode(): Promise<void> {
@@ -988,6 +994,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showAddress(BACKUP_TEXT.taken('email'));
       }
       if (sink.kind === 'answer' || ctx.exportMode || startAs.kind !== 'session') {
+        if (!googleOffered) return otherWallet();
         // Only a login's first step continues to Google; elsewhere this address opens no wallet of its own.
         return void abandon('email_unavailable', 'Sign in with Google', 'This email belongs to a wallet you created with Google. Sign in with Google instead.', 'login_method_unavailable');
       }
@@ -1011,6 +1018,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
    */
   function showGoogleWallet(link: { linkTicket: string; emailSub: string } | null, cancelled = false, passkeyRoot = false): void {
     enter(null);
+    if (!googleOffered) return otherWallet();
     const clientId = ctx.clientId;
     if (!clientId) {
       void abandon('email_unavailable', 'Sign in with Google', 'This email already opens a wallet you created with Google, and this app doesn’t offer Google sign-in here.', 'login_method_unavailable');

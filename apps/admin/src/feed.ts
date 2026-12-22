@@ -211,13 +211,17 @@ const mail = (env: Env): MailContext => ({ env: env.ENV_NAME, consoleOrigin: env
 
 /** A row that gets the login-methods notice (D444 as amended). */
 export const changesLoginMethods = (r: AppChange): boolean => r.kind === 'settings.changed' && typeof r.detail.loginMethods === 'string';
-const onlyLoginMethods = (r: AppChange): boolean => changesLoginMethods(r) && Object.keys(r.detail).length === 1;
+/** The notice says all of it (staff's `reason` stays in the app's history): no digest line as well. */
+const onlyLoginMethods = (r: AppChange): boolean => changesLoginMethods(r) && Object.keys(r.detail).every((k) => k === 'loginMethods' || k === 'reason');
 
-/** The notice's app name, one RPC of the run's budget; undefined when unreadable (the notice then names the app by id). */
-async function appNameOf(env: Env, r: AppChange): Promise<string | undefined> {
-  if (!r.appId) return undefined;
+/**
+ * The notice's app name and whether other apps share its wallet, one RPC of the run's budget; empty when unreadable (the
+ * notice then names the app by id).
+ */
+async function noticeApp(env: Env, r: AppChange): Promise<{ appName?: string; sharesWallet?: boolean }> {
+  if (!r.appId) return {};
   const d = await env.API.getApp({ ...systemCtx(), orgId: r.orgId, appId: r.appId }).catch(() => null);
-  return d?.ok && typeof d.app.name === 'string' ? d.app.name : undefined;
+  return d?.ok ? { ...(typeof d.app.name === 'string' ? { appName: d.app.name } : {}), sharesWallet: d.app.otherAppsOnWallet === true } : {};
 }
 
 /** A row that gets the request labels' "Journear blocked" mail (D894), and only that (it is left out of the digest). */
@@ -259,9 +263,9 @@ export function feedChanges(rawEnv: Env, ops: OpsStore, sender: EmailSender, bud
     async (g) => {
       for (const r of g.rows.filter(changesLoginMethods)) {
         if (!budget.fits(1, 1)) return 'budget';
-        const appName = await appNameOf(env, r);
+        const app = await noticeApp(env, r);
         const path = r.appId ? `/orgs/${encodeURIComponent(r.orgId)}/apps/${encodeURIComponent(r.appId)}/email` : '/';
-        const notice = loginMethodsChanged(mail(env), r, { ...(appName ? { appName } : {}), undoUrl: consoleLink(env.CONSOLE_ORIGIN, path) });
+        const notice = loginMethodsChanged(mail(env), r, { ...app, undoUrl: consoleLink(env.CONSOLE_ORIGIN, path) });
         const outcome = await sendGroup(env, sender, budget, contacts, g.orgId, [], notice, `login_methods_changed:${r.seq}`, true);
         if (outcome !== 'sent') return outcome;
       }

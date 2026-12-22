@@ -125,18 +125,18 @@ function renderApp(a: LoadedApp): void {
   fillDl($('app'), [
     ['scope_id', code(a.config.scopeId)],
     ['Signer (API)', code(a.config.signer)],
-    ['/v1/app google', h('span', {}, `${a.config.google.mode}: `, code(a.config.google.clientId))],
+    ['/v1/app google', a.config.google ? h('span', {}, `${a.config.google.mode}: `, code(a.config.google.clientId)) : 'none (the app has no Google)'],
     ['Scope clients', scope ? (googleOwnClients(scope).join(', ') || 'none') : 'get_scope unavailable'],
     ['allow_shared', scope ? String(scope.allow_shared) : '—'],
   ]);
   const box = $('clients');
   if (a.choices.length === 0) {
-    box.replaceChildren(h('p', { class: 'fail' }, 'No Google client available for this app.'));
+    box.replaceChildren(h('p', { class: 'fail' }, a.config.google ? 'No Google client available for this app.' : 'This app has no Google, and this page signs in with Google only: use the vault page.'));
     return;
   }
   const defaultIndex = Math.max(
     0,
-    a.choices.findIndex((c) => c.clientId === a.config.google.clientId && c.mode === a.config.google.mode),
+    a.choices.findIndex((c) => c.clientId === a.config.google?.clientId && c.mode === a.config.google.mode),
   );
   box.replaceChildren(
     h('div', {}, 'Google client for this session:'),
@@ -265,7 +265,7 @@ async function loadApp(): Promise<void> {
   if (config.signer !== env.signer) {
     throw new Error(`The API's signer ${config.signer} is not this page's ${env.signer} (envs/${env.name}.json): nonces and app_ids would not match`);
   }
-  logEvent(`GET /v1/app: scope ${config.scopeId}, ${config.google.mode} client [request ${config.requestId}]`);
+  logEvent(`GET /v1/app: scope ${config.scopeId}, ${config.google ? `${config.google.mode} client` : 'no Google'} [request ${config.requestId}]`);
 
   // Which clients the scope can log in with: its own Google clients, and Hana's shared ones when allow_shared.
   const [scopeRes, configRes] = await Promise.allSettled([rpc.getScope(env.signer, config.scopeId), rpc.getConfig(env.signer)]);
@@ -273,11 +273,13 @@ async function loadApp(): Promise<void> {
   if (scopeRes.status === 'rejected') logEvent(`get_scope failed: ${describeError(scopeRes.reason)}`, 'error');
   if (configRes.status === 'rejected') logEvent(`get_config failed: ${describeError(configRes.reason)}`, 'error');
   const choices: ClientChoice[] = [];
-  if (scope) for (const id of googleOwnClients(scope)) choices.push({ mode: 'own', clientId: id });
-  if (scope?.allow_shared && configRes.status === 'fulfilled') {
+  // An app without Google gets none, whatever clients its scope has.
+  const google = config.google;
+  if (google && scope) for (const id of googleOwnClients(scope)) choices.push({ mode: 'own', clientId: id });
+  if (google && scope?.allow_shared && configRes.status === 'fulfilled') {
     for (const id of googleSharedClients(configRes.value)) choices.push({ mode: 'shared', clientId: id });
   }
-  if (!choices.some((c) => c.clientId === config.google.clientId)) choices.unshift({ ...config.google });
+  if (google && !choices.some((c) => c.clientId === google.clientId)) choices.unshift({ ...google });
   app = { publishableKey, api, config, scope, choices };
   renderApp(app);
 }

@@ -23,6 +23,7 @@
 // to the webhook, signed with a throwaway P-256 key whose public half is the issuer's SENDGRID_WEBHOOK_PUBLIC_KEY.
 // Both: tests only, no CORS, refused with an Origin.
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from 'node:crypto';
+import { IDENTITY_SEAL_KEY } from './email-sharing-keys.ts';
 import { ACCESS_AUD, ACCESS_TEAM, type AccessKeys, E2E_STAFF, installAccessCerts, signAccessJwt } from './access.ts';
 import { fileURLToPath } from 'node:url';
 import { AUTH_ORIGIN, E2E_ENV, EMAIL_ISS, ENV_NAME, ISSUER_URL, NEAR_RPC, VAULT_ORIGIN } from '../stack.ts';
@@ -116,6 +117,7 @@ export class LocalIssuer {
       EMAIL_ACTIVE_KID: key.publicJwk.kid,
       EMAIL_SIGNER_KIND: 'worker-secret',
       EMAIL_SENDER: 'outbox',
+      IDENTITY_SEAL_KEY,
       MAIL_FROM: 'Hana E2E <login@e2e.invalid>',
       AUTH_ORIGIN,
       VAULT_ORIGIN,

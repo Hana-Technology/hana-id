@@ -746,6 +746,13 @@ export const manifestSchema = z
      */
     longSessions: z.object({ enabled: z.boolean() }).strict().optional(),
     /**
+     * Google may be added to an app that offers email alone. `enabled: true` writes the API var
+     * `ADD_GOOGLE_TO_EMAIL_ONLY = "on"`, and the staff CLI (`app:settings --login-methods`) reads the same switch.
+     * Absent or false (every env): refused. Turn it on only once the wallet page gives a person one wallet whichever
+     * way they sign in, and that build is deployed there.
+     */
+    addGoogleToEmailOnly: z.object({ enabled: z.boolean() }).strict().optional(),
+    /**
      * Passkey sign-in (passkey-spec.md piece 6, P5-a): `{ "rpId": "<the auth origin's host>" }`. Present: the API gets
      * the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof, `GET /v1/app` may list `passkey` for an app
      * that has it and whose scope's passkey client is in force) and the pages' build gets `HanaEnv.passkey` with this

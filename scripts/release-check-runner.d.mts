@@ -39,7 +39,7 @@ export function runAlive(dir: string, state: RunState, now?: number): boolean;
 export function quietSkips(logDir: string): string[];
 export function logDirOf(text: string): string | null;
 export function listFiles(root: string): { name: string; size: number }[];
-export function useCargoFolder(home: string, to: string, env?: NodeJS.ProcessEnv): void;
+export function useCargoFolder(home: string, to: string, env?: NodeJS.ProcessEnv): { sameBuilds: boolean; cleaned: () => void };
 export function missingBrowsers(dryRun: string): string[];
 export function takeLock(o: {
   home: string;

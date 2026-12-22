@@ -16651,7 +16651,7 @@ login on your machine and no token.
     (`/Users/<name>/.cargo/registry/…`, in its panic messages), so the same source built under another user name has
     another code hash. The reviewed NEAR rebuild compares with deploys built on the laptop, so in this clone the
     compiler writes the laptop's cargo folder in place of the Mini's (`useCargoFolder`; files beside the clone, not in
-    the checkout). The hash must still match the deployed one, so this can't let other code through. Anyone else who
+    the checkout; the Rust build folders are emptied when it changes). The hash must still match the deployed one, so this can't let other code through. Anyone else who
     rebuilds a deployed contract to compare it needs the same (measured 2026-12-22 on the guestbook contract).
   - **Playwright's workers are sized as each stack starts** (since 2026-12-21; D985 read the load average once, at
     planning, and loads of 16 to 25 dropped every run to 2 workers: 16.5 minutes against 4.4 on 8, with the same

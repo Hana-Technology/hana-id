@@ -261,6 +261,9 @@ describe('verify:mini: a whole run', { timeout: SLOW }, () => {
     writeFileSync(join(repo, 'left.txt'), 'x');
     expect((await run(m)).code).toBe(0);
     expect(readdirSync(repo).filter((f) => !f.startsWith('.git')).sort()).toEqual(['node_modules', 'scripts', 'target']);
+    // Builds made for another cargo folder: cargo would take them as they are.
+    expect((await run(m, [], { env: { CARGO_HOME: '/another/cargo' } })).code).toBe(0);
+    expect(readdirSync(repo).filter((f) => !f.startsWith('.git')).sort()).toEqual(['node_modules', 'scripts']);
   });
 
   it("the tests that passed only on a retry, and this laptop's own earlier never-retried failure, are in the record", async () => {

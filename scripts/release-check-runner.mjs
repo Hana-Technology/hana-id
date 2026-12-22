@@ -173,7 +173,10 @@ export function listFiles(root) {
  *
  * The settings are files beside the clone, not in it: cargo reads `.cargo/config.toml` of every folder above the crate,
  * so they reach this clone's builds only, and the checkout stays as the commit has it. A wrapper, not `rustflags`:
- * cargo-near sets RUSTFLAGS itself, and cargo then reads no other.
+ * cargo-near sets RUSTFLAGS itself, and cargo then reads no other. Cargo doesn't rebuild for another wrapper, so
+ * `sameBuilds` says whether the clone's Rust build folders were made with this one, at this place.
+ *
+ * @returns {{ sameBuilds: boolean, cleaned: () => void }} cleaned: to call once other build folders are gone
  */
 export function useCargoFolder(home, to, env = process.env) {
   const from = env.CARGO_HOME || join(home, '.cargo');
@@ -181,9 +184,13 @@ export function useCargoFolder(home, to, env = process.env) {
   const dir = join(home, CHECK_DIR);
   mkdirSync(join(dir, '.cargo'), { recursive: true, mode: 0o700 });
   const wrapper = join(dir, 'rustc-wrapper');
-  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *wasm32-unknown-unknown*) exec "$@" '--remap-path-prefix=${from}=${to}' ;; esac\nexec "$@"\n`);
+  const text = `#!/bin/sh\ncase " $* " in *wasm32-unknown-unknown*) exec "$@" '--remap-path-prefix=${from}=${to}' ;; esac\nexec "$@"\n`;
+  writeFileSync(wrapper, text);
   chmodSync(wrapper, 0o700);
   writeFileSync(join(dir, '.cargo', 'config.toml'), `[build]\nrustc-wrapper = ${JSON.stringify(wrapper)}\n`);
+  const made = join(dir, 'built-with');
+  const now = `${join(home, REPO_DIR)}\n${text}`;
+  return { sameBuilds: existsSync(made) && readFileSync(made, 'utf8') === now, cleaned: () => writeFileSync(made, now) };
 }
 
 /** The browser folders that `playwright install --dry-run` names and that aren't here. */
@@ -291,12 +298,13 @@ export async function runCheck({ dir, home, commit, tree, waitMs, cargoFolder, s
     if (lock.stopped) return ended('stopped', 'stopped while it waited');
     if (lock.gaveUp) return ended('busy', lock.gaveUp);
     save({ phase: 'preparing', gotLockAt: iso() });
-    useCargoFolder(home, cargoFolder, env);
+    const cargo = useCargoFolder(home, cargoFolder, env);
 
     // The clone is this check's own. Everything but the installed packages and Rust's build folders goes, ignored files
     // too: what an earlier commit left can't take part in this one's check.
     await git('checkout', '--quiet', '--detach', '--force', commit);
-    await git('clean', '-ffdxq', '-e', 'node_modules', '-e', 'target');
+    await git('clean', '-ffdxq', '-e', 'node_modules', ...(cargo.sameBuilds ? ['-e', 'target'] : []));
+    cargo.cleaned();
     const records = join(repo, '.git', 'hana-verify');
     // An earlier pass must not be there to be taken for this run's.
     for (const f of existsSync(records) ? readdirSync(records) : []) if (f.startsWith('full-')) rmSync(join(records, f), { force: true });

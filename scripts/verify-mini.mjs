@@ -316,6 +316,17 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, home 
       log('verify:mini: the run did not stop yet: run --stop again');
       return 1;
     }
+    if (r.code === EXIT.unknown) {
+      forget();
+      log(`verify:mini: the run of ${commit.slice(0, 12)} is over already: the command that watched it says how it ended`);
+      return 0;
+    }
+    // Only a run that is over can answer: one that passed before the stop reached it is not called stopped.
+    const ended = r.code === EXIT.ok ? await remote(remoteCommand(run.runId, ['result'])) : null;
+    if (ended?.out.toString('utf8').includes('"outcome":"passed"')) {
+      log(`verify:mini: the run of ${commit.slice(0, 12)} had passed already, so there was nothing to stop. Without --stop, the same command records it`);
+      return 1;
+    }
     await remote(remoteCommand(run.runId, ['clean']));
     forget();
     log(`verify:mini: the run of ${commit.slice(0, 12)} is stopped; nothing is recorded`);

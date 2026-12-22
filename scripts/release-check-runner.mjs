@@ -484,6 +484,8 @@ async function main() {
     if (state.phase !== 'done' && quietFor(dir, state) < DEAD_MS) process.kill(state.pid, 'SIGTERM');
     for (let i = 0; i < 180; i++) {
       const now = readState(dir);
+      // Gone: the command that watches it has collected it.
+      if (!now) return EXIT.unknown;
       if (now.phase === 'done') return EXIT.ok;
       if (!runAlive(dir, now)) return EXIT.dead;
       await sleep(250);

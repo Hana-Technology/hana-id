@@ -4,7 +4,7 @@
 // machines. The Mini is a stand-in (fake-mini.ts): an `ssh` that runs the real runner here, in a folder of the test's.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -357,7 +357,8 @@ describe('verify:mini: a run that leaves no record', { timeout: SLOW }, () => {
     const going = run(m);
     await until(() => existsSync(join(m.home, 'verify-hangs')));
     const stop = await run(m, ['--stop']);
-    expect(stop.said).toMatch(/is stopped; nothing is recorded/u);
+    // The watching command may have collected it first.
+    expect(stop.said).toMatch(/is stopped; nothing is recorded|is over already/u);
     expect(stop.code).toBe(0);
     const r = await going;
     expect(r.code).not.toBe(0);
@@ -367,6 +368,30 @@ describe('verify:mini: a run that leaves no record', { timeout: SLOW }, () => {
     // The machine is free again.
     await until(() => !existsSync(join(m.home, `${LOCK_FILE}.held`)));
     expect((await run(m, ['--stop'])).said).toMatch(/no run of .* to stop/u);
+  });
+
+  it('--stop after the run passed says so, and the pass can still be collected', async () => {
+    const m = mini();
+    m.flag('gone-at-follow');
+    expect((await run(m, [], { giveUpMs: 0 })).code).toBe(5);
+    await until(() => m.runs()[0]?.state?.phase === 'done');
+    m.flag('down', false);
+    const stop = await run(m, ['--stop']);
+    expect(stop.said).toMatch(/had passed already/u);
+    expect([stop.code, stop.records]).toEqual([1, []]);
+    expect((await run(m)).records).toHaveLength(1);
+  });
+
+  it('--stop of a run that was collected meanwhile', async () => {
+    const m = mini();
+    m.flag('gone-at-follow');
+    await run(m, [], { giveUpMs: 0 });
+    m.flag('down', false);
+    await until(() => m.runs()[0]?.state?.phase === 'done');
+    rmSync(m.runs()[0]!.dir, { recursive: true });
+    const stop = await run(m, ['--stop']);
+    expect(stop.said).toMatch(/is over already/u);
+    expect([stop.code, stop.files]).toEqual([0, []]);
   });
 
   it('a run whose process is killed is said to have died, and frees the machine', async () => {

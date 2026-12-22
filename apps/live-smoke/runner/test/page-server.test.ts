@@ -69,7 +69,7 @@ describe('a port something already answers on', () => {
     await new Promise<void>((resolve) => connect(free.port, '127.0.0.1').once('error', () => resolve()));
   });
 
-  it('two runs starting together build into folders of their own; each removes only its own', async () => {
+  it('two runs starting together build into folders of their own; each removes only its own', { retry: 0 }, async () => {
     const parent = mkdtempSync(join(tmpdir(), 'lsr-runs-'));
     const [p1, p2] = [await otherServer('127.0.0.1'), await otherServer('127.0.0.1')];
     await Promise.all([p1.close(), p2.close()]);

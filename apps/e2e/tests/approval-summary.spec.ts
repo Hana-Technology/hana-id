@@ -547,14 +547,10 @@ test('screens for review', async ({ page, browserName }) => {
 
 test('screens for review: the mainnet demo', async ({ page, browserName }) => {
   test.skip(!SHOTS || browserName !== 'chromium', 'HANA_SHOTS_DIR, Chromium only');
-  await page.context().route('https://horizon.stellar.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ balances: [{ asset_type: 'native', balance: '25.0000000' }] }) }),
-  );
-  await page.context().route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
   await openPartner(page, await newApp({ mainnetDemo: true }));
   await login(page);
   const popup = await popupFor(page, 'pubnet', 'stellarSignPubnet', '2');
-  await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
   await shot(popup, 'mainnet-demo-stellar-payment', browserName);
   await done(page, popup, 'pubnet');
 });

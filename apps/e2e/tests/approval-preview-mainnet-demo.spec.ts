@@ -116,7 +116,6 @@ test.describe('the staff mainnet demo’s EVM preview (PREVIEW_ENV’s `evmMainn
     providers.script = () => poor();
     const popup = await openWindow(page);
     const id = await show(popup);
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
     await expect(line(popup, 'would-fail-funds')).toBeVisible();
     expect([...new Set(providers.calls)].sort()).toEqual([MAIN.rpc, MAIN.rpcFallback].sort());
     for (const o of TEST_ORIGINS) expect(providers.calls).not.toContain(o);
@@ -180,37 +179,37 @@ test.describe('the staff mainnet demo’s EVM preview (PREVIEW_ENV’s `evmMainn
 
 // The USDC bridge to and from Sonic is built but off: this build's block names Base alone, so the window reads every
 // request with the demo's config without Sonic, even when the vault's message says its Sonic switch is on. A bridge from
-// Base to Sonic (the SDK's own, core's fixture) then shows no bridge line and gets no preview, and a bridge from Sonic
+// Base to Sonic (the SDK's own, core's fixture) then shows only what goes in and a red line, and a bridge from Sonic
 // (a `route` on 146) is no demo request at all. With the switch on (a build whose block names 146, and Sonic's USDC
-// checked) both show the bridge line and the preview: packages/web/test/auth/mainnet-demo-sonic-bridge-window.test.ts.
+// checked) both show the short view and the preview: packages/web/test/auth/mainnet-demo-sonic-bridge-window.test.ts.
 test.describe('the USDC bridge to and from Sonic in a build without Sonic’s block', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: the window is the same page in every engine');
   test.setTimeout(60_000);
   const SONIC_ON = { testApp: true, mainnetDemo: true, mainnetDemoSonic: true } as const;
   const gas = { nonce: '0x1', gas: '0x7a120', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', type: '0x2' };
 
-  test('Base → Sonic: no bridge line, no preview, no Sonic in the lists', async ({ page, context }) => {
+  test('Base → Sonic: what goes in, a red line as the window can’t read where it goes, previewed on Base', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => baseWorld();
     const b = TO_SONIC.evm.find((x) => x.name === 'Base USDC → Sonic USDC (1000000)')!;
     const popup = await openWindow(page);
     await show(popup, SONIC_ON, { ...gas, chainId: '0x2105', to: b.tx.to, value: '0x0', data: b.tx.data }, TO_SONIC.evmUser);
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-    await popup.waitForTimeout(500);
-    await expect(popup.locator('.demo-bridge')).toHaveCount(0);
-    expect(providers.calls).toEqual([]);
+    await expect(popup.getByRole('button', { name: 'Reject' })).toBeVisible();
+    await expect(popup.locator('.moves').getByText('You send')).toBeVisible();
+    await expect(popup.locator('.moves').getByText('You get')).toHaveCount(0);
+    await expect(popup.locator('.danger-box')).toContainText('can’t check what this does');
     await expect(popup.getByText('Sonic', { exact: false })).toHaveCount(0);
+    await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([MAIN.rpc, MAIN.rpcFallback].sort());
   });
 
-  test('Sonic → Base: no demo banner, no bridge line, no preview', async ({ page, context }) => {
+  test('Sonic → Base: not read as a bridge, no preview', async ({ page, context }) => {
     const providers = await provide(context);
     const b = FROM_SONIC.bridges.find((x) => x.name === 'Sonic USDC → Base USDC')!;
     const popup = await openWindow(page);
     await show(popup, SONIC_ON, { ...gas, chainId: '0x92', to: b.tx.to, value: '0x0', data: b.tx.data }, FROM_SONIC.user);
     await expect(popup.getByRole('button', { name: 'Reject' })).toBeVisible();
     await popup.waitForTimeout(500);
-    await expect(popup.getByText('Real money, test system: you could lose it.')).toHaveCount(0);
-    await expect(popup.locator('.demo-bridge')).toHaveCount(0);
+    await expect(popup.locator('.moves').getByText('You get')).toHaveCount(0);
     expect(providers.calls).toEqual([]);
   });
 });

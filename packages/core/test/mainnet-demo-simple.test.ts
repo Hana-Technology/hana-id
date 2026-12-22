@@ -2,12 +2,14 @@
 // signer can be read and valued, and that it is within the limit. Nothing else about the call refuses it. Requests are
 // the SDK's own (the fixtures), changed one field at a time.
 import { readFileSync } from 'node:fs';
+import { Address, Operation } from '@stellar/stellar-base';
 import { type Hex, concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionData, encodePacked, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_WITH_SONIC, type MainnetDemoPriceBook, assessMainnetDemo, fixedMainnetDemoPrices, keepLiveMainnetDemoPrices, sodaxSonicRouterWallet } from '../src/mainnet-demo.ts';
 import { MAINNET_DEMO_LIVE_MAX_AGE_MS } from '../src/mainnet-demo-prices.ts';
-import { EVM_USER, FEE_SWAPS, type EvmTx, NOW, NO_FEE_SWAPS, OTHER_EVM, SDK_FIXTURES, WALLETS, baseCallsWith, baseDepositTo, baseOuterWith, baseSwapWith, evmSubject, feeEntry, stellarSubject, stellarSwapWith, subjectOf, swapFixture } from './sodax-subjects.ts';
+import { AM_STELLAR, EVM_USER, FEE_SWAPS, type EvmTx, NOW, NO_FEE_SWAPS, OTHER_EVM, SDK_FIXTURES, WALLETS, baseCallsWith, baseDepositTo, baseOuterWith, baseSwapWith, evmSubject, feeEntry, scArgs, type StellarCall, stellarSubject, stellarSwapWith, subjectOf, swapFixture } from './sodax-subjects.ts';
+import { OTHER, i128, invocation, sourceAuth } from './stellar-fixtures.ts';
 
 const FIXED = fixedMainnetDemoPrices();
 const VAULT = { wallets: WALLETS };
@@ -111,6 +113,24 @@ describe('a Sodax swap signs', () => {
 });
 
 describe('the limit counts all a Sodax call takes from the signer', () => {
+  it('on Stellar, when its authorization is for more than the deposit, or there is none', () => {
+    const args = scArgs(stellarSwap.tx as StellarCall);
+    const token = Address.fromScVal(args[1]!).toString();
+    const amount = BigInt(args[2]!.u128().lo().toString());
+    const pull = (units: bigint, to: string = AM_STELLAR, contract = token) => invocation(contract, 'transfer', [args[0]!, new Address(to).toScVal(), i128(units)]);
+    const entry = (...subs: ReturnType<typeof pull>[]) => sourceAuth(invocation(AM_STELLAR, 'transfer', args, subs));
+    const withAuth = (auth: ReturnType<typeof entry>[]) => assess(stellarSubject([Operation.invokeContractFunction({ contract: AM_STELLAR, function: 'transfer', args, auth })]));
+    const xlm = MAINNET_DEMO.stellar.native.assetContract;
+    expect(reason(withAuth([entry(pull(amount))]))).toBe('ok');
+    for (const [what, auth] of [
+      ['an extra transfer of 50 XLM to a stranger', [entry(pull(amount), pull(500_000_000n, OTHER, xlm))]],
+      ['a larger pull of the token', [entry(pull(amount * 2n))]],
+      ['a second authorization, for the 50 XLM alone', [entry(pull(amount)), sourceAuth(pull(500_000_000n, OTHER, xlm))]],
+      ['none', []],
+    ] as const)
+      expect(reason(withAuth([...auth])), what).toBe('mainnet_demo_unknown_call');
+  });
+
   it('over $9.99 is refused on Base, Stellar and Sonic', () => {
     const big = 9_990_001n;
     expect(reason(assess(evmSubject(baseOuterWith(usdcToXlm, (o) => ({ ...o, amount: big })))))).toBe('mainnet_demo_over_cap');

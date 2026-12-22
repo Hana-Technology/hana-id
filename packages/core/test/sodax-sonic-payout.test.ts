@@ -8,7 +8,6 @@
 //   asset named for Sonic, a Sonic token or S named for another network), chain (146 without the member, an
 //   inherited member, a neighbour of 146) and term (amounts, fee, partial fill, solver, deadline) is refused;
 // - a session without Solana or Sui addresses reads the payout on Sonic, and Solana and Sui payouts as before;
-// - the demo's swap floor values a Sonic output by its token there; the demo itself (no `hub` member) refuses them all.
 // The partner cards' listing reads every one as before (sodax-s6b2-differential.test.ts, reviewed-programs.test.ts).
 import { StrKey } from '@stellar/stellar-base';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';

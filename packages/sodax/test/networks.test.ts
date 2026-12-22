@@ -52,11 +52,11 @@ describe('the EVM chains Sodax lists', () => {
     expect(evmChains.filter(([, c]) => NOT_SUPPORTED.includes(Number(c.chainId))).map(([key, c]) => [key, c.name])).toEqual([['monad', 'Monad']]);
   });
 
-  it.each(named.map(([key, c]) => [c.name, key, Number(c.chainId)] as const))('%s is named, as real money, with Sodax’s native coin', (_, key, chainId) => {
+  it.each(named.map(([key, c]) => [c.name, key, Number(c.chainId)] as const))('%s is named, as a mainnet, with Sodax’s native coin', (_, key, chainId) => {
     const info = evmChainInfo(chainId);
     expect(info, String(chainId)).not.toBeNull();
     expect(info?.testnet).toBe(false);
-    expect(info?.label).toMatch(/ \(real money\)$/u);
+    expect(info?.label).toMatch(/ \(mainnet\)$|^[\w ]*Mainnet$/u);
     const native = sodaxNative(key);
     expect(native, key).not.toBeNull();
     expect(info?.nativeSymbol).toBe(native?.symbol);

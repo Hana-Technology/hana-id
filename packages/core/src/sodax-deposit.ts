@@ -1105,20 +1105,15 @@ function stellarAssetByContract<A>(listing: { readonly native: A & { readonly as
   return hit ?? unlisted(`the token contract ${contract}`);
 }
 
-/** Options for a Stellar call: `anotherRoute` when an earlier operation of the same request already carried a bridge or swap. */
-export interface SodaxStellarReadOptions<A extends SodaxListedAsset = SodaxListedAsset> extends SodaxReadOptions<A> {
-  readonly anotherRoute?: boolean;
-}
-
 /**
  * Operation `index` of a Stellar transaction, as a Sodax deposit: `not_sodax` unless the network is the one Sodax's
  * Stellar asset manager is pinned on and the operation invokes exactly that contract. Then
  * `transfer(from, token, amount: u128, to: bytes, data: bytes)` on the asset manager, from the signing account, of a
  * listed token; its hub calls; and every auth entry for exactly that call, with at most the token's own
- * `transfer(from, assetManager, amount: i128)` under it. At most one bridge or swap per request (`anotherRoute`). The
+ * `transfer(from, assetManager, amount: i128)` under it. The
  * envelope (a fee bump) and the other operations are the caller's to read (readSodaxDeposit refuses both).
  */
-export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarTransaction, networkPassphrase: string, index: number, signer: string, options: SodaxStellarReadOptions<A>): SodaxDepositReading<A> {
+export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarTransaction, networkPassphrase: string, index: number, signer: string, options: SodaxReadOptions<A>): SodaxDepositReading<A> {
   const network = STELLAR_NETWORK;
   const assetManager = network.assetManager;
   const op = tx.operations[index];
@@ -1128,7 +1123,6 @@ export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarT
   return reading(() => {
     const { asset: token, contract: tokenContract, amount, to, data } = stellarDepositSpend(call, signer, options.listing);
     const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
-    if (route && options.anotherRoute) unknownCall('more than one bridge or swap in a request');
     checkDepositAuth(auth, call, tokenContract, signer, assetManager, amount);
     if (!/^\d{1,20}$/u.test(tx.fee)) unknownCall('a malformed amount');
     return depositReading({ chain: 'stellar', asset: token, native: tokenContract === options.listing.stellar.native.assetContract, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue: 0n, maxFee: BigInt(tx.fee) }, route);

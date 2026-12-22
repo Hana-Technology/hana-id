@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-// The approval window's last pieces for Solana and Sui mainnet sends in the staff mainnet demo: the red banner's value
-// for each of the four sends (from the window's own decode, at the fixed table), the Solana mainnet token check's hold
-// on a setup fee above what the demo counts (SOLANA_TOKEN_SETUP_MAX_LAMPORTS), and the balance line read from the
-// build's pinned mainnet providers (the reads themselves: demo-balance-solsui.test.ts). Scripted sources and a
-// scripted fetch only: nothing leaves the test.
+// The approval window's last pieces for Solana and Sui mainnet sends in the staff mainnet demo: nothing about
+// the demo or its limit in view for each of the four sends, and the Solana mainnet token check's hold
+// on a setup fee above what the demo counts (SOLANA_TOKEN_SETUP_MAX_LAMPORTS). Scripted sources only: nothing leaves the
+// test.
 import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_SETUP_MAX_LAMPORTS, SUI_CHAIN_IDENTIFIER_OF, newRequestId } from '@hana-id/core';
 import { MAINNET_DEMO } from '@hana-id/core/mainnet-demo';
 import { type SolanaTestRunSource, type SolanaTokenCheck, freshTokenAccount } from '@hana-id/core/solana-preview';

@@ -524,6 +524,13 @@ describe('the mainnet demo in the vault', () => {
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
 
+    /** Time passing on both clocks: the vault corrects its own by the API's on every answer, so the API's moves too. */
+    const passTime = (t: Tab, ms: number) => {
+      const at = t.browser.backend.serverNow() + ms;
+      t.browser.backend.serverNow = () => at;
+      t.browser.timers.advance(ms);
+    };
+
     async function withPrices(mainnetDemoPrices: unknown) {
       const s = await session();
       s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices };
@@ -554,6 +561,27 @@ describe('the mainnet demo in the vault', () => {
       expect(approvePopups(s.t)).toHaveLength(0);
     });
 
+    it.each(['Base', 'Stellar'] as const)('the price rises past the limit while a %s send’s popup is up: refused after Approve, nothing signed, no event', async (chain) => {
+      const withPrice = (usdMicros: string) => ({ ...LIVE, atMs: NOW, assets: { ...LIVE.assets, [chain === 'Base' ? 'ETH' : 'XLM']: { usdMicros, source: 'live' } } });
+      const s = await session();
+      s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: withPrice(chain === 'Base' ? '2000000000' : '200000') };
+      passTime(s.t, 11_000);
+      const xdr = stellarTx(s.stellar, [Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '20' })]);
+      // 0.002 ETH or 20 XLM: about $4 now, over $9.99 once the price is four times that.
+      const reply = chain === 'Base' ? s.t.request('eth_signTransaction', { tx: big() }) : s.t.request('stellar_signTransaction', { xdr, networkPassphrase: STELLAR_MAINNET_PASSPHRASE });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: withPrice(chain === 'Base' ? '7900000000' : '900000') };
+      passTime(s.t, 11_000);
+      answer(s.t, popup, m, true);
+      const r = await reply;
+      expect(r.result).toBeUndefined();
+      expect(r.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_over_cap' } });
+      await sleepReal(20);
+      expect(demoEvents(s.t)).toHaveLength(0);
+    });
+
     it('a swap with a poor minimum at live prices, or with an asset on the fixed table: through the popup, signed', async () => {
       for (const book of [LIVE, undefined]) {
         const s = await withPrices(book);
@@ -570,12 +598,7 @@ describe('the mainnet demo in the vault', () => {
       const s = await withPrices({ ...LIVE, atMs: NOW - 10 * 60_000 });
       expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
       s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: { atMs: null, assets: Object.fromEntries(Object.entries({ ...FIXED_PAGE.assets, SOL: { usdMicros: '300000000' }, SUI: FIXED_SUI, S: FIXED_S, USDT: { usdMicros: '1050000' } }).map(([k, a]) => [k, { ...a, source: 'fixed' }])) } };
-      // The API's own clock moves too: the vault corrects its clock by it on every answer, so a book ages by that one.
-      const pass = (ms: number) => {
-        const at = s.t.browser.backend.serverNow() + ms;
-        s.t.browser.backend.serverNow = () => at;
-        s.t.browser.timers.advance(ms);
-      };
+      const pass = (ms: number) => passTime(s.t, ms);
       pass(60_000);
       expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
       pass(5 * 60_000);

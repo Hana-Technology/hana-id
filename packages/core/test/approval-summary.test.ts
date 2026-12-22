@@ -538,9 +538,21 @@ describe('Stellar', () => {
   });
 
 
+  it('what leaves in XLM is a line of its own, except for one plain payment, whose exact amount is already shown', () => {
+    const total = (ops: xdr.Operation[]) => stellar(ops).lines.map(text).filter((l) => l.startsWith('XLM leaving your account'));
+    const usdc = new Asset('USDC', ISSUER);
+    expect(total([paymentOp()])).toEqual([]);
+    const upTo = (n: string) => [`XLM leaving your account: up to ${n} XLM, plus the network fee.`];
+    expect(total([Operation.createAccount({ destination: OTHER, startingBalance: '2' })])).toEqual(upTo('2'));
+    expect(total([Operation.pathPaymentStrictReceive({ sendAsset: Asset.native(), sendMax: '3', destination: OTHER, destAsset: usdc, destAmount: '1' })])).toEqual(upTo('3'));
+    expect(total([Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: '4', destination: OTHER, destAsset: usdc, destMin: '1' })])).toEqual(upTo('4'));
+    expect(total([Operation.accountMerge({ destination: OTHER })])).toEqual(['XLM leaving your account: all of it (the account is closed).']);
+    expect(total([paymentOp(), paymentOp()])).toEqual(upTo('2'));
+  });
+
   it('a fee-bump paid by someone else names the payer; an operation on another account says so', () => {
     const fb = stellar([], feeBumpBytes(txBytes([paymentOp()]), OTHER));
-    expect(fb.lines.map(text)).toEqual(['XLM leaving your account: up to 1 XLM, plus the network fee.', `The network fee is paid by ${OTHER}, not your account.`]);
+    expect(fb.lines.map(text)).toEqual([`The network fee is paid by ${OTHER}, not your account.`]);
     expect(fb.fee).toBeNull();
     const foreign = stellar([Operation.payment({ destination: USER, asset: Asset.native(), amount: '1', source: OTHER })]);
     expect(foreign.lines).toEqual([]);

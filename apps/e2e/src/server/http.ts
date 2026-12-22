@@ -92,6 +92,12 @@ export async function serve(port: number, hosts: readonly string[], handler: Han
   const servers: Server[] = [];
   for (const host of hosts) {
     const server = createServer(onRequest);
+    // An idle connection is closed by its client, never by this server. Node's default closes one after 5 s idle, and
+    // a Worker's fetch (undici) reuses an idle connection: when the process is busy past those 5 s (a test's setup
+    // holds the event loop), the next request can go out on a connection this server closes the moment it runs
+    // again, and the fetch fails with ECONNRESET (apps/api then answers 502 near_unavailable). With no timeout here
+    // the client's own idle limit (4 s) closes it, which the client knows about before it sends.
+    server.keepAliveTimeout = 0;
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, () => {

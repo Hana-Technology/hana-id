@@ -352,7 +352,13 @@ describe('getOrg, listOrgs, listMembers', () => {
     const again = await staffRpc().getOrg({ ...hana(), orgId: org });
     if (!again.ok || !ownerInvite.ok) throw new Error('getOrg');
     expect(again.grants).toEqual([expect.objectContaining({ orgId: org, inviteId: ownerInvite.invite.id, grantedByKind: 'hana' })]);
-    expect(JSON.stringify(again.grants)).not.toMatch(/hash/iu);
+    // The field names, and the values with the random ids taken out (runs of letters and digits with a digit in
+    // them): a base58 id spells "hash" in some case about once in 55,000 ids.
+    {
+      const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+      expect(names(again.grants).filter((k) => /hash/iu.test(k))).toEqual([]);
+      expect(JSON.stringify(again.grants).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/hash/iu);
+    }
     expect(await staffRpc().getOrg({ ...hana(), orgId: 'org_none12345' })).toMatchObject({ ok: false, code: 'not_found' });
     const all: string[] = [];
     let cursor: string | undefined;
@@ -445,7 +451,13 @@ describe('newOrgInvites (D696: the admin Organisations page\'s "Pending invites"
     expect(byId.get(expired)!.expiresAt).toBeLessThan(T);
     for (const i of r.invites) expect(i.orgId).toBeUndefined();
     // No token or hash column ever leaves (D240).
-    expect(JSON.stringify(r)).not.toMatch(/token|hash/iu);
+    // The field names, and the values with the random ids taken out (runs of letters and digits with a digit in
+    // them): a base58 id spells "hash" in some case about once in 55,000 ids.
+    {
+      const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+      expect(names(r).filter((k) => /token|hash/iu.test(k))).toEqual([]);
+      expect(JSON.stringify(r).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/token|hash/iu);
+    }
   });
 
   it('answers at most `limit` rows, open ones before ended ones, and says when there were more', async () => {

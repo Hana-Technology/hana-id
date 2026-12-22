@@ -982,6 +982,13 @@ accepts each env's callback, and live apps get their own scope (`e2elive`: a tes
 refused, D51). No origin rule is relaxed and no production env or manifest changes: a live app goes through the rules
 production applies. Mainnet chains are still not browser-tested.
 
+**Idle connections** (2026-12-22). The stack's servers (`serve` in `src/server/http.ts`) never close an idle
+connection themselves (`keepAliveTimeout = 0`); the client closes it. Node's default closes one after 5 s idle, and
+a Worker's `fetch` reuses an idle connection, so when the process was busy past those 5 s (a test's setup holding the
+event loop) the next request could go out on a connection the server closed the moment it ran again: the fetch
+failed with ECONNRESET and apps/api answered 502 `near_unavailable` (CI run 50935261778, `test/stack.test.ts` "serves
+live mode from a second Worker…").
+
 One thing routing changes: Playwright answers the CORS preflight of a routed request itself (allowing it), so in live
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the
 API's, still are. The test-app pages reach the API unrouted, so the preflight rule stays browser-tested there.

@@ -501,8 +501,9 @@ describe('POST /api/users/find (the wallet directory)', () => {
       [null, STAFF_EMAIL, w.userId, { by: 'userId', ticket: 'ZD-73' }],
       [null, STAFF_EMAIL, w.internalId, { by: 'internalId', ticket: 'ZD-73' }],
     ]);
-    // No row names the identity's sub.
-    expect(JSON.stringify(rows)).not.toContain('7300');
+    // No row names the identity's sub: "7300" standing alone. Not as any four characters: the rows hold the user's
+    // random Support ID, User ID and internal id, which spell "7300" by chance about once in 40,000 runs.
+    expect(JSON.stringify(rows)).not.toMatch(/(?<![0-9A-Za-z_-])7300(?![0-9A-Za-z_-])/u);
   });
 
   it('refuses without a ticket, and a sub (the directory search’s, ticketed there), before any audit or read', async () => {

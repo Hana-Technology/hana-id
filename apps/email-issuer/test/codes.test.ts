@@ -57,8 +57,22 @@ describe('codes', () => {
     const stub = challengeObject(body.challengeId);
     await runInDurableObject(stub, (_o, state) => {
       const rec = state.storage.kv.get<ChallengeRecord>('challenge')!;
-      expect(JSON.stringify(rec)).not.toContain(code);
-      expect(JSON.stringify(rec)).not.toContain('alice');
+      // The code is in no text of the record, and no number of it reads as the code. Not searched for in the record's times: six
+      // random digits are part of a 13-digit time in ms about once in 40,000 runs.
+      const texts: string[] = [];
+      const numbers: number[] = [];
+      const walk = (v: unknown): void => {
+        if (typeof v === 'string') texts.push(v);
+        else if (typeof v === 'number') numbers.push(v);
+        else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) (texts.push(k), walk(x));
+      };
+      walk(rec);
+      expect(texts.length).toBeGreaterThan(5);
+      expect(numbers.length).toBeGreaterThan(0);
+      for (const t of texts) expect(t).not.toContain(code);
+      expect(numbers.map(String)).not.toContain(code);
+      expect(JSON.stringify(rec)).not.toContain('alice@');
+      for (const t of texts) expect(t).not.toContain('alice');
       expect(rec.emailEnc).toMatch(/^[A-Za-z0-9_-]{40,}$/u);
       expect(rec.codeMac).toMatch(/^[A-Za-z0-9_-]{43}$/u);
       expect(rec.nonce).toBe(nonceFor(c));

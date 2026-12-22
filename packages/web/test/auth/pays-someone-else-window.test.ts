@@ -18,9 +18,9 @@ import { type Captured, EVM_USER, type EvmTx, HUB_TRANSFER_ABI, type HubCall, ty
 import { OTHER as OTHER_STELLAR, USER, sorobanData, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { FakeWindow as PageWin, asWindow, remoteWindow, resetDom } from '../auth/helpers.ts';
-import { evmTx } from './chains.ts';
-import { Browser, ENV, type FakeWindow, type Google, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from './harness.ts';
+import { FakeWindow as PageWin, asWindow, remoteWindow, resetDom } from './helpers.ts';
+import { evmTx } from '../vault/chains.ts';
+import { Browser, ENV, type FakeWindow, type Google, type Tab, answer, google, login, makeConfig, openApproval, readyTab, waitLauncher } from '../vault/harness.ts';
 
 const NOW = Date.UTC(2026, 10, 10);
 const RPC = (name: string) => Object.freeze({ rpc: `https://${name}-a.example`, rpcFallback: `https://${name}-b.example.net` });

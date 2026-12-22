@@ -1,6 +1,6 @@
 // Whom a Sodax call names as paid or credited (sodax-payees.ts), and what the mainnet demo's window makes of it
 // (demoSodaxView): someone else only when the address isn't one of the user's own, and never a throw. Every network and
-// every place a stranger can stand, through the vault and the window: packages/web/test/vault/pays-someone-else-window.test.ts.
+// every place a stranger can stand, through the vault and the window: packages/web/test/auth/pays-someone-else-window.test.ts.
 import { type Hex, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';

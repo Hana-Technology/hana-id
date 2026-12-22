@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, docPathProblems, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
+import { GUIDE_APP_PACKAGES, GUIDE_APP_PARTS, GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fencedBlocks, fileListProblems, guideAppFiles, guideModule, docPathProblems, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
 import { buildPackage, outDirOf, publishedJs, rewriteDtsSpecifiers, sameCode } from '../lib/sdk-build.ts';
 import { UNRELEASED_SDK_MINIMUMS, checkSdkMinimums, checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
 
@@ -489,7 +489,7 @@ describe('sdk-version', () => {
 describe("the partner guide's samples (pack check)", () => {
   it('every part the pack check type-checks is in docs/integration.md, with samples, one module file each', () => {
     const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
-    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-early.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-solana.ts', 'guide-sui.ts', 'guide-errors.ts']);
+    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-early.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-solana.ts', 'guide-sui.ts']);
     for (const part of GUIDE_PARTS) {
       expect(codeBlocks(guide, part.start, part.end).length, part.start).toBeGreaterThan(0);
       const module = guideModule(part, guide);
@@ -504,6 +504,36 @@ describe("the partner guide's samples (pack check)", () => {
     expect(codeBlocks(md, '### Part', '### Next')).toEqual(["import { a } from 'm';\na();", "import type { T } from 'm';\nimport { b, type U } from 'n';\nconst t: T = b();"]);
     expect(() => codeBlocks(md, '### Missing', '### Next')).toThrow(/No part/u);
     expect(() => codeBlocks('### A\n```ts\nx\n### B', '### A', '### B')).toThrow(/unclosed/u);
+  });
+
+  it('fencedBlocks also takes a block indented in a list, without its indent, and names each language', () => {
+    const list = ['### A', '1. Do', '', '   ```ts', '   if (x) {', '     y();', '   }', '   ```', '```tsx', '<X />', '```', '### B'].join('\n');
+    expect(fencedBlocks(list, '### A', '### B')).toEqual([
+      { lang: 'ts', text: 'if (x) {\n  y();\n}' },
+      { lang: 'tsx', text: '<X />' },
+    ]);
+  });
+
+  it('guideAppFiles gives every sample of its parts as written, under its own path where the first line names one', () => {
+    const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
+    const files = guideAppFiles(guide);
+    const paths = files.map((f) => f.path);
+    for (const path of ['client/vite.config.ts', 'react/src/App.tsx', 'sodax/src/polyfills.ts', 'sodax/src/journear.ts', 'sodax/src/swap.ts', 'sodax/src/main.ts']) expect(paths).toContain(path);
+    for (const part of GUIDE_APP_PARTS) {
+      for (const block of fencedBlocks(guide, part.start, part.end).filter((b) => b.lang.startsWith('ts'))) {
+        expect(files.some((f) => f.path.startsWith(`${part.name}/`) && f.text.startsWith(block.text)), block.text.slice(0, 60)).toBe(true);
+      }
+    }
+    // A given name is declared only where the sample uses it without declaring it.
+    expect(files.find((f) => f.path === 'client/sample-1.ts')!.text).not.toContain('declare const hana');
+    expect(files.find((f) => f.path === 'client/sample-2.ts')!.text).toContain("declare const hana: import('@hana-id/web').HanaClient;");
+    // The swap samples get nothing: they are complete.
+    for (const f of files.filter((x) => x.path.startsWith('sodax/'))) expect(f.text).not.toContain('declare ');
+  });
+
+  it('the guide installs the Sodax packages at the versions its samples are checked with', () => {
+    const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
+    expect(guide).toContain(`\nnpm install @sodax/sdk@${GUIDE_APP_PACKAGES['@sodax/sdk']} buffer@${GUIDE_APP_PACKAGES.buffer}\n`);
   });
 
   it('sampleModule merges the imports per module, a value import covering its type, then the prelude and the code in order', () => {

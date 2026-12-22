@@ -9446,11 +9446,11 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   Stellar contract's `Connection` (Stellar's message layer, with its validators) and `RateLimit`: the addresses it
   stores are compared, the contracts at them are not read.
 - **Sodax's wallet router on Sonic** (`0xC67C…4733`, read 2026-12-21, two providers agreeing): a UUPS proxy owned by
-  the same Safe, the factory of each user's own Sodax wallet on Sonic, the creator a swap that starts on Sonic will
-  have to name. Journear derives that wallet offline (`sodaxSonicRouterWallet`, equal to the router's own answers for
+  the same Safe, the factory of each user's own Sodax wallet on Sonic, the creator a swap that starts on Sonic has
+  to name. Journear derives that wallet offline (`sodaxSonicRouterWallet`, equal to the router's own answers for
   six addresses); an upgrade could change what the router deploys at that address, so it is on the watch
-  (`sodax-sonic-wallet-router`, whose failure names "the Sonic router wallet"). Nothing reads it yet: no request on
-  146 is signed. The router's and its wallet's source were read on 2026-12-21 and compiled again to the deployed code
+  (`sodax-sonic-wallet-router`, whose failure names "the Sonic router wallet"). Only the staff mainnet demo reads it,
+  behind the Sonic switch. The router's and its wallet's source were read on 2026-12-21 and compiled again to the deployed code
   (`docs/sodax-sdk-integration.md` section 13, awaiting the Tech Lead's sign-off). A wallet runs calls only for the
   router: a user's `route` reaches that user's own wallet and no other, and a failed call undoes the whole route.
   **The owner Safe (3 of 4, no time lock) can do anything with any user's wallet**: `sweepTokens` and
@@ -9467,7 +9467,8 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   intents source a direct `createIntent` from the user's own address is read against (what it pulls from the sender,
   who may cancel and where a refund goes, how a payout on Sonic is sent). It names the same implementation and code
   hash as the `sodax-intents` record, held equal by test, so an intents upgrade is named by the watch (a note since
-  D1215, not a failure) with "the Sonic-start swap reading" as well as the fee row. Nothing calls the reader yet.
+  D1215, not a failure) with "the Sonic-start swap reading" as well as the fee row. Its one caller is the staff mainnet
+  demo, behind the Sonic switch.
 - **The reader of a bridge from Sonic** (piece D3 of the Sonic plan, `packages/core/src/sodax-sonic-bridge.ts`
   `readSodaxSonicBridge`; its one caller is the staff mainnet demo, behind the Sonic switch (piece D4, the next row);
   no package entry exports it, both held by test, and the demo without the Sonic config refuses every request on 146). It reads one `route(calls)` to the wallet router

@@ -368,7 +368,7 @@ demo only. For any other app a mainnet request is still refused.
   (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
   lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
 - New, sandbox mainnet demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, wS, USDC, USDT or
-  WETH), a swap that pays out on Sonic (Stellar ↔ Sonic both ways, as Base and Arbitrum), and the
+  WETH), a swap from Base, Arbitrum or Stellar that pays out on Sonic, and the
   USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, go through
   the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
   USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between

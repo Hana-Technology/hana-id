@@ -4783,10 +4783,21 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
    does not lift SDK 0.10.0's hold (`HELD_SDK_VERSIONS` in `scripts/lib/sdk-version.ts`): the console refuses to tag
    0.10.0 until step 8, after the hand tests.
 4. Merge the PR that says 0.10.0 is released (the four `packages/*/README.md`, `RELEASED_SDK_VERSION` and
-   `docs/integration.md`: "If the bump was merged before its release" under "Releasing the SDK packages"). Its READMEs ship in
-   the tarballs, so it must be in the commit that is deployed and tagged.
-5. Release `next` into `develop` and deploy: `corepack pnpm deploy:all sandbox-dev`. The API, the vault and the auth pages go
-   out from the same commit (never one alone).
+   `docs/integration.md`: the bullets "If the bump was merged before its release" and "0.10.0 only: the READMEs name npm"
+   under "Releasing the SDK packages"). Its READMEs ship in the tarballs, so it must be in the commit that is deployed and
+   tagged.
+5. Release `next` into `develop`, then deploy from `~/Documents/hana-id`, on `develop`, pulled: the deploy record is
+   written in that folder, and the console's tag step (step 9) reads it there. The API, the vault and the auth pages go out
+   from the same commit (never one alone).
+
+   ```sh
+   cd ~/Documents/hana-id &&
+   git switch develop &&
+   git pull --ff-only &&
+   corepack pnpm install --frozen-lockfile &&
+   corepack pnpm deploy:all sandbox-dev
+   ```
+
 6. Hand tests, each under $9.99, before anything is tagged or published (a publish can't be undone). They run in **the
    sample app** (`hana-id-sample-partner`), locally in Chrome: the hosted demo's page refuses every mainnet (`apps/demo/src/config.ts`).
    The app whose key the sample uses must have the mainnet demo on ("Turning it on for an app" below).
@@ -4795,21 +4806,32 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
      copy to no one, and don't commit it:
 
      ```sh
-     cd ~/Documents/hana-id
-     git worktree add --detach ../hana-id-worktrees/handtest origin/develop   # the deployed commit
-     cd ../hana-id-worktrees/handtest
-     corepack pnpm install --frozen-lockfile && corepack pnpm run pack:check
-     mkdir -p /tmp/hana-sdk-handtest
-     for p in core web react sodax; do (cd packages/$p && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest); done
-     cd ~/Documents/hana-id-sample-partner && git pull --ff-only && npm ci --no-audit --no-fund
-     npm install --no-save --no-audit --no-fund /tmp/hana-sdk-handtest/hana-id-{core,web,react,sodax}-0.10.0.tgz
-     rm -rf node_modules/.vite && npm start
+     cd ~/Documents/hana-id &&
+     git fetch origin &&
+     git worktree add --detach ../hana-id-worktrees/handtest origin/develop &&
+     cd ../hana-id-worktrees/handtest &&
+     corepack pnpm install --frozen-lockfile &&
+     corepack pnpm run pack:check &&
+     mkdir -p /tmp/hana-sdk-handtest &&
+     (cd packages/core && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/web && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/react && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/sodax && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     cd ~/Documents/hana-id-sample-partner &&
+     git pull --ff-only &&
+     npm ci --no-audit --no-fund &&
+     npm install --no-save --no-audit --no-fund /tmp/hana-sdk-handtest/hana-id-{core,web,react,sodax}-0.10.0.tgz &&
+     rm -rf node_modules/.vite &&
+     npm start
      ```
 
-     `npm run sdk:release` in the sample puts its own SDK back.
-   - **First** the checks in "Before each demo session on Sonic" ("Mainnet demo and key export events"), and that S's price is
-     live (the prices on the sample's swap page): while it is `fixed`, a swap with S must be refused ("The demo can’t value this, so it
-     won’t sign it"), not signed.
+     `origin/develop` there must still be the deployed commit. The sample keeps running until you stop it (Ctrl+C); the
+     last bullet of this step cleans up.
+   - **First** the checks in "Before each demo session on Sonic" ("Mainnet demo and key export events"), then the prices on
+     the sample's swap page. A swap that starts or ends on Sonic is signed only while **both** of its coins' prices are
+     live (D1216, D1223). The swaps below need ETH (for WETH), USDC, USDT, XLM and S. While one of them is `fixed`, a swap
+     that uses it must be refused ("The demo can’t value this, so it won’t sign it"): that is correct, not a failed test.
+     Run that swap again once both its prices are live.
    - **Swaps:** USDC on Base → S; S → USDC on Base; USDC on Base → WETH on Sonic; USDC on Base → USDT on Sonic; S → XLM on
      Stellar. Note whether an unfilled swap comes back.
    - **Bridges:** USDC Base → Sonic, Sonic → Base and Stellar → Sonic; USDT Sonic → Base and Base → Arbitrum. A bridge from
@@ -4818,8 +4840,19 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
      "Journear couldn’t try this out first." every time is a failure.
    - Not hand tests: S → USDC on Sonic (the sample offers no route within one network) and a plain send on Base (no screen sends on Base
      mainnet). Only the unit and e2e tests cover those two.
+   - **When the hand tests are over**, stop the sample, put its own SDK back and remove the test checkout:
+
+     ```sh
+     cd ~/Documents/hana-id-sample-partner &&
+     npm run sdk:release &&
+     cd ~/Documents/hana-id &&
+     git worktree remove ../hana-id-worktrees/handtest &&
+     rm -rf /tmp/hana-sdk-handtest
+     ```
+
 7. If a hand test goes wrong, switch Sonic off, **in this order**: a page that is already open keeps the build it loaded, so
-   after a deploy alone its wallet would go on signing on Sonic.
+   after a deploy alone its wallet would go on signing on Sonic. While Sonic is off the demo can't send what is left on
+   Sonic (test funds included), so **move it out first if it is safe to**.
    1. Switch the mainnet demo off for every app that has it. Open wallets read the switch again before each demo request
       once their copy is 10 s old, so this reaches them in about 10 s. It also stops Base, Arbitrum and Stellar for that
       app. List the apps, look at each test app's `mainnet demo:` line, and switch off each one that says `on`:
@@ -4845,7 +4878,9 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
    Tag nothing until Sonic is back on and tested.
 8. Only once the hand tests pass, lift the hold, in a small PR of its own into `next`: remove the `0.10.0` line from
    `HELD_SDK_VERSIONS` (`scripts/lib/sdk-version.ts`), update `apps/deploy-console/test/release.test.ts`, and correct the
-   sentence on the hold under "Releasing the SDK packages". Merge it into `next` only: **don't release `next` into
+   sentence on the hold under "Releasing the SDK packages". Its PR says that the tagged commit still lists 0.10.0 as held,
+   so nobody can pack that version by hand from the tag, while the console (it reads its own checkout's list) and the npm
+   workflow (it doesn't read the list) are not affected. Merge it into `next` only: **don't release `next` into
    `develop` before the tag is pushed**, because the tag must sit on the deployed commit, and the console refuses it once
    `develop` has moved past that commit.
 9. SDK 0.10.0: tag `sdk-v0.10.0` on the deployed commit ("Releasing the SDK packages"). The console reads the hold from its
@@ -4855,12 +4890,12 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
    2. in the same folder, which holds the deploy records, move to the commit with the hold lifted and start it again:
 
       ```sh
-      cd ~/Documents/hana-id && git fetch origin && git switch --detach origin/next
+      cd ~/Documents/hana-id && git fetch origin && git switch --detach origin/next &&
       corepack pnpm install --frozen-lockfile && corepack pnpm deploy:console
       ```
 
    3. press **Tag**. It still tags `develop`'s commit, the deployed one, not the one the console runs from. npm publishing runs only
-      from that tag ("Release day: the first npm publish").
+      from that tag ([Publish a version to npm](#publish-a-version-to-npm)).
 10. The sample partner app: build the 0.10.0 tarballs in the same console, from the tag, and vendor them into
     `hana-id-sample-partner` (these, not step 6's test copy). Then `git switch develop` in `~/Documents/hana-id`.
 
@@ -6753,10 +6788,11 @@ SDK 0.10.0 or later, live from the switch-on's deploy; Solana's and Sui's are of
 (`pilot_json`, above) cover platform-made apps only, so a staff-made partner app's demo signatures are in
 `user_events` and the admin console's Users pages, not in a platform usage report.
 
-**Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it):
+**Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it). The first command
+only shows the setting (`mainnet demo: off` or `on`):
 
 ```sh
-corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --remote               # shows "mainnet demo: off"
+corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --remote
 corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --mainnet-demo on --remote
 corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --mainnet-demo off --remote
 ```
@@ -15378,11 +15414,13 @@ looked for with long base64, base58, hex and UUID text blanked, since random tex
 matches the exact version only, as read from the checkout you pack from):
 
 ```sh
-corepack pnpm run pack:check                         # must pass
+corepack pnpm run pack:check &&
 mkdir -p /tmp/hana-sdk && for p in core web react sodax; do
   (cd packages/$p && corepack pnpm pack --pack-destination /tmp/hana-sdk)
-done                                                  # hana-id-{core,web,react,sodax}-<version>.tgz
+done
 ```
+
+`pack:check` must pass. The four files are `hana-id-{core,web,react,sodax}-<version>.tgz`.
 
 Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
 with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
@@ -15397,12 +15435,15 @@ as above (so `pack:check` has passed), the files go on a GitHub pre-release of t
 one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
 
 ```sh
-cd /tmp/hana-sdk            # or ~/Documents/hana-id-releases/sdk-<x>/ from the console; exactly the four .tgz
-shasum -a 256 *.tgz > SHA256SUMS      # skip if the console already wrote it; the sums must be of these files
+cd /tmp/hana-sdk
+shasum -a 256 *.tgz > SHA256SUMS
 gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prerelease \
   --title "SDK <x> (testnet)" --notes-file notes.md
 ```
 
+- The folder must hold exactly the four `.tgz`. For tarballs built by the console, `cd` to
+  `~/Documents/hana-id-releases/sdk-<x>/` instead, and skip the `shasum` line: the console already wrote `SHA256SUMS`, and
+  the sums must be of these files.
 - `--verify-tag` makes `gh` refuse to create the tag itself: the tag is the one pushed in "A release" step 2, on the
   commit that was deployed. The notes (`notes.md`, outside the repository) say what changed for partners, that this is
   a testnet SDK, the install lines (below), and the four sums, pasted from `SHA256SUMS`.
@@ -15456,7 +15497,7 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
-   - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that
+   - **If the bump was merged before its release** (0.10.0 is held until Sonic is switched on and its hand tests pass), the PR that
      releases it, before the deploy the tag is cut on (the READMEs ship in the tarballs), removes the "isn't released
      yet" note above the install block in the four `packages/*/README.md`, and sets `RELEASED_SDK_VERSION`
      (`scripts/lib/docs-records.mjs`), the install lines and the "coming" line under "Current release" in

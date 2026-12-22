@@ -49,8 +49,8 @@ export const MAINNET_DEMO_PRICE_BOUNDS: Readonly<Record<MainnetDemoAsset, { read
 /**
  * The price asset of each Sonic mainnet (146) token the demo will list, by EIP-55 address (the token data on Journear's
  * list must name the same addresses): wS is S wrapped 1:1, and WETH on Sonic is valued as ETH, at ETH's price and band,
- * though it is only a claim on bridged ETH. `native` is the coin S. Nothing reads this to sign until Sonic joins
- * MAINNET_DEMO.evm. A token with no issuer page is dropped here (its line) and from the token data together; dropping
+ * though it is only a claim on bridged ETH. `native` is the coin S. A request is read with these only in
+ * the Sonic config (mainnetDemoWithSonic), behind the Sonic switch. A token with no issuer page is dropped here (its line) and from the token data together; dropping
  * USDT also drops its price asset.
  */
 export const MAINNET_DEMO_SONIC_PRICE_ASSETS: Readonly<{ native: MainnetDemoAsset; tokens: Readonly<Record<string, MainnetDemoAsset>> }> = Object.freeze({

@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_SMOKE_PORT } from '../../src/config.ts';
-import { startPageServer, type PageServer } from '../page-server.ts';
+import { assertPortFree, openRunPage, SERVER_ID_HEADER, startPageServer, type PageServer } from '../page-server.ts';
 
 /** A raw request (fetch would normalise `..` away before it is sent). */
 function raw(port: number, method: string, path: string): Promise<{ status: number; type: string | undefined; body: string }> {
@@ -18,6 +19,62 @@ function raw(port: number, method: string, path: string): Promise<{ status: numb
     req.end();
   });
 }
+
+/** Whether this machine has ::1 (some CI containers don't). */
+const IPV6 = await new Promise<boolean>((resolve) => {
+  const s = createServer();
+  s.once('error', () => resolve(false));
+  s.listen(0, '::1', () => s.close(() => resolve(true)));
+});
+
+/** Another server on one loopback, as a `live-smoke dev` left running is (Vite listens on what `localhost` resolves to). */
+async function otherServer(host: string): Promise<{ port: number; close(): Promise<void> }> {
+  const s = createServer((_req, res) => res.end('the dev page'));
+  await new Promise<void>((resolve) => s.listen(0, host, () => resolve()));
+  return { port: (s.address() as AddressInfo).port, close: () => new Promise((resolve) => s.close(() => resolve())) };
+}
+
+describe('a port something already answers on', () => {
+  it.each([['127.0.0.1', '127.0.0.1'], ...(IPV6 ? [['::1', '[::1]'], ['::', '[::1]']] : [])])('on %s: refused before the build, naming where', async (host, shown) => {
+    const other = await otherServer(host as string);
+    try {
+      let built = 0;
+      const start = openRunPage(async () => void (built += 1), tmpdir(), other.port);
+      await expect(start).rejects.toThrow(`something already answers on localhost:${other.port}`);
+      await expect(start).rejects.toThrow(`${shown}:${other.port}`);
+      expect(built).toBe(0);
+      await expect(startPageServer(tmpdir(), other.port)).rejects.toThrow(/already answers/u);
+    } finally {
+      await other.close();
+    }
+  });
+
+  it.runIf(IPV6)('taken while the page was being built: still refused, and 127.0.0.1 is let go', async () => {
+    const free = await otherServer('127.0.0.1');
+    await free.close();
+    let late: ReturnType<typeof createServer> | undefined;
+    const build = () => new Promise<void>((resolve) => (late = createServer().listen(free.port, '::1', () => resolve())));
+    await expect(openRunPage(build, tmpdir(), free.port)).rejects.toThrow(/already answers/u);
+    await new Promise<void>((resolve) => late?.close(() => resolve()));
+    await expect(assertPortFree(free.port)).resolves.toBeUndefined();
+  });
+
+  it('a free port: built once, then served, and let go on close', async () => {
+    const free = await otherServer('127.0.0.1');
+    await free.close();
+    let built = 0;
+    const server = await openRunPage(async () => void (built += 1), tmpdir(), free.port);
+    expect([built, server.port]).toEqual([1, free.port]);
+    await server.close();
+    await new Promise<void>((resolve) => connect(free.port, '127.0.0.1').once('error', () => resolve()));
+  });
+
+  it('the runner starts its page through that check, and a refusal exits 3', () => {
+    const main = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+    expect(main).toMatch(/server = await openRunPage\(\(\) => buildRunPage\(args\.env\), RUN_PAGE_DIR\);\n {2}\} catch \(e\) \{\n.*\n {4}return EXIT\.refused;/u);
+    expect(main).toContain('pageServerId: server.id');
+  });
+});
 
 describe('the page server', () => {
   let server: PageServer;
@@ -50,8 +107,16 @@ describe('the page server', () => {
     expect((await raw(server.port, 'GET', '/nope.js')).status).toBe(404);
     expect((await raw(server.port, 'POST', '/')).status).toBe(405);
   });
-  it('listens on 127.0.0.1 only: not on every interface, not on ::1', () => {
-    expect(server.host).toBe('127.0.0.1');
+  it('listens on both loopbacks and no other interface: whichever `localhost` means, it is this server', async () => {
+    expect(server.hosts).toEqual(IPV6 ? ['127.0.0.1', '::1'] : ['127.0.0.1']);
+    if (IPV6) expect(await (await fetch(`http://[::1]:${server.port}/`)).text()).toBe('<!doctype html><p>page</p>');
+  });
+  it('marks every answer as its own, with a mark no other server has', async () => {
+    const res = await fetch(`${server.origin}/`);
+    expect(res.headers.get(SERVER_ID_HEADER)).toBe(server.id);
+    const other = await startPageServer(tmpdir(), 0);
+    await other.close();
+    expect(other.id).not.toBe(server.id);
   });
   it('defaults to port 5176, the test app\'s only origin', () => {
     expect(LIVE_SMOKE_PORT).toBe(5176);

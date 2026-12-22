@@ -2,7 +2,7 @@
 // and what the window must and must not show for each call.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, expectSelfSend, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
+import { WATCHER_MISSING, COULDNT_TRY_TEXT, LOADING_TEXT, NOTHING_FOUND_TEXT, expectSelfSend, corsBlockedHosts, loginPolicyVerdict, refuseOnCors, connectSrcHosts, connectSrcMissing, cspBlockedHosts, expectPlainSend, expectUnknownCall, previewVerdict, type PreviewEvidence, type WindowSnapshot } from '../checks/preview-evidence.ts';
 import { KIND_PLANS, PLANNED_CALLS, loginPolicyCheck, previewChecks } from '../checks/preview.ts';
 import { defaultChecks } from '../checks/index.ts';
 import { Budget, readBudgetFile } from '../budget.ts';
@@ -112,6 +112,16 @@ describe('the verdict, row by row', () => {
     expect(previewVerdict(evidence({ base: { ...evidence().base, responses: [{ host: OURS, status: 500 }] } }))).toEqual({ kind: 'ours', reason: `${OURS} answered HTTP 500` });
   });
 
+  it('the watcher didn’t start: the harness’s, never "ours" nor a pass; what was seen without it still stands', () => {
+    const missing = { kind: 'harness', reason: WATCHER_MISSING };
+    expect(previewVerdict(evidence({ watching: false }))).toEqual(missing);
+    expect(previewVerdict(evidence({ watching: false, expectation: { met: false, expectation: 'the card' } }))).toEqual(missing);
+    expect(previewVerdict(evidence({ watching: true }))).toEqual({ kind: 'passed' });
+    expect(previewVerdict(evidence({ watching: false, csp: `connect-src https://${A}` }))).toMatchObject({ kind: 'ours', reason: expect.stringContaining(B) });
+    expect(previewVerdict(evidence({ watching: false, base: { ...evidence().base, responses: [{ host: A, status: 429 }] } }))).toMatchObject({ kind: 'provider', host: A });
+    expect(previewVerdict(evidence({ watching: undefined, csp: undefined, expectation: { met: false, expectation: 'an approval window' } })).kind).toBe('ours');
+  });
+
   it('both answered 200 and the window still disagrees: ours, with each provider’s answers (counts, sizes, times; never bodies)', () => {
     const v = previewVerdict(evidence({ expectation: { met: false, expectation: 'the card; it said nothing' } }));
     expect(v).toEqual({ kind: 'ours', reason: `expected the card; it said nothing; providers: ${A} 3× [200] 900 B, max 120 ms; ${B} 3× [200] 910 B, max 140 ms` });
@@ -155,6 +165,8 @@ describe('the plain send’s window', () => {
   it.each<[string, Partial<WindowSnapshot>, Record<string, number>, RegExp]>([
     ['a provider not asked', {}, { [A]: 2 }, new RegExp(`no eth_simulateV1 POST to ${B.replace('.', '\\.')}`, 'u')],
     ['an amber line', { states: ['none', 'not-tried'], alerts: [{ level: 'warning', code: 'not-tried' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
+    // Sepolia on 2026-12-22, the first live run, as reported (its watcher had recorded no state).
+    ['the amber line alone, no state recorded', { alerts: [{ level: 'warning', code: 'not-tried' }], states: [] }, { [A]: 3, [B]: 3 }, /a preview line showed/u],
     ['a red line', { states: ['none', 'result'], card: true, alerts: [{ level: 'danger', code: 'more-leaving' }] }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
     ['"couldn’t try this out first"', { states: ['none', 'unavailable'], text: COULDNT_TRY_TEXT }, { [A]: 1, [B]: 1 }, /a preview line showed/u],
     ['the "nothing moved" card (a send of 0)', { states: ['loading', 'result'], card: true, complete: true, text: 'Test run Estimate In the test run none of your coins or tokens moved' }, { [A]: 1, [B]: 1 }, /card showed/u],
@@ -206,6 +218,10 @@ describe('the send to yourself’s window', () => {
 });
 
 describe('what each kind presses, and the result it then needs', () => {
+  it('only the plain send may end its wait on the providers’ silence; both cards are waited for', () => {
+    expect(Object.fromEntries(Object.entries(KIND_PLANS).map(([k, p]) => [k, p.silent]))).toEqual({ 'unknown-call': false, 'plain-send': true, 'self-send': false });
+  });
+
   it('only the unknown call approves and must be signed; both sends reject and must be rejected', () => {
     expect(Object.fromEntries(Object.entries(KIND_PLANS).map(([k, p]) => [k, [p.decision, p.want]]))).toEqual({
       'unknown-call': ['Approve', 'signed'],

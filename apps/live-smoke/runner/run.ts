@@ -6,8 +6,10 @@ import type { BrowserContext, BrowserContextOptions, Page } from '@playwright/te
 import { Budget } from './budget.ts';
 import type { CheckContext, SmokeCheck } from './checks.ts';
 import { browserTypeOf, type EngineName } from './engines.ts';
+import * as inPage from './in-page.ts';
 import { RequestLedger } from './ledger.ts';
 import type { SmokeOrigins } from './origins.ts';
+import { SERVER_ID_HEADER } from './page-server.ts';
 import type { CheckResult } from './report.ts';
 import type { SignIn } from './signin-seam.ts';
 import type { Verdict } from './verdicts.ts';
@@ -43,6 +45,8 @@ export interface RunOptions {
   signIn: SignIn;
   /** The page's URL (the page server's origin, then `/`). */
   pageUrl: string;
+  /** The page server's mark (PageServer.id): a page answered without it is another server's, and nothing runs. */
+  pageServerId?: string;
   /** The engine's kept profile folder. */
   profileDirOf(engine: EngineName): string;
   budget: Budget;
@@ -86,10 +90,7 @@ const stateOf = async (page: Page): Promise<string> => (await page.locator('body
 async function settledState(page: Page, timeoutMs: number, settleMs: number): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    await page.waitForFunction(() => {
-      const s = document.body?.getAttribute('data-state');
-      return s === 'signed-out' || s === 'signed-in' || s === 'error';
-    }, undefined, { timeout: Math.max(1, deadline - Date.now()) });
+    await page.waitForFunction(inPage.pageLoaded, undefined, { timeout: Math.max(1, deadline - Date.now()) });
     const state = await stateOf(page);
     if (state !== 'signed-out') return state;
     if (settleMs > 0) await page.waitForTimeout(settleMs);
@@ -120,7 +121,8 @@ export async function runSmoke(o: RunOptions): Promise<RunOutcome> {
       ledger.attach(context);
       const page = context.pages()[0] ?? (await context.newPage());
       try {
-        await page.goto(o.pageUrl);
+        const res = await page.goto(o.pageUrl);
+        if (o.pageServerId !== undefined && res?.headers()[SERVER_ID_HEADER] !== o.pageServerId) return all({ kind: 'harness', reason: `${pageOrigin} was answered by another server, not the run's own page` });
       } catch (e) {
         return all({ kind: 'harness', reason: `the test calls page did not load: ${redactedError(e)}` });
       }

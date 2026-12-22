@@ -11380,7 +11380,8 @@ auto-approve, the ship gate, the BLS precheck CPU time, replays, gas) is in `app
 ## Live smoke test
 
 The live smoke test checks the EVM preview and the approval window against sandbox-dev in real Chromium, with real
-provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being built; nothing here runs on its own yet.
+provider calls (Firefox, WebKit and real Safari come at mainnet prep). A person starts it; nothing here runs on its
+own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/verified/2026-12-22-fix-live-smoke-first-run.md`).
 
 - **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
   wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
@@ -11395,7 +11396,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
   not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
   - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
-    serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
+    serves it on `localhost:5176`, on both loopback addresses (127.0.0.1 and ::1) and nothing else. It refuses to start
+    (exit 3) when anything already answers there on either, before the build and again after it: a `live-smoke dev` left
+    running listens on ::1, and the browser would load that page. Stop it first. The page the browser loads must also
+    carry this run's own mark (a header), else every check is "harness". Every origin and host comes from
+    `envs/<env>.json`.
   - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
   - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
     (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
@@ -11428,7 +11433,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     `live smoke sandbox-dev: 1 passed, exit 0`.
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
     wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
-    didn't build or port 5176 is taken).
+    didn't build, or something already answers on localhost:5176).
   - Request ledger, continued: a request the browser reports failed after a non-2xx answer came (the preview cancels
     the body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a
     provider's 429 or 403 is seen as one. A 2xx that then fails (reset mid-body, or the window's own time limit) stays
@@ -11463,6 +11468,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
         then the "Test run" card with no row and "In the test run none of your coins or tokens moved, apart from the
         network fee." (a send to your own address has no exact card, at any value). Never red or amber; each of the
         chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back `rejected`.
+      - What the slot showed over time comes from a watcher the runner puts in the window (`runner/in-page.ts`). If it
+        didn't start, the check is "harness: the watcher in the approval window didn’t start", never "ours" or passed,
+        and the request is rejected; a CSP, provider or Worker failure seen without it keeps its own verdict. The two
+        calls that expect a card wait for the slot itself to finish (at most 15 s); only the plain send ends its wait on
+        silence: both providers asked, every answer in and no further call for 2 s.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.
@@ -11481,8 +11491,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e`. The second runs the runner against the local e2e
     stack, with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`. Its preview runs route the e2e auth origin to
     the preview build (port base + 49, `LIVE_SMOKE_PREVIEW_UPSTREAM`) and answer the providers with core's scripted
-    node: a pass on both chains, a provider's 429, a policy missing a provider, and a wrong card.
-- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
+    node: a pass on both chains, a provider's 429, a policy missing a provider, a wrong card, and a plain send with an
+    amber line. A live run is compiled by `tsx`, which these two are not, so `runner/test/in-page.test.ts` (unit) runs
+    the functions the browser gets through `tsx` itself, and in real Chromium. Such functions live in
+    `runner/in-page.ts` only, with no named function inside a function.
+- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built; first signed in on sandbox-dev on 2026-12-22): the runner's `signIn`
   (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
   into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
   `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, whichever worktree the run is from (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
@@ -11493,23 +11506,24 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     time limit) for the new code mail;
   - checks the window's origin again, types the code and waits for the page to say signed in.
 
-  It logs "sign-in: signed in in N s" or the failure line, and returns these verdicts:
+  It logs "sign-in: signed in after N s" or the failure line, and returns these verdicts:
   - **provider** (`api.agentmail.to`): "provider: quota" (429), or "provider: mail" (no mail in time, or the service
     down);
   - **not run: budget**: the inbox host's cap is reached;
-  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file),
+  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file; a key
+    AgentMail doesn't know gets a 403 that says only "Forbidden"),
     or a mail with no readable code;
   - **ours**: a wrong origin, the window or the vault failing, or no address shown.
 
   Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
   itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
-  first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
+  first complete live run confirmed that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
 - **The test app** (setup by hand, below): not built yet.
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 
-Needs: the mailbox from the plan (an AgentMail inbox with a one-inbox, read-only key in
+Needs: the mailbox from the plan (an AgentMail inbox with a read-only key for that one inbox in
 `.secrets/sandbox-dev/live-smoke/mailbox.json`, done), `apps/api/wrangler.jsonc` written by `gen sandbox-dev`, and
 Cloudflare access for sandbox-dev's account (`CLOUDFLARE_ACCOUNT_ID` pinned, "sandbox-dev Cloudflare account"). Run
 every command from the repo root. Use the inbox's address wherever `<inbox address>` appears; it is not a secret, but
@@ -11584,10 +11598,11 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    The line "EVM" is the `0x…` address (the same on Base Sepolia and Sepolia). Check it on the explorer
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
-6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
+6. **Fund it, once, by hand.** About 0.01 test ETH on each chain is plenty: enough that a preview of
    the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address don't read "would fail". Nothing is spent:
-   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 100 000 gas at 1 gwei
-   (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
+   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 300 000 gas at 1 gwei
+   (0.0003 ETH) for the deposit (Sepolia needs 134 169 gas for it, Base Sepolia 45 246, measured 2026-12-22), and 1 wei
+   plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
    creates no account):
    - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
    - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or

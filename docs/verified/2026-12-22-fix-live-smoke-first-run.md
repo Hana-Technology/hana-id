@@ -1,0 +1,5 @@
+# Verified on 2026-12-22: `fix/live-smoke-first-run`
+
+- `docs/operations.md`: "Live smoke test" against `apps/live-smoke`. The first complete live run on sandbox-dev (2026-12-22, Chromium): 6 passed, 5 "ours". Causes: the in-page watcher threw under tsx (`__name`), so no check saw the slot's states (both unknown calls, both sends to yourself); Sepolia's new gas rules need 134,169 gas for a first WETH9 deposit, over the table's 100,000 ("would fail", rightly); and a product bug on Sepolia, whose nodes now log ETH transfers ("couldn't try this out first" on the plain send; being fixed in a branch of its own). Both gas numbers read again with `eth_estimateGas`. Not run live again yet (not merged)
+- `docs/security.md`: the inbox key's row and "The live smoke test's sign-in": what the new key reads and what an unknown key answers were measured by the session that ran the live test, not again here; the code in the list's `preview` is confirmed by the live sign-in (not merged)
+- `apps/live-smoke/README.md`: the port check and where in-page functions live, against `runner/page-server.ts` and `runner/in-page.ts` (not merged)

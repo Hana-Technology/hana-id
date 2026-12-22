@@ -3,7 +3,7 @@
 import type { Budget } from '../budget.ts';
 import { classify, type Evidence, type Verdict } from '../verdicts.ts';
 
-/** What the approval window's preview slot did, as the probe (preview.ts) saw it. */
+/** What the approval window's preview slot did, as the watcher (in-page.ts) saw it. */
 export interface WindowSnapshot {
   /** The slot's `data-state` values in the order they appeared (`loading`, `result`, `none`, `unavailable`, …). */
   states: readonly string[];
@@ -162,6 +162,8 @@ export interface PreviewEvidence {
   providers: readonly string[];
   consoleLines: readonly string[];
   blockedUris: readonly string[];
+  /** The watcher ran in the window; false: it didn't start, so the slot's states are unknown; undefined: no window. */
+  watching?: boolean | undefined;
   base: Omit<Evidence, 'cspBlocked' | 'connectSrcMissing' | 'expectationMet' | 'expectation'>;
   expectation: Expectation;
   answers: readonly ProviderAnswers[];
@@ -194,6 +196,9 @@ function withCors(failures: Evidence['failures'], cors: readonly string[]): NonN
   return marked;
 }
 
+/** The harness verdict's reason when the in-page watcher left no sign of having started. */
+export const WATCHER_MISSING = 'the watcher in the approval window didn’t start, so what the preview showed is unknown';
+
 /** The verdict: section 3's table in order (the runner's `classify`), with each provider's answers on an "ours". */
 export function previewVerdict(e: PreviewEvidence): Verdict {
   const v = classify({
@@ -204,6 +209,9 @@ export function previewVerdict(e: PreviewEvidence): Verdict {
     expectationMet: e.expectation.met,
     expectation: e.expectation.expectation,
   });
+  // Without the watcher the window can't be judged, neither as expected nor as wrong. What was seen without it (a
+  // refusal in the console, a provider's or a Worker's answer) still stands.
+  if (e.watching === false && (v.kind === 'passed' || (v.kind === 'ours' && v.reason.startsWith('expected ')))) return { kind: 'harness', reason: WATCHER_MISSING };
   // Only the last row ("both answered and the window still disagrees") carries the answers.
   if (v.kind !== 'ours' || !v.reason.startsWith('expected ') || !e.answers.length) return v;
   const answers = e.answers.map((a) => `${a.host} ${a.answered}× [${[...new Set(a.statuses)].join(',') || 'none'}] ${a.bytes} B, max ${a.maxMs} ms`).join('; ');

@@ -11,7 +11,7 @@ import { parseArgs, USAGE } from './cli.ts';
 import { cooldownCheck, markStart, readLastStart } from './cooldown.ts';
 import { smokeOrigins } from './origins.ts';
 import { buildRunPage, RUN_PAGE_DIR } from './page-build.ts';
-import { startPageServer, type PageServer } from './page-server.ts';
+import { openRunPage, type PageServer } from './page-server.ts';
 import { lastRunStamp, liveSmokeSecretsDir, privateDir, profileDir, profilesRoot, removeProfiles, REPO_ROOT } from './profiles.ts';
 import { summaryLine, writeReport } from './report.ts';
 import { runSmoke } from './run.ts';
@@ -95,8 +95,7 @@ async function main(): Promise<number> {
   await warnIfVerifyRuns();
   let server: PageServer;
   try {
-    await buildRunPage(args.env);
-    server = await startPageServer(RUN_PAGE_DIR);
+    server = await openRunPage(() => buildRunPage(args.env), RUN_PAGE_DIR);
   } catch (e) {
     console.error(`live smoke ${args.env}: the test calls page: ${(e as Error).message}`);
     return EXIT.refused;
@@ -112,6 +111,7 @@ async function main(): Promise<number> {
       checks,
       signIn: await signInHelper(),
       pageUrl: `${server.origin}/`,
+      pageServerId: server.id,
       profileDirOf: (engine) => profileDir(root, engine),
       budget,
       headless: args.headless,

@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { LOAD_FAILED_ID, LOAD_FAILED_TEXT } from '../../../../packages/web/src/auth/load-watch.ts';
 import { TEST_MESSAGE } from '../../src/calls.ts';
 import type { CheckContext, SmokeCheck } from '../checks.ts';
+import * as inPage from '../in-page.ts';
 import { classify, type SeenFailure, type Verdict } from '../verdicts.ts';
 import { approveWindow, callResult, openCallWindow } from './window.ts';
 import { CLOSE_4001_MAX_MS, FAILED_LOADS, LINE_SHOW_MS, PENDING_HOLD_MS, RELOAD_SHOW_MS, SETTLE_MS, closedIn, signedOnce, tryAgainHarnessLimit, withoutOwnAborts, type CallOutcome } from './window-rules.ts';
@@ -19,23 +20,9 @@ const MESSAGE_PIECE = TEST_MESSAGE.slice(0, 40);
  * or running), so a second answer to one request would be seen. Returns a reader of the outcome so far.
  */
 async function watchResults(page: Page, callId: string): Promise<() => Promise<CallOutcome>> {
-  await page.evaluate((id) => {
-    const w = window as unknown as { __smokeResults?: Record<string, string[]>; __smokeObservers?: Record<string, MutationObserver> };
-    w.__smokeResults ??= {};
-    w.__smokeObservers ??= {};
-    w.__smokeObservers[id]?.disconnect();
-    const seen: string[] = (w.__smokeResults[id] = []);
-    const button = document.querySelector(`button[data-call="${id}"]`);
-    if (!button) return;
-    const observer = new MutationObserver(() => {
-      const r = button.getAttribute('data-result');
-      if (r && r !== 'idle' && r !== 'running') seen.push(r);
-    });
-    observer.observe(button, { attributes: true, attributeFilter: ['data-result'] });
-    w.__smokeObservers[id] = observer;
-  }, callId);
+  await page.evaluate(inPage.recordResults, callId);
   return async () => {
-    const results = await page.evaluate((id) => (window as unknown as { __smokeResults?: Record<string, string[]> }).__smokeResults?.[id] ?? [], callId);
+    const results = await page.evaluate(inPage.recordedResults, callId);
     const button = page.locator(`button[data-call="${callId}"]`);
     const output = (await page.locator(`output[data-output-for="${callId}"]`).textContent()) ?? '';
     return { results, code: await button.getAttribute('data-error-code'), output };

@@ -38,7 +38,8 @@ Both variables come from the shell only: the page reads no `.env` file and no UR
 HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev [--force] [--check personal-sign] [--headless]
 ```
 
-- Builds this page (through `vite.config.ts`) into `dist/live-smoke-run/` and serves it on `127.0.0.1:5176`.
+- Builds this page (through `vite.config.ts`) into `dist/live-smoke-run/` and serves it on `localhost:5176` (127.0.0.1
+  and ::1). Refuses to start (exit 3) when anything already answers there, such as this page's own `dev`.
 - One kept browser profile per env and engine under `.secrets/<env>/live-smoke/profiles/` of the main checkout
   (0700, never a symlink, the current user's); `smoke:live <env> --reset-profiles` removes them after you type
   `reset`. Engines are a list in `runner/engines.ts` (`chromium` only for now).
@@ -52,6 +53,8 @@ HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live
   stop the next check or sign-in, not a request in flight.
 - Writes `reports/<env>-<time>.md` and `.json` (gitignored) and prints one summary line. Exit codes: 0 passed, 1 ours,
   2 provider, harness, wallet or budget trouble, 3 didn't start (`runner/verdicts.ts` `EXIT`).
+- Functions handed to the browser (`addInitScript`, `evaluate`, `waitForFunction`) live in `runner/in-page.ts` only, with
+  no named function inside: `tsx` rewrites one so that it throws in the page (`runner/test/in-page.test.ts` checks).
 - A check: `{ id, title, engines?, uses?(origins), run(ctx) }` (`runner/checks.ts`), registered in
   `runner/checks/index.ts`. The example is `runner/checks/personal-sign.ts`; the approval window checks (`window-reload`,
   `window-close`, `window-try-again`) are in `runner/checks/window-checks.ts`.

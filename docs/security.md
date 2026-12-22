@@ -159,7 +159,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | `USER_ID_KEY` (batch C4) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/user-id-key` (0600) with an offline backup | Hana | `usage-setup <env> user-id-key` (wrangler stdin, never printed, file never replaced). Not rotated within a contract term; never logged; the uid is `HMAC(key, scope ‖ provider ‖ sub)[0..16]` |
 | `FINGERPRINT_SALT_KEY` (D982; optional) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/fingerprint-salt-key` (0600) with an offline backup | Hana | A person, once: `openssl rand -base64 32` into the file under `umask 077` (never printed), uploaded with `env-secrets <env> --secret FINGERPRINT_SALT_KEY --yes`. Never replaced; never logged; a salt is `HMAC-SHA256(key, domain ‖ 0x00 ‖ signer ‖ path ‖ generation ‖ derivation version ‖ chain)` |
 | Cloudflare account / `wrangler login` | account credentials | operator's machine | the user | Deploys the Worker: a trust root |
-| Live smoke test inbox key | AgentMail API key, read-only, one inbox | `.secrets/<env>/live-smoke/mailbox.json` (0600, with the inbox address); never a Worker secret | Hana (the Tech Lead) | Reads that one test inbox's messages and nothing else (inbox info 403, inbox list 401). A leak gives sign-in as that one test address on any env that mails it: its testnet wallet and that inbox's mail, no other user. Rotate in AgentMail and rewrite the file |
+| Live smoke test inbox key | AgentMail API key, read-only, one inbox | `.secrets/<env>/live-smoke/mailbox.json` (0600, with the inbox address); never a Worker secret | Hana (the Tech Lead) | Reads that one test inbox: its messages, its info and an inbox list holding only it (all 200); it can't send or change anything, and reaches no other inbox. The helper calls the message list only. A key AgentMail doesn't know answers 403 with only "Forbidden". A leak gives sign-in as that one test address on any env that mails it: its testnet wallet and that inbox's mail, no other user. Rotate in AgentMail and rewrite the file |
 
 Rule (CLAUDE.md): derived keys, CKD secrets, relayer keys, owner keys and Google tokens are never logged, printed,
 written outside `.secrets/` (gitignored, 0600) or committed; a gitleaks pre-commit hook blocks secrets. Its config
@@ -1766,7 +1766,7 @@ actor only, its input can't even name a platform actor), and staff never confirm
 | **The support links (D866)**: an unlock or confirm token works only (a) as a POST from `authOrigin` (CORS, `Origin` required, JSON), after the page's one button: a GET, a link scanner or a mail preview changes nothing; (b) for its own action: its prefix, its record's name (`g:` / `u:` + sha256) and the record's `action` must agree, so an unlock token is refused by `/confirm` and the reverse (`link_invalid`); (c) within 24 h (`link_expired`), once (a confirm is used up atomically in its object; an unlock's grant by the one start it lets through: `link_used`); (d) for the exact address it was mailed to (the grant holds the address's K_sup key; a `+tag` of the same mailbox gets nothing); (e) within 10 presses per 10 min per IP and 10 an hour per token. A token is 32 random bytes, compared only through the hash that names its records (an unknown token finds no record; nothing is compared byte by byte). The unlock clears no lock and no counter: it lets that one start through as D198 designed (≤ 2 checks of its own past the ceiling); with a device ticket in the same start, the active grant decides, so the bound is the same. Every press writes its audit row before the grant changes, until one was written (no simultaneous first presses can skip it). A staff mail's place in the cap comes back only when the provider clearly refused it. Known limit: a mail scanner that runs scripts and presses buttons could press Confirm; accepted, since it only resumes mail to the address the link was mailed to (the suppression protects sending reputation, and that address's holder asked support for it). Each record holds the address only encrypted under a key derived from the token; the answer names that address, which only the token's holder can ask for. The press is audited (`staff` `email-link`, the staff row's ticket), never the token or the address | `src/handlers.ts` `handleUnlockLink`, `handleConfirm`, `linkPress`; `src/support-link.ts`; `src/challenge.ts`; `src/rate-limiter.ts` `activateGrant`; `test/support-links.test.ts` |
 | The issuer's token layouts are checked in the real contract: tokens minted by the issuer's code (session, auto_link case A and B, link_account) pass `hana-signer`'s unit tests | `scripts/gen-contract-fixture.ts`, `contracts/hana-signer/src/tests/email/issuer_tokens.rs` |
 
-### The live smoke test's sign-in (`apps/live-smoke/runner/signin/`; built, not run yet)
+### The live smoke test's sign-in (`apps/live-smoke/runner/signin/`; first run on sandbox-dev 2026-12-22)
 
 The live smoke test signs in with the ordinary email login: no sign-in code of its own in the product, no test path in
 the issuer. It types a dedicated test inbox's address in the sign-in window, reads the code mail through the inbox
@@ -1774,8 +1774,8 @@ provider's API and types the code, as a person would.
 
 - **The inbox.** One AgentMail address used for nothing else: not a staff address, not in `admin.staffEmails`, not a
   council, owner or console contact, never used for a mainnet or production login. Its key is read-only and limited to
-  that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows), follows no
-  redirect, and sends nothing but the key and the query (`limit`, `after`).
+  that inbox. It also reads the inbox's info and an inbox list holding that one inbox; the helper calls only
+  `GET /v0/inboxes/{inbox}/messages`, follows no redirect, and sends nothing but the key and the query (`limit`, `after`).
 - **The secret file**, `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
   read at run time through one file handle, opened without following a symlink and non-blocking (a FIFO is refused, not
   waited on). It is refused unless it is a regular file of this user at mode 0600, at most 4 KiB, in a folder of this
@@ -1788,8 +1788,9 @@ provider's API and types the code, as a person would.
   (5 s allowed for clock difference), from the manifest's `emailIssuer.from` address exactly, addressed to the inbox, with
   the sign-in subject ("Your sign-in code for …" or "Your sign-in code"; every other purpose has its own subject and is
   never taken), not spam. The code is the one 6-digit run in the mail's `preview` (the list's items carry no body);
-  none or two is a failure. **To confirm on the first live run:** that AgentMail's `preview` holds the code (the
-  issuer's text part has it on its third line); if not, the run fails as "no code" and nothing is typed.
+  none or two is a failure. AgentMail's `preview` holds the code (the issuer's text part has it on its third
+  line): confirmed by the first complete live run, 2026-12-22. If it ever doesn't, the run fails as "no code" and nothing
+  is typed.
 - **The sender check is not authentication.** The `from` field is whatever the mail says, and anyone can make the issuer
   send a genuine code to this public inbox address by starting a sign-in with it. A forged or foreign mail can at worst
   make the helper type a wrong code into the real sign-in window on `authOrigin` (the origin checks above): a failed run
@@ -1805,7 +1806,7 @@ provider's API and types the code, as a person would.
   calls `tracing.stop()` with no path (which discards a trace unsaved) before typing the address and again before the
   code. It takes no screenshot. A test against real headless Chromium (`runner/signin/test/playwright.test.ts`) checks
   these against Playwright itself.
-- **What it says.** Progress lines in fixed words, and a result whose only text is "signed in in N s", "already signed
+- **What it says.** Progress lines in fixed words, and a result whose only text is "signed in after N s", "already signed
   in" or a failure reason. The key, the address, its local part and the code are redacted from every log line and from
   the result's line, each on its own: in any case, percent-encoded, as HTML character references, split by whitespace
   or an escaped line break, plus any bearer token and any 6-digit run in an error. Tests run every failure with a

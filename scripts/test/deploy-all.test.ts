@@ -23,7 +23,6 @@ import { workerSecretNames } from '../lib/env-secrets.ts';
 import { testTempDir } from './temp.ts';
 import { apiDeployOutput } from './wrangler-output.ts';
 import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
-import { manifestForSharedPreflight } from './sonic-switch-manifest.ts';
 
 // This checkout's .env files are never read; a test's fake ones are (dotenv-fs.ts).
 vi.mock('node:fs', async (importOriginal) => (await import('./dotenv-fs.ts')).dotEnvFs(importOriginal));
@@ -35,8 +34,7 @@ const TREE = '266ac008bdae0000000000000000000000000000';
 const OTHER = '0db0232781b3000000000000000000000000abcd';
 /** The git tree of contracts/hana-signer at HEAD. */
 const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
-// Without sandbox-dev's mainnet-demo block while its pins await the Tech Lead (sonic-switch-manifest.ts).
-const MANIFEST = manifestForSharedPreflight(readFileSync(manifestPath(ENV), 'utf8'));
+const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const T0 = Date.parse('2026-12-14T10:00:00Z');
 /** The deploy tag's day: T0's day where the test runs (tags are named by the local day, deploy-env.ts `localDay`), so
  * 13 December in UTC−11 and 15 December in UTC+14. */

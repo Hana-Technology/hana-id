@@ -19,8 +19,7 @@ import {
   mainnetDemoSonicListing,
   mainnetDemoWithSonic,
 } from '../src/mainnet-demo.ts';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
-import { asListed } from './reviewed-rows.ts';
+import { KNOWN_TOKENS } from '../src/known-tokens.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 import { type Captured, NOW as PAYOUT_NOW, NO_FEE_SWAPS, WALLETS as BASE_WALLETS, evmSubject, subjectOf } from './sodax-subjects.ts';
@@ -37,7 +36,7 @@ const OTHER = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
 const WALLETS = { evm: USER, stellar: 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57', solana: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', sui: '0x6c889013fb165a3a991a62d706af2435d3145a2655347074db6fc94b0eb97ad3' } as const;
 const SWAP_NOW = Number(SWAPS.nowSeconds) * 1000;
 const BRIDGE_NOW = Date.UTC(2026, 11, 21, 12);
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, KNOWN_TOKENS.evm[146]));
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 const ABI = parseAbi([

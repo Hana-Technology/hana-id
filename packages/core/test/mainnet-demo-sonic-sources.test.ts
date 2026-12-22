@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { base64Decode } from '../src/bytes.ts';
 import { MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, mainnetDemoSonicListing, mainnetDemoWithSonic } from '../src/mainnet-demo.ts';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
-import { asListed } from './reviewed-rows.ts';
+import { KNOWN_TOKENS } from '../src/known-tokens.ts';
 import { decodeSolanaTransaction } from '../src/solana/codec.ts';
 import * as solanaEntry from '../src/solana/sodax-entry.ts';
 import * as suiSodax from '../src/sui/sodax.ts';
@@ -26,7 +25,7 @@ vi.mock('@noble/curves/ed25519', async (importOriginal) => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, KNOWN_TOKENS.evm[146]));
 const fixed = fixedMainnetDemoPrices();
 /** The fixed table with S's price live: a payout into S is refused while S is fixed (mainnet-demo-sonic-fixed-s.test.ts). */
 const sLive = { ...fixed, assets: { ...fixed.assets, S: { ...fixed.assets.S, source: 'live' as const } } };

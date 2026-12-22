@@ -1,11 +1,11 @@
 // gen-wrangler for Sonic in the staff mainnet demo (piece C1): MAINNET_DEMO_SONIC "on" (the API's half of the one Sonic
 // switch: it then takes a demo event for 146) only when the manifest's evm.mainnet.preview block names 146; absent
-// without it (every checked-in manifest), refused outside a testnet local*/sandbox* env.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+// without it (every checked-in manifest but sandbox-dev's), refused outside a testnet local*/sandbox* env.
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
-import { loadEnv, type Manifest, manifestSchema } from '@hana-id/env';
+import { loadEnv, type Manifest, manifestSchema, repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_D1_ID, main, mainnetDemoSonicVars, wranglerConfig } from '../gen-wrangler.ts';
 
@@ -16,9 +16,12 @@ const withBlock = (chains: Record<string, unknown>): Manifest => manifestSchema.
 const vars = (m: Manifest) => (wranglerConfig(m, LOCAL_D1_ID, {}) as { vars: Record<string, string> }).vars;
 
 describe('MAINNET_DEMO_SONIC', () => {
-  it('absent without a 146 block: every checked-in manifest but sandbox-dev (the switch), and a block for Base alone', () => {
+  it('sandbox-dev’s manifest has it on (the switch); absent without a 146 block: every other checked-in manifest, and a block for Base alone', () => {
     expect(vars(manifestSchema.parse(base))).not.toHaveProperty('MAINNET_DEMO_SONIC');
     expect(mainnetDemoSonicVars(loadEnv('sandbox-dev'))).toEqual({ MAINNET_DEMO_SONIC: 'on' });
+    const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    expect(names).toContain('sandbox-dev');
+    for (const n of names.filter((x) => x !== 'sandbox-dev')) expect(mainnetDemoSonicVars(loadEnv(n)), n).toEqual({});
     expect(vars(withBlock({ '8453': BASE }))).not.toHaveProperty('MAINNET_DEMO_SONIC');
   });
 
@@ -42,10 +45,11 @@ describe('MAINNET_DEMO_SONIC', () => {
     dirs.push(dir);
     const m = withBlock({ '146': SONIC });
     const run = (awaiting: readonly number[]) => main([m.name, '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => m, permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: awaiting });
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(146);
-    expect(() => run(PERMIT2_PINS_AWAITING_TECH_LEAD)).toThrow(/evm\.mainnet\.preview\.chains\.146: awaiting the Tech Lead's check: the Permit2 pin for chain 146/u);
+    // Today 146's pin is re-derived (off the awaiting list since 2026-12-22); held awaiting, it is refused.
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(146);
+    expect(() => run([...PERMIT2_PINS_AWAITING_TECH_LEAD, 146])).toThrow(/evm\.mainnet\.preview\.chains\.146: the Permit2 pin for chain 146 awaits the Tech Lead's re-derive/u);
     expect(() => readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toThrow();
-    run(PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => id !== 146));
+    run(PERMIT2_PINS_AWAITING_TECH_LEAD);
     const written = JSON.parse(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8').replace(/^\/\/.*\n/u, '')) as { vars: Record<string, string> };
     expect(written.vars.MAINNET_DEMO_SONIC).toBe('on');
   });

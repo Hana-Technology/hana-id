@@ -12,17 +12,7 @@ import { COMPATIBILITY_DATE, cli, main } from '../gen-wrangler.ts';
 import { PAGES_CONFIG_FILES, evmMainnetPreviewGenProblem, evmPreviewGenProblem, pagesAssetsDir, pagesPlacement, pagesWranglerConfig, workersDevHost, writePagesWranglerConfigs, previewOriginsVar } from '../pages-wrangler.ts';
 
 /** Core's pinned Permit2 table, as gen-wrangler's CLI passes it: needed with sandbox-dev's own manifest (its EVM preview is on, D1076). */
-// The lists as they will be once sandbox-dev's two mainnet-demo pins (Base, Sonic) are checked; the real list refuses its
-// block until then (tested below). Once both rows are off the list this is the real list.
-const CLEARED: readonly number[] = PERMIT2_PINS_AWAITING_TECH_LEAD.filter((id) => id !== 8453 && id !== 146);
-const pins = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: CLEARED };
-/** `m` without `evm.mainnet` while a chain it names awaits the Tech Lead (what the real `gen` CLI can take today); else `m`. */
-const heldBack = (m: Manifest): Manifest => {
-  const ids = Object.keys(m.evm?.mainnet?.preview?.chains ?? {}).map(Number);
-  if (!m.evm || !ids.some((id) => PERMIT2_PINS_AWAITING_TECH_LEAD.includes(id))) return m;
-  const { mainnet: _held, ...evm } = m.evm;
-  return { ...m, evm } as Manifest;
-};
+const pins = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD };
 
 const apiDir = resolve(fileURLToPath(import.meta.url), '..', '..', '..');
 // sandbox-dev without its identity token block: these tests move apiUrl and list exact vars; the identity vars
@@ -212,8 +202,8 @@ describe('page Worker configs', () => {
     for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
     // The list of pins awaiting the Tech Lead's re-derive: required with the block; a chain on it is refused as if unpinned.
     expect(() => pagesWranglerConfig(real, 'auth', COMPATIBILITY_DATE, { permit2Pins: PERMIT2_CODE_HASHES })).toThrow(/no list of Permit2 pins awaiting the Tech Lead's re-derive was given/u);
-    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, [84532])).toBe(`envs/sandbox-dev.json evm.preview.chains.84532: awaiting the Tech Lead's check: the Permit2 pin for chain 84532 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
-    expect(() => writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [11155111] })).toThrow(/chains\.11155111: awaiting the Tech Lead's check: the Permit2 pin for chain 11155111/u);
+    expect(evmPreviewGenProblem(real, PERMIT2_CODE_HASHES, [84532])).toBe(`envs/sandbox-dev.json evm.preview.chains.84532: the Permit2 pin for chain 84532 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [11155111] })).toThrow(/chains\.11155111: the Permit2 pin for chain 11155111 awaits the Tech Lead's re-derive/u);
     for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
     expect(writePagesWranglerConfigs(real, COMPATIBILITY_DATE, dir, pins)).toHaveLength(2);
     // A testnet env not named local*/sandbox* (a copy that skipped the schema, which refuses it too).
@@ -224,15 +214,14 @@ describe('page Worker configs', () => {
 
   it('D1076: `gen sandbox-dev` (the CLI) passes core’s pins, so its auth config gets the providers; `main` without them writes nothing', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
-    // While its mainnet-demo pins await the Tech Lead the CLI refuses that block (tested below): here without it.
-    const real = heldBack(loadEnv('sandbox-dev'));
+    const real = loadEnv('sandbox-dev');
     const bare = tmp();
     expect(() => main(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir: bare, loadManifest: () => real })).toThrow(/no Permit2 pin table was given/u);
     for (const f of [...Object.values(PAGES_CONFIG_FILES), 'wrangler.jsonc']) expect(existsSync(join(bare, f)), f).toBe(false);
     const dir = tmp();
     await cli(['sandbox-dev', '--usage-hyperdrive-id', 'off'], { dir, loadManifest: () => real });
     expect((readConfig(join(dir, PAGES_CONFIG_FILES.auth)).vars as Record<string, string>).EVM_PREVIEW_ORIGINS).toBe(
-      'https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org https://sepolia.drpc.org',
+      'https://base-rpc.publicnode.com https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://mainnet.base.org https://rpc.soniclabs.com https://sepolia.base.org https://sepolia.drpc.org https://sonic-rpc.publicnode.com',
     );
     expect(readConfig(join(dir, PAGES_CONFIG_FILES.vault)).vars).not.toHaveProperty('EVM_PREVIEW_ORIGINS');
     vi.restoreAllMocks();
@@ -399,7 +388,7 @@ describe('page Workers on custom domains in another account (D404)', () => {
 describe('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`) on /approve', () => {
   const base = { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } };
   const checkedIn = loadEnv('sandbox-dev');
-  /** sandbox-dev's own manifest without its `evm.mainnet` block (Base and Sonic, the Sonic switch). */
+  /** sandbox-dev's own manifest without its `evm.mainnet` block (Base and Sonic, Sonic's one switch). */
   const real = manifestSchema.parse({ ...checkedIn, evm: { preview: checkedIn.evm!.preview } });
   /** That manifest with Base's block alone (a copy in memory; the schema accepts it). */
   const on = manifestSchema.parse({ ...real, evm: { ...real.evm, mainnet: { preview: base } } });
@@ -422,28 +411,26 @@ describe('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`) on /app
     for (const x of MAINNET_RPC_ORIGINS) expect(originsOf(real), x).not.toContain(x);
   });
 
-  it('sandbox-dev’s block with the real tables: refused while a pin awaits the Tech Lead, each row named, and nothing written; taken once both are checked; refused with no pin', () => {
-    const waiting = [146, 8453].filter((id) => PERMIT2_PINS_AWAITING_TECH_LEAD.includes(id));
-    if (waiting.length > 0) {
-      const problem = evmMainnetPreviewGenProblem(checkedIn, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD) ?? '';
-      for (const id of waiting) expect(problem).toContain(`envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id}`);
-      const dir = tmp();
-      expect(() => writePagesWranglerConfigs(checkedIn, COMPATIBILITY_DATE, dir, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD })).toThrow(/awaiting the Tech Lead's check/u);
-      for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
-    }
-    expect(evmMainnetPreviewGenProblem(checkedIn, PERMIT2_CODE_HASHES, CLEARED)).toBeNull();
+  it('sandbox-dev’s own block: taken with the real tables; refused, and nothing written, while either pin awaits the Tech Lead or is missing', () => {
+    expect(evmMainnetPreviewGenProblem(checkedIn, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();
     for (const id of [146, 8453]) {
+      const dir = tmp();
+      const held = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [...PERMIT2_PINS_AWAITING_TECH_LEAD, id] };
+      expect(() => writePagesWranglerConfigs(checkedIn, COMPATIBILITY_DATE, dir, held), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`, 'u'));
       const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
-      expect(evmMainnetPreviewGenProblem(checkedIn, rest, CLEARED)).toMatch(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+      expect(() => writePagesWranglerConfigs(checkedIn, COMPATIBILITY_DATE, dir, { ...pins, permit2Pins: rest }), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+      for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
     }
   });
 
-  it('with today’s pins the block is refused: Base mainnet’s pin awaits the Tech Lead, so no config is written', () => {
-    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).toContain(8453);
-    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: awaiting the Tech Lead's check: the Permit2 pin for chain 8453 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
-    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD })).toThrow(/evm\.mainnet\.preview\.chains\.8453: awaiting the Tech Lead's check: the Permit2 pin for chain 8453/u);
+  it('while Base mainnet’s pin awaits the Tech Lead the block is refused, so no config is written; with today’s pins (re-derived 2026-12-22) it is taken', () => {
+    expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(8453);
+    expect(evmMainnetPreviewGenProblem(on, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD)).toBeNull();
+    const held = { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: [...PERMIT2_PINS_AWAITING_TECH_LEAD, 8453] };
+    expect(evmMainnetPreviewGenProblem(on, held.permit2Pins, held.permit2Awaiting)).toBe(`envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`);
+    expect(() => pagesWranglerConfig(on, 'auth', COMPATIBILITY_DATE, held)).toThrow(/evm\.mainnet\.preview\.chains\.8453: the Permit2 pin for chain 8453 awaits/u);
     const dir = tmp();
-    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, { permit2Pins: PERMIT2_CODE_HASHES, permit2Awaiting: PERMIT2_PINS_AWAITING_TECH_LEAD })).toThrow(/awaiting the Tech Lead's check: the Permit2 pin for chain 8453/u);
+    expect(() => writePagesWranglerConfigs(on, COMPATIBILITY_DATE, dir, held)).toThrow(/chain 8453 awaits/u);
     for (const f of Object.values(PAGES_CONFIG_FILES)) expect(existsSync(join(dir, f)), f).toBe(false);
   });
 

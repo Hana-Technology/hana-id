@@ -43,9 +43,9 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
         },
       },
     });
-    // Its pins: refused without one, or while one awaits the Tech Lead's check; passing once both are pinned and checked.
+    // Its pins: refused without one, or while one awaits the Tech Lead's re-derive; passing with both pinned and re-derived.
     expect(evmMainnetPreviewPinProblems(dev, {}, [])).toEqual([146, 8453].map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`));
-    expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [8453, 146])).toEqual([146, 8453].map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`));
+    expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [8453, 146])).toEqual([146, 8453].map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`));
     expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [146])).toHaveLength(1);
     expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [])).toEqual([]);
   });
@@ -90,9 +90,9 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
     expect(problems({ chains: { '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://other.soniclabs.com' } } })).toEqual(['evm.mainnet.preview.chains.146.rpcFallback must be another provider (registrable domain) than rpc outside local* envs (both are https://soniclabs.com): two companies must agree']);
     expect(problems({ chains: { '146': sonic } }, 'staging')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet dev env (local*, sandbox*) only: staging is not one"]);
     expect(problems({ chains: { '146': sonic } }, 'sandbox-dev', 'mainnet')).toEqual(["evm.mainnet.preview is the staff mainnet demo's, for a testnet env only (network mainnet)"]);
-    // The pin check: 146 awaits the Tech Lead today, so the build, `gen api` and deploy refuse the block.
+    // The pin check: were 146 awaiting the Tech Lead, the build, `gen api` and deploy would refuse the block.
     expect(evmMainnetPreviewPinProblems({ name: 'sandbox-dev', network: 'testnet', evm: { mainnet: { preview: { chains: { '146': sonic } } } } }, { 146: PIN }, [421614, 8453, 146])).toEqual([
-      'envs/sandbox-dev.json evm.mainnet.preview.chains.146: awaiting the Tech Lead\'s check: the Permit2 pin for chain 146 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can\'t be switched on for that chain until then',
+      'envs/sandbox-dev.json evm.mainnet.preview.chains.146: the Permit2 pin for chain 146 awaits the Tech Lead\'s re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can\'t be switched on for that chain until then',
     ]);
     expect(evmMainnetPreviewPinProblems({ name: 'sandbox-dev', network: 'testnet', evm: { mainnet: { preview: { chains: { '146': sonic } } } } }, { 146: PIN }, [])).toEqual([]);
   });
@@ -127,9 +127,9 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
 describe('evm.mainnet.preview’s Permit2 pins (build and deploy: evmMainnetPreviewPinProblems)', () => {
   const m = (name = 'sandbox-dev', network = 'testnet') => ({ name, network, evm: { mainnet: { preview: BASE } } });
 
-  it('today: Base mainnet’s pin awaits the Tech Lead, so the block is refused whatever else is right', () => {
+  it('while Base mainnet’s pin awaits the Tech Lead, the block is refused whatever else is right', () => {
     expect(evmMainnetPreviewPinProblems(m(), { 8453: PIN }, [421614, 8453, 146])).toEqual([
-      `envs/sandbox-dev.json evm.mainnet.preview.chains.8453: awaiting the Tech Lead's check: the Permit2 pin for chain 8453 (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`,
+      `envs/sandbox-dev.json evm.mainnet.preview.chains.8453: the Permit2 pin for chain 8453 awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`,
     ]);
   });
 

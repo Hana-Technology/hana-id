@@ -20,7 +20,6 @@ import { LOCK_FILE, deployController, dropLock, nextActions, pipedRun, takeLock 
 import { consoleActions, deployRunning } from '../src/data.ts';
 import { readRuns } from '../src/runs.ts';
 import { tempDir } from './temp.ts';
-import { manifestForSharedPreflight } from '../../../scripts/test/sonic-switch-manifest.ts';
 
 const ENV = 'sandbox-dev';
 const CODE = 'sandbox-dev-7f3a2c';
@@ -510,8 +509,7 @@ const SOURCE = '9e1b2c3d4e5f60718293a4b5c6d7e8f901234567';
 const LIVE = 'Gf8V8qkzZf5ahN3xBwqTbqGBk3VpuWqz4jUvxdmKsBM1';
 /** contract:verify's noted pass for this source and that code (deploy:all asks for it even with the source unchanged, D1157). */
 const PASSED = { format: 'hana-id/contract-verified/v2', env: ENV, commit: '0db0232781b3000000000000000000000000abcd', source: SOURCE, codeHash: LIVE, stateVersion: 7, verifiedAt: '2026-12-14T09:00:00.000Z', signer: loadEnv(ENV).signer, chainId: 'testnet' };
-// Without sandbox-dev's mainnet-demo block while its pins await the Tech Lead (scripts/test/sonic-switch-manifest.ts).
-const MANIFEST = manifestForSharedPreflight(readFileSync(manifestPath(ENV), 'utf8'));
+const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const DONE = 'Current Version ID: 0b6f2c1e-0000-4000-8000-000000000000\n';
 const ONE_VERSION = '{"versions":[{"version_id":"0b6f2c1e-0000-4000-8000-000000000000","percentage":100}]}\n';
 const TWO_VERSIONS = '{"versions":[{"version_id":"a","percentage":90},{"version_id":"b","percentage":10}]}\n';

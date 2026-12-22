@@ -16,7 +16,8 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../../../core/src/known-tokens.ts')>();
+  // The lists as before the Tech Lead's check of 2026-12-22 (the six rows awaiting again), so this file moves its rows itself.
+  const original = (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>());
   // The three USDT rows off the awaiting list and onto Journear's list, as the Tech Lead's checks of them will move them.
   const rows: Record<number, string> = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
   const awaiting: Record<number, Record<string, unknown>> = {};

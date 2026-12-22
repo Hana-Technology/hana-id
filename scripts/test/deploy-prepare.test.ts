@@ -5,7 +5,6 @@
 // migrate's order (ledger, then each D1, then the comparison), its stop at the first failure with what changed and what
 // didn't, the comparison that isn't identical, and the dry run that runs nothing.
 import { readFileSync } from 'node:fs';
-import { manifestForSharedPreflight } from './sonic-switch-manifest.ts';
 import { join } from 'node:path';
 import { manifestPath, repoRoot } from '@hana-id/env';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,8 +44,7 @@ const ENV = 'sandbox-dev';
 const HEAD = '6576104a9541ae2a3d5d6378f6b2f539d00ffcf3';
 const TREE = '266ac008bdae0000000000000000000000000000';
 const OTHER = '0db0232781b3000000000000000000000000abcd';
-// Without sandbox-dev's mainnet-demo block while its pins await the Tech Lead (sonic-switch-manifest.ts).
-const MANIFEST = manifestForSharedPreflight(readFileSync(manifestPath(ENV), 'utf8'));
+const MANIFEST = readFileSync(manifestPath(ENV), 'utf8');
 const T0 = Date.parse('2026-12-09T10:00:00Z');
 const SECRETS = join(repoRoot, '.secrets', ENV);
 const RECORD = join(SECRETS, RECORD_FILE);

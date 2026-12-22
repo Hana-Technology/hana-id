@@ -25,7 +25,8 @@ export const PREVIEW_TEST_EVM_CHAIN_IDS: readonly number[] = Object.freeze([1115
  *
  * Sonic (146) here is Sonic's one switch in the demo: a build whose block names 146 lets the vault sign on Sonic under
  * the demo (with SDK 0.10.0 or later), the window preview it, and the API take its events. Every build, `gen api` and
- * deploy still refuse such a block while 146's Permit2 pin awaits the Tech Lead (PERMIT2_PINS_AWAITING_TECH_LEAD).
+ * deploy refuse such a block while 146's Permit2 pin awaits the Tech Lead (PERMIT2_PINS_AWAITING_TECH_LEAD; re-derived
+ * on 2026-12-22, so no longer). No manifest names it: only adding the block switches Sonic on.
  */
 export const PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS: readonly number[] = Object.freeze([8453, 146]);
 
@@ -170,7 +171,7 @@ export function evmPreviewPinProblems(m: { name: string; network: string; evm?: 
     .flatMap((id) => {
       const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
       if (pin === undefined) return [`envs/${m.name}.json evm.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
-      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
       if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
       return [];
     });
@@ -234,7 +235,7 @@ export function evmMainnetPreviewPinProblems(m: MainnetPreviewManifest, pinned: 
     .flatMap((id) => {
       const pin = Object.hasOwn(pinned, id) ? pinned[Number(id)] : undefined;
       if (pin === undefined) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`];
-      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: awaiting the Tech Lead's check: the Permit2 pin for chain ${id} (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
+      if (awaiting.includes(Number(id))) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`];
       if (!PIN_RE.test(pin)) return [`envs/${m.name}.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} is not a keccak-256 in lowercase hex (PERMIT2_CODE_HASHES)`];
       return [];
     });

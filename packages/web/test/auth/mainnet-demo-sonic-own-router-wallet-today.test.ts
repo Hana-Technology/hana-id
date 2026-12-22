@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-// The approval to the user's own Sodax router wallet on Sonic (146) with today's token list: Sonic's USDC still awaits
-// the Tech Lead, so the demo allows no token to that wallet and the window names it only in its row ("your Sodax wallet
+// The approval to the user's own Sodax router wallet on Sonic (146) while Sonic's USDC awaits the Tech Lead (the lists as
+// before the check of 2026-12-22, mocked: reviewed-rows.ts heldKnownTokens), so the demo allows no token to that wallet and the window names it only in its row ("your Sodax wallet
 // on Sonic"), never as checked. The red box is the token's (Journear doesn't know its code yet) and stays, for every
 // spender, the intents contract too. Nothing here touches a network.
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
@@ -11,6 +11,8 @@ import { sodaxSonicRouterWallet } from '../../../core/src/sodax-sonic.ts';
 import { OWN_ROUTER_WALLET_NAME, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
+
+vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => (await import('../../../core/test/reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../../../core/src/known-tokens.ts')>()));
 
 /** The fixtures' user: the bridges to Sonic were built for this address. */
 const ME = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';

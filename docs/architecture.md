@@ -1338,9 +1338,10 @@ up, e.g. a Soroban call whose authorizations hold anything but that call, a pool
 risk in a plain line above them, red where what can't be read could move value or control with no visible bound
 (raw signing, unknown contract calls, unexplained typed data, extra authorizations, left-out value steps), amber
 otherwise. A token's symbol and decimals come only from Journear's reviewed list (`packages/core/src/known-tokens.ts`,
-D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts; Sonic mainnet's
-four tokens are read but held apart until the Tech Lead's review, `KNOWN_TOKENS_AWAITING_TECH_LEAD`, which no lookup
-answers), with the line "This
+D860: Circle's USDC and EURC where Circle lists them, wrapped NEAR, the Stellar asset contracts, Sonic mainnet's
+four tokens, and Base's and Arbitrum's USDT from Sodax's package (the Tech Lead's exception for tokens used only in
+Sodax routes, D1220); a row not yet checked waits in `KNOWN_TOKENS_AWAITING_TECH_LEAD`, which no lookup answers, empty
+since 2026-12-22), with the line "This
 is the real USDC token (…)."; any other amount reads "N units of an unlisted token" with a line that
 Journear can't tell what it is worth. Addresses and keys in sentences are short, each written out once in its own
 labelled row (D859), the label above it, in one piece on nearly even lines (D876; spacing them in groups of four
@@ -4508,10 +4509,10 @@ reader; no `time` sent; an honest run on a scripted Sonic node with the fee incl
 time, a wrong parent hash, NUMBER, COINBASE, PREVRANDAO or blob base fee, the two providers disagreeing on the gas
 charged or a balance, and different base blocks, each failing closed; over 2^24 not tried; out of gas still found) and `room.test.ts` (a test-only profile whose round is over its chain's
 provider cap is refused when the source is made). The mainnet demo's Base mainnet: `mainnet-demo.test.ts` (the table, both
-mainnet Permit2 pins awaiting, every source without `mainnetDemo` refusing 8453 and 146 when made, a complete run on a
+mainnet Permit2 pins re-derived (off the awaiting list), every source without `mainnetDemo` refusing 8453 and 146 when made, a complete run on a
 scripted Base node with a 40,000,000 block, each header word lied about once, disagreement, a block gap, over 2^24, no room
 in the block). Its Sonic mainnet: `sonic-mainnet.test.ts` (the profile, as Sonic testnet's; `isPreviewChain(146)` false
-and every source without `mainnetDemo` refusing it when made; its pin awaiting; the round under 40,000,000; a complete
+and every source without `mainnetDemo` refusing it when made; its pin re-derived (off the awaiting list); the round under 40,000,000; a complete
 run on a scripted Sonic node as 146 with a 50 gwei base fee and no `time` sent; the fee the gas charged, a tenth of the
 unused gas in, at the price; a provider honouring `time` (any simulated time but + 12 s), each header word, a provider
 without the unused-gas charge (and both without it: gas used under a plain call's charge is malformed, `measure.ts`),
@@ -4886,9 +4887,10 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   USDC (6), USDT (6) and WETH (18) by EIP-55 address, in the shape a listing's new optional `hub` member takes
   (`SodaxAssetListing.hub`, `SodaxHubListing`); no hub asset (Sonic's own tokens aren't hub assets), so none can
   match another network's output. Unpriced: S and USDT get prices, and WETH ETH's, in the prices piece.
-- **The token rows.** Each of the four tokens has a row in `known-tokens.ts` `KNOWN_TOKENS_AWAITING_TECH_LEAD`
-  (`evm[146]`, each with its sources, the day read and what is still `owed`), not in `KNOWN_TOKENS`: `knownToken`,
-  the preview's `listedTokens(146)` and every other reader of the list see none of them. A row moves into
+- **The token rows.** Each of the four tokens has a row in `known-tokens.ts` `KNOWN_TOKENS.evm[146]`, moved there from
+  `KNOWN_TOKENS_AWAITING_TECH_LEAD` by the Tech Lead's check of 2026-12-22 (wS, USDT and WETH from Sonic Labs' page,
+  accepted as the source for USDT and WETH though it names no issuer, D1220; USDC from Circle's): `knownToken` and the preview's `listedTokens(146)` see all four. While a row awaits, no reader
+  of the list sees it. A row moves into
   `KNOWN_TOKENS` in the reviewed change that records the Tech Lead's check, or is deleted if it fails; each row and
   each `SODAX_SONIC_TOKENS` entry stands alone, so dropping USDT or WETH touches nothing else. The demo counts a row as
   cleared only when it is off the awaiting list AND on `KNOWN_TOKENS` at the same address (exact, as Sodax names it)
@@ -4941,11 +4943,11 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   a single EVM transaction and named only on its own chain. With a Sonic token listed, the "What changes" card shows
   "You allow" and the address whole in "Who can spend it", as for a verified contract. Another address (a stranger's router wallet, the router, the intents
   contract, the user's hub wallet, a lookalike), another call, another token or the same address on Base reads as
-  before. The red box on today's Sonic approvals is the token's: Sonic's USDC still awaits the Tech Lead, so its code is
-  unknown and every spender gets it; with today's list the demo allows no token to the router wallet, so nothing
-  changes until that row is checked. Tests: `packages/core/test/sonic-own-router-wallet.test.ts`,
+  before. While Sonic's USDC awaits the Tech Lead, the red box on Sonic approvals is the token's (its code unknown, for
+  every spender) and the demo allows no token to the router wallet; since the check of 2026-12-22 it is listed, so the
+  demo allows USDC and USDT to it. Tests: `packages/core/test/sonic-own-router-wallet.test.ts`,
   `packages/web/test/auth/mainnet-demo-sonic-own-router-wallet-window.test.ts` (the token listed) and
-  `…-today.test.ts` (today's list).
+  `…-today.test.ts` (the row held awaiting, by a module mock).
 - **Where the values come from.** Read-only JSON-RPC on 2026-12-21 from Sonic Labs (`rpc.soniclabs.com`) and PublicNode
   (`sonic-rpc.publicnode.com`), agreeing (`packages/core/test/fixtures/sodax-sonic-chain-reads.json`): the router's
   slots and code, its answers for six addresses (the derivation equals all six), and each token's `symbol`, `name`,
@@ -5172,9 +5174,9 @@ listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only
   `bridgeOnly`. `MAINNET_DEMO` never lists them; `mainnetDemoWithSonic(hub, awaiting, listed)` adds both only once all
   three USDT rows (`known-tokens.ts`: Sonic's, and Base's and Arbitrum's at 8453 and 42161) are cleared: off the
   awaiting list AND on `KNOWN_TOKENS` as a `token` named USDT with 6 decimals at that exact address (`allUsdtCleared`;
-  a row deleted instead of listed stays held). Today
-  all three await their issuer pages, so no config lists Base's or Arbitrum's USDT and every USDT request is refused
-  (unpriced, or `mainnet_not_allowed` on 146 without the switch).
+  a row deleted instead of listed stays held). Since the Tech Lead's check of 2026-12-22 all three are listed (Base's
+  and Arbitrum's from Sodax's package, D1220), so the Sonic config lists Base's and Arbitrum's USDT; without the Sonic
+  switch (every env today) every USDT request is still refused (`mainnet_not_allowed` on 146, unpriced elsewhere).
 - **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits or is not
   listed so (deleted included), every call
   of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the

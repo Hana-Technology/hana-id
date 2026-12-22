@@ -4,6 +4,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { Budget } from '../budget.ts';
 import type { SmokeCheck } from '../checks.ts';
 import { debugFlagsSet, redactedError, runSmoke, SMOKE_CONTEXT_OPTIONS, type RunOptions } from '../run.ts';
+import { SERVER_ID_HEADER } from '../page-server.ts';
 import { NO_SIGN_IN, type SignIn } from '../signin-seam.ts';
 import { ORIGINS } from './fixtures.ts';
 import { PLANNED_CALLS, previewChecks } from '../checks/preview.ts';
@@ -12,7 +13,7 @@ function fakeBrowser(initial: string, after: { state: string; address: string } 
   const attrs = { state: initial, address: initial === 'signed-in' ? '0xabc' : '' };
   let closed = 0;
   const page = {
-    goto: async () => null,
+    goto: async () => ({ headers: () => ({ [SERVER_ID_HEADER]: 'mine' }) }),
     waitForFunction: async () => null,
     waitForTimeout: async () => {
       if (onWait) onWait(attrs);
@@ -50,6 +51,17 @@ describe('runSmoke', () => {
     expect(out.results.map((r) => [r.check, r.verdict.kind])).toEqual([['a', 'passed'], ['b', 'passed']]);
     expect(signIns).toBe(0);
     expect(b.closed()).toBe(1);
+  });
+
+  it('a page another server answered: the harness\'s, and nothing signs in or runs', async () => {
+    let ran = 0;
+    const checks = [passing('a', { run: async () => (ran++, { kind: 'passed' }) })];
+    const signIn: SignIn = async () => (ran++, { ok: true, address: '0xabc' });
+    const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-out').context, checks, signIn, pageServerId: 'not-mine' }));
+    expect(out.results[0]?.verdict).toEqual({ kind: 'harness', reason: "http://localhost:5176 was answered by another server, not the run's own page" });
+    expect(ran).toBe(0);
+    const own = await runSmoke(opts({ launch: async () => fakeBrowser('signed-in').context, checks, pageServerId: 'mine' }));
+    expect(own.results[0]?.verdict.kind).toBe('passed');
   });
 
   it('signed out: the seam signs in, then the checks run', async () => {
@@ -119,6 +131,21 @@ describe('runSmoke', () => {
   it('a check that throws is the harness\'s, and the run goes on', async () => {
     const out = await runSmoke(opts({ launch: async () => fakeBrowser('signed-in').context, checks: [passing('boom', { run: async () => Promise.reject(new Error('selector gone')) }), passing('b')] }));
     expect(out.results.map((r) => r.verdict)).toEqual([{ kind: 'harness', reason: 'the check threw: selector gone' }, { kind: 'passed' }]);
+  });
+
+  it('a check that throws after a Worker of ours answered 5xx: ours, with both', async () => {
+    const handlers: Record<string, (r: object) => void> = {};
+    const b = fakeBrowser('signed-in');
+    Object.assign(b.context, { on: (name: string, f: (r: object) => void) => ((handlers[name] = f), b.context) });
+    const request = { url: () => 'https://auth.ours.test/approve', response: async () => ({ status: () => 500 }) };
+    const boom = async () => {
+      handlers.request!(request);
+      handlers.requestfinished!(request);
+      await new Promise((r) => setTimeout(r, 5));
+      throw new Error('selector gone');
+    };
+    const out = await runSmoke(opts({ launch: async () => b.context, checks: [passing('boom', { run: boom })] }));
+    expect(out.results[0]?.verdict).toEqual({ kind: 'ours', reason: 'auth.ours.test answered HTTP 500; the check threw: selector gone' });
   });
 
   it('a check limited to other engines is skipped', async () => {

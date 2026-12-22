@@ -705,7 +705,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
     expect(cmds('secrets')).toContain('gitleaks git --no-banner --redact --config .gitleaks.toml --exit-code 1 .');
     expect(yml).toContain('node scripts/secret-scan-selftest.mjs ./gitleaks');
     expect(cmds('secrets')).toContain('node scripts/secret-scan-selftest.mjs gitleaks');
-    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r --no-bail test', 'pnpm install --frozen-lockfile']) {
+    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked $TARGETS -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test', 'pnpm install --frozen-lockfile']) {
       expect(yml, c).toContain(`run: ${c}`);
     }
     expect(cmds('contract')).toEqual(['cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm']);
@@ -818,8 +818,8 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4920, 4921, 4930, 4931, 4932, 4933, 4934, 4935, 4936, 4937, 4938, 4939, 4940 in use/u);
-    expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4960/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4914, 4920, 4921, 4930, 4931, 4932, 4933, 4934, 4935, 4936, 4937, 4938, 4939, 4940 in use/u);
+    expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4954, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);
     expect(err).not.toContain('chromium');

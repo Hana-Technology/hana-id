@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { build, type InlineConfig } from 'vite';
 
 export const PACKAGE_DIR = fileURLToPath(new URL('../', import.meta.url));
-export const RUN_PAGE_DIR = fileURLToPath(new URL('../dist/live-smoke-run/', import.meta.url));
+/** Holds one build folder per run (page-server.ts openRunPage), so two runs never write into each other's page. */
+export const RUN_PAGES_DIR = fileURLToPath(new URL('../dist/', import.meta.url));
 
 /** Builds the page with `overrides` over the package's config (tests pass `configFile: false` and their own define). */
 export async function buildPage(outDir: string, overrides: InlineConfig = {}): Promise<void> {
@@ -19,7 +20,7 @@ export async function buildPage(outDir: string, overrides: InlineConfig = {}): P
 }
 
 /** The run's page for `env`, with the key from the shell (HANA_LIVE_SMOKE_PUBLISHABLE_KEY). */
-export async function buildRunPage(env: string, outDir = RUN_PAGE_DIR): Promise<void> {
+export async function buildRunPage(env: string, outDir: string): Promise<void> {
   process.env.HANA_LIVE_SMOKE_ENV = env;
   await buildPage(outDir);
 }

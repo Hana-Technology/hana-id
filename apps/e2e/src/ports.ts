@@ -144,6 +144,12 @@ export function portsFrom(base: number) {
      * origin here, so the test calls page's real flow (page → SDK → vault → this window) runs with the preview on.
      */
     liveSmokePreviewAuth: base + 49,
+    /**
+     * The auth pages of the Sonic switch-on env (PREVIEW_SONIC_ENV): PREVIEW_ENV with Sonic's one switch on, its
+     * `evmMainnetPreview` naming 146 beside Base, so the window's Sonic swap, its bridge and their preview have a build of
+     * their own (tests/approval-preview-mainnet-demo-sonic.spec.ts), and PREVIEW_ENV keeps Sonic off.
+     */
+    previewSonicAuth: base + 4,
     evm: base + 50,
   });
 }

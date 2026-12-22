@@ -189,7 +189,7 @@ describe('an app the platform created', () => {
     const s = boot('/orgs/org_lumen/apps/app_01jdplatcoffee', answer(d));
     await vi.waitFor(() => expect(s.button('Turn the mainnet demo on')).toBeTruthy());
     s.button('Turn the mainnet demo on').click();
-    await vi.waitFor(() => expect(s.text()).toContain('Turn the mainnet demo on? This test app’s users'));
+    await vi.waitFor(() => expect(s.text()).toContain('Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum, Sonic (where it’s switched on) and Stellar (up to $9.99 each)'));
     expect(s.text()).not.toContain('shares one wallet');
     expect(s.text()).not.toContain('Created by the platform');
     expect(s.text()).not.toContain('unless a second person confirms it');

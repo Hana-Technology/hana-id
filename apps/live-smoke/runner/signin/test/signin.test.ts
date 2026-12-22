@@ -6,10 +6,10 @@ import { AUTH, DEFAULT_SECRETS as S, T0, codeMail, secretFile, world } from './f
 const MESSAGES_URL = `https://api.agentmail.to/v0/inboxes/${encodeURIComponent(S.inbox)}/messages?`;
 
 describe('signInCore: the happy path', () => {
-  it('types the inbox address and the code from the new mail, and reports only "signed in in N s"', async () => {
+  it('types the inbox address and the code from the new mail, and reports only "signed in after N s"', async () => {
     const w = await world();
     const r = await signInCore(w.page, w.ctx);
-    expect(r).toEqual({ ok: true, seconds: 9, alreadySignedIn: false, inboxReads: 4, line: 'signed in in 9 s' });
+    expect(r).toEqual({ ok: true, seconds: 9, alreadySignedIn: false, inboxReads: 4, line: 'signed in after 9 s' });
     expect(w.page.clicks).toEqual(['[data-action="login"]']);
     expect(w.popup.fills).toEqual({ '#email-address': S.inbox, '#email-code': S.code });
     expect(w.popup.clicks).toEqual(['#email-send', '#email-verify']);

@@ -1,7 +1,8 @@
-// The test inbox at AgentMail, read through the one call its key allows: `GET /v0/inboxes/{inbox}/messages` (the key
-// is read-only and limited to that inbox; inbox info answers 403 and the inbox list 401, so neither is called). The
-// list's items carry no body, only `preview` (the start of the text part), which holds the code: the issuer's text
-// part is one short sentence, a blank line, then the 6 digits alone on a line (apps/email-issuer/src/mail.ts
+// The test inbox at AgentMail, read with one call only: `GET /v0/inboxes/{inbox}/messages`. The key is read-only and
+// limited to that inbox; it also reads the inbox's info and an inbox list holding that one inbox (both 200), which
+// nothing here needs or calls. A key AgentMail doesn't know answers 403 with only "Forbidden". The list's items carry
+// no body, only `preview` (the start of the text part), which holds the code: the issuer's text part is one short
+// sentence, a blank line, then the 6 digits alone on a line (apps/email-issuer/src/mail.ts
 // `codeMail`). Nothing is sent but the key and the query: no user, project or run detail.
 
 export const AGENTMAIL_API = 'https://api.agentmail.to/v0';

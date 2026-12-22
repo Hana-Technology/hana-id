@@ -2,7 +2,7 @@
 // device tickets, per-purpose mail texts, link_account end to end, the complaint-rate log and the webhook's header
 // checks before the body.
 import { runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { toHex, utf8, base64Encode } from '../src/bytes.ts';
 import { isExemptDomain, registrableDomain } from '../src/domain.ts';
 import { ipAggregates } from '../src/ip.ts';
@@ -553,29 +553,40 @@ describe('the owner’s recovery never depends on a pool an attacker can fill (a
     expect(counts).toEqual([3, 12]);
   });
 
-  it('a ticket revoked after its challenge started gets no owner path on resend: domain cap and general budget apply (scan)', async () => {
-    const h = await harness();
-    h.clock.now = morning;
-    const apps = await Promise.all(Array.from({ length: 3 }, () => seedApp(h)));
-    const app = apps[0]!;
-    const dom = `rv${uid().replace(/[^a-z0-9]/gu, '')}.example`;
-    const a = `owner@${dom}`;
-    const ticket = await ticketFor(h, app, a, '192.0.2.90');
-    // Fill the domain's day from other requesters (three apps, so no app's minute refuses first).
-    let filled = 0;
-    for (let i = 0; i < 200; i++) {
-      if ((await h.call('/v1/email/start', startBody(h, apps[i % 3]!, `f${i}@${dom}`), { ip: `10.${120 + Math.floor(i / 200)}.${i}.1` })).status !== 202) break;
-      filled++;
-    }
-    expect(filled).toBe(102);
-    const s = await h.call('/v1/email/start', startBody(h, app, a, { deviceTicket: ticket }), { ip: '192.0.2.91' });
-    expect(s.status).toBe(202);
-    const cid = ((await s.json()) as { challengeId: string }).challengeId;
-    const keys = await h.deps.keys();
-    await (await mailboxObject(h, a)).revokeTickets(await suppressionKey(keys, a), h.clock.now);
-    h.clock.now += 31_000;
-    // Revoked: the resend is an ordinary one, and the full domain refuses it.
-    expect((await h.call('/v1/email/resend', { challengeId: cid }, { ip: '192.0.2.91' })).status).toBe(429);
+  describe('a domain whose day others have filled', () => {
+    let h: Awaited<ReturnType<typeof harness>>;
+    let app: Awaited<ReturnType<typeof seedApp>>;
+    let a: string;
+    let ticket: string;
+    // Over 100 starts one after another (each counts before the next asks): the set-up, with its own limit (12 to 18 s on
+    // a CI runner).
+    beforeEach(async () => {
+      h = await harness();
+      h.clock.now = morning;
+      const apps = await Promise.all(Array.from({ length: 3 }, () => seedApp(h)));
+      app = apps[0]!;
+      const dom = `rv${uid().replace(/[^a-z0-9]/gu, '')}.example`;
+      a = `owner@${dom}`;
+      ticket = await ticketFor(h, app, a, '192.0.2.90');
+      // Fill the domain's day from other requesters (three apps, so no app's minute refuses first).
+      let filled = 0;
+      for (let i = 0; i < 200; i++) {
+        if ((await h.call('/v1/email/start', startBody(h, apps[i % 3]!, `f${i}@${dom}`), { ip: `10.${120 + Math.floor(i / 200)}.${i}.1` })).status !== 202) break;
+        filled++;
+      }
+      expect(filled).toBe(102);
+    }, 60_000);
+
+    it('a ticket revoked after its challenge started gets no owner path on resend: domain cap and general budget apply (scan)', async () => {
+      const s = await h.call('/v1/email/start', startBody(h, app, a, { deviceTicket: ticket }), { ip: '192.0.2.91' });
+      expect(s.status).toBe(202);
+      const cid = ((await s.json()) as { challengeId: string }).challengeId;
+      const keys = await h.deps.keys();
+      await (await mailboxObject(h, a)).revokeTickets(await suppressionKey(keys, a), h.clock.now);
+      h.clock.now += 31_000;
+      // Revoked: the resend is an ordinary one, and the full domain refuses it.
+      expect((await h.call('/v1/email/resend', { challengeId: cid }, { ip: '192.0.2.91' })).status).toBe(429);
+    });
   });
 
   it('M3: a grant’s challenge checks in the ticket slot, then its own 2 outside the ceiling; the yearly bound stays under 1%', async () => {

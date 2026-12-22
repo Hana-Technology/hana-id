@@ -30,7 +30,7 @@ import { clearJwksCache } from '@hana-id/oidc';
 import { KeyPair, type KeyPairString } from '@near-js/crypto';
 import { GOVERNANCE_METHODS, UPDATER_METHODS, parseRelayerKeys } from '../src/relayer-config.ts';
 import { clearViewCaches, parsePendingShared } from '../src/views.ts';
-import { NAMED_PII_CLAIMS, call, minuteHeadroom, staleMarkers, startOfMinuteClock, tryEnded } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, NAMED_PII_CLAIMS, call, minuteHeadroom, staleMarkers, startOfMinuteClock, tryEnded } from './helpers.ts';
 import { NearMock, type RsaSigner, makeJwt, panic, rsaSigner } from './near-mock.ts';
 import { eventFor, ledger } from './usage-ledger.ts';
 
@@ -519,7 +519,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
       return n;
     });
 
-  it('frees the token when a cap turns the request away', async () => {
+  it('frees the token when a cap turns the request away', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -533,7 +533,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent.filter((t) => t.method === 'propose_change')).toHaveLength(1);
   });
 
-  it(`unauthenticated execute_change has its own per-scope window (${EXECUTES_PER_SCOPE_MINUTE}/min), never the owners'`, async () => {
+  it(`unauthenticated execute_change has its own per-scope window (${EXECUTES_PER_SCOPE_MINUTE}/min), never the owners'`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -549,7 +549,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent.filter((t) => t.method === 'execute_change')).toHaveLength(EXECUTES_PER_SCOPE_MINUTE + 1);
   });
 
-  it(`caps owner actions per scope (${OWNER_ACTIONS_PER_SCOPE_MINUTE} per minute), across owners`, { retry: 0 }, async () => {
+  it(`caps owner actions per scope (${OWNER_ACTIONS_PER_SCOPE_MINUTE} per minute), across owners`, { retry: 0, timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -569,7 +569,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     await clearLimiters(await Promise.all([...subs, '79'].map((sub) => ownerLimiterKey({ provider: 'google', sub }))));
   });
 
-  it('the per-owner windows are the scope’s divided by the contract’s MAX_OWNERS: one owner can’t use up a scope’s proposals (D236)', async () => {
+  it('the per-owner windows are the scope’s divided by the contract’s MAX_OWNERS: one owner can’t use up a scope’s proposals (D236)', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
 
     // Fixed windows (minute, UTC day; the day starts on a minute) counted partly on the real clock: one window for the run.
 
@@ -588,7 +588,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(await countIn(scopeLimiterKey('s1'), 'day')).toBe(1);
   });
 
-  it(`caps owner actions per owner identity (${OWNER_ACTIONS_PER_OWNER_MINUTE} per minute), whatever the IP`, async () => {
+  it(`caps owner actions per owner identity (${OWNER_ACTIONS_PER_OWNER_MINUTE} per minute), whatever the IP`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -601,7 +601,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect((await post(await setOwners(OTHER_OWNER_SUB))).status).toBe(200);
   });
 
-  it(`caps relayed owner actions globally (${OWNER_ACTIONS_GLOBAL_MINUTE} per minute) across scopes`, async () => {
+  it(`caps relayed owner actions globally (${OWNER_ACTIONS_GLOBAL_MINUTE} per minute) across scopes`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -611,7 +611,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     const over = await execute('s3', 120);
     expect([over.status, (await json(over)).error]).toEqual([429, 'Rate limit exceeded (owner actions per minute)']);
     expect(n.sent).toHaveLength(OWNER_ACTIONS_GLOBAL_MINUTE);
-  }, 20_000);
+  });
 
   // Many requests into shared limiters: past 30 s loaded (2026-12-11); a timed-out try stops (tryEnded), not filling the retry's.
   it('a request a later window refuses is taken back from the earlier ones (a refusal costs no window)', { timeout: 120_000 }, async ({ onTestFinished }) => {
@@ -638,7 +638,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     }
   });
 
-  it('cancel_change is never starved: its own per-owner allowance and ceiling, outside every other cap (APIW-3)', async () => {
+  it('cancel_change is never starved: its own per-owner allowance and ceiling, outside every other cap (APIW-3)', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -660,7 +660,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent.filter((t) => t.method === 'cancel_change')).toHaveLength(SAFETY_PER_OWNER_MINUTE + 1);
   });
 
-  it(`cancels have a high global ceiling of their own (${SAFETY_GLOBAL_MINUTE}/min); a refused cancel keeps the owner's and scope's allowance`, async () => {
+  it(`cancels have a high global ceiling of their own (${SAFETY_GLOBAL_MINUTE}/min); a refused cancel keeps the owner's and scope's allowance`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -684,7 +684,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(SAFETY_GLOBAL_DAY).toBeGreaterThanOrEqual(100 * CONTRACT_MAX_PENDING);
   });
 
-  it(`a scope's cancel window (${SAFETY_PER_SCOPE_MINUTE}/min) is filled only by that scope's owners, and never by fewer than all of them`, { retry: 0 }, async () => {
+  it(`a scope's cancel window (${SAFETY_PER_SCOPE_MINUTE}/min) is filled only by that scope's owners, and never by fewer than all of them`, { retry: 0, timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom; no clock shift: the changes'
     // delays are on the real clock).
     await minuteHeadroom(15_000);
@@ -727,7 +727,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     for (const w of [...propose, ...cancelWindows]) expect(w.subject).not.toContain(owner.sub);
   });
 
-  it('the safety budget also covers remove_client and disable_shared_login; propose_change keeps the general windows', async () => {
+  it('the safety budget also covers remove_client and disable_shared_login; propose_change keeps the general windows', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
 
     // Fixed windows (minute, UTC day; the day starts on a minute) counted partly on the real clock: one window for the run.
 
@@ -749,7 +749,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect(n.sent.map((t) => t.method)).toEqual(['remove_client', 'disable_shared_login']);
   });
 
-  it(`caps owner actions per scope at ${OWNER_ACTIONS_PER_SCOPE_DAY} a UTC day (the spec's cap)`, async () => {
+  it(`caps owner actions per scope at ${OWNER_ACTIONS_PER_SCOPE_DAY} a UTC day (the spec's cap)`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
 
     // Fixed windows (minute, UTC day; the day starts on a minute) counted partly on the real clock: one window for the run.
 
@@ -762,7 +762,7 @@ describe('owner-action checks before relaying (each relayed tx costs relayer all
     expect([refused.status, (await json(refused)).error]).toEqual([429, 'Rate limit exceeded (owner actions per scope per day)']);
   });
 
-  it('reaching a cap writes one owner_cap security event per window, with the scope and its org, and no owner identity', async () => {
+  it('reaching a cap writes one owner_cap security event per window, with the scope and its org, and no owner identity', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
 
     // Fixed windows (minute, UTC day; the day starts on a minute) counted partly on the real clock: one window for the run.
 

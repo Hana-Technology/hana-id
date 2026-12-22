@@ -54,6 +54,13 @@ const R = await load<{
   checkoutFiles(root: string): string[];
 }>('change-reach.mjs');
 
+// This checkout, read once for the whole file: each read takes seconds on a CI runner.
+const pkgs = V.workspacePackages();
+const reads = V.scanReads(pkgs);
+const graph = R.fileGraph({ root: repoRoot });
+const sel = (...files: string[]) => V.selectPackages(files, pkgs, reads, graph);
+const has = (s: Selection, n: string) => s.all || s.names.includes(n);
+
 describe("Playwright's workers, sized as each stack starts", () => {
   it('an idle machine: the cap (half the cores for one stack, the cores shared between three)', () => {
     expect(V.e2eWorkersAtStart({ cpus: 16, stacks: 1, busy: 0 })).toBe(8);
@@ -130,8 +137,7 @@ describe("Playwright's workers, sized as each stack starts", () => {
   });
 
   it('the plan marks each stack for sizing and runs Playwright at normal priority', () => {
-    const pkgs = V.workspacePackages();
-    const p = V.plan({ mode: 'full', files: null, pkgs, reads: V.scanReads(pkgs), cpus: 16, portBase: 4830 });
+    const p = V.plan({ mode: 'full', files: null, pkgs, reads, cpus: 16, portBase: 4830 });
     const stacks = p.steps.filter((s) => s.sizing);
     expect(stacks.map((s) => s.id)).toEqual(['e2e', 'e2e-firefox', 'e2e-webkit']);
     for (const s of stacks) expect(s.sizing).toEqual({ stacks: 3 });
@@ -140,12 +146,6 @@ describe("Playwright's workers, sized as each stack starts", () => {
 });
 
 describe('unit packages, with the file graph', () => {
-  const pkgs = V.workspacePackages();
-  const reads = V.scanReads(pkgs);
-  const graph = R.fileGraph({ root: repoRoot });
-  const sel = (...files: string[]) => V.selectPackages(files, pkgs, reads, graph);
-  const has = (s: Selection, n: string) => s.all || s.names.includes(n);
-
   it('a script that a package script names runs that package, not the whole workspace', () => {
     const s = sel('scripts/sdk-build.ts');
     expect(s.all).toBe(false);
@@ -160,12 +160,14 @@ describe('unit packages, with the file graph', () => {
     expect(has(s, '@hana-id/scripts')).toBe(true);
   });
 
-  it("a test-only change runs its package (and the packages whose tests name that file), not the package's dependents", () => {
+  it("a test-only change runs its package, not the package's dependents", () => {
     const s = sel('packages/core/test/derivation.test.ts');
     expect(s.all).toBe(false);
     expect(has(s, '@hana-id/core')).toBe(true);
     for (const n of ['@hana-id/react', '@hana-id/sodax', '@hana-id/console-core', '@hana-id/admin']) expect(has(s, n), n).toBe(false);
-    // The e2e specs import packages/core/test/helpers.ts: its package runs too.
+  });
+
+  it('a test-only change to a file the e2e specs import (packages/core/test/helpers.ts) runs their package too', () => {
     expect(has(sel('packages/core/test/helpers.ts'), '@hana-id/e2e')).toBe(true);
   });
 
@@ -176,12 +178,6 @@ describe('unit packages, with the file graph', () => {
 });
 
 describe('a test that walks the whole checkout runs for every change but docs', () => {
-  const pkgs = V.workspacePackages();
-  const reads = V.scanReads(pkgs);
-  const graph = R.fileGraph({ root: repoRoot });
-  const sel = (...files: string[]) => V.selectPackages(files, pkgs, reads, graph);
-  const has = (s: Selection, n: string) => s.all || s.names.includes(n);
-
   it('the ways a test names the whole checkout', () => {
     const f = 'packages/core/test/x.test.ts';
     expect(R.scansRepo(f, "execSync('git ls-files -co', { cwd })")).toMatch(/git/u);
@@ -275,13 +271,11 @@ describe('a test that walks the whole checkout runs for every change but docs', 
     for (const f of Object.keys(OWN_WALKS)) expect(R.checkoutFiles(repoRoot), `${f} is gone: take it off OWN_WALKS`).toContain(f);
   });
 
-  it('a change outside the guarded module still runs the guard (a test-only option passed in a deploy script)', () => {
-    // packages/core/test/evm-sponsor.test.ts lists the files and refuses `allowPlaceholderDelegateInTests` outside tests.
-    for (const f of ['scripts/lib/evm-delegate-deploy.ts', 'apps/watchdog/src/x.ts', 'packages/sodax/src/index.ts', 'apps/files/src/index.ts']) {
-      const s = sel(f);
-      expect(has(s, '@hana-id/core'), f).toBe(true);
-      expect(s.reason, f).toMatch(/scan the whole checkout/u);
-    }
+  // packages/core/test/evm-sponsor.test.ts lists the files and refuses `allowPlaceholderDelegateInTests` outside tests.
+  it.each(['scripts/lib/evm-delegate-deploy.ts', 'apps/watchdog/src/x.ts', 'packages/sodax/src/index.ts', 'apps/files/src/index.ts'])('a change outside the guarded module still runs the guard (a test-only option passed in a deploy script): %s', (f) => {
+    const s = sel(f);
+    expect(has(s, '@hana-id/core')).toBe(true);
+    expect(s.reason).toMatch(/scan the whole checkout/u);
   });
 
   it('the checkout\'s files are the ones on disk: a deletion not yet staged is gone too', () => {

@@ -184,7 +184,7 @@ describe('homePasskeyProof: Home’s sign-in proof, built and checked on the pag
     expect(await homePasskeyProof(deps(webAuthnWindow(auth), ENV), homeClaims())).toEqual({ kind: 'unchecked', code: 'passkeys_off' });
   });
 
-  it('a provider’s failed read (a 429) is made once more after a pause: once passes; twice is `chain_unreadable`', async () => {
+  it('a provider’s failed read (a 429) is made once more after a pause: failing once passes', async () => {
     let failures = 1;
     chain.second = (method, _a, v) => {
       if (method === 'get_passkey' && failures-- > 0) throw new Error('NEAR RPC HTTP 429');
@@ -193,6 +193,10 @@ describe('homePasskeyProof: Home’s sign-in proof, built and checked on the pag
     expect((await homePasskeyProof(deps(), homeClaims())).kind).toBe('ok');
     const seconds = () => chain.calls.filter((c) => c.method === 'get_passkey' && c.which === 'second');
     expect(seconds().length).toBe(chain.calls.filter((c) => c.method === 'get_passkey' && c.which === 'primary').length + 1);
+    chain.second = null;
+  });
+
+  it('a provider’s failed read (a 429) is made once more after a pause: failing twice is `chain_unreadable`', async () => {
     chain.calls.length = 0;
     chain.second = (method, _a, v) => {
       if (method === 'get_passkey_config') throw new Error('NEAR RPC HTTP 429');

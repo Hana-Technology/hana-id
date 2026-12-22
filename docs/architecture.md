@@ -2828,7 +2828,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    Base, Arbitrum, Stellar or Sonic, by what it takes from the signer (`sodax-spend.ts`: the asset, the amount and any
    coin beside it) plus the largest fee, and refuses it only when that can't be read or is over the cap; on Stellar the
    call must be the only operation. No minimum, receiver, deadline, solver, fee or output refuses it. The readers above
-   run too, in `'shown'` mode with the partner fee read, for the window alone (`assessment.sodax.route`, null when the
+   run too, in `'shown'` mode with a swap's or a bridge's partner fee read (`fees`, `bridgeFee`), for the window alone (`assessment.sodax.route`, null when the
    call isn't read in full). Beside it `assessment.sodax.pays` (`sodax-payees.ts`) lists everyone the call names as paid
    or credited, each part read on its own, so a stranger is named even in a call that isn't read in full (D1235).
    Deposits signed on Solana or Sui keep the strict reading, without a price floor.

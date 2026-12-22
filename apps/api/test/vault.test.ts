@@ -12,7 +12,7 @@ import { clearKekCache } from '../src/vault/kek.ts';
 import { IDLE_TTL_MIN_MS, SESSION_TTL_MAX_MS } from '../src/vault/settings.ts';
 import { advanceShare } from '../src/vault/shares.ts';
 import { NO_SHARE_ID, createSharePayload, vaultMessage } from '../src/vault/message.ts';
-import { ORIGIN, appHeaders, call, chain, deriveBody, forgeKeyEnvironment, newKey, seedApp, seedPlan, sessionKeyPair, uid, minuteHeadroom } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, ORIGIN, appHeaders, call, chain, deriveBody, forgeKeyEnvironment, newKey, seedApp, seedPlan, sessionKeyPair, uid, minuteHeadroom } from './helpers.ts';
 import { usageOf } from './usage-ledger.ts';
 import {
   HOUR,
@@ -348,7 +348,7 @@ describe('vault gate', () => {
     }
   });
 
-  it('per-IP and per-app vault windows', async () => {
+  it('per-IP and per-app vault windows', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const { app, near } = await vaultSetup();
@@ -387,7 +387,7 @@ describe('vault gate', () => {
     expect(derive.status).not.toBe(429);
   });
 
-  it('the app window is asked only once the IP window accepted: requests the IP refuses never use the app quota', async () => {
+  it('the app window is asked only once the IP window accepted: requests the IP refuses never use the app quota', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     // per_minute 10 → an app vault window of 100, above the 60 per IP.
@@ -405,7 +405,7 @@ describe('vault gate', () => {
     expect((await (await from(ipB)).json()) as object).toMatchObject({ error: 'Rate limit exceeded (app per minute)' });
   });
 
-  it('the share limit counts only requests the IP and app limits accepted', async () => {
+  it('the share limit counts only requests the IP and app limits accepted', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const plan = `p${uid()}`;
@@ -434,7 +434,7 @@ describe('vault gate', () => {
     expect(await env.VAULT_SHARE_LIMIT.limit({ key })).toEqual({ success: false });
   });
 
-  it('the per-IP and per-share limits are the Rate Limiting bindings; the RateLimiter object is asked only for the app quota', async () => {
+  it('the per-IP and per-share limits are the Rate Limiting bindings; the RateLimiter object is asked only for the app quota', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const { app, near } = await vaultSetup();
@@ -509,7 +509,7 @@ describe('vault gate', () => {
     expect((await storedShare(share.shareId))!.counter).toBe(0);
   });
 
-  it(`per share: ${SHARE_PER_MINUTE} requests per minute`, async () => {
+  it(`per share: ${SHARE_PER_MINUTE} requests per minute`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const { app, near } = await vaultSetup();

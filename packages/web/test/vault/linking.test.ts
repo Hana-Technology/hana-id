@@ -28,7 +28,7 @@ import {
   sessionMessage,
   verifyEd25519,
 } from '@hana-id/core';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { openRecordStore } from '../../src/vault/record.ts';
 import { AFTERWORD_MS, EMAIL_CONSENT_ROUNDS, LOGIN_PENDING_MS, PIN_READ_TIMEOUT_MS, RECENT_LINK_MS } from '../../src/vault/login.ts';
@@ -2002,23 +2002,41 @@ describe('D263: a path through another identity, confirmed on two providers', ()
 });
 
 describe('D263: the root this device last opened for an identity', () => {
-  it('own → member (a link activated) is taken; member → own (unlinked) is confirmed on both providers first', async () => {
-    const b = new Browser();
-    b.backend.opened.add(Buffer.from(ik(E)).toString('hex'));
-    const t = await tab(b, ENV2);
-    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
-    // The link activates: the pin moves from own to the root (both providers confirm the member path).
-    b.backend.link(E, G);
-    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
-    // Unlinked: G is own again. With the second provider down the change can't be confirmed: refused, not derived.
-    b.backend.accounts.clear();
-    b.backend.rpcDown.add(RPC_FALLBACK);
-    expect((await login(t, g)).reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'path_unconfirmed' } });
-    // Both providers say own: the change is taken, and the pin follows.
-    b.backend.rpcDown.delete(RPC_FALLBACK);
-    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
-    b.backend.rpcDown.add(RPC_FALLBACK);
-    expect(((await login(t, g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(G)));
+  describe('a device that opened its own path, then the link’s', () => {
+    // Two whole sign-ins before each test, in the hook so they don't use up its time (all five in one test took 3.5 s
+    // on a CI runner).
+    let b: Browser;
+    let t: Tab;
+    const addresses = async () => ((await login(t, g)).reply.result as { addresses: unknown }).addresses;
+    let own: unknown;
+    let linked: unknown;
+    beforeEach(async () => {
+      b = new Browser();
+      b.backend.opened.add(Buffer.from(ik(E)).toString('hex'));
+      t = await tab(b, ENV2);
+      own = await addresses();
+      // The link activates: the pin moves from own to the root (both providers confirm the member path).
+      b.backend.link(E, G);
+      linked = await addresses();
+    }, 30_000);
+
+    it('own → member (a link activated) is taken', () => {
+      expect(own).toEqual(addressesOf(pathOf(G)));
+      expect(linked).toEqual(addressesOf(pathOf(E)));
+    });
+
+    it('member → own (unlinked) is confirmed on both providers first', async () => {
+      expect(linked).toEqual(addressesOf(pathOf(E)));
+      // Unlinked: G is own again. With the second provider down the change can't be confirmed: refused, not derived.
+      b.backend.accounts.clear();
+      b.backend.rpcDown.add(RPC_FALLBACK);
+      expect((await login(t, g)).reply.error).toMatchObject({ code: 'api_unavailable', data: { reason: 'path_unconfirmed' } });
+      // Both providers say own: the change is taken, and the pin follows.
+      b.backend.rpcDown.delete(RPC_FALLBACK);
+      expect(await addresses()).toEqual(addressesOf(pathOf(G)));
+      b.backend.rpcDown.add(RPC_FALLBACK);
+      expect(await addresses()).toEqual(addressesOf(pathOf(G)));
+    });
   });
 
   it('the pin is stored with the record (survives a reload and a logout), as identity keys only: no sub, no path', async () => {

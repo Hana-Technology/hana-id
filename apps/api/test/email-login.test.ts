@@ -13,7 +13,7 @@ import { sessionStanding } from '../src/session-standing.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { autoLinkNonce, createProofPayload, linkAccountNonce, linkChangeNonce, linkNewNonce, linkedCkdPayload, sessionNonce, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { EMAIL_ISS, type EmailChain, emailAud, emailEnv, emailSigner, emailToken, ikSync, issuer, setLoginMethods, withEmail } from './email-helpers.ts';
-import { appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
 import { appKey, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { panic } from './near-mock.ts';
 import { ledger } from './usage-ledger.ts';
@@ -492,7 +492,7 @@ describe('POST /v1/link (explicit linking)', () => {
     expect(near.sent).toHaveLength(0);
   });
 
-  it('per IP, adds have their own window: a flood of adds never blocks a cancel', async () => {
+  it('per IP, adds have their own window: a flood of adds never blocks a cancel', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const { app, near } = await explicit();
@@ -783,7 +783,7 @@ describe('batch 6 review: requests bound to fail, link limits, unknown fields', 
     expect(ledger.events.filter((e) => e.endpoint === 'link' && e.app_id === s.app.id).map((e) => e.outcome).sort()).toEqual(['ok', 'rejected']);
   });
 
-  it('adds are limited per account root, whatever the IP', async () => {
+  it('adds are limited per account root, whatever the IP', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // Fixed per-minute windows: the whole run in one minute (helpers.ts minuteHeadroom).
     await minuteHeadroom(15_000);
     const s = await setup();

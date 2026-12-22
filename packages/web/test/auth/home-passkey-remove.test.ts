@@ -748,34 +748,31 @@ describe('nothing is sent unless every check before it passes', () => {
     expect(stageOf()).toBeNull();
   });
 
-  it('the fresh read decides: a removal now waiting or in force is said as the chain has it; a sign-in that no longer opens the wallet, a wallet no longer on the shared client, a failed read: nothing posted to the child', async () => {
-    const cases: [(h: H) => void, Opts, string, string][] = [
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(E) })), {}, 'waiting', `Another sign-in asked to remove the passkey. It stops working on ${DATE}.`],
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(G) })), {}, 'waiting', `You asked to remove this passkey. It stops working on ${DATE}.`],
-      [(h) => void (h.chain = wallet(5, { removal: waitingBy(E, { inForce: true, effectiveAtMs: T0 - 86_400_000, requestedAtMs: T0 - 86_400_000 - WEEK }) })), {}, 'too_late', 'Too late. Passkey removed on 14 January'],
-      [(h) => void (h.chain = wallet(5, { members: [{ who: G, effectiveAtMs: T0 + 1, active: false }, { who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
-      [(h) => void (h.chain = wallet(5, { members: [{ who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
-      [(h) => void (h.chain2 = wallet(6)), {}, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { allowShared: false } }, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { shared: ['another.apps.googleusercontent.com'] } }, 'not_started', 'Removal not started'],
-      [() => undefined, { registry: { fail: true } }, 'not_started', 'Removal not started'],
-    ];
-    for (const [change, o, outcome, title] of cases) {
-      resetDom();
-      const h = await harness(o);
-      await h.show();
-      change(h);
-      h.click(openId());
-      h.child = remoteWindow({ location: { pathname: '/login', search: '?mode=home' } as never });
-      h.win.openResult = h.child;
-      h.click('home-passkey-remove-go');
-      await h.idle();
-      expect([outcomeOf(), titleOf()], title).toEqual([outcome, title]);
-      expect(h.child.closed).toBe(true);
-      h.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.authOrigin, h.child);
-      expect(h.child.received).toEqual([]);
-      expect(h.sent).toEqual([]);
-    }
+  const freshReads: [string, (h: H) => void, Opts, string, string][] = [
+    ['a removal another sign-in asked for is waiting', (h) => void (h.chain = wallet(5, { removal: waitingBy(E) })), {}, 'waiting', `Another sign-in asked to remove the passkey. It stops working on ${DATE}.`],
+    ['a removal this sign-in asked for is waiting', (h) => void (h.chain = wallet(5, { removal: waitingBy(G) })), {}, 'waiting', `You asked to remove this passkey. It stops working on ${DATE}.`],
+    ['a removal is in force', (h) => void (h.chain = wallet(5, { removal: waitingBy(E, { inForce: true, effectiveAtMs: T0 - 86_400_000, requestedAtMs: T0 - 86_400_000 - WEEK }) })), {}, 'too_late', 'Too late. Passkey removed on 14 January'],
+    ['this sign-in’s link is not active yet', (h) => void (h.chain = wallet(5, { members: [{ who: G, effectiveAtMs: T0 + 1, active: false }, { who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
+    ['this sign-in no longer opens the wallet', (h) => void (h.chain = wallet(5, { members: [{ who: E, effectiveAtMs: T0 - 1, active: true }] })), {}, 'not_started', 'Removal not started'],
+    ['the second provider has another epoch', (h) => void (h.chain2 = wallet(6)), {}, 'not_started', 'Removal not started'],
+    ['the shared client is not allowed', () => undefined, { registry: { allowShared: false } }, 'not_started', 'Removal not started'],
+    ['the shared client is another one', () => undefined, { registry: { shared: ['another.apps.googleusercontent.com'] } }, 'not_started', 'Removal not started'],
+    ['the registry read failed', () => undefined, { registry: { fail: true } }, 'not_started', 'Removal not started'],
+  ];
+  it.each(freshReads)('the fresh read decides, said as the chain has it, nothing posted to the child: %s', async (_name, change, o, outcome, title) => {
+    const h = await harness(o);
+    await h.show();
+    change(h);
+    h.click(openId());
+    h.child = remoteWindow({ location: { pathname: '/login', search: '?mode=home' } as never });
+    h.win.openResult = h.child;
+    h.click('home-passkey-remove-go');
+    await h.idle();
+    expect([outcomeOf(), titleOf()]).toEqual([outcome, title]);
+    expect(h.child.closed).toBe(true);
+    h.win.message({ v: 1, t: 'hana:auth-hello' }, ENV.authOrigin, h.child);
+    expect(h.child.received).toEqual([]);
+    expect(h.sent).toEqual([]);
   });
 
   it('Home’s own sign-in under way, or ended: nothing opens', async () => {

@@ -1274,8 +1274,8 @@ button.addEventListener('click', async () => {
   await hana.login({ method: 'email', emailHint: 'ada@example.com' }); // or { method: 'google' }; still in the click
   ```
 
-  One person, one wallet: Google and email with the same verified address open the **same** wallet (automatic
-  linking; [Sign-in methods](#sign-in-methods-and-links) below). In React, `useHana().login({ method: 'email' })` takes
+  Google and email with the same verified address open the **same** wallet, once email sign-in is live in your app
+  (automatic linking; [Sign-in methods](#sign-in-methods-and-links) below). In React, `useHana().login({ method: 'email' })` takes
   the same options (SDK releases after 0.2.0, [section 10](#10-react)). A method your app doesn't
   offer rejects with `login_method_unavailable`; bad options reject with `-32602` before any popup opens.
   With SDK 0.8.0, `{ method: 'passkey' }` opens the window on its passkey step, for an app Journear has turned
@@ -1297,7 +1297,11 @@ button.addEventListener('click', async () => {
   | cancels that Google screen | the Journear Passport popup goes back to its chooser: "Google sign-in was cancelled.", with **Continue with Google** and **Continue with email** (only **Continue with Google** when you called `hana.login({ method: 'google' })`; or, if the Google step started from "This email belongs to a wallet you created by signing in with Google", that screen's choices again) | `login()` keeps waiting: Google again or email signs in as usual; closing the popup there rejects with `login_cancelled`, never `google_error` |
   | signs in with Google, has no wallet yet, and Google's answers name two different Google accounts | **Sign in with email instead** or **Try Google again** (Google's "share your email address" for the account they signed in with) | an email wallet, or Google again; Cancel rejects with `login_cancelled` (`data.reason: 'google_account_mismatch'`, or `'email_consent_declined'` after declining that screen) |
 
-  Nobody ever gets a second wallet for the same verified address. While a link is pending, signing in with the
+  When we recognise a user's email, we take them to the wallet they already have. We can't recognise someone who used
+  Google before email sign-in was live in your app, until they sign in with Google again. Signing in with email first
+  gives them a new, empty wallet. So turn email on before your first users.
+
+  While a link is pending, signing in with the
   pending method fails with `link_pending` (`data.effectiveAtMs`: when it opens the wallet). The user can cancel it
   from the Journear Passport popup's banner at their next sign-in. An email that waits to join a Google wallet can
   also cancel it itself: its refused sign-in leaves the popup open on the waiting link, with **Cancel this link** (one

@@ -23,6 +23,9 @@ interface Row {
   key?: string;
   google_web_client_id: string | null;
   login_methods?: string | null;
+  /** The switch of the check before a new wallet (one-wallet.ts), and whether the scope's wallets are all known to it. */
+  one_wallet?: string | null;
+  one_wallet_complete?: number;
   per_minute: number;
   per_day: number;
 }
@@ -53,19 +56,34 @@ const toApp = (row: Row, passkeys: boolean): IssuerApp => ({
   perDay: row.per_day,
   googleWebClientId: row.google_web_client_id,
   signupBackupOn: passkeys && passkeyOn(row.login_methods),
+  ...(row.one_wallet == null ? {} : { oneWallet: { on: row.one_wallet === 'on', complete: row.one_wallet_complete === 1 } }),
 });
 
 const COLUMNS = 'a.id, a.name, a.scope_id, a.status, a.suspended_by, a.google_web_client_id, p.per_minute, p.per_day';
 /** Before migration 0010 the column doesn't exist: no app has email on. */
 const noLoginMethods = (err: unknown): boolean => err instanceof Error && /no such column: (?:a\.)?login_methods/u.test(err.message);
 
+const SWITCH = 'SELECT state FROM one_wallet WHERE id = 1';
+const ALL_KNOWN = 'SELECT 1 FROM one_wallet_scopes w WHERE w.scope_id = a.scope_id';
+const ONE_WALLET = `(${SWITCH}) AS one_wallet, EXISTS (${ALL_KNOWN}) AS one_wallet_complete`;
+/** Before migration 0062 the switch's tables don't exist: it isn't on. */
+const noOneWallet = (err: unknown): boolean => err instanceof Error && /no such table: one_wallet/u.test(err.message);
+
 /** Runs `sql` with the login_methods column, or without it (every app Google-only) before migration 0010. */
 async function firstApp(db: D1Database, sql: (columns: string) => string, ...binds: unknown[]): Promise<Row | null> {
   try {
-    return await db
-      .prepare(sql(`${COLUMNS}, a.login_methods`))
-      .bind(...binds)
-      .first<Row>();
+    try {
+      return await db
+        .prepare(sql(`${COLUMNS}, a.login_methods, ${ONE_WALLET}`))
+        .bind(...binds)
+        .first<Row>();
+    } catch (err) {
+      if (!noOneWallet(err)) throw err;
+      return await db
+        .prepare(sql(`${COLUMNS}, a.login_methods`))
+        .bind(...binds)
+        .first<Row>();
+    }
   } catch (err) {
     if (!noLoginMethods(err)) throw err;
     const row = await db

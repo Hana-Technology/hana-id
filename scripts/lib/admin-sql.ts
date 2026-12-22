@@ -330,6 +330,8 @@ export function createAppWrite(app: NewApp, opts: { createScope: boolean; now: n
   } else if (opts.createScope) {
     s.push(sql`INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at) VALUES (${app.scopeId}, ${app.orgId}, ${app.environment}, ${null}, ${now}, ${now})`);
   }
+  // As AdminRpc.createApp: a scope made while the check before a new wallet decides is known to it from its first wallet.
+  if (opts.createScope) s.push(sql`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${app.scopeId}, ${now}, ${'created'} FROM one_wallet WHERE id = 1 AND state = 'on'`);
   s.push(
     // D919 (migration 0030): the app's User ID mode from its scope's mark as the write sees it, as AdminRpc.createApp
     // writes it: 'app' on a marked scope, 'scope' otherwise (0030's trigger refuses any other), and only while the mark

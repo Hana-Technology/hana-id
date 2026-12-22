@@ -19,6 +19,7 @@ import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
 import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
 import { appLoginMethods } from './login-methods.ts';
+import { NewWalletAttempt, newWalletRefusal, opensWallet, readSwitch, signInToMark } from './one-wallet.ts';
 import { log } from './log.ts';
 import { signerPanic } from './panics.ts';
 import { type FirstTimeHit, type RelaySlot, hitPasskeyFirstTime, passkeyIpBlocked, passkeySeen, passkeySeenKey, passkeyStopped, recordPasskeySuccess, reservePasskeyRelay } from './passkey/limits.ts';
@@ -30,7 +31,7 @@ import { isTestApp } from './origins.ts';
 import { PUBLISHABLE_KEY_RE } from './apps.ts';
 import type { RelayResult } from './relayer-key.ts';
 import { ALREADY_RELAYED } from './relayer-config.ts';
-import { relay, warmRelay } from './relayer-pool.ts';
+import { type PoolRelayResult, relay, warmRelay } from './relayer-pool.ts';
 import { ckdPayload, linkedCkdPayload, sessionNonce, sessionNoncePreimage, verifySessionSignature } from './session-crypto.ts';
 import { claimCounter } from './session-use.ts';
 import { beginUsage, finishUsageOnThrow, notePath } from './usage/event.ts';
@@ -63,7 +64,7 @@ export type ExportChain = (typeof EXPORT_CHAINS)[number];
 const CREATE_FIELDS: ReadonlySet<string> = new Set(['jwt', 'sessionPublicKey', 'expiresAtMs', 'salt', 'keyIndex', 'maxUses']);
 
 export interface LoginCall {
-  request: CreateSessionRequest & { signature: number[]; pk1: string; pk2: string; linkJwt: string | null; linkImmediate: boolean; exportChain: ExportChain | null };
+  request: CreateSessionRequest & { signature: number[]; pk1: string; pk2: string; linkJwt: string | null; linkImmediate: boolean; exportChain: ExportChain | null; noGoogleHere: boolean; ahead: boolean };
   method: 'create_session_and_derive';
   args: Record<string, unknown>;
 }
@@ -79,10 +80,14 @@ export interface LoginCall {
  * (D1030) as `linkJwt`, a Google or an email token, and never `linkImmediate` (the contract refuses any
  * `link_immediate` with a passkey proof, and the session key signs no mode byte for one); it is relayed as `link_jwt`
  * alone. Without it (switch off, and Passport Home's route) a passkey login with `linkJwt` is refused as before.
+ *
+ * Two keys are for the check before a new wallet only (one-wallet.ts) and are never relayed: `noGoogleHere: true` (an
+ * email sign-in whose person answered "No" to "Used Google here before?") and `ahead: true` (a Google sign-in the page
+ * sent without waiting for `google-match`).
  */
 export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSessionMs?: number, signupBackups = false): Checked<LoginCall> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'Body must be a JSON object' };
-  const { signature, pk1, pk2, linkJwt, linkImmediate, exportChain, ...rest } = body as Record<string, unknown>;
+  const { signature, pk1, pk2, linkJwt, linkImmediate, exportChain, noGoogleHere, ahead, ...rest } = body as Record<string, unknown>;
   // `jwt` may be a passkey proof's text here, and only here (D972): POST /v1/sessions takes tokens only.
   // `maxSessionMs`: the env's longest session (validate.ts `maxSessionMs(env)`); 24 hours when not given.
   const create = toCreateSession(rest, scopeId, now, { passkey: true, ...(maxSessionMs === undefined ? {} : { maxSessionMs }) });
@@ -109,6 +114,8 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
   // 'near' since D755, 'solana' since D1099, 'sui' since Sui phase 1 (an export page sends each only to an API whose
   // GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near', 'solana' or 'sui'" };
+  if (noGoogleHere !== undefined && !(noGoogleHere === true && isJsonForm(create.request.jwt))) return { error: 'noGoogleHere is true, with an email sign-in only' };
+  if (ahead !== undefined && !(ahead === true && !isJsonForm(create.request.jwt) && !isPasskeyProofText(create.request.jwt))) return { error: 'ahead is true, with a Google sign-in only' };
   const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
   // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
   // false included (`A sign-up backup takes no link_immediate`).
@@ -122,6 +129,8 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
       linkJwt: link?.link_jwt ?? null,
       linkImmediate: link?.link_immediate ?? false,
       exportChain: exportChain === undefined ? null : (exportChain as ExportChain),
+      noGoogleHere: noGoogleHere === true,
+      ahead: ahead === true,
     },
     method: 'create_session_and_derive',
     args: { ...create.args, signature: derive.signature, pk1: derive.pk1, pk2: derive.pk2, ...linkArgs },
@@ -257,13 +266,24 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   if (req.exportChain === 'solana' && !solanaWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'solana' is off in this environment");
   // A Sui export label likewise only with the env's Sui switch on.
   if (req.exportChain === 'sui' && !suiWalletsOn(env)) return reject(ctx, 400, 'bad_request', "exportChain 'sui' is off in this environment");
+  // The switch of the check before a new wallet (one-wallet.ts), read beside the rest and waited for only where a new
+  // wallet or a link needs it. A passkey without a link never does: it has no address to compare.
+  const switchRead = !passkey || req.linkJwt !== null ? settle(readSwitch(env, app.scope_id)) : null;
   let link: LoginToken | null = null;
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and an automatic link comes only from the email
     // issuer. A passkey sign-up's backup (D1030) may be a Google token too: any issuer the scope lists, as the
     // contract's `signup_link` takes (an email token only for an app with email on, as for every email token).
     if (gate.caller.page === 'auth') return reject(ctx, 400, 'bad_request', 'An export does not carry a link');
-    const linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
+    let linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
+    // An app with email off still takes the email token that joins a Google sign-in to the wallet that address already
+    // has ("Link and continue"): the check has just stopped this person, and the link is the way on. Only while the
+    // check decides, and only beside a Google session token: the email token alone, or beside a passkey, opens nothing
+    // here. The scope's own email client, the link's rules and the contract still judge it below.
+    if (!linked.ok && linked.code === 'login_method_disabled' && token.provider === GOOGLE_PROVIDER) {
+      const read = await switchRead;
+      if (read?.ok && read.value.state === 'on') linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, anyLoginMethod: true, exec }));
+    }
     if (!linked.ok) return loginTokenRefusal(ctx, linked);
     if (!passkey && !linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
     link = linked.token;
@@ -302,9 +322,13 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     }
   }
 
+  // Read beside the chain, only for a page that didn't wait for `google-match`. Unknown counts as "email is on": the
+  // page then waits, as it always did.
+  const emailOn = req.ahead ? appLoginMethods(env.DB, app.id).then((m) => m.includes('email'), () => true) : Promise.resolve(false);
   // A login uses counter 1: a copy of this request in this isolate waits for this one rather than being relayed
   // beside it (at most one can succeed), and is then refused by session_key_in_use.
   const release = await timed(ctx, 'counter', claimCounter(req.sessionPublicKey, 1));
+  let attempt: NewWalletAttempt | null = null;
   try {
     // D1006: the token and its nonce passed: the relayer key object this session's relay will go to is told now, so
     // its cold start and block read run beside the chain reads below instead of after them (relayer-pool.ts
@@ -405,26 +429,47 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       }
       slot = taken;
     }
-    // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100).
-    let quota: Response | null;
-    try {
-      quota = await timed(ctx, 'quota', appQuota(env, ctx, app));
-    } catch (err) {
+    // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100); and
+    //    beside it, for a sign-in the chain doesn't confirm a wallet for and for every login that links, the check that
+    //    this isn't somebody's second wallet (one-wallet.ts). Its mark is the last thing written before the relay. Both
+    //    are waited for, whichever says no first, and nothing is sent unless both said yes.
+    if (switchRead && (link || !opensWallet(standing))) {
+      const signIns = [signInToMark(token), link ? signInToMark(link) : null].filter((x) => x !== null);
+      const newWallet = !opensWallet(standing);
+      attempt = new NewWalletAttempt(env, exec, { requestId, endpoint: ctx.endpoint, appId: app.id, scopeId: app.scope_id }, switchRead, {
+        signIns,
+        joins: linkedRoot,
+        // A passkey's own standing says nothing about the backup, which the link check has read.
+        unread: !passkey && !(standing.confirmed && (standing.member !== undefined || standing.opened !== undefined)),
+        noGoogleHere: req.noGoogleHere,
+        matchFirst: newWallet ? emailOn : Promise.resolve(false),
+        linkWaits: link !== null && !passkey && !req.linkImmediate,
+      });
+    }
+    const quotaRead = settle(timed(ctx, 'quota', appQuota(env, ctx, app)));
+    const verdict = attempt ? await timed(ctx, 'walletCheck', attempt.verdict) : null;
+    const quota = await quotaRead;
+    if (verdict) ctx.walletCheck = verdict.open ? verdict.how : verdict.reason;
+    if (!quota.ok) {
       // Nothing relayed: the slot goes back whatever was thrown.
       if (slot) await slot.settle(false);
-      throw err;
+      throw quota.error;
     }
-    if (quota) {
+    if (quota.value || (verdict && !verdict.open)) {
       // Not relayed after all: the first-time count and the slot are taken back.
       if (counted) await counted.undo();
       if (slot) await slot.settle(false);
-      return quota;
+      if (quota.value) return quota.value;
+      const no = newWalletRefusal(verdict as Extract<typeof verdict, { open: false }>);
+      return done(ctx, no.status, no.body, no.headers);
     }
 
     // A passkey relay carries its slot's deadline (the slot's lease outlasts it); every other login's relay is as before.
     // It also carries the late-outcome ticket (D1097): a refusal this request never hears is recorded by the cron.
     const judge = passkey ? { proof: { rpId: passkey.rpId, origin: passkey.origin }, pairWasInForce } : null;
     const relayed = relay(env, 'session', { method: call.method, args: call.args }, requestId, { sessionPublicKey: req.sessionPublicKey, expiresAtMs: req.expiresAtMs, counter: 1 }, slot && judge ? { notAfterMs: slot.notAfterMs, late: lateTicket(slot, app, judge, { requestId, endpoint: '/v1/login' }) } : {});
+    // The wallet exists after a success, and also when only the key step failed: the session is committed then.
+    attempt?.sent(relayed, (r) => r.ok || loginFailure(env, r).body.code === 'ckd_failed');
     const noted = firstSession(env, app, ctx, relayed, exec);
     // The user's Support ID (C15, D276 as amended by D346), from the account root whose path the session opens: the
     // link's judged root, else the standing's (a member's root, or the identity itself). Left out when the standing is
@@ -510,6 +555,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     });
   } finally {
     release();
+    // Whatever ended this request before its relay, a throw included: nothing was sent, so the mark is taken back.
+    attempt?.abandon();
+    await attempt?.settled();
   }
 }
 

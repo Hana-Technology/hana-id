@@ -26,16 +26,34 @@ describe('IssuerRpc', () => {
     const r = await rpc().appByKey({ pk: app.key });
     expect(r).toEqual({
       ok: true,
-      app: { id: app.id, name: `Test ${app.id}`, scopeId: app.scope, active: true, emailOn: true, perMinute: expect.any(Number), perDay: expect.any(Number), googleWebClientId: null, signupBackupOn: false },
+      app: { id: app.id, name: `Test ${app.id}`, scopeId: app.scope, active: true, emailOn: true, perMinute: expect.any(Number), perDay: expect.any(Number), googleWebClientId: null, signupBackupOn: false, oneWallet: { on: false, complete: false } },
     });
     // Nothing else of the app crosses: no key, origin, setting or version.
-    expect(Object.keys((r as { app: object }).app).sort()).toEqual(['active', 'emailOn', 'googleWebClientId', 'id', 'name', 'perDay', 'perMinute', 'scopeId', 'signupBackupOn']);
+    expect(Object.keys((r as { app: object }).app).sort()).toEqual(['active', 'emailOn', 'googleWebClientId', 'id', 'name', 'oneWallet', 'perDay', 'perMinute', 'scopeId', 'signupBackupOn']);
     const plan = await env.DB.prepare('SELECT per_minute, per_day FROM plans WHERE id = ?1').bind('free').first<{ per_minute: number; per_day: number }>();
     expect(r).toMatchObject({ app: { perMinute: plan!.per_minute, perDay: plan!.per_day } });
     // Google-only by default.
     const google = await seedApp();
     expect(await rpc().appByKey({ pk: google.key })).toMatchObject({ ok: true, app: { emailOn: false } });
     expect(await rpc().appByKey({ pk: newKey() })).toEqual({ ok: true, app: null });
+  });
+
+  it('says whether the check before a new wallet decides, and whether every wallet of the scope is known', async () => {
+    const app = await seedApp();
+    const oneWallet = async (): Promise<unknown> => ((await rpc().appByKey({ pk: app.key })) as { app: { oneWallet: unknown } }).app.oneWallet;
+    const set = (state: string): Promise<unknown> => env.DB.prepare('UPDATE one_wallet SET state = ?1').bind(state).run();
+    try {
+      for (const state of ['report', 'closing', 'off']) {
+        await set(state);
+        expect(await oneWallet(), state).toEqual({ on: false, complete: false });
+      }
+      await set('on');
+      expect(await oneWallet()).toEqual({ on: true, complete: false });
+      await env.DB.prepare("INSERT INTO one_wallet_scopes (scope_id, at, how) VALUES (?1, 1, 'created')").bind(app.scope).run();
+      expect(await oneWallet()).toEqual({ on: true, complete: true });
+    } finally {
+      await set('off');
+    }
   });
 
   it('finds apps by the gate’s model: app_keys (revoked, or in its grace), deleted_at, suspended_by; never the legacy column', async () => {

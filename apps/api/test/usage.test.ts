@@ -370,9 +370,10 @@ describe('uid (a keyed pseudonym of the user in the scope, D96)', () => {
     const { lines } = await logged(async () => {
       for (const path of paths) {
         const spk = newSessionKey();
-        near.sessions.set(JSON.stringify(spk), { path, scope_id: app.scope, expires_at_ms: Date.now() + 3_600_000, max_uses: 10, used: 0 });
-        expect((await call('/v1/derive', { headers: appHeaders(app), body: await deriveBody(spk) })).status).toBe(200);
-        expect((await call('/v1/sessions/revoke', { headers: appHeaders(app), body: await revokeBody(spk) })).status).toBe(200);
+        // Used already: a first derive on a path nobody can read is refused (its wallet might be a new one).
+        near.sessions.set(JSON.stringify(spk), { path, scope_id: app.scope, expires_at_ms: Date.now() + 3_600_000, max_uses: 10, used: 1 });
+        expect((await call('/v1/derive', { headers: appHeaders(app), body: await deriveBody(spk, { counter: 2 }) })).status).toBe(200);
+        expect((await call('/v1/sessions/revoke', { headers: appHeaders(app), body: await revokeBody(spk, { counter: 3 }) })).status).toBe(200);
       }
     });
     expect(usageOf(app.id).map((e) => [e.endpoint, e.outcome, 'uid' in e])).toEqual(paths.flatMap(() => [['derive', 'ok', false], ['revoke', 'ok', false]]));

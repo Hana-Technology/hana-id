@@ -102,7 +102,10 @@ export function withEmail(near: Chain, scopes: string[]): EmailChain {
     return { ...v, clients: [...(v.clients as unknown[]), ['email', emailAud(a.scope_id as string)]] };
   };
   const getConfig = near.views.get_config!;
-  near.views.get_config = () => ({ ...(getConfig({}) as Record<string, unknown>), ...(e.unrecordedWallets === undefined ? {} : { unrecorded_wallets: e.unrecordedWallets }) });
+  near.views.get_config = () => {
+    const { unrecorded_wallets: _, ...config } = getConfig({}) as Record<string, unknown>;
+    return { ...config, ...(e.unrecordedWallets === undefined ? {} : { unrecorded_wallets: e.unrecordedWallets }) };
+  };
   near.views.get_self_issued = (a) => (a.provider === 'email' && e.policy ? { provider: 'email', signers: e.policy.signers, required: e.policy.required, overlap_until_ms: null } : null);
   near.views.get_identity = (a) => {
     const key = ikSync(a.scope_id as string, a.provider as string, a.sub as string);

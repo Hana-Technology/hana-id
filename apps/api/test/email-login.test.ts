@@ -44,6 +44,13 @@ async function setup(methods = 'google,email') {
   return { app, aud, near };
 }
 
+/** The same for a person who has a wallet by each sign-in: /v1/sessions opens nothing new. */
+async function returning(...args: Parameters<typeof setup>): ReturnType<typeof setup> {
+  const s = await setup(...args);
+  for (const who of ['email#e1.alice', 'google#1234567890']) s.near.identities.set(who, { status: 'own', opened: true });
+  return s;
+}
+
 /** A /v1/sessions body with an email token committing to it, and the session key's proof. */
 async function emailSessionBody(scope: string, overrides: Record<string, unknown> = {}, claims: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const b: Record<string, unknown> = { sessionPublicKey: newSessionKey(), expiresAtMs: Date.now() + 3_600_000, salt: bytes(16, 3), keyIndex: 0, maxUses: 10, ...overrides };
@@ -61,7 +68,7 @@ const sessions = (app: { key: string }, req: unknown, bindings: Partial<typeof e
 
 describe('POST /v1/sessions: email tokens and the proof of possession (D137)', () => {
   it('an email sign-in’s session must end at least a minute from now and at most 24 hours less a minute (D973): refused 400 outside, nothing relayed; relayed just inside', async () => {
-    const { app, near } = await setup();
+    const { app, near } = await returning();
     const DAY = 24 * 3_600_000;
     for (const ahead of [1_500, 55_000, DAY - 55_000, DAY + 4 * 60_000]) {
       const res = await sessions(app, await emailSessionBody(app.scope, { expiresAtMs: Date.now() + ahead }));
@@ -74,7 +81,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('an email login sets the app’s first-login marker, as a Google login does (D462)', async () => {
-    const { app } = await setup();
+    const { app } = await returning();
     await env.DB.prepare('UPDATE apps SET first_login_at = NULL WHERE id = ?1').bind(app.id).run();
     expect((await sessions(app, await emailSessionBody(app.scope))).status).toBe(200);
     const row = await env.DB.prepare('SELECT first_login_at FROM apps WHERE id = ?1').bind(app.id).first<{ first_login_at: number | null }>();
@@ -84,7 +91,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   it('relays an email token for an app with email on, with the proof as `signature`, and counts an email session', async () => {
 
     await startOfMinuteClock(); // rows keyed by the UTC day: not in a day's last minute (helpers.ts)
-    const { app, near } = await setup();
+    const { app, near } = await returning();
     const req = await emailSessionBody(app.scope);
     const res = await sessions(app, req);
     expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
@@ -98,7 +105,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('refuses an email token for a Google-only app, and everywhere without the env’s email issuer, before any relay', async () => {
-    const { app, near } = await setup('google');
+    const { app, near } = await returning('google');
     const res = await sessions(app, await emailSessionBody(app.scope));
     expect([res.status, (await body(res)).code]).toEqual([403, 'login_method_disabled']);
     const off = await sessions(app, await emailSessionBody(app.scope), {});
@@ -107,7 +114,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('refuses a missing, wrong or misbound proof before any chain call (Google tokens too)', async () => {
-    const { app, aud, near } = await setup();
+    const { app, aud, near } = await returning();
     const other = newSessionKey();
     const g = await sessionBody(app.scope, aud);
     const input = { signer: env.SIGNER_ACCOUNT, scopeId: app.scope, sessionPublicKey: g.sessionPublicKey as number[], expiresAtMs: g.expiresAtMs as number, keyIndex: 0, maxUses: 10, salt: g.salt as number[] };
@@ -130,7 +137,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('an email key a pending change adds is issuer_key_pending (retry); one no change adds is token_stale; no policy view is near_unavailable', async () => {
-    const { app, near } = await setup();
+    const { app, near } = await returning();
     near.policy = { signers: [{ id: 'hana', kids: [] }], required: 1 };
     near.views.get_key_changes = () => [{ id: 3, provider: 'email', kid: issuer.kid, op: 'Add', n: 'x', e: 'AQAB', signer: 'hana', by: 'owner', proposed_at_ms: 1, executable_at_ms: 2 }];
     const res = await sessions(app, await emailSessionBody(app.scope));
@@ -150,7 +157,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('an email token of another scope’s client is scope_mismatch; an extra claim is refused', async () => {
-    const { app, near } = await setup();
+    const { app, near } = await returning();
     const other = await seedApp();
     withEmail(near, [app.scope, other.scope]);
     const res = await sessions(app, await emailSessionBody(app.scope, {}, { aud: emailAud(other.scope) }));
@@ -161,7 +168,7 @@ describe('POST /v1/sessions: email tokens and the proof of possession (D137)', (
   });
 
   it('a pending member’s session is link_pending (the contract’s panic as an error)', async () => {
-    const { app, near } = await setup();
+    const { app, near } = await returning();
     near.contract.create_session = () => panic('Sign-in method link is pending');
     const res = await sessions(app, await emailSessionBody(app.scope));
     expect([res.status, (await body(res)).code]).toEqual([409, 'link_pending']);
@@ -663,7 +670,7 @@ describe('email counts into the usage ledger (hourly, D233)', () => {
   it('an email login counts in email_usage; the hourly copy sends it with the app’s org and scope; a replay never lowers it', async () => {
 
     await startOfMinuteClock(); // rows keyed by the UTC day: not in a day's last minute (helpers.ts)
-    const { app } = await setup();
+    const { app } = await returning();
     expect((await sessions(app, await emailSessionBody(app.scope))).status).toBe(200);
     await env.DB.prepare('INSERT INTO email_usage (app_id, day, links) VALUES (?1, ?2, 4)').bind(app.id, day(86_400_000)).run();
     expect(await syncEmailUsage(env)).toBeGreaterThanOrEqual(2);

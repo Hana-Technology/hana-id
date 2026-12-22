@@ -1794,6 +1794,64 @@ const usageRollupStale: Playbook = {
   refs: ['docs/operations.md#per-app-usage-roll-up-hot-db-migration-0054-usage-ledger-0014-d1132', 'D1132'],
 };
 
+const oneWalletCheck: Playbook = {
+  id: 'one-wallet-check',
+  title: 'The check before a new wallet: no answers, left off, or a wallet it never saw',
+  kind: 'incident',
+  severity: 'critical',
+  status: 'live',
+  summary:
+    "A `one_wallet` security event. Before a Google or email sign-in opens its first wallet in a scope, the API asks the email service whether the person's other sign-in already has one there. Without an answer the wallet is not opened. People who have a wallet are never asked about and notice nothing.",
+  signals: [
+    "A `one_wallet` row in the admin's security events, emailed by the feed, with a `reason`: `unavailable` (10 or more new wallets in an hour got no answer), `no_answer` (20 or more, and over a tenth of those asked for, got no answer or had no address from Google), `off` (the check has been off for more than 2 hours; again every hour), `unmarked_wallet` (a wallet opened while the check was on, but not through it, with the `scopes`). Counts and scopes only.",
+    'The API Worker’s log lines `wallet_check_failed` (with a `code`), `one_wallet_import` and `one_wallet_job` with `outcome: error`. `POST /v1/login` lines carry `walletCheck`.',
+    '`one-wallet:status` prints the switch, its last changes, and the counts of today and of 7 days.',
+  ],
+  impact: [
+    '`unavailable`, `no_answer`: new people can’t open a wallet and see "try again". Everybody else signs in as before. Urgent: now, if a partner is live.',
+    '`off`: a person can open a second wallet by signing in the other way. Two wallets opened meanwhile can’t be made one again. Urgent: today.',
+    '`unmarked_wallet`: one person may have two wallets in the scope, or something opens wallets past the check. Urgent: today.',
+  ],
+  steps: [
+    {
+      title: 'Look at the switch and the counts',
+      who: 'anyone',
+      detail: 'Read-only. `refused:unavailable` rising: the email service. `refused:no_address` rising: people whose page didn’t ask Google for the address, usually a page left open from before a deploy. `refused:has_wallet` and `refused:in_use` are the check doing its work.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:status --remote'],
+    },
+    {
+      title: 'No answers: bring the email service back',
+      who: 'the Tech Lead',
+      detail:
+        'In the API Worker’s logs, the `code` of `wallet_check_failed`: `no_issuer_binding` means the API was deployed without its binding to the email service (deploy the API again with `deploy:env`); any other code, the email service itself: its logs, its database, its last deploy (roll that back first). The check works again by itself, at the next sign-in.',
+    },
+    {
+      title: 'Only in a long outage: turn the check off',
+      who: 'the Tech Lead',
+      detail:
+        'Each time a decision of the Tech Lead’s, never a routine step: new people get in again, and somebody with two sign-ins can end up with two wallets for good. A dry run without `--yes`. Sign-ins that open a wallet meanwhile are listed, and given to the email service by the next `one-wallet:on`.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:off --reason "<why>" --remote --yes'],
+    },
+    {
+      title: 'Turn it on again',
+      who: 'the Tech Lead',
+      detail: 'As soon as the email service answers. It takes about a minute, in which new wallets are refused. If it stops half-way, new wallets stay refused: run the same command again.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:on --reason "<why>" --remote --yes'],
+    },
+    {
+      title: 'A wallet the check never saw',
+      who: 'the Tech Lead',
+      detail:
+        'First rule out the harmless cause: a person whose wallet is older than the directory, seen there for the first time now. Otherwise the wallet was opened past the API (a transaction straight to the contract), or by an API from before the check (a rollback). Was the API rolled back? Then `one-wallet:reset`, and `one-wallet:on` 70 minutes after the newer API is back. If neither explains it, tell an engineer, with the scope ids and the hour.',
+      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:reset --reason "<why>" --remote'],
+    },
+  ],
+  verify: ['`one-wallet:status` says `on`, `new` goes up and `refused:unavailable` doesn’t. No new `one_wallet` event in the next hour.'],
+  followUps: ['After an `off`: note how many sign-ins the next `one-wallet:on` copied. After a restore or a move of either database: `one-wallet:reset` before anybody signs in (docs/operations.md “One wallet per person”).'],
+  related: ['d1-data-loss'],
+  refs: ['docs/operations.md#one-wallet-per-person', 'D1231'],
+};
+
 const passkeyRemovalBurst: Playbook = {
   id: 'passkey-removal-burst',
   title: 'Removing a passkey: many removals asked, or cancelled by another sign-in, across the environment',
@@ -2018,6 +2076,7 @@ export const INCIDENT_PLAYBOOKS: readonly Playbook[] = [
   passkeyRemovalDisputed,
   passkeyRemovalBurst,
   usageRollupStale,
+  oneWalletCheck,
   fingerprintWriteVolume,
   instantSigninStopSending,
   instantSigninAfterRestore,

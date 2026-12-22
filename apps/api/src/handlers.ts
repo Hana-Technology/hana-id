@@ -29,7 +29,7 @@ import { sessionSupportId } from './directory/store.ts';
 import { type LoginTokenResult, verifyLoginToken } from './login-token.ts';
 import { signerPanic } from './panics.ts';
 import { recalledPanic, rememberPanic, requestKey } from './panic-cache.ts';
-import { sessionStanding } from './session-standing.ts';
+import { noWalletYet, pathNotOpen, sessionStanding } from './session-standing.ts';
 import { claimCounter, precheckSessionUse } from './session-use.ts';
 import { type UsageDraft, beginUsage, finishUsage, finishUsageOnThrow, notePath, noteRelay } from './usage/event.ts';
 import { MAX_BODY, isError, maxSessionMs, toCreateSession, toDeriveKey, toOwnerAction, toRevokeSession } from './validate.ts';
@@ -37,6 +37,7 @@ import { CONSENT_HEADER, type ConsentStatus, SHARE_HEADER, consentStatus, parseC
 import { parentOriginAllowed } from './vault/origins.ts';
 import { type AppSettings, effectiveSettings, getSettingsRow, sessionTtlMaxMs } from './vault/settings.ts';
 import { type LoginMethod, appLoginMethods } from './login-methods.ts';
+import { oneWalletOn } from './one-wallet.ts';
 import { PASSKEY_PROVIDER, passkeyAud } from '@hana-id/core/passkey';
 import { passkeysOn } from './passkey/verify.ts';
 import { mainnetDemoOn } from './mainnet-demo-setting.ts';
@@ -141,6 +142,8 @@ export interface Ctx {
    * Never set for pk_live_ apps.
    */
   exposeTimings?: boolean;
+  /** POST /v1/login: how the check before a new wallet ended (logged; one-wallet.ts): a fixed word, never whose. */
+  walletCheck?: string;
   /** POST /v1/identity/token: the signing key's kid (logged; never the token, `sub` or `sid`). */
   kid?: string;
   /** The request's usage event, open from its gate to its response (usage/event.ts; `done` closes it). */
@@ -246,6 +249,7 @@ export function done(ctx: Ctx, status: number, body: Record<string, unknown>, ex
       colo: ctx.colo,
       relayInstance: ctx.relayInstance,
       kid: ctx.kid,
+      walletCheck: ctx.walletCheck,
     },
     status >= 500 ? 'error' : 'info',
   );
@@ -411,6 +415,7 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   let instantSignin: true | undefined;
   let earlyClose: false | undefined;
   let lateMatch: false | undefined;
+  let oneWallet = false;
   const settingsRead = timed(
     'settings',
     Promise.all([
@@ -424,6 +429,7 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       appLoginMethods(env.DB, app.id),
       appIdentityEmail(env.DB, app.id),
       mainnetDemoOn(env, app),
+      vaultRead ? oneWalletOn(env).then((on) => (oneWallet = on)) : null,
     ]),
   );
   const web = app.google_web_client_id;
@@ -566,6 +572,8 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
       // D995: the env's switch for sign-in step 4 (the email match in the background), only on the vault's read and
       // only when staff turned it off (absent: on).
       ...(lateMatch === false ? { lateMatch } : {}),
+      // The wallet page may send a Google sign-in without waiting for `google-match` only while the check decides.
+      ...(oneWallet ? { oneWallet: true } : {}),
     });
   } catch {
     return reject(ctx, 502, 'near_unavailable', 'Could not read the app registry');
@@ -660,6 +668,9 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
     if (inUse.value) return reject(ctx, 409, 'session_exists', 'This session key is already in use');
     if (gov) return chainGateResponse(ctx, gov);
     if (standing.pending) return reject(ctx, 409, 'link_pending', 'This sign-in method’s link is pending');
+    // 9c. The wallet exists: a new one opens on /v1/login only, where it is checked against the person's other sign-in.
+    const noWallet = noWalletYet(standing);
+    if (noWallet) return reject(ctx, noWallet.status, noWallet.code, noWallet.error);
     lap(ctx, 'checks');
     // 10. The app's quota, counted only now that the request passed every check.
     const quota = await appQuota(env, ctx, app);
@@ -734,8 +745,12 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
     if (rejection) return done(ctx, rejection.status, { error: rejection.error, code: rejection.code, nextCounter: rejection.nextCounter, ...(rejection.sessionKeyInUse ? { sessionKeyInUse: true } : {}) });
     // A derive's uid comes from the path of the session it is judged against (a revoke carries none).
     if ('pk1' in call) notePath(ctx, check.session.path);
+    // A session that never derived may have been made straight on the contract: it opens no new wallet from here.
+    const notOpen = 'pk1' in call && check.session.used === 0 ? pathNotOpen(env, app.scope_id, check.session.path) : null;
     const gov = await paused;
+    const noWallet = await notOpen;
     if (gov) return chainGateResponse(ctx, gov);
+    if (noWallet) return reject(ctx, noWallet.status, noWallet.code, noWallet.error);
     // The app key's pairing check (bls.ts), last: it is the costly one.
     if ('pk1' in call && env.BLS_PRECHECK === '1' && !(await appKeyPairs(call.pk1, call.pk2))) return reject(ctx, 400, 'invalid_app_key', 'pk1 and pk2 are not the same key');
     lap(ctx, 'checks');

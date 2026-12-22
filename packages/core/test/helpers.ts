@@ -6,6 +6,9 @@ import { concatBytes, fromHex } from '../src/bytes.ts';
 import { CKD_DST } from '../src/ckd.ts';
 
 export const readText = (relative: string): string => readFileSync(new URL(relative, import.meta.url), 'utf8');
+/** A doc's text with every run of white space, a line break included, as one space: a check of a sentence then doesn't
+ * depend on where its lines wrap. For prose only: a table row, a code block or a heading is checked in the text as it is. */
+export const flat = (text: string): string => text.replace(/\s+/gu, ' ');
 export const readJson = <T>(relative: string): T => JSON.parse(readText(relative)) as T;
 
 export interface Example {

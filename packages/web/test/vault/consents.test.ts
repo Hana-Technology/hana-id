@@ -704,7 +704,8 @@ describe('the consent status in the existing 10 s read', () => {
   });
 });
 
-describe('parallel requests and limits', () => {
+// A race for a money limit: never retried (`pnpm verify`), a pass on a second try would hide a limit passed once.
+describe('parallel requests and limits', { retry: 0 }, () => {
   it.each([
     ['perDayCount', { limits: { perDayCount: 2 } }],
     ['maxValueWeiPerDay', { limits: { perDayCount: 50 }, evm: { chains: [{ ...POLICY().evm.chains[0]!, maxValueWeiPerDay: '200000' }] } }],

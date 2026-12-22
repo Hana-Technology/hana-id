@@ -368,7 +368,8 @@ describe('verify.mjs records a --full pass', { timeout: GIT_TIMEOUT }, () => {
     expect(existsSync(s.dir)).toBe(false);
     // And verify.mjs reads the checkout for the record only in --full.
     const src = readFileSync(join(repoRoot, 'scripts', 'verify.mjs'), 'utf8');
-    expect(src).toContain("after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null");
+    expect(src).toContain("after: p.mode === 'full' ? state() : null");
+    expect(src).toContain('{ state = () => checkoutState(gitIn(ROOT), ROOT), tools = () => toolFingerprint() } = {}');
   });
 
   it('a pass assembled from several runs (--resume, D985) says so, keeps its oldest part and its flaky tests', async () => {

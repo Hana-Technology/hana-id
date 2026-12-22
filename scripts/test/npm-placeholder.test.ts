@@ -220,7 +220,7 @@ describe('publish-sdk.yml, its publish step as written', { timeout: 30_000 }, ()
     const file = join(dir, 'published');
     return { status: r.status, out: r.stdout + r.stderr, calls: existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [] };
   }
-  const expected = (packages: string[], flags: string, version = '0.10.0') => packages.map((p) => `packs/hana-id-${p}-${version}.tgz ${flags}`.replaceAll(' ', '|'));
+  const expected = (packages: string[], flags: string, version = '0.10.0') => packages.map((p) => `./packs/hana-id-${p}-${version}.tgz ${flags}`.replaceAll(' ', '|'));
 
   it('with only 0.0.0 on npm: a dry run, then the real publish of 0.10.0 as latest', () => {
     const dry = publish({ distTag: 'latest', dryRun: true });
@@ -321,7 +321,7 @@ describe('publish-sdk.yml, its publish step as written', { timeout: 30_000 }, ()
 
   it('passes the dist-tag as one argument, whatever is in it', () => {
     const r = publish({ version: '0.10.0-rc.1', distTag: 'next --registry=https://example.test' });
-    expect(r.calls[0]).toBe('packs/hana-id-core-0.10.0-rc.1.tgz|--provenance|--access|public|--tag|next --registry=https://example.test');
+    expect(r.calls[0]).toBe('./packs/hana-id-core-0.10.0-rc.1.tgz|--provenance|--access|public|--tag|next --registry=https://example.test');
   });
 
   it('"Check the inputs" takes one dist-tag name and one version, not a value with a good line in it', () => {

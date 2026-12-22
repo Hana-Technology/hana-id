@@ -239,8 +239,9 @@ export interface ApprovalSummary {
   readonly shownSteps?: readonly number[];
   /** What the request moves or allows, exactly; absent when Journear can't read it in full. */
   readonly movements?: readonly SummaryMovement[];
+  // The signer is the Tech Lead.
   /**
-   * The request is exactly one of Journear's reviewed program calls, signed by the Tech Lead (a
+   * The request is exactly one of Journear's reviewed program calls, its review signed (a
    * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
    */
   readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
@@ -258,11 +259,12 @@ export interface SummaryContext {
    * expired can't be told.
    */
   readonly nowMs?: number;
+  // `ownAddresses`: plan piece B; the signer is the Tech Lead.
   /**
    * Only with the build's switch on (`HanaEnv.reviewedPrograms`): read a request against Journear's
-   * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them (piece B's
-   * `ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry that isn't signed by
-   * the Tech Lead, or that waits on an open question, is absent (reviewed-programs.ts).
+   * reviewed program calls (reviewed-programs.ts), with the user's own addresses as the vault sent them
+   * (`ownAddresses`, null when it sent none). Needs `nowMs`. Absent: exactly as before. An entry whose review isn't
+   * signed, or that waits on an open question, is absent (reviewed-programs.ts).
    */
   readonly reviewedPrograms?: { readonly own: OwnAddresses | null; readonly list?: readonly ReviewedProgramCall[]; readonly notes?: Readonly<Record<string, string>> };
   /**
@@ -448,10 +450,12 @@ const sentence = (t: SummaryText): SummaryText => {
 /** A SOL amount (lamports, 9 decimals) as the summary shows it. */
 export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(lamports, 9, dir)} SOL`;
 
-/** The Solana network as the window names it: devnet (phase 1). */
+// Solana phase 1.
+/** The Solana network as the window names it: devnet. */
 export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
 
-/** Solana mainnet as the window names it (the Tech Lead's words, 2026-12-18); the demo's red banner says it is real money. */
+// The Tech Lead's words, 2026-12-18.
+/** Solana mainnet as the window names it; the demo's red banner says it is real money. */
 export const SOLANA_MAINNET_LABEL = 'Solana mainnet';
 
 /** The window's network row for a Solana transaction, by the network its approval context names. */
@@ -460,10 +464,12 @@ export const solanaNetworkLabel = (network: SolanaTokenNetwork): string => (netw
 /** A SUI amount (MIST, 9 decimals) as the summary shows it. */
 export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string => `${displayUnits(mist, 9, dir)} SUI`;
 
-/** The Sui network as the window names it: testnet (phase 1). */
+// Sui phase 1.
+/** The Sui network as the window names it: testnet. */
 export const SUI_TESTNET_LABEL = 'Sui (test network)';
 
-/** Sui mainnet as the window names it (the Tech Lead's words, 2026-12-18); the demo's red banner says it is real money. */
+// The Tech Lead's words, 2026-12-18.
+/** Sui mainnet as the window names it; the demo's red banner says it is real money. */
 export const SUI_MAINNET_LABEL = 'Sui mainnet';
 
 /** The window's network row for a Sui transaction, by the network its approval context names. */
@@ -504,10 +510,12 @@ export const knownStellarToken = (networkPassphrase: string, id: string): KnownT
 /** A NEAR token contract on the reviewed list for this network, exactly, or null. */
 export const knownNearToken = (network: 'testnet' | 'mainnet', account: string): KnownToken | null => listedToken({ kind: 'near', network }, account);
 
-/** A Solana mint on the reviewed list for this cluster, exactly, or null (Solana phase 3: devnet's USDC and EURC). `list` is for tests. */
+// Solana phase 3.
+/** A Solana mint on the reviewed list for this cluster, exactly, or null (devnet: USDC and EURC). `list` is for tests. */
 export const knownSolanaToken = (network: SolanaTokenNetwork, mint: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'solana', network }, mint, list);
 
-/** A Sui coin type (as Sui prints it) on the reviewed list for this network, exactly, or null (Sui phase 3: testnet's USDC). `list` is for tests. */
+// Sui phase 3.
+/** A Sui coin type (as Sui prints it) on the reviewed list for this network, exactly, or null (testnet: USDC). `list` is for tests. */
 export const knownSuiToken = (network: SuiTokenNetwork, coinType: string, list: KnownTokenList = KNOWN_TOKENS): KnownToken | null => listedToken({ kind: 'sui', network }, coinType, list);
 
 /**
@@ -2787,7 +2795,8 @@ function suiTokenSendSummary(t: SuiTokenSend, network: SuiTokenNetwork): Approva
 export const RECEIVER_UNCHECKED_TEXT = 'Journear can’t check who gets paid.';
 /** W8: a reviewed Sodax call whose money goes to someone else; then the receiver, whole, when it is known. */
 export const PAYS_SOMEONE_ELSE_TEXT = 'This pays someone else, not you.';
-/** W9 (piece D): a reviewed swap's partner fee above 1% of what the user sends. */
+// Plan piece D.
+/** W9: a reviewed swap's partner fee above 1% of what the user sends. */
 export const highFeeText = (percent: string): string => `The fee is ${percent}% of what you send.`;
 
 /**

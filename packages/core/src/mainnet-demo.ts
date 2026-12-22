@@ -179,15 +179,16 @@ export interface DemoPayoutListing extends SodaxPayoutListing {
   readonly tokens: Readonly<Record<string, PricedListedAsset>>;
 }
 
+// The Tech Lead checked the Solana and Sui USDC identifiers against Circle's page on 2026-12-18: both match (D1175).
+// Cleared: off the list awaiting the Tech Lead and on KNOWN_TOKENS.
 /**
  * The reviewed config (identifiers 2026-11-06, from Circle's USDC contract addresses page and @sodax/sdk 2.2.0's
- * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, and not yet
- * checked against Circle's page by a person, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
+ * packaged config, except the Solana and Sui USDC identifiers, which are from @sodax/types 2.4.0 and the hub, pinned by test/mainnet-demo.test.ts; Arbitrum's from the same sources and the chain, 2026-12-16;
  * prices re-checked against the market 2026-12-14; SOL and SUI priced 2026-12-17 at their bands' ceilings, looked at
  * against the market 2026-12-16, under the same review date and expiry; S and USDT have bands from 2026-12-21, under the
  * same review date and expiry). The fixed prices are above the market on purpose. The fixed table is what is used when no
  * live price can be. `evm` is every EVM network the demo signs on. Base's and Arbitrum's USDT are not here: they join
- * only the Sonic config, each once off the list awaiting the Tech Lead (MAINNET_DEMO_SPOKE_USDT).
+ * only the Sonic config, each once its row is cleared (MAINNET_DEMO_SPOKE_USDT).
  */
 export const MAINNET_DEMO = Object.freeze({
   reviewedAt: '2026-12-14',
@@ -289,13 +290,14 @@ const usdtMember = (network: 'base' | 'arbitrum'): string => {
 const spokeUsdt = (network: 'base' | 'arbitrum'): DemoAsset =>
   Object.freeze({ symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros, sodaxHubAsset: usdtMember(network), bridgeOnly: true });
 
+// The unreviewed rows await the Tech Lead.
 /**
  * USDT on Base and Arbitrum, the two other ends of the USDT bridge (to and from Sonic, and directly between them), by
  * chain id and EIP-55 address. Bridge-only (`bridgeOnly`): no swap spends or pays out either. Priced by USDT's price
  * asset ($0.95 to $1.05), never by symbol; the hub assets are the USDT vault's spoke members (sodax-networks.ts). Arbitrum's
  * token calls itself "USD₮0"; the window says "USDT", as Sodax's SDK does. Listed only in the Sonic config
- * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are cleared: off the list awaiting the Tech
- * Lead and on KNOWN_TOKENS as USDT with 6 decimals at that exact address (allUsdtCleared).
+ * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are cleared: off the list of unreviewed
+ * rows and on KNOWN_TOKENS as USDT with 6 decimals at that exact address (allUsdtCleared).
  */
 export const MAINNET_DEMO_SPOKE_USDT: Readonly<Record<number, Readonly<Record<string, DemoAsset>>>> = Object.freeze({
   8453: Object.freeze({ '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt('base') }),
@@ -350,10 +352,12 @@ function allUsdtCleared(awaiting: EvmRows = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm,
   return Object.entries(BRIDGE_USDT).every(([id, address]) => rowCleared(Number(id), address, USDT_ROW, awaiting, listed));
 }
 
+// `awaiting` is KNOWN_TOKENS_AWAITING_TECH_LEAD's rows by default.
+// All four since the Tech Lead's check, 2026-12-22.
 /**
  * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row is cleared (rowCleared: off
- * `awaiting`, KNOWN_TOKENS_AWAITING_TECH_LEAD's rows for 146, and on `listed`, KNOWN_TOKENS' rows for 146, at that
- * exact address as a token with its symbol and decimals). Since the Tech Lead's check (2026-12-22) all four are listed. Each is priced by its price
+ * `awaiting`, the unreviewed rows for 146, and on `listed`, KNOWN_TOKENS' rows for 146, at that
+ * exact address as a token with its symbol and decimals). All four are listed. Each is priced by its price
  * asset (wS at S's, WETH at ETH's), never by symbol.
  */
 export function mainnetDemoSonicListing(
@@ -372,11 +376,12 @@ export function mainnetDemoSonicListing(
   return Object.freeze({ native: sonicDemoAsset(SODAX_SONIC_TOKENS.native, MAINNET_DEMO_SONIC_PRICE_ASSETS.native), tokens: Object.freeze(Object.fromEntries(tokens)) });
 }
 
+// The unreviewed rows await the Tech Lead.
 /**
  * MAINNET_DEMO with Sonic: the 146 chain (S and `hub`'s tokens, the intents contract, the wallet router, the balance pair) and the
  * listing's `hub` member, the same assets, so the readers read a swap from Sonic and a payout on Sonic, from every
  * source; and Base's and Arbitrum's USDT (MAINNET_DEMO_SPOKE_USDT) on their chains, only when all three USDT rows
- * (Sonic's, Base's, Arbitrum's) are cleared: off `awaiting` (the rows awaiting the Tech Lead by chain id) and listed in
+ * (Sonic's, Base's, Arbitrum's) are cleared: off `awaiting` (the unreviewed rows by chain id) and listed in
  * `listed` (KNOWN_TOKENS' EVM rows) as USDT with 6 decimals at the exact address (allUsdtCleared). Nothing else
  * differs: a chain that gains no USDT is MAINNET_DEMO's own.
  */
@@ -412,9 +417,10 @@ export const MAINNET_DEMO_WITH_SONIC: MainnetDemoConfig = mainnetDemoWithSonic()
 /** What the window calls the signer's own Sodax router wallet on Sonic wherever it is the spender. */
 export const SODAX_SONIC_OWN_WALLET_NAME = 'your Sodax wallet on Sonic';
 
+// The unreviewed rows await the Tech Lead.
 /**
  * The tokens the demo lets the signer approve to their own router wallet on Sonic (the approval before a bridge from
- * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so cleared: off the list awaiting the Tech Lead and on
+ * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so cleared: off the list of unreviewed rows and on
  * KNOWN_TOKENS, rowCleared): Sonic's USDC, and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
  */
 export function sonicRouterWalletTokens(demo: MainnetDemoConfig): readonly string[] {
@@ -517,7 +523,8 @@ export type DemoRoute = { readonly bridge: DemoBridge } | { readonly swap: DemoS
 
 /** One thing a request can move out, valued. */
 export interface DemoMovement {
-  /** `setup`: a Solana token send's setup fee (the recipient's token account), counted at its most (M3c). */
+  // Plan piece M3c.
+  /** `setup`: a Solana token send's setup fee (the recipient's token account), counted at its most. */
   readonly what: 'fee' | 'send' | 'token' | 'approval' | 'deposit' | 'setup';
   readonly symbol: string;
   /** In the asset's smallest unit. */
@@ -562,7 +569,8 @@ export type DemoAssessment =
       readonly message: string;
       readonly network: DemoNetwork | null;
       readonly usdMicros?: UsdMicros;
-      /** For developers (error data, logs), when `message` is the short line (Solana and Sui, M3c): the case, in words. */
+      // Plan piece M3c.
+      /** For developers (error data, logs), when `message` is the short line (Solana and Sui): the case, in words. */
       readonly detail?: string;
       /** The token a `mainnet_demo_unpriced` refusal has no price for (a Solana mint, a Sui coin type), with `detail`. */
       readonly token?: string;
@@ -626,9 +634,11 @@ export type DemoNetwork =
 
 /** A decoded request with its `network` widened to `N` (each variant kept apart). */
 type WithNetwork<T, N> = T extends unknown ? Omit<T, 'network'> & { readonly network: N } : never;
-/** A decoded Solana transaction on either network a check can name (the decoder's own type names devnet only until M3d). */
+// Both since plan piece M3d.
+/** A decoded Solana transaction on either network a check can name (the decoder's own type names both). */
 export type DemoSolanaTx = WithNetwork<Extract<DecodedApproval, { kind: 'solana_tx' }>, SolanaCheckNetwork>;
-/** A decoded Sui transaction on either network a check can name (the decoder's own type names both since M3e). */
+// Both since plan piece M3e.
+/** A decoded Sui transaction on either network a check can name (the decoder's own type names both). */
 export type DemoSuiTx = Extract<DecodedApproval, { kind: 'sui_tx' }>;
 type DemoSuiSend = Exclude<DemoSuiTx, { send: 'sodax' }>;
 type DemoSolanaSend = Exclude<DemoSolanaTx, { send: 'sodax' }>;
@@ -731,7 +741,8 @@ class Refusal extends Error {
 export const DEMO_CANT_VALUE_WORDS = 'The demo can’t value this, so it won’t sign it';
 /** A Solana or Sui token the demo has no price for. */
 export const DEMO_NO_PRICE_WORDS = 'No price for this token, so the demo won’t sign it';
-/** A Solana or Sui send from another wallet than the signing one (the Tech Lead's 2026-12-18 wording). */
+// The Tech Lead's 2026-12-18 wording.
+/** A Solana or Sui send from another wallet than the signing one. */
 export const DEMO_OTHER_WALLET_WORDS = 'This send is from another wallet, so the demo won’t sign it.';
 const otherWallet = (): never => {
   throw new Refusal('mainnet_demo_unknown_call', DEMO_OTHER_WALLET_WORDS, { detail: 'a send from another address' });
@@ -1198,13 +1209,14 @@ export function demoNetworkOf(decoded: DemoDecoded, demo: MainnetDemoConfig = MA
   return null;
 }
 
+// `suiWholeCoin`: plan piece M5g.
 /**
  * Whether the mainnet demo may sign this mainnet request, and what it can move, valued with `prices` (default: the
  * fixed table). `nowMs` is the server-corrected time, against which a fixed price's validity is checked: a request
  * valued with any expired fixed price is refused (`mainnet_demo_prices_stale`), one valued only with live prices is
  * not. Never throws: anything that doesn't decode is refused. `prices` is a book parseMainnetDemoPrices accepted.
  * `recipients` is who a Sodax bridge or swap may deliver to (DemoBridgeRecipients); without it both are refused.
- * `suiWholeCoin` (M5g): for a Sodax deposit from Sui that hands over whole coins, their amount as the vault read it from
+ * `suiWholeCoin`: for a Sodax deposit from Sui that hands over whole coins, their amount as the vault read it from
  * both mainnet providers (never from the request); used only when it names exactly the deposit's coins.
  * `demo`: the config every reader is given (default MAINNET_DEMO: no Sonic); the vault passes mainnetDemoConfig of its
  * Sonic switch, the window of its own.

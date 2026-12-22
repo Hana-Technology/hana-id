@@ -46,7 +46,7 @@ by `pnpm install` and not stored here.
 |---|---|---|
 | The Archivo, IBM Plex Sans and IBM Plex Mono fonts (Fontsource 5.3.0) | `packages/brand/fonts/`, `apps/admin/public/fonts/` | SIL Open Font License 1.1, in the `OFL-*.txt` files beside them |
 | The Unicode age table, derived from the Unicode Character Database's `DerivedAge-18.0.0.txt` | `packages/email/src/unicode-age.ts` | Unicode License v3; its notice is kept in `packages/email/LICENSE-Unicode.txt` |
-| The CKD client, ported from [near/mpc](https://github.com/near/mpc) at `a7ae426` | `packages/core/src/ckd.ts` (and its source, `legacy/client/ckd.ts`) | MIT License, Copyright (c) 2025 NEAR One Limited; its notice is kept in `packages/core/LICENSE-near-mpc.txt` |
+| The CKD client, ported from [near/mpc](https://github.com/near/mpc) at `a7ae426` | `packages/core/src/ckd.ts` (and its source, `legacy/client/ckd.ts`) | MIT License, Copyright (c) 2025 NEAR One Limited; its notice is kept in `packages/core/LICENSE-near-mpc.txt` and, for the npm package, in its README; the published `dist/ckd.js` keeps the short notice |
 | The disposable-address domain list from `disposable-email-domains/disposable-email-domains` | `packages/email/src/disposable-domains.ts` | CC0 1.0 Universal |
 | Test vectors for P-256 ECDSA and RSA PKCS #1 v1.5 signatures from [Project Wycheproof](https://github.com/C2SP/wycheproof) at `c0cfeee`, trimmed and annotated (each file says what was changed; `packages/core/scripts/gen-passkey-wycheproof.mjs` makes them) | `packages/core/test/vectors/wycheproof/` (tests only, not in any package) | Apache License 2.0; the upstream licence is kept in `packages/core/test/vectors/wycheproof/LICENSE` |
 

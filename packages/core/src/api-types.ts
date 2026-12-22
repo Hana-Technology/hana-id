@@ -177,9 +177,10 @@ export interface LoginBody extends CreateSessionBody {
 
 export { MAINNET_DEMO_EVENTS_ENDPOINT } from './demo-config.ts';
 
+// Plan piece M3b.
 /**
  * One mainnet demo signature, as the vault reports it after signing: never a key or the signed bytes. `network` is the
- * EVM chain ID in decimal, `pubnet` (Stellar) or `mainnet` (Solana, Sui: the API takes these, M3b; no vault sends them
+ * EVM chain ID in decimal, `pubnet` (Stellar) or `mainnet` (Solana, Sui: the API takes these; no vault sends them
  * yet); `usdMicros` the value the vault assessed, in decimal. Bound to the session:
  * `signature` is the session key's over identityMessage with
  * `mainnetDemoEventPayload`, `walletProof` the session's proof of the signing address (the address's own key over

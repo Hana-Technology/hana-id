@@ -81,8 +81,8 @@ const EVM_NATIVE_SYMBOLS: Readonly<Record<number, string>> = Object.freeze({
 });
 
 /**
- * How many decimals a transaction's value and fee count the native coin in, on every EVM chain (Hedera included, see
- * above; an unknown chain too). Every surface that turns a raw native amount into the coin reads this.
+ * How many decimals a transaction's value and fee count the native coin in, on every EVM chain (Hedera included;
+ * an unknown chain too). Every surface that turns a raw native amount into the coin reads this.
  */
 export const EVM_NATIVE_DECIMALS = 18;
 

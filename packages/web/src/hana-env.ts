@@ -104,10 +104,11 @@ export interface HanaEnv {
    * change it. Absent: the windows are as before.
    */
   readonly queueLine?: true;
+  // The signer is the Tech Lead.
   /**
    * Journear's reviewed program calls (the env manifest's `approvalWindow.reviewedPrograms`): the approval
    * window reads a request against core's reviewed list (reviewed-programs.ts) with the vault's `ownAddresses`. Only
-   * an entry the Tech Lead has signed counts, so with every entry unsigned nothing on screen changes. A build
+   * an entry with a signed review counts, so with every entry unsigned nothing on screen changes. A build
    * constant: no page, vault message or partner can change it. Absent: the window is as before.
    */
   readonly reviewedPrograms?: true;
@@ -168,13 +169,15 @@ export interface HanaEnv {
    * origins. Absent: no mainnet test run, no fetch, and the window's CSP is as without it.
    */
   readonly suiMainnetPreview?: Readonly<{ readonly grpc: string; readonly grpcFallback: string }>;
+  // Plan piece M3d.
   /**
-   * The env manifest's `solana.mainnet.demoSends` (M3d): the staff mainnet demo may sign Solana mainnet sends in this
+   * The env manifest's `solana.mainnet.demoSends`: the staff mainnet demo may sign Solana mainnet sends in this
    * build. A build constant. The vault takes it only in a demo build (a test app in a dev testnet env) that also has
    * `solanaMainnet`'s view and the test-send check wired; each app still needs the staff switch, confirmed fresh.
    * Absent (every manifest today): every Solana mainnet request is refused before any popup.
    */
   readonly solanaMainnetSends?: true;
-  /** As solanaMainnetSends, for `sui.mainnet.demoSends` (M3e): the staff mainnet demo may sign Sui mainnet sends. */
+  // Plan piece M3e.
+  /** As solanaMainnetSends, for `sui.mainnet.demoSends`: the staff mainnet demo may sign Sui mainnet sends. */
   readonly suiMainnetSends?: true;
 }

@@ -49,7 +49,8 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 /**
  * Decodes a sponsored action's subject for the approval popup. `chainId` is the request's context, `address` the
  * user's EVM address (the vault's), `chains` the build's sponsor chains, `nowMs` the popup's clock. Throws DecodeError for anything the popup
- * must not offer to approve (see the module comment).
+ * must not offer to approve: another chain, account, delegate or relayer than expected, a call without a function, or a
+ * deadline out of range.
  */
 export function decodeSponsoredAction(bytes: Uint8Array, chainId: number, address: string, chains: SponsorChains | undefined, nowMs?: number): DecodedSponsoredAction {
   const subject = decodeSponsorSubject(bytes);

@@ -248,14 +248,14 @@ describe('the mainnet demo in the vault', () => {
       expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
 
-    it('with another hub wallet as the spoke `to`: through the popup (its window can’t read where it goes)', async () => {
+    it('with another hub wallet as the spoke `to`: through the popup, with the user’s own addresses too', async () => {
       const s = await session();
       const tx = bridge(s.stellar, s.evm, `0x${'22'.repeat(20)}`);
       const reply = s.t.request('eth_signTransaction', { tx });
       await waitLauncher(s.t, 'Review in Journear Passport');
       const popup = openApproval(s.t);
       const m = await popup.next('hana:approve-request');
-      expect(m.ownAddresses).toBeUndefined();
+      expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
       answer(s.t, popup, m, true);
       expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
@@ -312,19 +312,19 @@ describe('the mainnet demo in the vault', () => {
     });
 
     it.each([
-      ['a swap to another hub wallet', (s: S) => swap(s, `0x${'22'.repeat(20)}`), false],
-      ['an empty-data deposit to another hub wallet', (s: S) => empty(s, `0x${'22'.repeat(20)}`), false],
-      ['a swap to another wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(OTHER, s.evm) }), true],
-      ['a swap created for another hub wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { creator: `0x${'22'.repeat(20)}` }) }), false],
-      ['a swap with no deadline', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { deadline: 0n }) }), false],
-    ] as const)('%s: through the popup, signed', async (_name, make, readable) => {
+      ['a swap to another hub wallet', (s: S) => swap(s, `0x${'22'.repeat(20)}`)],
+      ['an empty-data deposit to another hub wallet', (s: S) => empty(s, `0x${'22'.repeat(20)}`)],
+      ['a swap to another wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(OTHER, s.evm) })],
+      ['a swap created for another hub wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { creator: `0x${'22'.repeat(20)}` }) })],
+      ['a swap with no deadline', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { deadline: 0n }) })],
+    ] as const)('%s: through the popup with the user’s own addresses, signed', async (_name, make) => {
       const s = await session();
       const tx = make(s);
       const reply = s.t.request('eth_signTransaction', { tx });
       await waitLauncher(s.t, 'Review in Journear Passport');
       const popup = openApproval(s.t);
       const m = await popup.next('hana:approve-request');
-      expect(m.ownAddresses !== undefined).toBe(readable);
+      expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
       answer(s.t, popup, m, true);
       expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });

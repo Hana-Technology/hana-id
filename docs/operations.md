@@ -6830,7 +6830,7 @@ Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; 
 and Stellar: Stellar ↔ Sonic both ways), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`), and a swap or bridge from another
-network to Sonic is signed with the window's red "Journear can’t check what this does." Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
+network to Sonic is signed with the window's red "Journear can’t check what this does." ("This pays someone else, not you." when it goes to anyone else). Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
 keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
 146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. `envs/sandbox-dev.json` has

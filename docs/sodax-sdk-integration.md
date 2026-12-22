@@ -104,7 +104,7 @@ published code; "inferred" means neither.
 | Connect EVM through Sodax's own connect | Our sign-in window opens; after the pretend Google, Sodax has the address and its own `EvmWalletProvider` |
 | Send on Base (8453) through Sodax's `EvmWalletProvider`, test key | Refused before any window: `4100`, "Test apps can sign only for test networks" |
 | Sign a Stellar public-network payment through Sodax's `StellarWalletProvider`, test key | Refused, but Sodax reports only "Failed to sign transaction" and drops our code (tested in the two cases tried: this refusal and a Reject, next row) |
-| A test app with the mainnet demo on, Base, Arbitrum and Stellar through Sodax's providers | The approval shows the red "Real money, test system" banner, the value and the $9.99 limit; Reject reaches Sodax as `4001` (EVM) or "Failed to sign transaction" (Stellar) |
+| A test app with the mainnet demo on, Base, Arbitrum and Stellar through Sodax's providers | The approval shows what goes in, what comes out, the network and the fee; over $9.99 is an error before any window; Reject reaches Sodax as `4001` (EVM) or "Failed to sign transaction" (Stellar) |
 | Two apps on one scope, two web addresses, the same Google account | The same EVM and Stellar addresses on both |
 
 Not checked: Firefox and Safari (Safari blocks a window opened after Sodax's own waits, so the sign-in goes through our
@@ -328,8 +328,8 @@ we lack are planned, with no dates. NEAR is not planned for the Sodax swap (the 
 
 **Covered:** every EVM chain through one secp256k1 key and our EIP-1193 provider: Sonic, Ethereum, Arbitrum, Base,
 BNB Chain, Optimism, Polygon, Avalanche, HyperEVM (999), LightLink (1890), Redbelly (151), Kaia (8217), Hedera (295)
-and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen with their own coin, as real-money
-networks (D910): "HyperEVM (real money)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
+and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen with their own coin, as real
+networks (D910): "HyperEVM (mainnet)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
 "Hedera" and HBAR, "Robinhood Chain" and ETH, each checked against the chain's own docs and the public chain
 registries. Naming a chain is display only: test apps still refuse all of them, the mainnet demo stays Base,
 Arbitrum and Stellar, and an unknown token or call on a named chain is still unknown. A transaction counts HBAR in 18 decimals

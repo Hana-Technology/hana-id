@@ -1,10 +1,10 @@
 // Sonic mainnet (146) in the staff mainnet demo (piece C1 of the Sonic swaps plan), built and off: every Sonic behaviour
 // sits behind the one Sonic switch, which the vault turns into the Sonic config (mainnetDemoConfig(true)). Here:
-// - without the config (MAINNET_DEMO, what every caller passes today) 146 is any other mainnet, and a payout on Sonic is
-//   a swap to a chain the demo doesn't list; the switch itself (mainnetDemoSonicOn) needs the build's 146 block and
+// - without the config (MAINNET_DEMO, what every caller passes today) 146 is any other mainnet, and a payout on Sonic
+//   isn't read; the switch itself (mainnetDemoSonicOn) needs the build's 146 block and
 //   SDK 0.10.0;
 // - with it: a swap from Sonic (`createIntent`) valued on its own at the cent for each of the five tokens, its fee at its
-//   most, each reader refusal mapped to the demo's reason, the 80% floor both ways, the approval rule, a plain S send,
+//   most, each reader refusal mapped to the demo's reason, no price floor, the approval rule, a plain S send,
 //   typed data refused, the stale-prices rule with S and USDT; the `hub` member holds only reviewed tokens;
 // - Base, Arbitrum and Stellar read the same with or without it (every SDK fixture).
 import { type Hex, decodeFunctionData, encodeFunctionData, maxUint256, parseAbi, serializeTransaction } from 'viem';

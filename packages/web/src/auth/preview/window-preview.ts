@@ -276,8 +276,8 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   const table = deps.mainnetDemo === true ? { mainnetDemo: true } : {};
 
   const showView = (s: PreviewSlot, given: PreviewView, changed = false) => {
-    // The demo shows one warning at most: "couldn't try this out first" stays out beside a warning of the request's own.
-    const view = demo && check && (summary?.warnings.length ?? 0) > 0 && given.lines.length === 1 && given.lines[0]?.code === 'not_tried' ? silentView() : given;
+    // A Sodax call in the demo shows one warning at most: "couldn't try this out first" stays out beside its own.
+    const view = demo && check && summary?.takes !== undefined && summary.warnings.length > 0 && given.lines.length === 1 && given.lines[0]?.code === 'not_tried' ? silentView() : given;
     onShow = view;
     if (changed) s.show(view, true);
     else s.show(view);

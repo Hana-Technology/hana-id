@@ -1,8 +1,8 @@
 // Solana and Sui mainnet sends in the staff mainnet demo, in the real pages: a test app with Hana's demo switch on, in
 // a build whose env has both chains' mainnet providers and their `demoSends` flags (SOLSUI_ENV, src/stack.ts: this
 // test env only, no manifest sets them), signs one small Solana and one small Sui mainnet send through the approval
-// popup, which names the network ("Solana mainnet", "Sui mainnet") beside the red banner and shows the wallet's balance
-// read from the window's mainnet providers. Each is signed once and the API writes one `mainnet_signature` row for
+// popup, which names the network ("Solana mainnet", "Sui mainnet") and nothing about the demo or its limit.
+// Each is signed once and the API writes one `mainnet_signature` row for
 // it. A send over the $9.99 cap is refused before any popup; a send whose app loses the staff switch while its popup
 // is open is refused after Approve, with nothing signed and no row.
 //
@@ -24,7 +24,6 @@ import { type App, approve, clickLauncher, errorOf, expect, launcher, login, new
 // second try is a regression, not flakiness.
 test.describe.configure({ retries: 0 });
 
-const BANNER = 'Real money, test system: you could lose it.';
 /** The vault's POLICY_FRESH_MS (how old its last read of the staff switch may be), and half a second more. */
 const SWITCH_STALE_MS = VAULT_POLICY_FRESH_MS + 500;
 const OVER_CAP = 'Over the $9.99 limit for one payment. Try a smaller amount.';
@@ -87,23 +86,22 @@ async function setStaffSwitch(appId: string, on: boolean): Promise<void> {
   expect(await res.json()).toEqual({ changed: 1 });
 }
 
-test('a Solana mainnet send: the popup names Solana mainnet and the balance, signed once, one event row', async ({ page }) => {
+test('a Solana mainnet send: the popup names Solana mainnet, signed once, one event row', async ({ page }) => {
   const s = await demoSession(page, { solLamports: 50_000_000n });
   const { message, transaction } = solanaSend(s, 10_000_000n);
   await runAction(page, 'sol', 'portRequest', 'solana_signTransaction', { network: 'mainnet', transaction });
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.getByText(BANNER)).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
   await expect(popup.getByText('Solana mainnet', { exact: true }).first()).toBeVisible();
-  // 0.01 SOL and the 5,000-lamport fee; the wallet's 0.05 SOL, read from the window's mainnet provider.
-  await expect(popup.getByText(/^This can move about \$3\.\d\d with fees\. Journear’s limit is \$9\.99 each time\.$/u)).toBeVisible();
-  await expect(popup.getByText('This account holds about $15.00. Keep less than $10.00 here and move the rest out.')).toBeVisible();
+  // Nothing about the demo, its limit or the balance is in view.
+  await expect(popup.getByText(/Real money|\$\d|This account holds/u)).toHaveCount(0);
   // The window's test run of the send, on the same provider (getMultipleAccounts, then simulateTransaction).
   await expect.poll(() => s.world.callsTo(P.solanaMainnet)).toContain('simulateTransaction');
   await approve(popup);
   const { signature } = await okValue<{ signature: string }>(page, 'sol');
   expect(ed25519.verify(base58.decode(signature), message, base58.decode(s.solana))).toBe(true);
   // Mainnet's provider vouched for the blockhash before the popup and again before the key was used (the vault's asks;
-  // the window's balance and test run read the same provider); devnet's never asked.
+  // the window's test run reads the same provider); devnet's never asked.
   const asked = s.world.callsTo(P.solanaMainnet);
   expect(asked.filter((m) => m === 'isBlockhashValid')).toHaveLength(2);
   expect(asked).toEqual(expect.arrayContaining(['getGenesisHash', 'getMultipleAccounts']));
@@ -116,16 +114,15 @@ test('a Solana mainnet send: the popup names Solana mainnet and the balance, sig
   expect(row!.usdMicros).toBeLessThan(3_100_000);
 });
 
-test('a Sui mainnet send: the popup names Sui mainnet and the balance, signed once, one event row', async ({ page }) => {
+test('a Sui mainnet send: the popup names Sui mainnet, signed once, one event row', async ({ page }) => {
   const s = await demoSession(page, { suiMist: 2_000_000_000n });
   const bytes = suiPlainSend(s, 250_000_000n);
   await runAction(page, 'sui', 'portRequest', 'sui_signTransaction', { network: 'mainnet', transaction: base64Encode(bytes) });
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.getByText(BANNER)).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
   await expect(popup.getByText('Sui mainnet', { exact: true }).first()).toBeVisible();
-  // 0.25 SUI and the 0.005 SUI gas budget; the wallet's 2 SUI, read from the window's mainnet providers.
-  await expect(popup.getByText(/^This can move about \$0\.\d\d with fees\. Journear’s limit is \$9\.99 each time\.$/u)).toBeVisible();
-  await expect(popup.getByText('This account holds about $6.00.', { exact: true })).toBeVisible();
+  // Nothing about the demo, its limit or the balance is in view.
+  await expect(popup.getByText(/Real money|\$\d|This account holds/u)).toHaveCount(0);
   await approve(popup);
   const r = await okValue<{ signature: string; bytes: string }>(page, 'sui');
   expect(r.bytes).toBe(base64Encode(bytes));
@@ -165,7 +162,7 @@ for (const chain of ['solana', 'sui'] as const) {
     const [method, transaction] = chain === 'solana' ? ['solana_signTransaction', solanaSend(s, 10_000_000n).transaction] : ['sui_signTransaction', base64Encode(suiPlainSend(s, 250_000_000n))];
     await runAction(page, 'off', 'portRequest', method, { network: 'mainnet', transaction });
     const popup = await clickLauncher(page, 'Review in Journear Passport');
-    await expect(popup.getByText(BANNER)).toBeVisible();
+    await expect(popup.locator('.moves')).toBeVisible();
     await setStaffSwitch(s.appId, false);
     // The vault reads the switch again after Approve once its last answer is POLICY_FRESH_MS (10 s) old. Real time: the
     // vault's clock follows the API's answers, so a page clock moved on would not make that answer older.

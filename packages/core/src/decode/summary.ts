@@ -246,14 +246,14 @@ export interface ApprovalSummary {
   readonly movements?: readonly SummaryMovement[];
   // The signer is the Tech Lead.
   /**
-   * The request is exactly one of Journear's reviewed program calls, its review signed (a
-   * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
-   */
-  /**
    * What a Sodax call in the mainnet demo takes from the user, as raw values (DemoSodaxView `sends`): the silent test
    * run is compared with it (its `cardPromises`).
    */
   readonly takes?: readonly { readonly token: string | null; readonly units: bigint }[];
+  /**
+   * The request is exactly one of Journear's reviewed program calls, its review signed (a
+   * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
+   */
   readonly reviewedCall?: { readonly id: ReviewedProgramCall['id']; readonly hubWallet: string; readonly intentId?: bigint; readonly deadline?: bigint };
 }
 
@@ -1887,7 +1887,9 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
       hidden = { n: g.hidden, risk: g.hiddenRisk };
     }
   }
-  const leaving = xlmLeaving(tx, me);
+  // One plain payment says its exact amount above. Anything else keeps the total: several operations, a path payment, a
+  // new account, a closed one, an offer, a call.
+  const leaving = tx.operations.length === 1 && tx.operations[0]?.type === 'payment' ? null : xlmLeaving(tx, me);
   if (leaving) lines.unshift(leaving);
   const more = capped(extra);
   lines.push(...more.lines);

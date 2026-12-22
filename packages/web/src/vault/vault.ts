@@ -5290,8 +5290,9 @@ export class Vault {
     // up for minutes. Usually free (the read before the popup is still fresh). Switched off meanwhile: refused as a
     // switched-off demo is before the popup (approvalSubject); unconfirmable: mainnet_demo_unconfirmed. Nothing signed.
     // Then the demo's whole assessment again on the same subject with that fresh time and those prices (every chain's):
-    // a swap whose deadline came while the popup was up, or a price book that expired meanwhile, signs nothing. A Sui
-    // deposit's signer reads it again with the same fresh time.
+    // a price that rose past the limit while the popup was up, or a price book that expired meanwhile, signs nothing. A
+    // deadline that came is checked for a Solana or Sui deposit only; elsewhere Sodax's contracts refuse a late swap. A
+    // Sui deposit's signer reads it again with the same fresh time.
     if (demo) {
       const still = await this.freshMainnetDemo();
       if (this.live() !== s) throw sessionEnded(s);

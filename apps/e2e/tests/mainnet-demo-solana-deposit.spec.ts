@@ -21,7 +21,6 @@ import { clickLauncher, errorOf, expect, login, newApp, openPartner, runAction, 
 // Never retried: these are security checks, where a pass on a second try is a regression, not flakiness.
 test.describe.configure({ retries: 0 });
 
-const BANNER = 'Real money, test system: you could lose it.';
 const WOULD_FAIL = 'This would fail if sent now. Check your balance, then check again.';
 const hex = (b: Uint8Array): string => `0x${Buffer.from(b).toString('hex')}`;
 
@@ -80,7 +79,7 @@ test('the real window holds Approve on the deposit’s test run: one that would 
   const s = await demoSession(page);
   await runAction(page, 'sol', 'portRequest', 'solana_signTransaction', { network: 'mainnet', transaction: solanaSend(s) });
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.getByText(BANNER)).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
   const before = s.world.callsTo(P.solanaMainnet).filter((m) => m === 'simulateTransaction').length;
   // The deposit as the vault posts one to a window that said `own: 3`: its details beside the wide ownAddresses. The
   // world's provider fails its run (its blockhash is none mainnet knows).

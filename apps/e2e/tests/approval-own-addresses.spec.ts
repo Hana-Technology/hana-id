@@ -95,14 +95,6 @@ function sodaxSwapXdr(stellar: string, toEvm: string): string {
 const paymentXdr = (stellar: string) =>
   new TransactionBuilder(new Account(stellar, '100'), { fee: '100', networkPassphrase: Networks.PUBLIC }).addOperation(Operation.payment({ destination: OTHER_STELLAR, asset: Asset.native(), amount: '1' })).setTimeout(300).build().toXDR();
 
-/** The demo window's balance read: never the real network in a test. */
-async function routeBalances(context: BrowserContext): Promise<void> {
-  await context.route('https://horizon.stellar.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ balances: [{ asset_type: 'native', balance: '5.0000000' }] }) }),
-  );
-  await context.route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
-}
-
 /** Every hana:approve-request the approval window receives, recorded before its own listener runs (its ownAddresses, or null). */
 async function recordRequests(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
@@ -159,44 +151,49 @@ async function inject(popup: Page, from: 'vault' | 'partner', m: { address: stri
   );
 }
 
+const headline = (popup: Page) => popup.locator('h2.summary-headline');
+/** The warning boxes in view (the preview's own line apart). */
+const warnings = (popup: Page) => popup.locator('.jp-alert:visible, .risk-box:visible').filter({ hasNotText: 'try this out first' });
+
 async function approveShown(popup: Page): Promise<void> {
   const anyway = popup.getByRole('button', { name: 'Approve anyway', exact: true });
   await approve(popup, (await anyway.count()) > 0 ? 'Approve anyway' : 'Approve');
 }
 
-test('a demo app’s Sodax swap: the window gets the session’s own addresses, looks as before, and the swap is signed', async ({ page }) => {
-  await routeBalances(page.context());
+test('a demo app’s Sodax swap: the window gets the session’s own addresses, shows what goes in and out with no warning, and the swap is signed', async ({ page }) => {
   await recordRequests(page.context());
   await openPartner(page, await newApp({ mainnetDemo: true }));
   const me = await login(page);
   await runAction(page, 'swap', 'stellarSignXdr', sodaxSwapXdr(me.stellar, me.evm), Networks.PUBLIC);
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  await expect(popup.locator('p.demo-swap')).toHaveText(`Swaps on Sodax. Receiver on Base: ${me.evm}`);
+  // The short window: what goes in, what comes out, and no warning; the receiver is the user's own, so it isn't named.
+  await expect(headline(popup)).toHaveText('Swap on Sodax');
+  await expect(popup.getByText('You get', { exact: true })).toBeVisible();
+  await expect(warnings(popup)).toHaveCount(0);
+  await expect(popup.getByText(me.evm)).toHaveCount(0);
   expect(await seen(popup)).toEqual([{ origin: VAULT_ORIGIN, own: { evm: me.evm, stellar: me.stellar } }]);
   await approveShown(popup);
   expect(await okValue(page, 'swap')).toEqual({ signerAddress: me.stellar });
 });
 
-test('no visible change; an older vault’s request is shown as today; the window takes them only from the vault, only when they agree with the request', async ({ page }) => {
-  await routeBalances(page.context());
+test('without the session’s own addresses the window can’t say who is paid; it takes them only from the vault, only when they agree with the request', async ({ page }) => {
   await recordRequests(page.context());
   await openPartner(page, await newApp({ mainnetDemo: true }));
   const me = await login(page);
   const swap = sodaxSwapXdr(me.stellar, me.evm);
   await runAction(page, 'swap', 'stellarSignXdr', swap, Networks.PUBLIC);
   const popup = await clickLauncher(page, 'Review in Journear Passport');
-  const headline = popup.locator('h2.summary-headline');
-  const app = popup.locator('#app');
-  await expect(popup.locator('p.demo-swap')).toBeVisible();
+  await expect(headline(popup)).toHaveText('Swap on Sodax');
+  await expect(warnings(popup)).toHaveCount(0);
   expect((await seen(popup)).map((m) => m.own)).toEqual([{ evm: me.evm, stellar: me.stellar }]);
-  const first = await headline.textContent();
-  const withField = await app.innerText();
 
-  // No visible change yet: the same swap from an older vault (no field) is the same window, word for word.
+  // The same swap from an older vault (no field): the window can't check the receiver, so it says so and names it.
   await inject(popup, 'vault', { address: me.stellar, xdr: swap });
   await expect.poll(async () => (await seen(popup)).length).toBe(2);
-  await expect(popup.locator('p.demo-swap')).toBeVisible();
-  expect(await app.innerText()).toBe(withField);
+  await expect(warnings(popup)).toHaveCount(1);
+  await expect(warnings(popup)).toContainText('can’t check who gets paid');
+  await expect(popup.getByText(me.evm).first()).toBeVisible();
+  const first = await headline(popup).textContent();
   // The partner's swap was answered (rejected: the window replaces what is on show), never signed.
   await expect.poll(async () => (await peek(page, 'swap'))?.state).toBe('error');
 
@@ -207,17 +204,14 @@ test('no visible change; an older vault’s request is shown as today; the windo
   // As the vault, with the EVM address spelled in lowercase: not the canonical form, refused whole.
   await inject(popup, 'vault', { address: me.stellar, xdr: paymentXdr(me.stellar), ownAddresses: { evm: me.evm.toLowerCase(), stellar: me.stellar } });
   await popup.waitForTimeout(300);
-  await expect(headline).toHaveText(first ?? '');
-  await expect(popup.locator('p.demo-swap')).toBeVisible();
+  await expect(headline(popup)).toHaveText(first ?? '');
 
   // An older vault's request of another kind (no field): shown as today, in place of the swap.
   await inject(popup, 'vault', { address: me.stellar, xdr: paymentXdr(me.stellar) });
-  await expect(headline).not.toHaveText(first ?? '');
-  await expect(popup.locator('p.demo-swap')).toHaveCount(0);
+  await expect(headline(popup)).not.toHaveText(first ?? '');
 });
 
 test('a new vault with a window that predates the field: the window drops the request, so nothing is approved (fail closed)', async ({ page }) => {
-  await routeBalances(page.context());
   await emulateOlderWindow(page.context());
   await openPartner(page, await newApp({ mainnetDemo: true }));
   const me = await login(page);
@@ -226,6 +220,6 @@ test('a new vault with a window that predates the field: the window drops the re
   await expect.poll(() => popup.evaluate(() => (window as unknown as { __dropped: number }).__dropped)).toBeGreaterThan(0);
   await popup.waitForTimeout(1_500);
   await expect(popup.getByRole('button', { name: /^Approve/u })).toHaveCount(0);
-  await expect(popup.locator('p.demo-swap')).toHaveCount(0);
+  await expect(popup.locator('.moves')).toHaveCount(0);
   expect((await peek(page, 'swap'))?.state).toBe('pending');
 });

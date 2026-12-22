@@ -3226,7 +3226,7 @@ Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with 
 are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
 `demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
 seen working (a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked), and until
-the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`). Migration
+the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`). Migration
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
 ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
 differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
@@ -4807,8 +4807,7 @@ ok). On Base it then runs on every such request (sends, token moves, Sodax depos
 test network. It never blocks Approve: a press may wait up to 2 to 3 s for a run, and is asked once more
 when the result got worse.
 
-With the block, `/approve`'s `connect-src` gains the pair's origins (on Base, `https://mainnet.base.org` is already
-there for the balance line, as are both of Sonic's; new is `https://base-rpc.publicnode.com`).
+With the block, `/approve`'s `connect-src` gains the pair's origins.
 
 ### Sonic switch-on on sandbox-dev (the Tech Lead's steps, in order)
 
@@ -5953,8 +5952,8 @@ reviewed calls off and deploys the pages (`security.md` open issue (u)).
    boolean, and `true` outside `local*`/`sandbox*`.
 2. Deploy the env's page Workers (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages change.
 3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
-   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
-   banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
+   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; a
+   mainnet demo request has its own short card either way (D1232). The e2e suite shows the same
    with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
 
 To switch it off: remove the key (or set it to `false`) and deploy again.
@@ -6787,9 +6786,9 @@ Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev
 may sign on **Base (8453)**, **Arbitrum (42161; the page's SDK at 0.9.0 or later)** and **Stellar's public network**, on
 **Sonic (146)** where the env's switch is on ("Sonic mainnet (146)" below; SDK 0.10.0 or later), and nothing else (Solana and
 Sui only where their own switches are on: none today), **at most $9.99 per transaction** (its
-maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
-value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a swap that starts or ends on Sonic while either side's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216, D1223). It exists only in a
+maximum fee included), each request through the approval popup, which shows what goes in and out and no limit, value or
+balance (D1232). Anything Hana can't value is refused (4100
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`). A Sodax swap or bridge is not refused for its price, its receiver or a missing live price (D1232). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -6807,33 +6806,22 @@ asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3
 older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
 ETH.
 
-**The balance line's endpoints.** The popup reads the wallet's balance from public endpoints Hana pins
-(`packages/core/src/demo-config.ts` `MAINNET_DEMO_BALANCE_ENDPOINTS`), never the partner's RPC: one each for Base
-(`mainnet.base.org`), Arbitrum (`arb1.arbitrum.io/rpc`) and Stellar (`horizon.stellar.org`), and a pair for Sonic
-mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publicnode.com`); dRPC is not used. Sonic's
-two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
-20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
-"Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
-only. The popup reads Sonic's pair only on a 146 request in the demo, so only under the Sonic switch below.
-
 **Sonic mainnet (146): built, on in sandbox-dev's manifest, live there from the switch-on's deploy, off in every other env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
 block AND the page's SDK at 0.10.0 or later, on top of the demo's own rules. With it, the vault signs on 146 through
 the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers of a listed Sonic token; a swap from
 Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; payouts on Sonic from Base, Arbitrum
-and Stellar: Stellar ↔ Sonic both ways, under the same rules as the other chains), tells the SDK 146 in
+and Stellar: Stellar ↔ Sonic both ways), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
-demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
-chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
+demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`), and a swap or bridge from another
+network to Sonic is signed with the window's red "Journear can’t check what this does." Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
 keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
 146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. `envs/sandbox-dev.json` has
 it, alone; the order (a person's probe run on both providers first) is "Sonic switch-on on sandbox-dev". Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
-comes later together. While the price of either side of a swap that starts or ends on Sonic is on the fixed table (a
-`mainnet_demo_price_unusable` warning for that asset, or no live book), the swap is refused ("The demo can’t value this,
-so it won’t sign it", D1216, D1223): with a price fixed there is no 80% floor. It signs again once the API reads both
-live; plain S sends and the bridges carry on. Swaps between Base, Arbitrum and Stellar keep the older rule (signed
-without a floor while a price is fixed).
+comes later together. While a price is on the fixed table (a `mainnet_demo_price_unusable` warning for that asset, or
+no live book) swaps still sign, valued at the table's price (D1232). S's is $0.15, about six times its market, so then a
+swap of more than about 66 S is over the limit.
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
 Base, Arbitrum or Stellar to the user's own EVM address on Sonic (a deposit on that network, as every bridge today) and a
@@ -6850,7 +6838,7 @@ page, row "Sonic"), so with the switch on they are read; without it, refused.
 Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
 the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
 a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
-says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
+says "Move USDT to Sonic". All of it waits for all three USDT rows (Sonic's,
 Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (as USDT, 6 decimals, at
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
 swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
@@ -6909,9 +6897,9 @@ database (Time Travel)"), then:
 ```sh
 corepack pnpm --dir apps/api exec wrangler d1 migrations list hana-id-sandbox-dev --remote     # 0013_mainnet_demo_events.sql pending
 corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-dev --remote
-corepack pnpm --filter @hana-id/api gen sandbox-dev                                            # the auth Worker's MAINNET_DEMO_BALANCE var
+corepack pnpm --filter @hana-id/api gen sandbox-dev
 corepack pnpm --filter @hana-id/api run deploy                                                 # GET /v1/app mainnetDemo, the events endpoint, key_exported
-corepack pnpm --filter @hana-id/api run deploy:pages                                           # the vault, the banner, the export window
+corepack pnpm --filter @hana-id/api run deploy:pages                                           # the vault, the approval window, the export window
 corepack pnpm --filter @hana-id/admin run deploy                                               # the switch and the events table
 corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --d1
 ```
@@ -6945,22 +6933,6 @@ or the admin console: the app's page, **Signing settings** → "Turn the mainnet
 it can be set, and only for a test app). Each is immediate, an `app_changes` row (`mainnet_demo.on` / `.off`) and a
 `settings_version` bump; open vaults follow within 10 s. `--mainnet-demo` goes alone (no other setting flag in the
 same call).
-
-**Before the Solana and Sui mainnet switch-on: check the swap floor's units against real quotes (M3f, D1174).** The
-floor reads a swap intent's `minOutputAmount` as a whole number of the destination token's smallest unit, at that
-token's listed decimals. Nothing offline proves Sodax encodes it that way for every destination, so before the switch-on
-a person gets one real Sodax quote (a swap built by `@sodax/sdk`, not signed) per destination-decimals class. Then
-`minOutputAmount / 10^decimals` must match the quote's minimum in whole tokens:
-
-| Class | Destination to quote | Decimals |
-|---|---|---|
-| 7 | Stellar USDC or XLM | 7 |
-| 9 | Solana SOL and Sui SUI (one each) | 9 |
-| 18 | ETH on Base or Arbitrum | 18 |
-
-A mismatch (a hub-side 18-decimal amount, for example) would make the floor refuse honest swaps or pass bad ones.
-Don't switch on: fix the reading first. Record each quote's pair, amount and decoded minimum in the switch-on notes
-(`mainnet-readiness.md` row 7.32).
 
 **Seeing the usage.** Each demo signature and each key export is a row in `user_events` (no key, token, signature or
 path): the admin console's **Users** detail and **Support ID lookup** list them under "Key exports and mainnet demo
@@ -12026,7 +11998,7 @@ HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # only to pick
   passes only on the retry fails the job (`failOnFlakyTests`). The report and traces are uploaded on failure.
 - Solana and Sui mainnet sends in the staff mainnet demo (`tests/mainnet-demo-solsui.spec.ts`, every browser, as every
   spec in `pnpm verify --full`): one Solana and one Sui mainnet send approved through the popup ("Solana mainnet",
-  "Sui mainnet", the red banner, the balance line), each signed once with its `mainnet_signature` row written; a send
+  "Sui mainnet"), each signed once with its `mainnet_signature` row written; a send
   over the $9.99 cap refused before any popup; the staff switch turned off while the popup is open refused after
   Approve. Its env (`SOLSUI_ENV`, `apps/e2e/src/stack.ts`) is the only one with `demoSends` on: its vault, auth pages
   and an API with the Solana and Sui wallets on are served on base + 46 to base + 48, as if at the e2e origins, and

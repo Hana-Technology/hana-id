@@ -217,6 +217,14 @@ describe('a Sodax swap on Base: the test run is a silent double-check of what go
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]!.textContent).toContain('This pays someone else, not you.');
     page.stop();
+    // Only a Sodax call's: a permission to a stranger keeps the line beside its own warning, as before.
+    page.stop();
+    resetDom();
+    start(MAINNET_ENV, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
+    send(request(8453, undefined, { to: USDC, value: '0x0', data: `0x095ea7b3${OTHER.slice(2).padStart(64, '0')}${(1_000_000n).toString(16).padStart(64, '0')}` }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slot()?.textContent).toContain('couldn’t try this out first.');
+    page.stop();
     // A run that found something still says so there.
     expect(await show(ran(amountIn + 1n), other)).toContain('more leaving your account');
   });

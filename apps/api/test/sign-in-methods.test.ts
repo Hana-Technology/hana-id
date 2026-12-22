@@ -12,10 +12,11 @@ import {
   SIGN_IN_NO_GOOGLE_YET,
   SIGN_IN_PASSKEY_NEEDS_GOOGLE,
   SIGN_IN_SAME_METHODS,
+  googleMaybeUsedSql,
   newId,
 } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearViewCaches } from '../src/views.ts';
+import { clearViewCaches, getScope } from '../src/views.ts';
 import { STOP_SCOPE_READ_MS } from '../src/changes/settings.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { ConsoleRpc } from '../src/rpc/console.ts';
@@ -131,6 +132,13 @@ describe('Google stays once someone may have used it', () => {
     expect(await methodsOf(app.id)).toBe('google,email');
   });
 
+  it('a scope without a row counts too: nothing shows that nobody signed in', async () => {
+    const used = async (scope: string) => (await env.DB.prepare(`SELECT ${googleMaybeUsedSql('?1')} AS used`).bind(scope).first<{ used: number }>())!.used;
+    const app = await freshApp();
+    expect(await used(app.scope)).toBe(0);
+    expect(await used(`s${uid()}`)).toBe(1);
+  });
+
   it('a kept session and an identity token count too', async () => {
     onChain();
     for (const table of ['vault_shares', 'identity_usage']) {
@@ -191,6 +199,16 @@ describe('email can go off only where Google signs people in', () => {
     onChain({ allow_shared: true });
     expect(await off(app, 1)).toEqual({ ok: true, version: 2 });
     expect(await methodsOf(app.id)).toBe('google');
+  });
+
+  it('the kill switch reads the scope as it is now, never a cached one', async () => {
+    const app = await freshApp({ methods: 'google,email' });
+    onChain(both);
+    await getScope(env, app.scope);
+    // The last Google client went a moment later.
+    onChain();
+    expect(await off(app)).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+    expect(await methodsOf(app.id)).toBe('google,email');
   });
 
   it('the chain down or silent: the kill switch still works; the setting says to try again', async () => {

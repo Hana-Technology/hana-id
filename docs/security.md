@@ -5998,7 +5998,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   its outcome and whether the sign-in finished), so the outcome still shows after the Google proof's round trip;
   never the relay key, a typed address, a code or a token. Anyone with script on `authOrigin` could edit that marker,
   which only changes which words the window shows for the vault's next notice (the vault and the contract decide what
-  is changed). A step that can't go on tells the vault at once (`email_unavailable`), and the page stops at the
+  is changed). A step that can't go on tells the vault at once (`email_unavailable`, `email_other_wallet`), and the page stops at the
   vault's deadline, so no relay key outlives the login.
 - **Device tickets on `authOrigin`**: `localStorage` `hana.dt.<b64url(sha256(trimmed lowercased address))>`, at
   most 5, 30 days. A ticket only lets its owner's code mail past the shared limits (D198); it can't sign anyone in.

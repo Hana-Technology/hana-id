@@ -114,7 +114,7 @@ function apiErrorAsVault(e: ApiError): VaultError {
       return new VaultError('login_method_unavailable', 'This app has no sign-in method available', { api: status });
     case 'app_suspended':
       return new VaultError('app_suspended', 'This app is suspended');
-    // Email login (D231): the app turned email off between GET /v1/app and the login.
+    // The app doesn't list the token's sign-in method, email or Google: turned off since the vault read GET /v1/app.
     case 'login_method_disabled':
       return new VaultError('login_method_unavailable', 'This sign-in method is not available for this app', { api: status });
     // The email-login refusals (D232, D250), which batch 8a's plain login meets only once links exist: a pending

@@ -602,6 +602,8 @@ export const EMAIL_RELAY_ERRORS: Readonly<Record<string, 'login_cancelled' | 'co
   email_rate_limited: 'rate_limited',
   /** The step can't go on here (email unavailable for the app or this env, case B without Google). */
   email_unavailable: 'login_method_unavailable',
+  /** An app without Google, and an email whose wallet was made with Google. */
+  email_other_wallet: 'login_method_unavailable',
 });
 
 export interface LoginContext {
@@ -4044,6 +4046,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private emailAnswerError(error: string): VaultError {
     // The popup couldn't store its next page's keys (G-L2): it says so itself.
     if (error === 'storage_unavailable') return fail('storage_unavailable', 'This browser blocked the storage the sign-in needs');
+    if (error === 'email_other_wallet') return fail('login_method_unavailable', 'This email belongs to a wallet this app can’t open');
     const email = Object.hasOwn(EMAIL_RELAY_ERRORS, error) ? EMAIL_RELAY_ERRORS[error] : undefined;
     if (email === 'rate_limited') return fail('rate_limited', 'Too many attempts, try again later');
     if (email === 'login_method_unavailable') return fail('login_method_unavailable', 'Email sign-in is not available for this app');

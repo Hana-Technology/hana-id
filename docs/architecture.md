@@ -373,7 +373,8 @@ Browser steps: `packages/web/src/auth/login-page.ts`, `email-page.ts`, `email-ap
    account opens a wallet here. Continue with Google." instead of the Google wallet's sentence (kept through a cancel
    on Google's screen, the entry's `pr`); both go to Google on the same slot, "Link and continue" with `caseB {linkTicket, emailSub}` stored in the
    relay key entry for the callback. Cancel relays `{error: "email_…"}`, which the vault maps (D245); a step that
-   can't go on relays `email_unavailable`, and the page stops at the vault's deadline. `/login` and case B post
+   can't go on relays `email_unavailable` (or `email_other_wallet`: an app without Google, and an email whose wallet
+   was made with Google; both end the login with `login_method_unavailable`), and the page stops at the vault's deadline. `/login` and case B post
    `hana:auth-progress` `google` when the user goes to Google. A staff unlock this browser's `/email/unlock` page
    pressed (`hana.ug` in `localStorage`, below) rides with every `start` as `unlockToken` while it lasts, and is
    dropped after a sign-in with its address.

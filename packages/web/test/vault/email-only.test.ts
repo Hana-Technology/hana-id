@@ -109,12 +109,14 @@ describe('signing in', () => {
   });
 
   it('an odd error from the window is never called Google’s; the email step’s own codes are as in any app', async () => {
-    for (const [error, code] of [
+    for (const [error, code, message] of [
       ['access_denied', 'token_invalid'],
       ['__proto__', 'token_invalid'],
       ['storage_unavailable', 'storage_unavailable'],
       ['email_cancelled', 'login_cancelled'],
       ['email_code_invalid', 'code_invalid'],
+      ['email_unavailable', 'login_method_unavailable', 'Email sign-in is not available for this app'],
+      ['email_other_wallet', 'login_method_unavailable', 'This email belongs to a wallet this app can’t open'],
     ] as const) {
       const t = await tab(emailOnly());
       const pending = t.request('hana_login');
@@ -122,6 +124,7 @@ describe('signing in', () => {
       await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { error });
       const reply = await pending;
       expect(reply.error?.code, error).toBe(code);
+      if (message) expect(reply.error?.message, error).toBe(message);
       expect(JSON.stringify(reply.error), error).not.toMatch(/google/iu);
     }
   });

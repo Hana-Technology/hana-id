@@ -12055,8 +12055,8 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
    It prints `google,email` for the app.
 
-   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
-   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   Both, although the test signs in by email only: the scope is shared with apps that have Google, and a wallet page from
+   before "Pages that open an app without Google" (above) refuses the settings of an app without it. Trouble there: the sign-in window closes after about a second with
    "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:

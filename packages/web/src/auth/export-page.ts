@@ -446,7 +446,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       }
       if (app.signer !== env.signer || app.scopeId !== msg.scopeId) throw new PageError('config_mismatch', 'This export didn’t match this app’s settings, so it was stopped. Start again from the app.');
       // An app without Google signs in again by email: with no email sign-in here either, there is nothing to offer.
-      if (app.google === null && msg.passkeySub === undefined && !emailOffered(app, msg.scopeId)) throw new PageError('config_mismatch', 'This export didn’t match this app’s settings, so it was stopped. Start again from the app.');
+      if (app.google === null && msg.passkeySub === undefined && !emailOffered(app, msg.scopeId)) throw new PageError('login_method_unavailable', errorMessage('login_method_unavailable'));
       clock.sync(app.serverTimeMs);
       if (finished()) return;
       if (msg.passkeySub !== undefined) {

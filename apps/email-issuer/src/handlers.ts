@@ -856,8 +856,9 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 /**
  * These Google accounts, the latest first, judged with the address; `opens`: it opens a wallet here, or waits to be
- * linked; `waits`: it waits to be linked, and the email sign-in has no wallet and waits for none itself. Two calls each and two for the address, every one made again when the first NEAR provider is down, and a request
- * may make 50 outside calls: so only the latest ten are read, 44 calls at worst. A request that ran out of calls would keep
+ * linked; `waits`: it waits to be linked, and the email sign-in has no wallet and waits for none itself. Two calls each and
+ * two for the address, every one made again when the first NEAR provider is down, and a request may make 50 outside calls:
+ * so only the latest ten are read, 44 calls at worst. A request that ran out of calls would keep
  * the owner of an email wallet out for good. Nobody gets a second wallet through the rest: the check right before a login
  * is sent looks at every account, and refuses if it can't read them all.
  */

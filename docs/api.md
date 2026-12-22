@@ -654,7 +654,7 @@ the limiter can't be reached; nothing is relayed in either case.
 **The check before a new wallet (D1231; `src/one-wallet.ts`; off until staff switch it on, `operations.md` "One wallet per
 person").** A person who opened a wallet with Google and comes back by email, or the other way round, must not get a second
 one. It concerns a Google or email sign-in that NEAR doesn't confirm a wallet for, and every login that carries a link (a
-passkey sign-up's backup too). A login without a link whose wallet NEAR shows is never asked about and never waits, in
+passkey sign-up's backup too), and a sign-in added with `POST /v1/link` ("Adding a sign-in and the check" below, D1234). A login without a link whose wallet NEAR shows is never asked about and never waits, in
 any state. When NEAR can't be read, a person who has a wallet is asked about too: the issuer lets in whom it knows. It runs last, beside the
 app's quota: both are waited for, and the relay starts only if both said yes. The switch (`one_wallet`, below) says how:
 
@@ -888,7 +888,7 @@ these fields (`400 bad_request` otherwise):
 
 | Endpoint | Body | Relays | Gas |
 |---|---|---|---|
-| `POST /v1/link` | `{accountJwt, newJwt, epoch: u64, salt: number[16..64]}` | `link_identity(scope_id, account_jwt, new_jwt, epoch, salt)` | 250 |
+| `POST /v1/link` | `{accountJwt, newJwt, epoch: u64, salt: number[16..64], noGoogleHere?: true}` (`noGoogleHere` only with an email token as `newJwt`, never relayed; D1234) | `link_identity(scope_id, account_jwt, new_jwt, epoch, salt)` | 250 |
 | `POST /v1/link/cancel` | `{jwt, memberKey: 64 lowercase hex, epoch, salt}` | `cancel_link(scope_id, jwt, member_key, epoch, salt)` | 150 |
 | `POST /v1/link/unlink` | `{jwt, memberKey, epoch, salt}` | `unlink_identity(scope_id, jwt, member_key, epoch, salt)` | 150 |
 
@@ -947,6 +947,31 @@ identities), each refusal answered and nothing relayed:
   tie), and an unlink that would leave no other active member is `422 link_refused` `last_sign_in` (the contract's
   "A wallet must keep one sign-in"). While a removal only waits nothing changes: the passkey holds the power, and the
   last active backup may leave (that voids the removal).
+
+**Adding a sign-in and the check before a new wallet (D1234; built, off with the switch).** `/v1/link` only; a cancel and an
+unlink never read the switch. After the refusals above, and before the claim: while the state is `on`, the account's side
+must open a wallet, its own or as an active member, as `get_identity` says at the final block on both NEAR providers. Then,
+after the claim and beside the account's and the app's limits, the check of `/v1/login`: the added sign-in is what is marked,
+the account's root the wallet it joins. The states mean what they mean there (`off` listed, `report` marked and never
+refused, `closing` 503); while the state isn't `on`, an account's side without a wallet is marked or listed too. A refusal
+of the limits is answered first. Every refusal below relays nothing and leaves the tokens unclaimed, so **the same body may
+be sent again**; one of the check still counts in the account's adds. A passkey's open-relay slot is taken after the check. A link that
+waits reports no result: the hourly job does once it has started. `not_sent` is reported as at `/v1/login`.
+
+| Status | Code | Extra | When, and what the page does |
+|---|---|---|---|
+| 409 | `wallet_not_open` | — | the account's side has no wallet yet: open it with `/v1/login` first |
+| 502 | `near_unavailable` | — | a provider didn't answer, or the two differ: try again |
+| 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` | this address already opens another wallet here by the other method |
+| 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known: try again later |
+| 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more |
+| 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?", and after a "No" send the same body with `noGoogleHere: true` |
+| 409 | `link_pending` | — | the address's other sign-in waits to be linked |
+| 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer, or the switch is `closing`: try again |
+
+An added sign-in that has a wallet **itself** stays `422 link_refused` (`has_wallet`, `already_linked`), and an app
+without Google refuses a Google `newJwt` with `403 login_method_disabled`, both before the check. The access token goes to
+`google-seen`, not to `google-record`: that one wants an ID token whose nonce is a session's.
 
 Then the claim and the limits (D250, D252): one relay per set of tokens (sha256 of them reserved in the `link-tokens`
 object for 10 minutes, released when the relay certainly didn't execute; a duplicate is `409 link_in_flight`); per
@@ -5311,6 +5336,10 @@ answer and never changing it; errors and `409`s record nothing.
   login address sealed for the app and the session key and expiry of the challenge's commitment (`start` keeps them in
   the challenge record as `seal`; a challenge made before the deploy has none and gets no blob). The popup relays it
   beside the email token; only the API opens it. Never on case B, the link purposes or `auto_link`.
+- `session`, **a link that waits** (D1234; only while the wallet check is on): when no Google wallet was found, a Google
+  identity known at the address is a pending member, and the email identity has no wallet and waits for none itself: `409
+  link_pending` and no token (the code is spent, no ticket). An email identity that is pending **itself** gets its token as
+  before: it opens nothing, and with it the window offers "Cancel this link".
 - `link_new`, `link_account`, `link_change`: `googleWallet: false`. `409 links_unavailable` while
   `get_config().unrecorded_wallets` (D135).
 - `signup_backup` (D1034): `200 {idToken, googleWallet: false, deviceTicket}`, `409 links_unavailable` as above,
@@ -5423,10 +5452,10 @@ the request came in. Anything else writes nothing. No directory row, app or scop
 it was. One more log line, `google_seen`, with a word (`stored`, `client`, `token`, `account`, `not_shared`,
 `not_verified`, `unavailable`) and the step times.
 
-### One wallet per person: the API's private calls · E · built, called by `POST /v1/login` and the :31 job once the switch is not `off` (D1230, D1231)
+### One wallet per person: the API's private calls · E · built, called by `POST /v1/login`, `POST /v1/link` and the :31 job once the switch is not `off` (D1230, D1231, D1234)
 
 One person, one scope: Google and email with the same address must open the same wallet. Right before `POST /v1/login`
-sends a login that would open a **new** wallet, the API asks the issuer. Three `POST` JSON routes, called only through
+sends a login that would open a **new** wallet, or `POST /v1/link` adds a sign-in to one, the API asks the issuer. Three `POST` JSON routes, called only through
 the `EMAIL_ISSUER` binding: a request with a client address (`cf-connecting-ip`) or an `Origin` gets `404 not_found`, as
 an unknown path. No limit of any kind: a refused check would refuse a person's wallet. The bodies and answers are typed and
 parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a missing or unknown key: `400`).

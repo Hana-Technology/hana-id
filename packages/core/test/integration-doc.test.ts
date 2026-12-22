@@ -138,9 +138,12 @@ describe('docs/integration.md', () => {
     expect(guide.indexOf('Last verified')).toBeLessThan(guide.indexOf('## How it works'));
   });
 
-  it("partner-start-here.md: sandbox-dev's console and vault origins as the manifest sets them, plain punctuation, one short Last verified line", () => {
+  it("partner-start-here.md: sandbox-dev's vault and auth origins as the manifest sets them, plain punctuation, one short Last verified line", () => {
     const m = JSON.parse(readText('../../../envs/sandbox-dev.json')) as { console: { origin: string }; vaultOrigin: string; authOrigin: string; appChangeDelayMs: number };
-    expect(startHere).toContain(`\`${m.console.origin}\``);
+    // Email only, Journear manages the app: the page sends nobody to the console or to Google (the guide's section 6 does).
+    expect(startHere).not.toContain(m.console.origin);
+    expect(startHere).not.toMatch(/google/iu);
+    expect(guide.slice(guide.indexOf('## 6. Google client'), guide.indexOf('## 7. App settings'))).toContain(`\`${m.console.origin}\``);
     expect(startHere).toContain(`\`${m.vaultOrigin}\``);
     // Hana Home, on the auth origin (nothing links to it yet, so the page gives its address).
     expect(startHere).toContain(`\`${m.authOrigin}/home\``);

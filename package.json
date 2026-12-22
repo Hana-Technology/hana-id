@@ -25,6 +25,7 @@
     "secrets:scan": "gitleaks git --no-banner --redact --config .gitleaks.toml",
     "deps:audit": "node scripts/dep-audit.mjs",
     "verify": "node scripts/verify.mjs",
+    "verify:mini": "node scripts/verify-mini.mjs",
     "verify:install-hook": "node scripts/verify-hook.mjs install",
     "docs:verified": "node scripts/docs-verified.mjs",
     "decision:new": "node scripts/decision-new.mjs",

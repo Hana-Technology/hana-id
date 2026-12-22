@@ -35,3 +35,4 @@
 - Address impact: **none**.
 
 Amends: D985
+Superseded by: D1229: the full check before a deploy can also run on the Mac mini (point 1 and the "Rejected" line said laptop only)

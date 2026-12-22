@@ -82,12 +82,13 @@ export function stampRefusal({ mode, ok, before, after }) {
  * Writes the stamp of a full pass; returns its path. `runs`: how many verify runs its steps' passes came from (1 for
  * one clean run; more after --resume, D985); `oldestPassAt`: when the oldest of those passes started (its age counts
  * for the 7 days); `flaky`: the tests that passed only on their retry ("<step>: <test>"); `earlierFailures`: what failed in
- * the earlier runs of an assembled pass ("<step>: <test>", or the step and its log), passed on resume.
+ * the earlier runs of an assembled pass ("<step>: <test>", or the step and its log), passed on resume; `ranOn`: the machine
+ * the check ran on when it wasn't this one (verify-mini.mjs), for whoever reads the file.
  */
-export function writeStamp(dir, { commit, tree, finishedAt, ms, skipped = [], runs = 1, oldestPassAt = null, flaky = [], earlierFailures = [] }) {
+export function writeStamp(dir, { commit, tree, finishedAt, ms, skipped = [], runs = 1, oldestPassAt = null, flaky = [], earlierFailures = [], ranOn = null }) {
   mkdirSync(dir, { recursive: true });
   const path = stampFile(dir, tree);
-  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms, skipped, runs, ...(oldestPassAt ? { oldestPassAt } : {}), flaky, earlierFailures }, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify({ kind: 'verify --full', commit, tree, finishedAt, ms, skipped, runs, ...(oldestPassAt ? { oldestPassAt } : {}), flaky, earlierFailures, ...(ranOn ? { ranOn } : {}) }, null, 2)}\n`);
   return path;
 }
 

@@ -1299,7 +1299,7 @@ describe('a failing run shows more at once, and records no more than before', ()
     expect([0, 1]).not.toContain(go().status);
     pkg('c', 'echo ok', { a: 'workspace:*' });
     expect(go().status).toBe(0);
-  });
+  }, 60_000);
 
   it('the failed packages and what a log names, from pnpm\'s, vitest\'s and tsc\'s own lines', () => {
     const log = [

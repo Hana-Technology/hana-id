@@ -16,12 +16,13 @@
 //      the partner guide's samples (docs/integration.md, every `ts` block of a part, one module per part; GUIDE_PARTS):
 //      guide-login.ts (section 4, "When sign-in doesn't finish"), guide-gas-free.ts (section 8, "Gas sponsorship",
 //      with viem), guide-near.ts (section 8, "NEAR", with the @near-js packages one of them uses), guide-solana.ts (section 8,
-//      "Solana", its web3.js objects declared), guide-sui.ts (section 8, "Sui", its @mysten/sui objects declared) and
-//      guide-errors.ts (section 13); then runs pack-smoke/run.mjs in Node: every exported subpath imports, createHana
+//      "Solana", its web3.js objects declared) and guide-sui.ts (section 8, "Sui", its @mysten/sui objects declared); then runs pack-smoke/run.mjs in Node: every exported subpath imports, createHana
 //      knows exactly the envs/*.json that set both Hana origins, HanaProvider server-renders.
 //   5. Bundles an app that imports @hana-id/sodax/sui with Vite and with webpack (pack-smoke/bundle-sui), still
 //      without @mysten/sui (its optional peer): both build, and each bundle, run in Node, registers the wallet and
 //      names the missing package on the first transaction.
+//   6. Type-checks the guide's other samples as written, each block a file of its own (GUIDE_APP_PARTS: the Sodax quick
+//      start, sections 3, 4, 8, 10, 11 and 13), in a second fresh project with @sodax/sdk and the other packages they import.
 //
 //   pnpm run pack:check [--keep]      (--keep leaves the temp dir for inspection)
 //
@@ -33,7 +34,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from '@hana-id/env';
-import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, docPathProblems, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, publishableProblems, scriptCommentProblems, secretProblems, typeCommentProblems } from './lib/pack-check.ts';
+import { GUIDE_APP_PACKAGES, GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, docPathProblems, fileListProblems, guideAppFiles, guideModule, internalWordingProblems, localPathProblems, manifestProblems, publishableProblems, scriptCommentProblems, secretProblems, typeCommentProblems } from './lib/pack-check.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -84,6 +85,7 @@ const GUIDE_NEAR_JS = ['@near-js/crypto', '@near-js/transactions', '@near-js/uti
 // Read first, so a guide whose samples can't be extracted fails before anything is packed.
 const guideText = readFileSync(join(repoRoot, 'docs/integration.md'), 'utf8');
 const guideModules = GUIDE_PARTS.map((part) => ({ file: part.file, text: guideModule(part, guideText) }));
+const guideApp = guideAppFiles(guideText);
 
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'hana-pack-check-')));
 if (tmp === repoRoot || tmp.startsWith(repoRoot + sep)) throw new Error(`The temp dir ${tmp} is inside the workspace; set TMPDIR elsewhere`);
@@ -219,6 +221,48 @@ try {
   console.log(run(process.execPath, ['build.mjs'], bundles).trim());
   process.stdout.write('node bundle-sui/run.mjs … ');
   console.log(run(process.execPath, ['run.mjs', 'dist-vite/entry.js', 'dist-webpack/entry.js'], bundles).trim().split('\n').join('; '));
+
+  // 6. The partner guide's samples as written, each a file of its own, in a project of their own: @sodax/sdk brings
+  // @mysten/sui, which step 5 must not find.
+  const app = join(tmp, 'guide-app');
+  mkdirSync(app);
+  writeFileSync(
+    join(app, 'package.json'),
+    `${JSON.stringify(
+      {
+        name: 'hana-guide-app',
+        private: true,
+        type: 'module',
+        dependencies: {
+          ...Object.fromEntries(Object.entries(tarballs).map(([name, t]) => [name, `file:${relative(app, t)}`])),
+          ...GUIDE_APP_PACKAGES,
+          '@sodax/types': pin(sodaxDev, '@sodax/types'),
+          react: pin(reactDev, 'react'),
+          'react-dom': pin(reactDev, 'react-dom'),
+          viem: pin(coreDev, 'viem'),
+        },
+        devDependencies: {
+          vite: pin(demoDev, 'vite'),
+          '@types/react': pin(reactDev, '@types/react'),
+          '@types/react-dom': pin(reactDev, '@types/react-dom'),
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  for (const f of guideApp) {
+    mkdirSync(dirname(join(app, f.path)), { recursive: true });
+    writeFileSync(join(app, f.path), f.text);
+  }
+  // As a Vite app's own tsconfig: Bundler resolution, and other packages' declarations not checked.
+  writeFileSync(join(app, 'tsconfig.json'), JSON.stringify({ compilerOptions: { ...compilerOptions, skipLibCheck: true, module: 'ESNext', moduleResolution: 'Bundler' }, include: guideApp.map((f) => f.path) }));
+  process.stdout.write('npm install (guide samples) … ');
+  run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', `--before=${before}`], app);
+  console.log('done');
+  process.stdout.write(`tsc on the guide's ${guideApp.length} samples as written … `);
+  run(process.execPath, [tsc, '-p', 'tsconfig.json'], app);
+  console.log('ok');
 
   console.log(`\npack check passed (version ${version}, envs ${expectedEnvs.join(', ')}):\n  ${rows.join('\n  ')}`);
   if (keep) console.log(`kept ${tmp}`);

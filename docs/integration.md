@@ -10,14 +10,17 @@ popup, unless it falls under an auto-approve policy you set and the user accepte
 New to Journear Passport? Read the short `partner-start-here.md` first: what to send Journear, and your first sign-in.
 This guide has the detail.
 
-> **Email only? Start here.** Journear sets up your app; you need no other account.
-> 1. Install the SDK (section 2) and call `createHana` with your key (section 3).
-> 2. Call `hana.login()` in your button's click. Your user types their email address and a 6-digit code.
-> 3. Allow the Journear frame and pop-ups (section 5).
-> 4. On an error, show its `userMessage` (section 13).
+> **Email sign-in only? Read these sections.** Journear sets up your app; you need no other account. Skip 1 and 6.
+> 1. [Install](#2-install) and [create the client](#3-create-the-client). React is optional.
+> 2. [Log in, log out](#4-log-in-log-out): call `hana.login()` in your button's click. Your user types their email
+>    address and a 6-digit code.
+> 3. [Your page](#5-your-page-origins-csp-popups): allow the Journear frame and pop-ups.
+> 4. [Signing](#8-signing), and [React](#10-react) if you use it.
+> 5. [Errors](#13-errors): show your user the error's `userMessage`.
 >
-> Then read 8 (signing), 11 (Sodax) and 15 (your backend). Skip 1 and 6. Where this guide sends you to the partner
-> portal, or to an owner, ask Journear instead.
+> Swaps: [Sodax](#11-sodax-adapter) and [test and live keys](#12-test-and-live-keys). Your backend:
+> [identity token](#15-identity-token-your-backend). Where this guide sends you to the partner portal, or to an owner,
+> ask Journear instead.
 
 Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 
@@ -29,8 +32,9 @@ Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 > origins are unchanged, so no code change is needed. Match on error codes, never on messages.
 
 > **Testnet pilot.** Keys come from the NEAR **testnet** MPC and stay disposable until the address freeze (final
-> accounts, audit, mainnet). Don't keep real funds in pilot wallets, on any chain. A test app (`pk_test_…`) can't sign
-> for mainnet chains at all ([section 12](#12-test-and-live-keys)).
+> accounts, audit, mainnet). Don't keep real funds in pilot wallets. A test app (`pk_test_…`) signs for test networks
+> only. One exception: the Sodax pilot's app can sign real swaps, up to $9.99 each
+> ([section 12](#12-test-and-live-keys)); keep less than $10 in its wallets.
 
 > **NEAR is Journear Passport's chain, and since SDK 0.4.0 your users' too.** Journear Passport derives every key through NEAR's MPC network and
 > records each login on NEAR; that is what "NEAR testnet" means wherever an environment's network is named. Your users
@@ -114,8 +118,7 @@ refused (when an app is created or renamed, by Journear staff or on **Branding**
 - a space other than the ordinary one (a no-break, thin, wide or other special space, or a blank-looking character),
   anywhere in the name: only the ordinary space may separate words. Type the spaces again with the space bar. A name
   saved before this rule keeps working, and users see "Unnamed app" until you rename it;
-- the words Journear Passport marks test apps with (since the security review of PR 232; live on sandbox-dev since
-  2026-12-09). The rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
+- the words Journear Passport marks test apps with. The rule: a name can't use "Sandbox", "testnet", "test app" or "test money" (nor "test network"),
   written as one word or two ("Sand Box", "TestApp", "Test Net"). They count however they're written: in any capitals,
   full-width or styled letters (𝐒𝐚𝐧𝐝𝐛𝐨𝐱, Ⓢⓐⓝⓓⓑⓞⓧ, 🆂🅰🅽🅳🅱🅾🆇, 🇸🇦🇳🇩🇧🇴🇽), with digits or signs for letters ("Sandb0x",
   "$andbox", "T3st App"), spaced out ("S a n d b o x"), with anything glued on before or after ("Sandbox™",
@@ -295,7 +298,7 @@ origin, removing the policy, turning raw signing off, suspending, revoking a key
 
 ## 2. Install
 
-Install the SDK from npm. Use the same version of every `@hana-id` package.
+Install the SDK from npm. Use the same version of every `@hana-id` package. React is optional.
 
 Always:
 
@@ -313,7 +316,11 @@ Sodax:
 
 ```sh
 npm install @hana-id/sodax @sodax/types@2.4.0
+npm install @sodax/sdk@2.4.0 buffer@6.0.3
 ```
+
+`@sodax/sdk` needs a global `Buffer`, set before it is imported. Without it the page is blank (`ReferenceError: Buffer
+is not defined`). [Section 11](#11-sodax-adapter) has the file.
 
 Commit your lockfile.
 
@@ -342,573 +349,35 @@ at the top). A new environment means a new release.
 with email sign-in only, nothing to change. If your code reads `AppConfig` from `@hana-id/core`, `google` can now be
 `null`.
 
-**0.10.0** (after 0.9.0, tagged `sdk-v0.10.0`, not on npm: use 0.10.1; same environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
-other code written for 0.9.0 builds and works as it is, unless it lists every network `hana.solana.signTransaction`,
-`hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Update all the `@hana-id` packages you use together.
-
-In short: Sonic swaps and bridges, and the approval preview on Sonic and Base, for a test app Journear has switched the
-sandbox mainnet demo on for ([section 12](#12-test-and-live-keys)); Solana and Sui mainnet signatures in Journear's own
-demo only. For any other app a mainnet request is still refused.
-
-**May affect you** (the six removed names below are the one real break):
-
-- `SOLANA_NETWORKS` and `SUI_NETWORKS` now include `'mainnet'`: an exhaustive `switch` over them needs a case for it.
-- A `4001` with no `data.reason` has a new `userMessage` ("Not signed. Try again."); its `code`, `message` and `data`
-  don't change.
-- A Sodax swap whose deadline has already passed is refused (so is one with no deadline, or one more than an hour
-  away).
-- `hana.mainnetDemo.prices.source` is `'live'` only when all eight prices are live.
-
-- Removed from `@hana-id/core/decode`: `SODAX_PAYOUT_NETWORKS`, `SODAX_USDC_VAULT_PAYOUT_MEMBERS` and the types
-  `SodaxPayoutNetwork`, `SodaxPayoutNetworkId`, `SodaxPayoutNetworkName`, `SodaxUsdcVaultPayoutMember`. Use
-  `SODAX_NETWORKS` and `SODAX_USDC_VAULT_MEMBERS` (same entry point) and the types `SodaxNetwork`, `SodaxNetworkId`,
-  `SodaxNetworkName`, `SodaxUsdcVaultMember`.
-
-- New: `hana.solana.signTransaction` and `hana.sui.signTransaction` take `network: 'mainnet'` too, and so do
-  `registerSodaxSolanaWallet`, `createSodaxSolanaProvider`, `registerSodaxSuiWallet` and `createSodaxSuiProvider`
-  (a wallet registered for mainnet is listed on `solana:mainnet` or `sui:mainnet`, and shows the account only in
-  Journear's own demo; outside it, connecting is refused with the line below, without a sign-in window). This is for Journear's own sandbox mainnet demo ([section 12](#12-test-and-live-keys)): **for
-  your app a mainnet request is still refused**, with `4100` and `data.reason: 'mainnet_not_allowed'`, before any
-  approval is shown (the popup opens and closes at once). Its `userMessage` is "Journear doesn’t sign on Solana mainnet
-  yet." or "Journear doesn’t sign on Sui mainnet yet.". Another network's name is `-32602`, "network
-  must be 'devnet' or 'mainnet'" (Solana) or "network must be 'testnet' or 'mainnet'" (Sui).
-- New: `hana.solana.tokenSend` and `hana.sui.tokenSend` take an optional `network`: `'devnet'` / `'testnet'` (the
-  default, so your calls don't change) or `'mainnet'`, for Journear's own demo; your app's mainnet token send is
-  refused as above. On Sui mainnet `gasPayment` must list SUI coins: the fee from the address balance is testnet only
-  (`-32602`). Another network's name is `-32602`, as for `signTransaction`.
-- New, Journear's own demo only: **Sodax deposits from Solana.** `hana.solana.signTransaction` takes an optional
-  `sodaxData` (a deposit's details, `0x` and lowercase hex, at most 8 KiB; `-32602` otherwise), and the Solana
-  provider has `signAndSendSodaxDeposit`, which passes it for you. Journear Passport doesn't sign a Sodax deposit from
-  Solana yet: for now it ends in `4100`. `sodaxData` beside any other transaction is refused (`4100`,
-  `solana_other_program`). New exports: `SODAX_DEPOSIT_NEEDS_RAW_MODE`, `SODAX_DEPOSIT_NOT_ON_DEVNET` and the types
-  `SodaxSolanaRawDeposit`, `SodaxSolanaDepositSent` (`@hana-id/sodax/solana`), `sodaxHubWallet` (`@hana-id/core`).
-- New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
-  (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
-  lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
-- New, sandbox mainnet demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, wS, USDC, USDT or
-  WETH), a swap from Base, Arbitrum or Stellar that pays out on Sonic, and the
-  USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, work
-  as on your other chains; the user approves each one.
-  USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between
-  Sonic and Solana or Sui are not signed. Sonic is on in `sandbox-dev`; an
-  SDK older than 0.10.0 is never told about it. For an app without the demo a Sonic request is refused like any other mainnet
-  (`4100`, `mainnet_not_allowed`).
-- New, sandbox mainnet demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
-  request on Base, or a Sonic swap or bridge, the approval window tries it out on two public providers and shows what
-  would move, as it already does on the test networks. A plain S send on Sonic is not tried out. If the preview can't
-  run, the window says "Journear couldn’t try this out first." and Approve still works.
-- Changed, sandbox mainnet demo only: **the approval window is shorter.** It shows what goes in, what comes out, the
-  network and the fee, with no real-money banner, limit or balance; over $9.99 is still the error
-  `mainnet_demo_over_cap`. Real networks read "Base (mainnet)" instead of "Base (real money)".
-- Changed, Journear's own demo only: `hana.mainnetDemo.prices.assets` gains `SOL`, `SUI`, `S` (Sonic's coin) and
-  `USDT` once Journear Passport's side of your environment is current, and `hana.mainnetDemo.prices.source` is then
-  `'live'` only when all eight prices are live (before, it covered the four EVM and Stellar ones). A token has no
-  price of its own: wS is valued at `S`, WETH on Sonic at `ETH`. `hana.mainnetDemo.evmChains` may also name Sonic
-  (`146`) once Journear switches Sonic on; an SDK older than 0.10.0 is never told about Sonic.
-- Changed: a `4001` with no `data.reason` has `userMessage` "Not signed. Try again." (it had "You rejected this in
-  Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`
-  keep). `code`, `message` and `data` don't change ([section 13](#why-not-signed)).
-
-**Upgrading from 0.9.0 to 0.10.1:**
-
-1. Install 0.10.1 of every `@hana-id` package you use from npm. Remove any `overrides` that point at tarballs. Then clear your bundler's cache (Vite: delete
-   `node_modules/.vite`, or start once with `npm run dev -- --force`).
-2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
-3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.
-
-**0.9.0** (after 0.8.0, tagged `sdk-v0.9.0`, not on npm; same
-environments: `sandbox-dev`). Code written for 0.8.0 builds and works as it is, unless it lists every address in
-`hana.addresses` or every chain `exportKey()` takes in a type of its own, or builds a type keyed by every chain: add
-`solana` and `sui`. Sodax apps also
-move to `@sodax/types` 2.4.0 (below). Replace all the tarballs you use together (they depend on each other at
-`^0.9.0`).
-
-In short: **you learn why a request wasn't signed**, and the SDK is ready for **Solana and Sui** (off for now).
-
-- New: **why a request wasn't signed.** A `4001` from a request that showed Journear Passport's window now carries
-  `data.reason`: `'rejected'` (the user pressed Reject), `'window_closed'` (the window closed or went away without
-  an answer) or `'timed_out'` (5 minutes without an answer). The code, `message`, `userMessage` and every other field
-  are as before. On every signing method (`hana.*`, the EIP-1193 provider, `hana.evm.sendSponsored`, the Sodax
-  adapters), not on the Stellar Wallets Kit module's errors (SWK's shape has no `data`). The EIP-1193 provider's
-  `4001` for a sign-in window the user closed gets `data.reason: 'window_closed'` beside `data.code`. New exports:
-  `USER_REJECTED_REASONS` and the type `UserRejectedReason` ([section 13](#why-not-signed)).
-- **`data.reason` may be missing**: while Journear Passport's side of your environment is older than this release,
-  and for a cause none of the three names. Treat a missing reason as unknown, never as `'rejected'`. A page on 0.8.0
-  or earlier gets exactly the `4001` it got before, with no reason.
-- New, **off for now: Solana.** `hana.solana`: the user's Solana address (`hana.solana.address`, `publicKey`), a
-  plain SOL send or a token send on devnet (`signTransaction`, `tokenSend`), and messages (`signMessage`,
-  `offchainMessage`); `hana.addresses.solana` and `exportKey('solana')`. Journear switches it on per environment and
-  will tell you; until then there is no Solana address and every call fails with `4100`
-  ([Solana](#solana-off-for-now)).
-- New, **off for now: Sui.** `hana.sui`: the user's Sui address (`hana.sui.address`, `publicKey`), a plain SUI send
-  or a token send on Sui testnet (`signTransaction`, `tokenSend`), and personal messages (`signPersonalMessage`);
-  `hana.addresses.sui` and `exportKey('sui')`. Off in the same way ([Sui](#sui-off-for-now)).
-- New, Sodax: two more entry points, `@hana-id/sodax/solana` and `@hana-id/sodax/sui`: Journear Passport in the
-  Solana and Sui wallet lists of Sodax's wallet kit (`registerSodaxSolanaWallet`, `registerSodaxSuiWallet`), and
-  providers for apps that call `@sodax/sdk` themselves (`createSodaxSolanaProvider`, `createSodaxSuiProvider`). Devnet
-  and Sui testnet only, plain and token sends only; Sodax's own actions on these chains stay refused. The Sui entry
-  needs `@mysten/sui` 2.x in your app (an optional peer, `^2.23.2`). Importing `@hana-id/sodax` loads neither
-  ([section 11](#11-sodax-adapter)).
-- Changed, Sodax: `@hana-id/sodax` now takes `@sodax/types` `^2.4.0` (tested with 2.4.0), the version `@sodax/sdk`
-  2.4.0 uses. Nothing in the adapters' calls changed.
-- Changed: **a message that is a hash is refused sooner in a test app.** A `personal_sign` or
-  `hana.stellar.signMessage` of exactly 32 bytes, or of text that is only a 32-byte hash in hex, is refused by the
-  SDK itself before any window opens (`4100`, `data.reason: 'hash_message_not_allowed_for_test_apps'`). Journear
-  Passport refused it already, for every release. The same goes for `hana.solana.signMessage` and
-  `hana.sui.signPersonalMessage` (off with those chains). A live app is unchanged: such a message needs raw signing
-  on, and any of the four methods can fail with `raw_sign_unconfirmed` when Journear can't confirm the setting
-  ([Raw signing](#raw-signing)).
-
-Since 0.8.0, from Journear Passport's side (every SDK release; nothing to change):
-
-- **A message that is a hash counts as raw signing**, as above: a test app gets `4100`, and a live app gets `4100`
-  (`data.reason: 'hash_message_off'`) unless raw signing is set to `'approval'`, when the user approves it under raw
-  signing's red warning.
-- **A Stellar message that is a hash in base64 counts too**: text that is exactly a 32-byte hash in standard base64
-  (44 characters ending in `=`) follows the same rule. Unlike hex, nothing around it is ignored: with a space or a
-  line break it is an ordinary message. On Solana and Sui (off for now), a message that is exactly 32 bytes written
-  in base58 counts too, a bare Solana address included.
-- **With raw signing off, a live app's raw or hash request is refused before anything else happens**: no unlock and
-  no window.
-- **Reloading an approval window no longer rejects its request**: the window comes back with the same request.
-- **A window that fails to load reloads itself once**, then says "Couldn’t load." instead of staying blank. A
-  sign-in whose last step got no answer is sent once more, then offers "Try again".
-
-**Upgrading from 0.8.0 to 0.9.0:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
-2. Sodax apps: install `@sodax/types@2.4.0` (with `@sodax/sdk` 2.4.0).
-3. If you show the user why a request wasn't signed, read `error.data.reason` on a `4001`, and treat a missing one as
-   unknown.
-4. If your code lists every address or every `exportKey()` chain (a `switch`, a `Record`), add `solana` and `sui`.
-5. Nothing else. Solana and Sui stay off until Journear tells you they are on for your environment.
-
-**0.8.0** (after 0.7.0, not on npm; same
-environments: `sandbox-dev`). Code written for 0.7.0 builds as it is, unless it lists every sign-in method or every
-`loginProgress` step in a `switch` or a type of its own: add `'passkey'`. Nothing the SDK already did changed.
-Replace all the tarballs you use together (they depend on each other at `^0.8.0`).
-
-In short: **passkey sign-in**. Your users can sign in with a passkey (Face ID, a fingerprint, a screen lock or a
-security key) instead of their usual sign-in. **Passkeys are off for now.** They work only once Journear switches them
-on for your environment and your app, and Journear will tell you when. Email-only apps can't have them yet. Until then your users see exactly what they
-see today, and `login({ method: 'passkey' })` rejects with `login_method_unavailable`. Pages on 0.7.0 or earlier
-never offer a passkey, even once they are on.
-
-- New: `hana.login({ method: 'passkey' })`, in a click like any `login()`, opens the Journear Passport window
-  straight on its passkey step: "Sign in with a passkey" and "Create a passkey" (with "This makes a new, empty
-  wallet." under them), and "Use another way". Without a method, the window offers the same two buttons beside your app's
-  other sign-in methods. An app without passkeys rejects it with `login_method_unavailable` (as for email).
-- New: `'passkey'` can be a sign-in method's `provider` in `hana.account()` and `linkChanged`. A passkey can only be
-  a wallet's own sign-in, never one linked to another wallet; `linkAccount()` doesn't take passkeys.
-  So a passkey makes a wallet of its own, with its own addresses: a user who already has a wallet keeps signing in
-  the old way to reach it. Journear's window offers a new passkey wallet a backup; your page does nothing for that.
-- New: `linkAccount()` works on a passkey wallet: it adds a backup, and asks for the passkey.
-  Journear's window says first that it adds a backup, then signs in the new method, then asks the user to confirm
-  with the wallet's passkey (never with a backup). Same call, same answer, same 24 h wait. It rejects with
-  `link_refused` `unsupported` while the passkey is being removed, and with `wrong_account` when another passkey
-  answered.
-- New: `hana.account()` also returns `passkeyRemoval`: null, or when the wallet's passkey is being removed,
-  `{ effectiveAtMs, requestedByKind, inForce, final }` (when it stops working; which sign-in asked, or null; whether
-  it no longer works; whether that is settled). Show it to the user, as you show a pending method. Keeping or
-  removing the passkey happens in Journear's window and Passport Home, not in your page.
-- New: `loginProgress` stage `passkey`, while the device asks the user for their passkey (suggested words: "Use
-  your passkey"; [section 3](#3-create-the-client)). React: `useHana().loginStage` can be `passkey`.
-- New types: `HanaAccount`, `PasskeyRemoval` and `LoginMethod`, from `@hana-id/web` and `@hana-id/react`.
-- For your backend: the identity token's `login_methods` claim can be `["passkey"]`. If you check its values, accept
-  it.
-
-Since 0.7.0, from Journear Passport's side (every SDK release, on sandbox-dev since 2026-12-14; nothing to change):
-
-- **A sign-out while the wallet loads ends the sign-in at once**: `login()` rejects with `login_cancelled` and
-  `data.reason: 'logout'` (show nothing for it; [section 4](#your-own-loading-state)).
-- **A new card: "A sign-in was removed."** The signer contract's update is live on sandbox-dev (2026-12-14). When
-  a sign-in is refused because one of the wallet's sign-in methods was just removed, Journear's card says "A
-  sign-in was removed." with "Sign in again", and `login()` rejects with `api_unavailable` or `derive_failed` and
-  `data.reason: 'session_cut_off'`. This can happen to other sign-ins too, even with passkeys off
-  ([section 4](#the-window-closes-before-login-resolves)).
-- **Approvals: no change.** The approval windows, their words and what they ask are as in 0.7.0. A sign-out still
-  closes an open approval window and refuses its request (`4900`); nothing is signed after it.
-
-**Upgrading from 0.7.0 to 0.8.0:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
-2. If your code lists every sign-in method or every `loginProgress` step (a `switch`, a `Record`), add `'passkey'`.
-   For a step you don't know, show "Signing in…".
-3. If your backend checks the identity token's `login_methods`, accept `"passkey"`.
-4. Nothing else. To offer passkeys later: ask Journear to switch them on for your app, add a "Use a passkey"
-   button that calls `hana.login({ method: 'passkey' })` in its click if you want one (the window then offers "Sign
-   in with a passkey" and "Create a passkey"; it offers a passkey anyway), and show `passkeyRemoval` where you show
-   the wallet's sign-in methods.
-
-**2026-12-15: stay signed in for up to 7 days on `sandbox-dev`** (a change on Journear's side, not an SDK release:
-nothing to install, and no code of yours changes. From `sandbox-dev`'s next deploy.)
-
-- On **Login & sessions**, the session limit can now be set up to 6 days 23 h 50 min (7 days less 10 minutes). Your
-  app's limit doesn't change by itself: it stays at what it is (23 h 50 min by default).
-- **Please keep it at 23 h 50 min or less for now.** A safety check comes first; Journear will tell you when.
-- A longer limit means a user who comes back within it opens the wallet with no sign-in. It also means someone with
-  that user's unlocked browser can use the wallet for that long.
-- Auto-approve still asks the user again at least once a day.
-- Other environments: unchanged (at most 23 h 50 min).
-
-**0.7.0** (after 0.5.3, **sent 2026-12-11**; same
-environments: `sandbox-dev`). There is no 0.6.0: it was a draft that was never sent out, and everything in it is in
-0.7.0. Code written for 0.5.3 builds as it is. Two things the SDK does changed (a repeat `login()`, signing while
-the wallet loads; both below), and Journear's card is now quiet. Replace all the tarballs you use together (they
-depend on each other at `^0.7.0`). Coming from 0.5.2 or earlier, follow those steps first, then these.
-
-In short: **sign-in is quiet**. Once the Journear Passport window has closed, Journear shows nothing while the
-wallet loads, so your page is what the user sees. Show your app as signed in from that moment and let people use
-it ([Your own loading state](#your-own-loading-state)).
-
-- Changed: **Journear's card shows nothing while the wallet loads**
-  ([section 4](#the-window-closes-before-login-resolves)). With an earlier release it says "Loading your wallet…"
-  at the bottom right. With 0.7.0 it appears only when there is something to say: "Almost ready…" if the user asks
-  to sign in again, "Taking a bit longer…" after 12 seconds, "Sign-in didn’t finish." with "Try again", "Sign-in
-  stopped." with "Sign in again". **What to show yourself:** at `walletLoading` (or `loginProgress: chain`), your
-  signed-in screen, usable; a Connect button that looks connected; your own short failure message if `login()`
-  rejects.
-- Changed: **sign-out holds across a reload in every case.** `hana.logout()`, and a wallet library's disconnect,
-  now also note the sign-out in your page's own localStorage (one entry, `hana.signed-out.…`, no user data) before
-  telling Journear Passport, and remove it once it is done. If the page reloads first, the next page finishes the
-  sign-out before anything else and starts signed out. The entry is per origin: if you send the user to another
-  origin of your site right after a disconnect, their next visit to the first origin may sign them out once more.
-  Nothing to change in your code; with an earlier release a
-  reload within a moment of a disconnect could, rarely, come back signed in. If your page had lost its link to
-  Journear Passport (`status: 'error'`) when the user disconnected, the next load signs them out instead of reconnecting.
-- Added, opt-in: **addresses before sign-in finishes** ([section 4](#addresses-before-sign-in-finishes-opt-in)).
-  `createHana({ …, unconfirmedAddresses: 'read-only' })` asks for a returning wallet's addresses while its sign-in is
-  still finishing, as `UnconfirmedAddress` objects (`status: 'unconfirmed'`, a shortened `display`, `readOnlyAddress`),
-  in the new `unconfirmedAddresses` and `unconfirmedAddressesEnd` events and `hana.unconfirmedAddresses`; React:
-  `useHana().unconfirmedAddresses`. They come only once Journear has switched your app on for it, after you accept
-  the rules in that section. Without the option, nothing changes.
-  **Until an address is confirmed, show it shortened (use `display`), offer no copy, and never use it as a deposit
-  address.** Use the full address only to read balances. This rule is part of the terms you accept; the SDK
-  can't enforce it for you.
-- Added, types only: `UnconfirmedAddress`, `UnconfirmedAddresses`, `UnconfirmedAddressJson`,
-  `UnconfirmedAddressesEvent` and `UnconfirmedAddressesEndEvent` in `@hana-id/web` (the first two also from
-  `@hana-id/react`); `HanaConfig.unconfirmedAddresses`; two entries in `HanaEvents`.
-- Journear Passport's sign-in window may now show a returning wallet's shortened addresses while it finishes
-  ("Loading your wallet", "Still loading"), and "Creating your wallet" for a first sign-in. Your page needs nothing
-  for that, and gets nothing from it. On sandbox-dev since 2026-12-10 (Journear Passport's side, every SDK
-  release), the window usually closes before the wallet is ready
-  ([section 4](#the-window-closes-before-login-resolves)).
-- Changed: **a repeat `login()` joins the running sign-in** instead of replacing it
-  ([section 4](#a-repeat-login-joins)); the same for `eth_requestAccounts` and `hana.stellar.getAddress()`. If your
-  code relied on a second `login()` rejecting the first with `login_cancelled`, call `cancelLogin()` first, or pass
-  another `method`. Nothing else to change; you can stop disabling your Sign in button during a sign-in.
-- Changed: **a signing call made while the wallet loads waits for the wallet** instead of failing with `4100`; its
-  approval window opens in the click and says "Almost ready…"
-  ([section 4](#signing-while-the-wallet-loads)). `prepareApproval()` does the same.
-- Added: **`hana.walletLoading`**, the `walletLoadingChanged` event and **`hana.walletReady()`**; in React
-  `useHana().walletLoading` and `useHana().walletReady` ([section 4](#your-own-loading-state)). Nothing to change.
-- Added: the SDK says "Signing in…" and "Signed in." to screen readers from a hidden status element in your page.
-  On by default; `createHana({ announce: false })` turns it off ([section 4](#your-own-loading-state)).
-- Added: two `loginProgress` steps, `wallet_found` and `wallet_new` ([section 3](#3-create-the-client), its events), and
-  `useHana().loginStage` in React, the running sign-in's last step; type `HanaLoginStage`.
-- Added: the error code `wallet_check_failed` (only for apps that receive early addresses: one your page was sent
-  differed from the wallet's own, so the sign-in was stopped; [section 13](#13-errors)).
-
-**Upgrading from 0.5.3 to 0.7.0:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
-   Vite users: if the old SDK still loads, start once with `npm run dev -- --force`.
-2. Nothing else, unless you want the early addresses: then read
-   [Addresses before sign-in finishes](#addresses-before-sign-in-finishes-opt-in) and ask Journear to switch your app on.
-
-**0.5.3** (after 0.5.2, not on npm; same
-environments: `sandbox-dev`). Code written for 0.5.2 builds as it is: no type you use changed (one type gained optional
-fields, below), and nothing the SDK does changed. One sentence for your users changed. Replace all the tarballs you use together (they depend on each other at
-`^0.5.3`). Coming from 0.5.1 or earlier, follow those steps first, then these.
-
-- Changed: `error.userMessage` for `api_unavailable` with `data.reason: 'share_unconfirmed'` now reads "Journear
-  Passport couldn’t be reached, so nothing was signed. Try again in a few seconds." Before, it was the general
-  sentence for `api_unavailable`, which asks the user to check whether their action went through. With this reason
-  nothing was signed or sent, and the user is still signed in.
-- Added, types only: in `@hana-id/core/decode`, the approval summary (`ApprovalSummary`) has an optional `movements`
-  list (what the approval window's "What changes" card shows), a warning (`SummaryWarning`) has optional `reason` and
-  `lead`, and there are new exports `SummaryMovement`, `summaryTitle` and `isRealTokenLine`. A `SummaryMovement`'s
-  `direction` is `'out'`, `'in'`, `'allow'` or `'arrive'` (what reaches someone else in another asset); its `token`
-  may be a collectible (`kind: 'collectible'`, with `id` and `item`), whose `amount` may be null and `unit` "item" or
-  "items"; optional `further` (an allowance added to an existing one), `program` (it goes to a program the request
-  calls) and `once` (a one-time permission). The summary's context (`SummaryContext`) has an optional `nowMs`. These
-  describe Journear Passport's own window; you don't need them, and nothing that existed changed.
-
-**Upgrading from 0.5.2 to 0.5.3:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
-2. Nothing else: no code of yours changes.
-
-**0.5.2** (after 0.5.1, not on npm; same
-environments: `sandbox-dev`). Code written for 0.5.1 builds as it is: no type changed. One behaviour changed: a
-Journear Passport window opens only in the user's click (step 2 below). Replace all the tarballs you use together (they
-depend on each other at `^0.5.2`). Coming from 0.5.0 or earlier, follow those steps first, then these.
-
-- Changed: the sign-in window opens only when the call that starts it is in the user's click. `login()`,
-  `linkAccount()`, `eth_requestAccounts` and the Stellar Wallets Kit module's `getAddress()`, called outside a click (a
-  wallet library restoring a connection when the page loads, for example), never open a window, even where the browser
-  allows popups for your site. Journear Passport shows its "Sign in with Journear Passport" button on your page
-  instead, and `status` is `logging_in` until the user clicks it or cancels. Before, a browser that allowed popups for
-  your site opened the window with no click. A signed-in user is not affected: those calls answer at once, with no
-  window.
-- Changed: `requestEmailSharing()` follows the same rule: outside a click, the button on your page opens the sheet.
-- Changed: a sign-in window that has lost its link to your page (your tab was closed or reloaded before the window
-  loaded, or your page sends `Cross-Origin-Opener-Policy: same-origin`) now says "This window lost its link to the
-  app" and "Close this window and start again from the app." The error your page gets is the same:
-  `coop_blocks_popup`.
-- For a wallet library that restores a remembered connection when the page loads: check `hana.addresses` first (after
-  `await hana.ready`). `null` means the user is signed out: forget the remembered connection, and don't call
-  `getAddress()`, `eth_requestAccounts` or `login()`, or the page shows the sign-in button with no one having asked to
-  sign in ([A sign-in outside a click](#a-sign-in-outside-a-click)).
-
-**Upgrading from 0.5.1 to 0.5.2:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
-2. If you call `login()`, `linkAccount()`, `requestEmailSharing()` or `eth_requestAccounts` from anything other than
-   a click handler (an effect on page load, a timer): those now show Journear Passport's button on your page instead
-   of opening a window. Move the call into the click handler, or, for a connection restored on page load, check
-   `hana.addresses` first (above).
-3. Nothing else: everything else behaves as in 0.5.1.
-
-**2026-12-04: users stay signed in longer** (a change on Journear's side, not an SDK release: nothing to install,
-and no code of yours changes. **Live on `sandbox-dev` since 2026-12-08.**)
-
-- Users now stay signed in for about a day (23 hours 50 minutes), where before it was 12 hours, or 2 hours without use.
-- Every existing app moves to the new limits. To set shorter ones, use **Login & sessions**.
-- With auto-approve on: after 2 hours with no approval from the user (or your idle limit, if shorter), auto-approve
-  pauses. The next request it would have signed shows the approval window, with a line saying that auto-approve is
-  paused and that approving turns it back on. If several requests are waiting at that moment, the user is asked
-  about each. The user presses Approve and auto-approve goes on. Nobody is signed out. Before, opening your page
-  counted as the user being there, and the limit was your idle limit ([section 9](#9-auto-approve-policies)).
-- No code change needed. If a request fails because Journear Passport can't be reached, let the user try again in a few seconds.
-
-**0.5.1** (after 0.5.0, not on npm; same
-environments: `sandbox-dev`). Code written for 0.5.0 builds as it is: every change to the types is an addition. One
-behaviour changed: an EVM disconnect now signs the user out (step 2 below). Replace all the tarballs you use together
-(they depend on each other at `^0.5.1`). Coming from 0.4.x, follow the 0.5.0 steps first, then these.
-
-- Changed: a disconnect on EVM signs the user out of Journear Passport for your site, as the Stellar Wallets Kit
-  module's `disconnect()` already did. `hana.ethereum` answers `wallet_revokePermissions` with `[{ eth_accounts: {} }]`,
-  which wagmi's `disconnect` sends, by doing what `hana.logout()` does (this device, every tab of your site;
-  `accountsChanged []`, no `disconnect` event) and returning `null`. The user has one session for every chain, so an
-  EVM disconnect signs them out of Stellar and NEAR on your site too. The next connect opens the sign-in window, so the
-  user can pick another account. 0.5.0 and earlier answered `4200`, so a
-  disconnect only forgot the connection on the page and the next connect came back at once with the same account
-  ([EVM](#evm-eip-1193)).
-- Changed: `eth_accounts` and `eth_requestAccounts` asked while a sign-out is running (`logout()`, a disconnect) wait
-  for it to finish, at most 5 seconds, so a connect right after a disconnect is a new sign-in.
-- From Journear Passport's side, with every SDK version: `await hana.logout()` (and so a disconnect) finishes as soon
-  as this device is signed out. The saved sign-in is gone, open Journear Passport windows are closed and every tab of
-  your site is told; Journear Passport's servers are told right after, in the background. A page that reloads or
-  leaves straight after a sign-out stays signed out. Before, `logout()` also waited for the servers. A sign-in still
-  running in another tab of your site ends too (`login_cancelled`), and a tab that missed the sign-out (asleep, or
-  kept by the browser's back and forward buttons) signs out when it is shown again or before it signs anything, even
-  if the user has signed in again since (that tab then gets `disconnect` with `signed_out`). If a sign-in finishes
-  before a slow `logout()` does, the new sign-in is kept.
-  Rarely, `logout()` now rejects with `storage_unavailable` and `data.reason: 'logout_incomplete'`: the browser
-  wouldn't delete the saved sign-in and Journear Passport couldn't be reached either. The user is signed out in that
-  tab; show `error.userMessage` and let them try again.
-- What stays, if Journear Passport's servers never hear of a sign-out (the network failed, the page closed first):
-  the sign-in can't be used on this device any more, but until it times out (23 h 50 min after the sign-in, by default) Passport Home
-  still lists it as active, and someone who copied this browser's stored data in that time could still use it. A
-  sign-out that hangs makes `eth_accounts` and `eth_requestAccounts` wait up to 5 seconds.
-
-**Upgrading from 0.5.0 to 0.5.1:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
-2. If your "Disconnect" button calls wagmi's `disconnect` (or anything else that sends `wallet_revokePermissions`
-   for `eth_accounts`): it now signs the user out of your site, in every tab and for every chain (Stellar and NEAR
-   too, not only EVM), and the next "Connect" asks them to sign in again. That is usually what users expect from
-   "Disconnect". If you want to keep them signed in, don't call wagmi's `disconnect` at all (it always sends the
-   request): hide the wallet on your side instead.
-3. Nothing else: everything else behaves as in 0.5.0.
-
-**0.5.0** (after 0.4.1, not on npm; same environments:
-`sandbox-dev`). Code written for 0.4.x builds as it is: every change to the types is an addition. Two behaviours
-changed: EIP-5792 batches (step 3 below), and the EIP-6963 announcement with `hana.destroy()` (step 5). Replace all
-the tarballs you use together (they depend on each other at `^0.5.0`).
-
-- New: errors carry a plain sentence to show your users, `error.userMessage`, on `HanaError`, `HanaSponsorError` and
-  the EIP-1193 provider's `ProviderRpcError`, and `userMessageFor(code, data)` for a code read elsewhere
-  ([section 13](#user-message)). `message` is unchanged and stays for you and your logs. `userMessageFor` takes an
-  optional third argument, `'sponsored_action'` or `'near_relay'`, for a reason name the two share.
-- New, **not live yet**: gas sponsorship for EVM actions (sponsored actions). `hana.evm.sendSponsored({ chainId, calls })` runs contract calls with
-  Journear paying the network fee, after the user approves them; `hana.evm.sponsorship(chainId)` and
-  `hana.evm.sponsoredChains` say where and whether it is offered; EIP-5792 `wallet_sendCalls`,
-  `wallet_getCallsStatus` and `wallet_getCapabilities` on `hana.ethereum` do the same for viem and wagmi. No environment
-  offers it yet, so `sponsoredChains` is empty ([section 8, Gas sponsorship](#gas-sponsorship-not-live)). New
-  exports: `HanaEvm`, `HanaSponsorError`, `isHanaSponsorError`, `EvmSponsorErrorData`, `EvmSponsorProviderErrorData`
-  (the EIP-5792 error's `data`), `SendSponsoredParams`, `SendSponsoredResult`, `SponsoredCall`, `SponsorshipStatus`,
-  `EIP5792` (its error codes), `CALLS_VERSION`, and the reason names to branch on: `SPONSOR_REASON_NAMES`,
-  `SPONSORSHIP_REASON_NAMES`, `NEAR_RELAY_REASON_NAMES`, and the types `SponsorReason`, `KnownSponsorReason`,
-  `SponsorshipReason`, `KnownSponsorshipReason` and `NearRelayReason` (a known reason, or any string, so a new reason
-  never breaks your build).
-- New: `new HanaIdModule(hana, { productId })` sets the Stellar Wallets Kit module's id; the default stays `'hana-id'`.
-  Only for a host that finds other wallets by part of their id or name: pass `JOURNEAR_PASSPORT_MODULE_ID`
-  (`'journear-passport'`) where "hana" would also catch Journear Passport (Sodax's wallet kit finds Hana Wallet that
-  way; [Stellar Wallets Kit](#stellar-wallets-kit-ids)). Everyone else changes nothing.
-- New: turning the wallet off and on in one page ([section 3](#turning-the-wallet-off-and-on)). `hana.eip6963` is the
-  EIP-6963 announcement (`{ info, provider }`, frozen), the same object for every client of the environment in the
-  page, following the newest one, so wallet lists such as wagmi's show "Journear Passport" once, through one working
-  entry, with no clean-up of yours. The `destroyed` event and `hana.destroyed` say `destroy()` ran. New
-  type exports: `Eip6963ProviderDetail`, `HanaEip6963Provider`. One page has one entry per environment: two apps
-  alive at once on one environment share it (the newest one's).
-- Changed: the provider the EIP-6963 announcement carries is no longer `hana.ethereum` itself but
-  `hana.eip6963.provider`, which forwards to the newest client's (same answers, same events), and two clients alive
-  at once on one environment no longer announce themselves separately. After `hana.destroy()`, `hana.ethereum`
-  rejects every request with `4900` and emits `accountsChanged []` and `disconnect` (`4900`); 0.4.x still answered
-  `eth_chainId` and read-only calls, and emitted nothing.
-- `wallet_sendCalls`, `wallet_getCapabilities` and `wallet_getCallsStatus` are no longer `4200`. On a chain without
-  gas sponsorship, `wallet_getCapabilities` answers no capabilities and `wallet_sendCalls` is `5710` (unsupported
-  chain). `eth_sendTransaction` is unchanged (never sponsored).
-- The packages carry a licence: `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are under the Apache License 2.0,
-  each with the licence text as `LICENSE` in its tarball and `"license": "Apache-2.0"` in its `package.json` (0.4.1 and
-  earlier say `UNLICENSED` and ship no licence). `@hana-id/core`'s licence is still being decided; until then its
-  tarball carries Journear Passport's Business Source License 1.1, which allows testing, evaluation and development,
-  and use on test networks. The names and logos of Journear and Journear Passport are not licensed.
-- From Journear Passport's side, with every SDK version (no upgrade needed): the approval window's new layout (one
-  plain sentence first, warnings always in view, the technical details folded; [What your users
-  see](#what-your-users-see)); a sign-in method linked to someone's wallet can remove itself during sign-in
-  (`login_cancelled`, `data.reason: 'link_remove'`, [section 4](#when-sign-in-doesnt-finish)); an email that waits
-  to join a wallet can cancel the link from its own sign-in window (your page still sees `link_pending`). Journear
-  Passport's windows, Passport Home and its emails use plainer words; no code, `data.reason` or event changed.
-
-**Upgrading from 0.4.x to 0.5.0:**
-
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`), or it keeps serving the old SDK.
-2. Show `error.userMessage` to your users where you showed `error.message` (the pattern in
-   [section 13](#user-message)). Keep matching on `code` and `data.reason`, never on either text.
-3. If you call viem's `sendCalls` (or wagmi's, which uses it) with `experimental_fallback: true`: with 0.4.x Journear
-   Passport answered `4200`, and viem fell back to one `eth_sendTransaction` per call. With 0.5.0 a chain without
-   gas sponsorship answers `5710`, and viem doesn't fall back on it. Ask `getCapabilities` first, and send ordinary
-   transactions when it shows nothing for the chain ([Gas sponsorship](#gas-sponsorship-not-live)).
-4. Handle `login_cancelled` with `data.reason: 'link_remove'` as the user's choice, not a failure
-   ([section 4](#when-sign-in-doesnt-finish)). Your 0.4.x code already receives it.
-5. If you turn the wallet off and on (`hana.destroy()`, then `createHana`): remove any clean-up you added for wallet
-   lists (resetting wagmi's EIP-6963 store, removing its Journear Passport connector); it is no longer needed. If you
-   compared the provider a wallet list found with `hana.ethereum`, compare it with `hana.eip6963.provider` instead.
-   A page that never destroys its client needs no change.
-6. Nothing else: sign-in, Stellar, EVM, NEAR, the policies and the identity token behave as in 0.4.1.
-
-**0.4.1** (after 0.4.0; same environments: `sandbox-dev`). **Nothing to change** unless you find Journear Passport's
-wallet by its display name: code written for 0.4.0 builds and runs as it is. Replace all the tarballs you use together
-(they depend on each other at `^0.4.1`).
-
-- The product is now called Journear Passport. The wallet pickers' name (EIP-6963 `info.name`, the Stellar Wallets
-  Kit's `productName`) is "Journear Passport" (was "Hana ID"), and the SDK's error messages and the launcher's labels
-  say Journear Passport. Package names, the API (`createHana`, `HanaError`, `hana.*`), error codes, events, `rdns` and
-  `productId` are unchanged: if you pick the connector by name, match the new name, or better its `rdns`; match errors
-  on `code`, never on the message.
-- New: `hana.getProfile()`, `hana.profile`, the
-  `profileChanged` event and React `useProfile()`, for the name a user chose to share with your app
-  ([section 15](#15-identity-token-your-backend), "The user's name"). The identity token's `given_name` and `family_name`
-  claims arrive from Journear's side, so they reach any SDK version.
-- A refused `hana.near.relay` or `activate` also passes on the transaction the relay sent (`data.transactionHash`, so a
-  `timeout` can be looked up), NEAR's own reason for a `delegate_rejected` (`data.nearReason`) and the API's
-  `retry-after` (`data.retryAfterS`); new type `NearRelayErrorData` ([section 8, NEAR](#near-errors)).
-- The wallet-picker icon (`HANA_ID_ICON`: EIP-6963's `info.icon`, the Stellar Wallets Kit's `productIcon`) is Journear's
-  new mark; still a 96 × 96 SVG `data:` URI, the same name and format.
-
-**0.4.0** (after 0.3.1; same environments: `sandbox-dev`). **Nothing to change** for Stellar and EVM: code written for
-0.3.x builds and runs as it is, and an app still on 0.3.x keeps working with Journear Passport's current vault (it just doesn't see
-NEAR). Replace all the tarballs you use together (they depend on each other at `^0.4.0`).
-
-- **A NEAR wallet.** `hana.near`: `accountId` and `publicKey` (the user's implicit account), `signTransaction`,
-  `signDelegateAction` (NEP-366, gasless with `relay`), `signMessage` (NEP-413), `relay` and `activate` (creates a new
-  account on testnet for its first gasless call); `hana.addresses.near`.
-  Every NEAR request shows Journear Passport's approval window, none is signed automatically ([section 8, NEAR](#near)).
-- `hana.exportKey('near')` exports the NEAR key as `ed25519:…`.
-- `HanaAddresses.near` is optional in the types: it is missing only while Journear Passport's vault is older than this SDK (during a
-  deployment), and `hana.near` then refuses requests with 4100. New types: `NearSignTransactionParams`,
-  `NearSignDelegateActionParams`, `NearSignMessageParams`, `NearRelayParams` and their results, `NearNetwork`.
-- A test app signs NEAR testnet only (4100 `mainnet_not_allowed`); new refusal reasons `near_block_unknown`,
-  `near_network_mismatch`, `near_relayed_delegate`, `near_key_unknown`, `near_delegate_nonce_used`,
-  `near_delegate_nonce_stale`, `near_delegate_nonce_too_large`, `near_delegate_expiry`, `near_delegate_test_app_action`,
-  `near_delegate_test_app_receiver` and (with `api_unavailable`) `near_rpc_unavailable` and `near_rpc_single_provider`;
-  `relay` and `activate` pass on the API's codes in `data.reason` ([section 8, NEAR](#near-errors)).
-  `@hana-id/core/near` builds NEAR's bytes (`encodeNearDelegateAction`, `encodeNearTransaction`, …) and picks a
-  delegate action's nonce (`nearDelegateNonce`).
-- Journear Passport's relay (gasless calls, testnet) sends only zero-deposit function calls to the receivers Journear allowlists; ask
-  Journear to add your contract ([section 8, NEAR](#near-relay)).
-- Not yet NEAR: auto-approve policies (every NEAR request asks the user), the identity token's `wallets` (still
-  Stellar and EVM; prove a NEAR account with `hana.near.signMessage`) and the React hooks (use
-  `useHana().client.near`). The partner portal's Users page and Passport Home show a user's NEAR account once they sign
-  in through SDK 0.4.0; Passport Home's "Move this wallet" offers the NEAR key too.
-
-**Upgrading from 0.3.1 to 0.4.0:**
-
-1. Replace the four tarballs (or the ones you use) together, and check them against the new `SHA256SUMS`.
-2. If you use NEAR's gasless calls, add Journear Passport's API origin to your CSP `connect-src` (sandbox-dev:
-   `https://hana-id-api-sandbox-dev.tingtc.workers.dev`; [section 5](#5-your-page-origins-csp-popups)).
-3. `hana.addresses`, `login()`'s result and `accountsChanged` now carry a third key, `near`, for a user who signs in
-   through 0.4.0. Code that reads `stellar` and `evm` is unaffected; code that checks the object's keys exactly, or
-   stores it whole, should expect `near` (optional in the types: it is missing while Journear Passport's vault predates NEAR).
-4. Nothing else: the Stellar and EVM calls, the identity token and the auto-approve policies behave as in 0.3.1.
-
-
-**0.3.1** (after 0.3.0; same environments: `sandbox-dev`). **Nothing to change**: code written for 0.3.0 builds and
-runs as it is. Replace all the tarballs you use together (they depend on each other at `^0.3.1`).
-
-- `disconnect` now says when Journear Passport signed this device out: `{ code: 4900, reason: 'signed_out' }` (the user signed the
-  device out from Journear Passport's own page, used `revokeOtherDevices()` on another device, signed in to your app again in
-  another tab of this device, or your app's settings ended the session). The vault is fine: you may want to show
-  "You were signed out, log in again" for it rather than a reload message ([section 3](#3-create-the-client)).
-  Without `reason`, `disconnect` means what it did before. New types: `HanaDisconnect` (the event) and
-  `DisconnectReason`.
-- `launcher` now has `clickable`: `true` for Journear Passport's button the user must click ("Review in Journear Passport", "Sign in with
-  Journear Passport", an export), `false` for the short "Signed by Journear Passport under …" notice after an auto-signed request and whenever
-  it is hidden. If you point users at the button, do it only when `visible && clickable`
-  ([section 5](#5-your-page-origins-csp-popups)).
-- The mainnet demo's refusal reasons include `mainnet_demo_wrong_destination` in the types (a Sodax deposit, bridge or
-  swap that would send funds anywhere but the user's own wallets, [section 12](#12-test-and-live-keys)).
-- `@hana-id/core` also exports what Journear Passport's own pages use (`evmChainInfo`, `KNOWN_EVM_MAINNETS`, the
-  `@hana-id/core/home` layouts); your app needs none of them.
-
-Arrived from Journear Passport's side with every SDK release, no upgrade needed: an open tab of your app that was signed out from
-Journear Passport's own page ends its session within about a minute while it is in use, and the vault checks again before each
-signature you ask the user to approve and each cached identity token ([section 4](#4-log-in-log-out), "Signed out
-from Journear Passport"); a request refused for that rejects with 4900 and `data.reason: 'signed_out'` (show the same signed-out
-notice for it).
+Older releases, and the steps to upgrade from one: [SDK release notes](sdk-release-notes.md).
 
 ### Testnet quick start (Sodax)
 
-**Sodax has no testnet.** Its hub is Sonic mainnet and every Sodax chain is a mainnet, while a test app signs for test
-networks only. So with a test key you can integrate everything around the swap, but no Sodax swap, deposit or bridge
-completes until Journear Passport's mainnet launch (live keys), unless Journear switches the sandbox **mainnet demo**
-on for your test app (below the table). What works today, with the demo off:
+**Sodax has no testnet**: every Sodax swap is real money. The Sodax pilot's app can sign real swaps, up to $9.99 each,
+fee included, once Journear has switched that on (the **mainnet demo**, [section 12](#12-test-and-live-keys)). Other
+test apps can't.
 
-| | With a test key (`pk_test_…`) |
-|---|---|
-| Sodax quotes, and building an intent with `createIntent({ raw: true })` | yes: read-only calls against mainnet, nothing signed |
-| The adapters' signing, sending and receipts | yes, with ordinary testnet transactions (Base Sepolia, Stellar testnet, …) |
-| Signing a Sodax transaction (any mainnet chain) | no: `4100` `mainnet_not_allowed` ([section 12](#12-test-and-live-keys)) |
-
-**The mainnet demo, for a named test app.** On sandbox, Journear staff can switch a capped real-money exception on
-for one test app at a time: it then signs on Base, Arbitrum and Stellar's public network, at most $9.99 per
-transaction, each request through Journear Passport's window ([section 12](#12-test-and-live-keys), "Journear's sandbox
-mainnet demo"). It is off by default, you can't set it in the portal, and it doesn't exist in production: ask
-Journear. Journear's hosted demo has it on, and Journear switches it on for the Sodax pilot's app. With it on, a Sodax swap, deposit or
-USDC bridge from those three networks completes with your test key.
+| | The Sodax pilot's app | Other test apps |
+|---|---|---|
+| Sodax quotes, and building an intent with `createIntent({ raw: true })` | yes | yes: nothing is signed |
+| The adapters' signing, sending and receipts on test networks | yes | yes |
+| Signing a Sodax swap, deposit or USDC bridge on Base, Arbitrum, Sonic or Stellar | yes, up to $9.99 each | no: `4100` `mainnet_not_allowed` |
 
 1. Get a **test app** on `sandbox-dev`: Journear sets it up. Send Journear each exact origin your app runs on
-   (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. You get the publishable
-   key `pk_test_…` from the app's page.
-2. Install the packages above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
+   (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. Journear sends back the
+   publishable key (`pk_test_…`) and the app id (`app_…`).
+2. Install the packages above.
 3. Allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, and your RPCs in
    `connect-src` ([section 5](#5-your-page-origins-csp-popups)).
-4. Create the client with `environment: 'sandbox-dev'`, and bind the adapters to test networks for the parts you can
-   test end to end (the Stellar testnet, EVM testnets such as Base Sepolia (84532) or Sonic testnet (14601)):
+4. Create the client and bind the adapters to test networks first (the Stellar testnet, and EVM testnets such as Base
+   Sepolia (84532) or Sonic testnet (14601)). [Section 11](#11-sodax-adapter) has the code for a real swap:
 
    ```ts
+   import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
+   import { createHana } from '@hana-id/web';
+
    const hana = createHana({
-     publishableKey: 'pk_test_…',
+     publishableKey: 'pk_test_…', // the key Journear sent you
      environment: 'sandbox-dev',
      evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
      stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
@@ -921,10 +390,10 @@ USDC bridge from those three networks completes with your test key.
    const evmProvider = createSodaxEvmProvider(hana, { chainId: 84532, rpcUrl: 'https://sepolia.base.org' });
    ```
 
-   A test app may list mainnet chains in `evm.chains` too (`createHana` accepts them, and reads such as `eth_call`
-   work there); only signing and switching to them are refused ([section 11](#11-sodax-adapter)).
+   Any test app may list mainnet chains in `evm.chains` too, and read from them (`eth_call`). Signing on them or
+   switching to them is what only the pilot's app can do.
 5. Call `hana.login()` from a click; quote and build intents with Sodax; send testnet transactions through the
-   adapters. Sodax's own mainnet swaps through Journear Passport wait for live keys.
+   adapters.
 
 ## 3. Create the client
 
@@ -932,9 +401,9 @@ USDC bridge from those three networks completes with your test key.
 import { createHana } from '@hana-id/web';
 
 const hana = createHana({
-  publishableKey: 'pk_test_…',
+  publishableKey: 'pk_test_…', // the key Journear sent you
   environment: 'sandbox-dev',
-  // optional: only if you use EVM chains
+  // optional: only if you use EVM chains. List every chain you use (Sodax on Base: 8453, section 11)
   evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
   // optional: only if you use Stellar
   stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
@@ -949,6 +418,9 @@ hana.status;      // 'logged_out' | 'unlocking' | 'logging_in' | 'logged_in' | '
 hana.addresses;   // { stellar: 'G…', evm: '0x…', near: '6e5e…' } or null
 hana.supportId;   // 'HANA-XXXX-XXXX' while logged in, or null (section 4, "Support ID")
 ```
+
+Use the key Journear sent you. The placeholder isn't a valid key: `createHana` throws "publishableKey must be a
+pk_test_… or pk_live_… key" and your page doesn't start.
 
 Create one client per page and keep it. `hana.destroy()` turns the wallet off on the page: it removes the iframe and
 its listeners (for example on an SPA unmount) and doesn't log the user out. To turn it on again, create a new client
@@ -1054,8 +526,16 @@ wildcard):
 
 ```ts
 // vite.config.ts
-export default defineConfig({ server: { port: 5173, strictPort: true } });
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  plugins: [react()],
+  server: { port: 5173, strictPort: true },
+});
 ```
+
+This is the whole file for a React app. Without React, leave out the `react` import and the `plugins` line.
 
 Also check that `localhost` reaches your server: a server listening on IPv6 only (`[::1]:5173`) answers a browser's
 `localhost:5173` before one on `127.0.0.1:5173`, so another process can hold "your" origin.
@@ -1211,19 +691,15 @@ button.addEventListener('click', async () => {
   and a slow popup is never cancelled. A popup closed while Journear Passport finishes on its own (the NEAR
   transaction after the sign-in) doesn't stop the sign-in: `login()` resolves as usual. A popup closed before it connected
   is `coop_blocks_popup` at once; one that never connects is `login_timeout` with `data.stage: 'connect'` after 15 s.
-- <a id="the-window-closes-before-login-resolves"></a>**The window closes before `login()` resolves** (live on
-  sandbox-dev since 2026-12-10; every SDK release, nothing to change in your code to get it). Once the sign-in reaches its last step
+- <a id="the-window-closes-before-login-resolves"></a>**The window closes before `login()` resolves** (every
+  SDK release). Once the sign-in reaches its last step
   on NEAR (`loginProgress: chain`), the Journear Passport window closes itself, unless it has something to ask or
   show the user (a sign-in method linked to the wallet, a link made by this sign-in, the email-sharing screen of an
   app that asks at sign-in). The wallet then finishes in the background, a few seconds more, and `login()` resolves
-  when it is ready, as before. Meanwhile Journear's card (the vault's 320×72 frame at the bottom right, below) says
-  "Loading your wallet…" and hides when the wallet is ready. That is the quiet card (on sandbox-dev since
-  2026-12-10), for releases before 0.7.0; before it the card also said "Creating your wallet…" for a first
-  sign-in, could show the wallet's shortened addresses, and said "Your wallet is ready" for 3 seconds. **From SDK
-  0.7.0 on the card shows nothing while the wallet loads**: your page's own loading state is what
-  the user sees. With any SDK the quiet card never shows an address, and says "Almost
-  ready…" if the user asks to sign in again, and "Taking a bit longer…" after 12 seconds. What this means for your
-  page:
+  when it is ready. **From SDK 0.7.0 on Journear shows nothing while the wallet loads**: your page's own loading state
+  is what the user sees. Journear's card (the vault's 320×72 frame at the bottom right, below) then says only "Almost
+  ready…" if the user asks to sign in again, and "Taking a bit longer…" after 12 seconds. Before 0.7.0 it says
+  "Loading your wallet…" and hides when the wallet is ready. What this means for your page:
   - **A closed window means neither "signed in" nor "cancelled".** Wait for `login()`. After the window has
     closed itself, the user can no longer cancel the sign-in by closing it; your Cancel (`cancelLogin()`) still works.
   - **Draw your loading state at `loginProgress: chain`** (and on `wallet_found` or `wallet_new` with SDK 0.7.0,
@@ -1242,11 +718,7 @@ button.addEventListener('click', async () => {
     is involved; the user signs in again).
   - **Don't cover the card** ([section 5](#5-your-page-origins-csp-popups)): it is where the user sees the wallet
     loading and, rarely, that the sign-in stopped.
-  - **Nothing of the wallet is kept for the card.** Before the quiet card (on sandbox-dev since 2026-12-10), Journear Passport's frame kept
-    the wallet's shortened addresses in its own storage in that browser and showed them in the card at the next
-    sign-in. The quiet card removes that: the stored copies are deleted the next time the frame runs on your site,
-    and the card shows no address. Your page was never told any of it. `login()` and `accountsChanged` remain the
-    only source of addresses for your code.
+  - **The card never shows an address.** `login()` and `accountsChanged` are the only source of addresses for your code.
   - If a browser won't let the window close itself, it says "Almost done. You can close this window. Your wallet is
     loading in the app."
 - <a id="a-sign-in-outside-a-click"></a>**A sign-in outside a click.** `login()` (and `eth_requestAccounts`, the Stellar
@@ -1337,7 +809,7 @@ button.addEventListener('click', async () => {
   - `await hana.account()` → `{methods: [{provider, status: 'active' | 'pending', effectiveAtMs,
     root}]}` (`provider` is `'email'`, for example): the wallet's own method (`root: true`) and the ones linked to it. With SDK 0.8.0, `provider` can also be
     `'passkey'` (only ever `root: true`), and the answer adds `passkeyRemoval` (null, or the passkey's removal:
-    `{effectiveAtMs, requestedByKind, inForce, final}`, [release notes, 0.8.0](#release-notes)). No identifiers, no addresses. Calls
+    `{effectiveAtMs, requestedByKind, inForce, final}`, [release notes, 0.8.0](sdk-release-notes.md#080)). No identifiers, no addresses. Calls
     within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
     then waits for that read, so it always includes the change; if that read fails, the call fails with
     `api_unavailable` (try again) rather than answer the list from before. When a sign-in method is removed or a
@@ -1516,18 +988,13 @@ untested: the vault frame sends no COEP header, so such a page may refuse to emb
 
 The vault's button (sign-in fallback, "Review in Journear Passport", export) is a fixed 320×72 px Journear Passport frame at the bottom right
 of the viewport, dark in both colour schemes. Don't cover it: whenever the popup couldn't open in the click (and for every export), users can't
-continue without it. On sandbox-dev since 2026-12-10, it is also Journear's card while a sign-in finishes after
-its window closed. Since the quiet card (on sandbox-dev since 2026-12-10) its `launcher` labels are: "Loading your
-wallet…" (releases before 0.7.0 only; from 0.7.0 on nothing shows while the wallet loads), "Almost ready…" once the
-user has asked to sign in again while the wallet loads ([section 4](#a-repeat-login-joins)), "Taking a bit
-longer…" after 12 seconds (all `clickable: false`; a button that needs a click, such as "Review in Journear
-Passport" for a signature you ask for right after `login()` resolves, shows over them at once), and, if the
-sign-in fails then, "Try signing in again" (the frame says "Sign-in didn’t finish." with a "Try again" button) or
-"Sign-in stopped" (`clickable: true`). Before that deploy (sandbox-dev today) the frame also shows the wallet's
-shortened addresses, says "Still loading your wallet. This is taking longer than usual." after 20 seconds and "Your
-wallet is ready", and a failure says "Sign-in didn’t finish. Tap to try again.". The `launcher` event's `label`
-carries only those fixed
-words, never an address. The `launcher` event tells you when it
+continue without it. It is also Journear's card while a sign-in finishes after its window closed. Its `launcher` labels
+are then "Almost ready…" once the user has asked to sign in again while the wallet loads
+([section 4](#a-repeat-login-joins)), and "Taking a bit longer…" after 12 seconds (both `clickable: false`; a button
+that needs a click, such as "Review in Journear Passport" for a signature you ask for right after `login()` resolves,
+shows over them at once). If the sign-in fails then, the label is "Try signing in again" (the frame says "Sign-in
+didn’t finish." with a "Try again" button) or "Sign-in stopped" (both `clickable: true`). Releases before 0.7.0 also show
+"Loading your wallet…". The `label` carries only those fixed words, never an address. The `launcher` event tells you when it
 shows, if you want to point at it: prompt the user to click only when `visible && clickable`. The same frame also
 shows short notices that need no click ("Signed by Journear Passport under {label}" for about 3 seconds after each auto-signed
 request, section 9): those arrive with `clickable: false`. `clickable` is in SDK 0.3.1 or later; with 0.3.0 or
@@ -1666,8 +1133,7 @@ gives them a new, empty wallet. So turn email on before your first users.
 - The next sign-in after a sign-out or a disconnect shows Google's account chooser, so the user can pick another account.
 - Not supported: Google Identity Services (the "Sign in with Google" button or One Tap) on the same page, which the SDK
   warns about in the console; and in-app browsers, where Google refuses to sign in (`disallowed_useragent`).
-- **Faster sign-in for linked accounts.** (SDK releases since 0.7.0, on sandbox-dev since
-  2026-12-14.) A Google sign-in that opens a wallet linked to an email no longer waits for the email check, from the
+- **Faster sign-in for linked accounts.** (SDK 0.7.0 or later.) A Google sign-in that opens a wallet linked to an email no longer waits for the email check, from the
   second sign-in on a browser. Measured on sandbox-dev: about 8 s from Google's answer
   to a ready wallet, down from about 10 to 11 s.
 
@@ -1730,8 +1196,8 @@ EIP-2612, DAI and Permit2 signatures), collectible transfers and `setApprovalFor
 `ft_transfer_call`, `nft_transfer` and `nft_approve`, NEAR attached to a call, Stellar payments, account creation,
 path payments, Soroban token transfers and approvals, several steps when each is one of these, and sponsored calls)
 with the recipient, spender or program written out whole; then the user's account, the network and the most the
-network fee can be as rows (since 2026-12-07). The window's header shows your app's logo (or its first letter in a
-tile), its name and website, and "2 of 3" when more requests are waiting (on sandbox-dev, where the queue line is on, D1056 and D1070,
+network fee can be as rows. The window's header shows your app's logo (or its first letter in a
+tile), its name and website, and "2 of 3" when more requests are waiting (on sandbox-dev
 also "2 more after this." and, from the second request in the window on, "New request."; the count is what was
 waiting when that request was shown, so requests you send one after the other show no line on the first). An address or key in a
 sentence is shortened (`0x3333…3333`) and written out whole once, in its own labelled row right under it (two that
@@ -1769,6 +1235,9 @@ call it, while the browser still treats the click as a user gesture:
 
 ```ts
 signButton.addEventListener('click', () => {
+  const from = hana.addresses?.evm;
+  if (!from) return; // not signed in yet
+  const tx = { from, to: from, value: '0x1' }; // 1 wei to yourself, as a test
   // No await before the call: the popup opens in this click.
   hana.ethereum.request({ method: 'eth_sendTransaction', params: [tx] }).then(onSent, onError);
 });
@@ -1839,8 +1308,7 @@ are yours.
   a moment, then a mouse move, a tap or a key press, so a stray double-click can't approve. Until then a line under
   the buttons says what turns Approve on ("Approve turns on when you move your mouse.", "Approve turns on after one tap
   on the screen."). After an answer the window
-  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. Coming later (built, switched off
-  in every environment, D1049): on a window with a red risk, **Reject** becomes the main button and the other reads
+  says "Approved" or "Rejected" and stays open 15 seconds for a follow-up request. Coming later: on a window with a red risk, **Reject** becomes the main button and the other reads
   **Approve anyway**, in the same places; your app gets the same answers (`4001` on Reject).
 - **A network fee row** in the main view means the user pays it. A fee the user doesn't pay (a sponsored action, a
   relayed NEAR action) is only behind **More details**, first: "Network fee: Free. Sponsored by {your app's name}."
@@ -2025,23 +1493,27 @@ the stamp “Fare paid”" once Journear shows NEAR labels.
 
 ```ts
 const { address } = await hana.stellar.getAddress();           // logs in if needed (call it from a click)
-const { signedTxXdr, signerAddress } = await hana.stellar.signTransaction(xdr, {
-  networkPassphrase, // optional: defaults to createHana({ stellar })
-  address,           // optional: must be the user's address (4100 otherwise)
+const { signedTxXdr } = await hana.stellar.signTransaction(xdr, {
+  networkPassphrase: 'Test SDF Network ; September 2015', // optional: defaults to createHana({ stellar })
+  address, // optional: must be the user's address (4100 otherwise)
 });
 const { signedAuthEntry } = await hana.stellar.signAuthEntry(preimageXdr); // base64, 64 bytes
-const { signedMessage, signerAddress } = await hana.stellar.signMessage('hello'); // SEP-53, approval every time
+const { signedMessage } = await hana.stellar.signMessage('hello'); // SEP-53, approval every time
 await hana.stellar.getNetwork();                                          // from createHana({ stellar })
 ```
+
+`xdr` is your unsigned transaction and `preimageXdr` your auth entry's preimage, both in base64. All three sign calls
+also return `signerAddress`.
 
 You build, simulate and submit transactions yourself. Journear Passport only signs. Fee-bump envelopes are signed as given.
 
 **Stellar Wallets Kit** (1.9.x, which Sodax's `wallet-sdk-react` uses, and 2.x):
 
 ```ts
+import { StellarWalletsKit, WalletNetwork, allowAllModules } from '@creit.tech/stellar-wallets-kit'; // 1.9.x
 import { HanaIdModule } from '@hana-id/web/stellar-wallets-kit';
 
-const kit = new StellarWalletsKit({ network, modules: [new HanaIdModule(hana), ...otherModules] });
+const kit = new StellarWalletsKit({ network: WalletNetwork.TESTNET, modules: [new HanaIdModule(hana), ...allowAllModules()] });
 ```
 
 The module's `productId` is `'hana-id'`; the picker shows its `productName`, "Journear Passport", and the Journear mark.
@@ -2080,12 +1552,45 @@ Journear mark as `info.icon`; `info.rdns` is unchanged) when you pass `evm` to `
 and on ([Turning the wallet off and on](#turning-the-wallet-off-and-on)):
 
 ```ts
-// viem
-const wallet = createWalletClient({ chain: baseSepolia, transport: custom(hana.ethereum) });
-// ethers
-const provider = new BrowserProvider(hana.ethereum);
-// wagmi: the injected connector discovers it through EIP-6963 (name "Journear Passport")
+sendButton.addEventListener('click', () => {
+  const from = hana.addresses?.evm; // null until the user has signed in
+  if (!from) return;
+  const tx = {
+    from,
+    to: from, // the recipient; your own address is a safe first test
+    value: '0x38d7ea4c68000', // wei, in hex: 0.001 ETH
+    // data: '0x…' for a contract call. The SDK fills nonce, gas and fees.
+  };
+  hana.ethereum.request({ method: 'eth_sendTransaction', params: [tx] }).then(onSent, onError); // the transaction hash
+});
+
+messageButton.addEventListener('click', () => {
+  // Plain text, or its bytes as 0x hex: both work.
+  hana.ethereum.request({ method: 'personal_sign', params: ['Hello', hana.addresses?.evm] }).then(onSigned, onError);
+});
 ```
+
+The wallet needs a little test ETH for the fee: [get Base Sepolia
+ETH](https://docs.base.org/base-chain/tools/network-faucets).
+
+With viem:
+
+```ts
+import { createWalletClient, custom } from 'viem';
+import { baseSepolia } from 'viem/chains';
+
+const wallet = createWalletClient({ chain: baseSepolia, transport: custom(hana.ethereum) });
+```
+
+With ethers:
+
+```ts
+import { BrowserProvider } from 'ethers';
+
+const provider = new BrowserProvider(hana.ethereum);
+```
+
+wagmi's injected connector finds it through EIP-6963, as "Journear Passport".
 
 | Method | Behaviour |
 |---|---|
@@ -2094,7 +1599,7 @@ const provider = new BrowserProvider(hana.ethereum);
 | `eth_chainId`, `wallet_switchEthereumChain`, `wallet_addEthereumChain` | among `evm.chains`; another chain is `4902`. A test app switching to or adding a mainnet chain gets `4100` (`data.reason: 'mainnet_not_allowed'`) |
 | `eth_sendTransaction` | the SDK fills nonce, gas and fees from your RPC, the user approves, and the SDK broadcasts through the RPC of the chain it was filled on (even if the chain is switched during the approval). Sends run one at a time per chain, and a filled nonce is never below one past the last one this page broadcast, so back-to-back sends get consecutive nonces |
 | `eth_signTransaction` | the SDK fills a missing nonce, gas and fees from your RPC as for `eth_sendTransaction` (fields you set are kept as given; a `chainId` must be the current chain), the user approves, and you get the signed raw transaction; nothing is broadcast. It isn't queued with sends, and its nonce comes from the RPC's `pending` count (never below one past this page's last `eth_sendTransaction`), so set `nonce` yourself when you sign several before broadcasting them |
-| `personal_sign`, `eth_signTypedData_v4` | approval. A `personal_sign` of a bare 32-byte hash follows raw signing's rule ([Raw signing](#raw-signing)) |
+| `personal_sign`, `eth_signTypedData_v4` | approval. `personal_sign` takes `[message, address]`; the message is plain text or `0x` hex. A `personal_sign` of a bare 32-byte hash follows raw signing's rule ([Raw signing](#raw-signing)) |
 | `wallet_getCapabilities`, `wallet_sendCalls`, `wallet_getCallsStatus` | EIP-5792, for sponsored actions only (SDK 0.5.0; [Gas sponsorship](#gas-sponsorship-not-live)); `5710` on a chain without them |
 | `wallet_revokePermissions` | `[{ eth_accounts: {} }]` signs the user out of your app on this device, in every tab, exactly as `hana.logout()` does (the one session, so Stellar and NEAR too), and returns `null` (SDK 0.5.1). wagmi's `disconnect` sends it, so its next `connect` opens the sign-in window instead of coming back silently. No window opens for it. Naming only other permissions changes nothing (`null`: Journear Passport gives a site no other); malformed params are `-32602`; with the wallet turned off it is `4900` and signs nothing out |
 | `eth_sign` and other signing or wallet methods (`wallet_requestPermissions` and `wallet_getPermissions` too: wagmi then goes on with `eth_requestAccounts`) | `4200` |
@@ -3088,8 +2593,8 @@ example repeated deposits into your contract. It needs two opt-ins:
 1. **You** set a policy for your app. It takes effect after the delay (24 h; 60 s on sandbox-dev).
 2. **Each user** accepts that exact policy once, in a Journear Passport popup that shows your app, your verified origin, the
    policy's label, every contract (its name, short address and explorer link: see "Contract names" below), the
-   functions, the address rule and the limits. A changed policy asks every user again. On sandbox-dev (on there since
-   D1070; off in every other environment, D1058): a shorter window that shows the limits, each network ("Tokens: No limit", as no
+   functions, the address rule and the limits. A changed policy asks every user again. On sandbox-dev this is
+   a shorter window that shows the limits, each network ("Tokens: No limit", as no
    policy caps a token amount), each contract by name and how many of its functions can send to anyone, with your
    label, the function names, exact amounts and explorer links under **More details**. Your app gets the same answer.
 
@@ -3266,26 +2771,56 @@ exact.
 `@hana-id/react`:
 
 ```tsx
-import { HanaProvider, useHana, useIdentityToken, useWallet } from '@hana-id/react';
+// src/App.tsx
+import { HanaProvider, useHana, useWallet } from '@hana-id/react';
 
-<HanaProvider config={{ publishableKey: 'pk_test_…', environment: 'sandbox-dev', evm, stellar }}>
-  <App />
-</HanaProvider>;
+const config = {
+  publishableKey: 'pk_test_…', // the key Journear sent you
+  environment: 'sandbox-dev',
+  evm: { chains: [{ id: 84532, rpcUrl: 'https://sepolia.base.org' }], defaultChainId: 84532 },
+  stellar: { networkPassphrase: 'Test SDF Network ; September 2015' },
+};
 
-function SignIn() {
-  const { status, addresses, persistence, error, supportId, login, logout, exportKey } = useHana();
+function Wallet() {
+  const { status, error, login, logout } = useHana();
+  const { address: evmAddress, provider } = useWallet('evm'); // provider is hana.ethereum (EIP-1193)
+  const { address: stellarAddress, signer } = useWallet('stellar'); // signer is hana.stellar
+
+  if (!evmAddress || !provider || !signer) {
+    return (
+      <>
+        {/* login must run in the onClick, with no await before it */}
+        <button onClick={login} disabled={status === 'unlocking'}>Sign in</button>
+        {error && error.code !== 'login_cancelled' && <p>{error.userMessage}</p>}
+      </>
+    );
+  }
+  const sign = () => {
+    provider.request({ method: 'personal_sign', params: ['Hello', evmAddress] }).then(console.log, console.error);
+  };
   return (
     <>
-      <button onClick={login}>Sign in</button> {/* login must run in the onClick, with no await before it */}
+      <p>EVM: {evmAddress}</p>
+      <p>Stellar: {stellarAddress}</p>
+      <button onClick={sign}>Sign a message</button>
+      <button onClick={() => logout().catch(console.error)}>Sign out</button>
     </>
   );
 }
 
-const { address, signer } = useWallet('stellar'); // signer is hana.stellar
-const { address, provider } = useWallet('evm');   // provider is hana.ethereum (EIP-1193)
-const { identityToken, refresh, error } = useIdentityToken(); // for your backend, kept fresh (section 15)
+export default function App() {
+  return (
+    <HanaProvider config={config}>
+      <Wallet />
+    </HanaProvider>
+  );
+}
 ```
 
+React is optional: without it, use `createHana` ([section 3](#3-create-the-client)).
+
+- `useIdentityToken()` gives `{ identityToken, refresh, error }`: a token for your backend, kept fresh
+  ([section 15](#15-identity-token-your-backend)).
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
   switch app or environment, remount it (a `key`); EVM wallet lists keep one entry
   ([Turning the wallet off and on](#turning-the-wallet-off-and-on)).
@@ -3321,14 +2856,229 @@ const { identityToken, refresh, error } = useIdentityToken(); // for your backen
 
 ## 11. Sodax adapter
 
-`@hana-id/sodax` (optional), typed against `@sodax/types` 2.4.0 (SDK releases after 0.8.0; after 0.2.0 up to 0.8.0 against 2.2.0; 0.2.0 against 2.1.0):
+**A swap, start to finish.** ETH on Base for USDC on Arbitrum, in four files. Install first
+([section 2](#2-install)). This is real money: only the Sodax pilot's app can sign it, up to $9.99 each.
+
+1. The `Buffer` that `@sodax/sdk` needs. Import this file before `@sodax/sdk`, or the page is blank:
 
 ```ts
-import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
+// src/polyfills.ts
+import { Buffer } from 'buffer';
 
-const stellarProvider = createSodaxStellarProvider(hana, { networkPassphrase, horizonUrl, sorobanRpcUrl }); // IStellarWalletProvider
-const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });                              // IEvmWalletProvider, one per spoke chain
+const g = globalThis as { Buffer?: unknown };
+g.Buffer ??= Buffer;
 ```
+
+2. The client and the adapters. Every chain you give `createSodaxEvmProvider` must be in `evm.chains`, or it throws:
+
+```ts
+// src/journear.ts
+import { createSodaxEvmProvider, createSodaxStellarProvider } from '@hana-id/sodax';
+import { createHana } from '@hana-id/web';
+
+const BASE_RPC = 'https://mainnet.base.org';
+
+export const hana = createHana({
+  publishableKey: 'pk_test_…', // the key Journear sent you
+  environment: 'sandbox-dev',
+  evm: {
+    chains: [
+      { id: 84532, rpcUrl: 'https://sepolia.base.org' },
+      { id: 8453, rpcUrl: BASE_RPC },
+    ],
+    defaultChainId: 84532,
+  },
+});
+
+// One EVM provider per chain you swap from.
+export const baseProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl: BASE_RPC }); // IEvmWalletProvider
+
+// For swaps from Stellar. Not used below.
+export const stellarProvider = createSodaxStellarProvider(hana, {
+  networkPassphrase: 'Public Global Stellar Network ; September 2015',
+  horizonUrl: 'https://horizon.stellar.org',
+  sorobanRpcUrl: 'https://rpc.ankr.com/stellar_soroban',
+}); // IStellarWalletProvider
+```
+
+3. The swap:
+
+```ts
+// src/swap.ts
+import './polyfills'; // first, before @sodax/sdk
+import { ChainKeys, relayTxAndWaitPacket, Sodax, summarizeSwapStatus } from '@sodax/sdk';
+import { baseProvider } from './journear';
+
+const sodax = new Sodax();
+const ETH = '0x0000000000000000000000000000000000000000';
+const USDC_ON_ARBITRUM = '0xaf88d065e77c8cC2239327C5EDb3A432268e5831';
+
+/** Before the click: gets a quote and builds the transaction. `amount` is in wei. Signs nothing. */
+export async function buildSwap(address: string, amount: bigint) {
+  const quote = await sodax.swaps.getQuote({
+    token_src: ETH,
+    token_src_blockchain_id: ChainKeys.BASE_MAINNET,
+    token_dst: USDC_ON_ARBITRUM,
+    token_dst_blockchain_id: ChainKeys.ARBITRUM_MAINNET,
+    amount,
+    quote_type: 'exact_input',
+  });
+  if (!quote.ok) throw quote.error;
+  const built = await sodax.swaps.createIntent<typeof ChainKeys.BASE_MAINNET, true>({
+    params: {
+      srcChainKey: ChainKeys.BASE_MAINNET,
+      dstChainKey: ChainKeys.ARBITRUM_MAINNET,
+      srcAddress: address,
+      dstAddress: address,
+      inputToken: ETH,
+      outputToken: USDC_ON_ARBITRUM,
+      inputAmount: amount,
+      minOutputAmount: (quote.value.quoted_amount * 99n) / 100n, // at most 1% below the quote
+      deadline: BigInt(Math.floor(Date.now() / 1000) + 600), // 10 minutes from now
+      allowPartialFill: false,
+      solver: ETH, // the zero address: any solver
+      data: '0x',
+    },
+    raw: true,
+  });
+  if (!built.ok) throw built.error;
+  return { address, ...built.value };
+}
+
+export type BuiltSwap = Awaited<ReturnType<typeof buildSwap>>;
+
+/** In the click, with no await before it: Journear Passport's window opens. Gives the transaction hash. */
+export const sendSwap = (built: BuiltSwap) => baseProvider.sendTransaction(built.tx);
+
+/** Straight after sending: tells Sodax about the transaction. Without this the swap may not finish. */
+export async function submitToSodax(built: BuiltSwap, txHash: string): Promise<void> {
+  const submitted = await sodax.api.swaps.submitTx({
+    txHash,
+    srcChainKey: ChainKeys.BASE_MAINNET,
+    walletAddress: built.address,
+    intent: built.intent,
+    relayData: built.relayData.payload,
+  });
+  if (submitted.ok && submitted.value.success) return;
+  // Sodax's API didn't take it: relay it from this page instead.
+  const packet = await relayTxAndWaitPacket({
+    srcTxHash: txHash,
+    data: built.relayData,
+    chainKey: ChainKeys.BASE_MAINNET,
+    relayerApiEndpoint: sodax.swaps.relayerApiEndpoint,
+    timeout: 180_000,
+  });
+  if (!packet.ok) throw packet.error;
+  const posted = await sodax.swaps.postExecution({ intent_tx_hash: packet.value.dst_tx_hash as `0x${string}` });
+  if (!posted.ok) throw posted.error;
+}
+
+/** Ask every few seconds until it is 'solved' (the USDC has been paid) or 'failed'. */
+export async function swapStatus(txHash: string): Promise<'pending' | 'solved' | 'failed'> {
+  const status = await sodax.swaps.getDetailedStatus({ srcChainKey: ChainKeys.BASE_MAINNET, srcTxHash: txHash });
+  return status.ok ? summarizeSwapStatus(status.value).state : 'pending'; // not found yet: still on its way
+}
+```
+
+4. Your page:
+
+```ts
+// src/main.ts
+import { hana } from './journear';
+import { type BuiltSwap, buildSwap, sendSwap, submitToSodax, swapStatus } from './swap';
+
+const signIn = document.querySelector<HTMLButtonElement>('#sign-in')!;
+const prepare = document.querySelector<HTMLButtonElement>('#prepare')!;
+const swap = document.querySelector<HTMLButtonElement>('#swap')!;
+const note = document.querySelector<HTMLElement>('#note')!;
+const failed = (e: unknown) => {
+  console.error(e);
+  note.textContent = 'Something went wrong. Try again.'; // section 13 has better words
+};
+let built: BuiltSwap | null = null;
+let locked = false; // true from sending until the swap is done: a second try could pay twice
+
+/** After a failed send: may it have gone out all the same? False only for errors that always come before that. */
+function maybeSent(e: unknown): boolean {
+  const { code, message, data } = e as { code?: number; message?: string; data?: { reason?: string } };
+  if ([4001, 4100, 4200, 4900, 4902, -32602, 3].includes(code ?? 0)) return false; // rejected, refused, signed out, …
+  if (data?.reason === 'receipt_rpc_unreachable') return false; // checked before signing
+  return !/insufficient funds|execution reverted|gas required exceeds/i.test(message ?? ''); // the network refused it
+}
+
+signIn.addEventListener('click', () => {
+  hana.login().then(() => (note.textContent = 'Signed in'), failed);
+});
+
+prepare.addEventListener('click', async () => {
+  const address = hana.addresses?.evm;
+  if (!address || locked) return;
+  try {
+    const next = await buildSwap(address, 1_000_000_000_000_000n); // 0.001 ETH
+    if (locked) return;
+    built = next;
+    note.textContent = 'Ready to swap';
+  } catch (e) {
+    if (!locked) failed(e);
+  }
+});
+
+swap.addEventListener('click', async () => {
+  const current = built;
+  if (!current || locked) return;
+  locked = true;
+  built = null; // one swap per build
+  let txHash: string;
+  try {
+    txHash = await sendSwap(current);
+  } catch (e) {
+    console.error(e);
+    locked = maybeSent(e);
+    note.textContent = locked
+      ? 'This may have been sent. Check your address on basescan.org before you swap again.'
+      : 'Not sent. Prepare the swap again.';
+    return;
+  }
+  note.textContent = `Sent: ${txHash}. Keep this page open.`;
+  let state: Awaited<ReturnType<typeof swapStatus>> = 'pending';
+  try {
+    await submitToSodax(current, txHash);
+    const giveUpAt = Date.now() + 10 * 60_000;
+    while ((state = await swapStatus(txHash)) === 'pending' && Date.now() < giveUpAt) {
+      await new Promise((done) => setTimeout(done, 5_000));
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  if (state === 'solved') {
+    locked = false;
+    note.textContent = 'Swap done';
+  } else if (state === 'failed') {
+    note.textContent = `Sodax reports a problem. Don't swap again yet. Send Sodax this transaction: ${txHash}`;
+  } else {
+    note.textContent = `Not finished yet. Don't swap again. Transaction: ${txHash}`;
+  }
+});
+```
+
+- **The money leaves at `sendSwap`; the swap finishes only once Sodax has the hash.** If `submitToSodax` fails, call it
+  again with the same hash. Never send a second transaction for the same swap.
+- **Before you swap real money, add this: save the built swap** (in `localStorage`, for example) just before `sendSwap`, with
+  no `await`, and add the hash when it arrives. A reload loses both, and the lock, so the user could pay twice. When the
+  page loads, lock again if a swap is saved: with a hash, finish it; without one, tell the user to check basescan.org.
+  Delete it only when the swap is solved or wasn't sent. JSON can't hold the built swap's bigints: turn them into strings
+  and back.
+- **From a token such as USDC**, Sodax needs an approval first, if `sodax.swaps.isAllowanceValid` says no. `buildApproveTxs`
+  gives an `approveTx` and, for some tokens, a `resetTx`. Send `resetTx` first if there is one, then `approveTx`, then
+  the swap. After each of the first two, wait with the same provider's `waitForTransactionReceipt`, and go on only if the
+  receipt's `status` is `'success'`. **From Stellar**, send with `stellarProvider.signAndSendTransaction(built.tx)`.
+  **From Sonic**, there is nothing to relay. The [sample
+  app](https://github.com/Hana-Technology/hana-id-sodax-sample) has all three (`src/sodax/swap.ts`: `checkApproval`,
+  `sendSwap`, `submitToSodax`).
+- **In React**, create the adapters from `useHana().client` once it isn't null, instead of `createHana`.
+
+**The details.** `@hana-id/sodax` is optional and typed against `@sodax/types` 2.4.0 (SDK releases after 0.8.0; after 0.2.0
+up to 0.8.0 against 2.2.0; 0.2.0 against 2.1.0).
 
 - The Stellar provider signs through `hana.stellar` (fee-bump allowed) and sends to Soroban RPC.
   `signAndSendTransaction(rawTx)` signs as `rawTx.from`: a transaction built for another account is refused (4100)
@@ -3351,17 +3101,15 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   ([section 8](#8-signing)).
 - A Sodax swap can need several signatures (`restoreFootprint`, a re-sign, a trustline). The approval popup's 15 s
   keep-open covers them in one session of clicks. Sodax swaps can't be auto-approved yet (see section 9).
-- **What you can test with a test key.** Sodax runs on mainnet only (it has no testnet), while pilot keys are
-  testnet-MPC keys, so no Sodax transaction can be signed with a test app: the vault and the SDK refuse it with `4100`
-  (`data.reason: 'mainnet_not_allowed'`, [section 12](#12-test-and-live-keys)). Through the EVM adapter the approval
-  popup opens in the click and closes again at once when the refusal comes (the adapter opens it before switching
-  chains). You can test Sodax quotes and intent building (`createIntent({ raw: true })`, read-only against mainnet), and
-  the adapters with ordinary testnet transactions. Real Sodax swaps through Journear Passport wait for Journear Passport's mainnet launch (live
-  keys), or run under the sandbox mainnet demo once Journear has switched it on for your test app ([section 12](#12-test-and-live-keys)). The adapter
-  is tested against mocks of `@sodax/sdk`'s call patterns, not end to end.
+- **What you can test with a test key.** The Sodax pilot's app can sign real swaps, up to $9.99 each
+  ([section 12](#12-test-and-live-keys)). Other test apps can't: they get `4100` (`data.reason: 'mainnet_not_allowed'`),
+  and through the EVM adapter the approval popup opens in the click and closes again at once. Every test app can test
+  Sodax quotes and intent building (`createIntent({ raw: true })`), and the adapters with ordinary testnet transactions.
+  The adapter is tested against mocks of `@sodax/sdk`'s call patterns, not end to end.
 - **Build before the click.** `sodax.swaps.swap()` awaits allowance checks and a simulation before it signs, which
   costs the click its popup. Build the intent's transaction when the user enters the amount (`createIntent({ raw: true
-  })`), then hand it to the provider in the click: `evmProvider.sendTransaction(tx)` opens the approval popup at once.
+  })`), send it in the click (`sendTransaction(tx)` opens the approval popup at once), then give Sodax the hash, as
+  above.
 - **Solana and Sui (SDK releases after 0.8.0).** Two more entry points, `@hana-id/sodax/solana` and
   `@hana-id/sodax/sui`, hold Journear Passport's Solana and Sui wallet for Sodax apps: an entry in the Solana
   and Sui wallet lists of Sodax's wallet kit, and a provider for apps that call `@sodax/sdk` themselves. Solana devnet
@@ -3449,7 +3197,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
 | Loopback origins (`http://localhost:…`) | allowed, in `local*`/`sandbox*` envs only | never |
 | Login result | carries per-stage `timings` (`hana.lastLogin.timings`, below); the handshake and unlock's are `hana.readyTimings` | no timings (`hana.readyTimings` is null) |
 | Direct API calls from your page (`/v1/sessions`, `/v1/derive`) | only in sandbox envs, for Journear's test tooling | never |
-| Networks | test networks only: any Stellar network but the public one, and the EVM chains below | any |
+| Networks | test networks only: any Stellar network but the public one, NEAR testnet, and the EVM chains below. The Sodax pilot's app also signs on Base, Arbitrum, Sonic and Stellar's public network, up to $9.99 each (below) | any |
 
 A test app's keys come from the testnet MPC, which can lose or leak them, so its vault refuses anything a mainnet would
 accept (`4100`, `data.reason: 'mainnet_not_allowed'`, before any popup or policy): a Stellar transaction or auth entry
@@ -3465,22 +3213,23 @@ Avalanche Fuji (43113), and local chains 31337 and 1337 (`TEST_EVM_CHAINS` in `@
 another testnet. The old Sonic Blaze testnet (57054) no longer runs and is not on the list.
 
 **Sonic testnet (14601).** The window names it "Sonic (test network)" and its coin S, and the consent screen links
-its contracts to `testnet.sonicscan.org`; Sonic mainnet (146) is refused for a test app like every mainnet. Keyless RPCs that answer
+its contracts to `testnet.sonicscan.org`; Sonic mainnet (146) is refused like every mainnet, unless the mainnet demo is on for your app (below). Keyless RPCs that answer
 from a browser: `https://rpc.testnet.soniclabs.com` (Sonic Labs) and `https://sonic-testnet-v2.drpc.org` (dRPC); test
 S from `https://testnet.soniclabs.com/account`. Sonic charges 10% of the gas a transaction leaves unused (seen on
 testnet), so don't
 pad the gas limit: leave `gas` out and the SDK fills it from `eth_estimateGas` as is. Sodax has no contracts on
 Sonic testnet: it tests signing, sending and receipts, not Sodax swaps.
 
-**Journear's sandbox mainnet demo (off unless Journear switches it on for your app).** Journear runs its Sodax demo on sandbox under an
-exception that its staff switch on per test app: off by default, on for Journear's hosted demo and, by arrangement, for a named partner test app (the Sodax pilot's; ask Journear, the portal has no setting for it). Such an app may sign on Base (8453), Arbitrum (42161) and Stellar's public network (Sonic, 146, too from SDK 0.10.0, once Journear switches it on in your environment), at most $9.99 per transaction (fee
+**Journear's sandbox mainnet demo (the Sodax pilot; off for other apps).** Journear switches it on per test app: for its
+own hosted demo and the Sodax pilot's app. Such an app may sign on Base (8453), Arbitrum (42161, SDK 0.9.0 or later),
+Sonic (146, SDK 0.10.0 or later) and Stellar's public network, at most $9.99 per transaction (fee
 included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
-where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window. You can't switch it on yourself, and in production it doesn't exist. What the SDK shows of it (SDK
+where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window. You can't switch it on yourself (ask Journear), and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
 - `hana.mainnetDemo`: `null` when off or not known yet; for an app with the demo on `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
-  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
+  vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` naming Base, Arbitrum and Sonic (`8453`, `42161`, `146`; SDK 0.9.0 gets no Sonic, an older one only Base). Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null
   `mainnetDemo` means the demo is off for this app. A page that reads it at first render must wait for `ready`
   (the vault announces the demo before `ready`, so the state is final at that moment). In React, `useMainnetDemo()`
@@ -3505,10 +3254,11 @@ where the environment has that chain on, and with SDK 0.9.0 or later; nothing is
 
   | Network | Request | Counted toward the $9.99 |
   |---|---|---|
-  | Base | any transaction | its maximum fee (`gas × maxFeePerGas`), in ETH |
-  | Base | plain send (`to`, no calldata) | the `value` in ETH |
-  | Base | ERC-20 `transfer`, `transferFrom` or `approve` of USDC or EURC | the amount (an approval counts as what it lets the spender take: an unlimited approval is refused) |
-  | Base | Sodax asset-manager deposit, native or USDC/EURC, as the Sodax SDK builds it: a swap, a bridge or a plain deposit | the deposited amount |
+  | Base, Arbitrum, Sonic | any transaction | its maximum fee (`gas × maxFeePerGas`), in ETH (Sonic: S) |
+  | Base, Arbitrum, Sonic | plain send (`to`, no calldata) | the `value` in ETH (Sonic: S) |
+  | Base, Arbitrum, Sonic | ERC-20 `transfer`, `transferFrom` or `approve` of a listed token: USDC, EURC and USDT on Base; USDC and USDT on Arbitrum; wS, USDC, USDT and WETH on Sonic (approvals there only to Sodax) | the amount (an approval counts as what it lets the spender take: an unlimited approval is refused) |
+  | Base, Arbitrum | Sodax asset-manager deposit of ETH or a listed token, as the Sodax SDK builds it: a swap, a bridge or a plain deposit | the deposited amount |
+  | Sonic | a Sodax swap or bridge of S or a listed token, as the Sodax SDK builds it | the amount paid in |
   | Stellar public network | any transaction | its fee, in XLM |
   | Stellar public network | `payment` of XLM, Circle USDC or EURC; `createAccount` | the amount |
   | Stellar public network | `changeTrust` for a listed asset | nothing (it moves no funds) |
@@ -3643,6 +3393,8 @@ window (after an answer, at the 5 minutes, at a sign-out, which is `4900`) never
 From SDK 0.10.0 a `4001` with no reason has `userMessage` "Not signed. Try again.".
 
 ```ts
+import { HanaError } from '@hana-id/web';
+
 hana.stellar.signTransaction(xdr).catch((e: unknown) => {
   if (e instanceof HanaError && e.code === 4001) {
     const why = (e.data as { reason?: string } | undefined)?.reason; // 'rejected' | 'window_closed' | 'timed_out' | undefined
@@ -3680,8 +3432,7 @@ them.
   Each link works once, within 24 hours, and nothing happens until the user presses the button. A user who didn't ask
   for it can ignore it. The pages tell the user to "ask the app's support to send a new email" when a link was used or
   expired, or when the user still can't sign in: that is you, so ask Journear again. The unlock needs private
-  browsing off. Journear can send each at most once a day and 3 times in 30 days for one address. These pages
-  are on sandbox-dev since 2026-12-01.
+  browsing off. Journear can send each at most once a day and 3 times in 30 days for one address.
 
 ## 14. Security notes for integrators
 
@@ -3830,8 +3581,8 @@ wallet, keep checking that the wallet that authenticated it is in `wallets` (`as
 ### Verify it (Node, `jose`)
 
 The JWKS is at `{iss}/jwks.json` (cached 10 minutes; `jose` refetches on an unknown `kid`), the discovery document at
-`{iss}/.well-known/openid-configuration`. **For anything of value, pin the key thumbprints** (`HANA_IDENTITY_PINS`
-below: each key's thumbprint is also its `kid` in the JWKS): the JWKS is served by Journear Passport's infrastructure, and a pinned
+`{iss}/.well-known/openid-configuration`. **Pin the key thumbprints: the verifier below doesn't start without
+`HANA_IDENTITY_PINS`** (each key's thumbprint is also its `kid` in the JWKS). The JWKS is served by Journear Passport's infrastructure, and a pinned
 verifier refuses a key whoever controls it publishes, where a verifier that only trusts the URL accepts it until Journear
 notices and removes it.
 
@@ -3840,7 +3591,7 @@ band), never from the JWKS itself:
 
 | Setting | sandbox-dev |
 |---|---|
-| `HANA_APP_ID` | your app's id, from the app's page in the partner portal (**App ID**) |
+| `HANA_APP_ID` | your app id (`app_…`), which Journear sent you with your key |
 | `HANA_IDENTITY_ISSUER` | `https://hana-id-api-sandbox-dev.tingtc.workers.dev/v1/identity` |
 | `HANA_IDENTITY_PINS` | `17xAVaTfgwnOkdwq1uOmwHR31pPKB90xw5oGN5HcBgY,_MjNZC3lmy9Xk6LI1mbGVbvtoIfDN557VBZG7DXVQ-g` (the active key and its standby) |
 
@@ -3848,8 +3599,8 @@ band), never from the JWKS itself:
 deploy, a typo), `jose` would skip the audience check entirely and accept a valid Journear Passport token minted for any other
 partner's app. The code below checks every setting when it loads and throws with the setting's name: an app id that
 isn't `app_…` (a publishable key pasted by mistake), a non-`https` issuer, and pins that aren't thumbprints. Pinning is
-required the same way: set `HANA_IDENTITY_PINS=jwks-only` to trust the JWKS URL alone, so that a missing variable
-never silently drops it. Journear tests this exact code against a local issuer on every change:
+required the same way. Only for a throwaway test, `HANA_IDENTITY_PINS=jwks-only` trusts the JWKS URL alone; you have to
+write it out, so a missing variable never silently drops the pins. Journear tests this exact code against a local issuer on every change:
 
 ```ts
 import { calculateJwkThumbprint, createRemoteJWKSet, errors, exportJWK, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
@@ -3958,7 +3709,7 @@ Rules:
 6. Verifying takes under 1 ms once the JWKS is cached.
 
 Other languages: any JOSE/OIDC library works with the same checks: compact JWS, `alg` ES256 only, a key from the JWKS
-by `kid`, `typ` `hana-identity+jwt`, `iss`, `aud`, `exp` (and `iat` for freshness), with up to 30 s of clock skew.
+by `kid` whose thumbprint is one of your pins, `typ` `hana-identity+jwt`, `iss`, `aud`, `exp` (and `iat` for freshness), with up to 30 s of clock skew.
 
 <a id="support-id-from-sub"></a>**The Support ID from the `sub`.** The Support ID `HANA-XXXX-XXXX` the SDK shows
 (`hana.supportId`) is computed from the `sub` alone, with no key:

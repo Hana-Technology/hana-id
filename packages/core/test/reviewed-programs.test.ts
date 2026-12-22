@@ -77,6 +77,7 @@ import {
   swapFixture,
 } from './sodax-subjects.ts';
 import { OTHER, USER } from './stellar-fixtures.ts';
+import { flat } from './helpers.ts';
 import SONIC_PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 
 const REPO = new URL('../../../', import.meta.url);
@@ -372,8 +373,8 @@ describe('the review records against the real files', () => {
   });
 
   it('the procedure names the Tech Lead as the only signer, and no other person', () => {
-    expect(PROCEDURE).toContain(`**${PROGRAM_SIGNER}** (the Tech Lead) is the only signer`);
-    expect(PROCEDURE).not.toMatch(/second person|two people|two-person|four eyes/iu);
+    expect(flat(PROCEDURE)).toContain(`**${PROGRAM_SIGNER}** (the Tech Lead) is the only signer`);
+    expect(flat(PROCEDURE)).not.toMatch(/second person|two people|two-person|four eyes/iu);
   });
 
   it('every signed entry’s record holds against its note, its decision and the procedure (none signed yet)', () => {

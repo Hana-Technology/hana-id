@@ -93,6 +93,19 @@ async function finish(page: Page, popup: Page, name: string, how: 'approve' | 'r
 const order = (popup: Page) => popup.evaluate(() => [...document.querySelector('div.request')!.children].map((c) => c.classList[0] ?? c.tagName.toLowerCase()));
 
 /**
+ * The app's words come last: one box of them, after everything Journear says, with only the details below it. Which
+ * blocks Journear shows, and how many, isn't this check's business.
+ */
+async function partnerWordsLast(popup: Page): Promise<void> {
+  const blocks = await order(popup);
+  expect(blocks.slice(-2), blocks.join(', ')).toEqual(['partner-label', 'request-details']);
+  expect(blocks.slice(0, -2).filter((b) => b.startsWith('partner')), blocks.join(', ')).toEqual([]);
+  // Journear's own facts are there, each before the box (`~`: a later sibling): the account and network, the headline,
+  // and the account paid, whichever block holds its row.
+  for (const own of ['dl.account-facts', 'h2.summary-headline', ':is(dl.id-rows, :has(dl.id-rows))']) await expect(popup.locator(`div.request > ${own} ~ div.partner-label`), own).toHaveCount(1);
+}
+
+/**
  * The window at a phone's and a desktop's width, light and dark: the divider checks each time, saved with HANA_SHOTS_DIR
  * (Chromium). Back to light at the popup's own size after.
  */
@@ -143,10 +156,9 @@ test.describe('partner labels in the approval window (D896)', () => {
     await expect(box).not.toContainText(TILL);
     await expect(popup.locator('dl.id-rows code.id-full')).toHaveText(TILL);
     await expect(popup.locator('h2.summary-headline')).toHaveText(/^Send 2\.5 XLM to /u);
-    // The account and network's block (first since 2026-12-09, D976), Journear's headline, facts and memo row, then the
-    // box, then only the details (the test-app note is in the details since the test-app badge, 2026-12-08; the badge is
-    // in Journear's header, above everything).
-    expect(await order(popup)).toEqual(['jp-kv', 'summary-headline', 'moves', 'jp-kv', 'jp-kv', 'partner-label', 'request-details']);
+    // Journear's own words, then the box, then only the details; the account and network's block is first (D976), and
+    // the test-app badge in Journear's header, above everything.
+    await partnerWordsLast(popup);
     await expect(popup.locator('div.request > dl.account-facts:first-child dt')).toHaveText(['Your account', 'Network']);
     await expect(popup.locator('header .test-app-badge')).toBeVisible();
     await check(popup, 'with-label', browserName);
@@ -155,7 +167,7 @@ test.describe('partner labels in the approval window (D896)', () => {
     // 2. A warning and a label: the look-alike USDC's amber line stays where it is, the box after everything.
     popup = await popupFor(page, 'pay-usdc', payment(stellar, { asset: new Asset('USDC', FAKE_USDC_ISSUER) }));
     await expect(popup.locator('.risk-box.warning-box p.risk-lead')).toHaveText(/^This is not the USDC Journear knows/u);
-    expect((await order(popup)).slice(-2)).toEqual(['partner-label', 'request-details']);
+    await partnerWordsLast(popup);
     await check(popup, 'warning-and-label', browserName);
     await finish(page, popup, 'pay-usdc');
 

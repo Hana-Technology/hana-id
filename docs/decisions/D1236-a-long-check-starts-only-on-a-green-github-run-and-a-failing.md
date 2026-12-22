@@ -13,7 +13,8 @@
      package. It ends with one list of what failed. What counts as a pass, and what is recorded for a deploy, stays as
      strict as before.
   5. **Tests that broke without finding a bug** are changed to check what matters, one at a time, never by making a race
-     or timing-dependent security test more forgiving.
+     or timing-dependent security test more forgiving. So a test that looks like a race test no longer has to be
+     listed when it isn't one; instead its pass on a retry never counts (it fails the check).
 - **Why.** Of the 16 long checks that failed on 2026-12-21 and 22, 11 or 12 held a failure already in one branch's own
   commit, which a green GitHub run (free, about 13 minutes, for every PR at once) would have kept out. One failure also
   hid the next: a time limit in one run hid four real failures, found only by the run after it.
@@ -26,6 +27,9 @@
     must keep meaning "this exact tree passed everything". `--resume` already covers the same commit.
   - *Running a failing check to its very end.* It would hold the one machine everything waits for about 10 minutes more
     each time; GitHub already shows every failure of a PR.
+  - *Retrying a failed test only after a time limit, never after a wrong answer.* A lost race can also show as a hang, so
+    a race test would still need its own rule; and Playwright can't tell the two apart (its wrong answers end as time
+    limits).
 - Address impact: **none**.
 
 Amends: D985, D1211

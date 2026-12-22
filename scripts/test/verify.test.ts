@@ -68,7 +68,7 @@ interface VerifyModule {
   failingLines(output: string): string[];
   failureList(failures: Failure[], read?: (path: string) => string): string | null;
   failedTail(text: string, lines?: number): string;
-  vitestResults(text: string): { flaky: string[]; failed: string[]; neverRetried: string[] };
+  vitestResults(text: string, isRace?: (file: string, test: string) => boolean): { flaky: string[]; failed: string[]; neverRetried: string[]; races: string[] };
   playwrightFlaky(report: unknown): string[];
   playwrightResults(report: unknown): { flaky: string[]; failed: string[]; neverRetried: string[]; attachments: string[]; problem: string | null };
   keepEvidence(paths: string[], dir: string): number;
@@ -1302,17 +1302,17 @@ describe('a failing run shows more at once, and records no more than before', ()
   it('a package that failed with no test named: the step\'s failures are not all named, which refuses a resume', async () => {
     const record = (file: string) => `require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "failed", file: "${file}", test: "t", retried: true }) + "\\n");`;
     const go = async (lines: string, code = 1) => {
-      const s = st('unit', 0, [{ cmd: 'node', args: ['-e', `${record('packages/a/test/a.test.ts')} console.log(${JSON.stringify(lines)}); process.exitCode = ${code}`], cwd: '.', env: {}, retry: 'vitest' }]);
+      const s = st('unit', 0, [{ cmd: 'node', args: ['-e', `${record('packages/brand/test/brand.test.ts')} console.log(${JSON.stringify(lines)}); process.exitCode = ${code}`], cwd: '.', env: {}, retry: 'vitest' }]);
       const out = await V.runStep(s, join(testTempDir('hana-verify-unnamed-'), 'unit.log')).done;
       return { out, refuses: V.failureRecords([s], new Map([['unit', { result: 'FAIL', ms: 1, start: 0, out }]]), { run: 'r', logDir: '/l' })[0]!.refuses };
     };
-    const named = await go('packages/a test: Failed');
-    expect([named.out.failures, named.out.named, named.refuses]).toEqual([['packages/a/test/a.test.ts > t'], true, null]);
-    const crashed = await go('packages/a test: Failed\npackages/b test: Failed');
-    expect([crashed.out.failures, crashed.out.named]).toEqual([['packages/a/test/a.test.ts > t', 'packages/b: failed with no failing test named'], false]);
+    const named = await go('packages/brand test: Failed');
+    expect([named.out.failures, named.out.named, named.refuses]).toEqual([['packages/brand/test/brand.test.ts > t'], true, null]);
+    const crashed = await go('packages/brand test: Failed\npackages/env test: Failed');
+    expect([crashed.out.failures, crashed.out.named]).toEqual([['packages/brand/test/brand.test.ts > t', 'packages/env: failed with no failing test named'], false]);
     expect(crashed.refuses).toMatch(/could not all be named/u);
     // Ended otherwise than by failed tests (a kill): the packages still running then say nothing.
-    expect((await go('packages/a test: Failed', 137)).refuses).toMatch(/could not all be named/u);
+    expect((await go('packages/brand test: Failed', 137)).refuses).toMatch(/could not all be named/u);
   });
 
   describe('the records of a whole run, on small real commands', () => {
@@ -1773,15 +1773,27 @@ describe('one retry for a failing test (D985)', () => {
       { kind: 'failed', file: 'apps/api/test/e.test.ts', test: 'races', retried: false },
       { kind: 'failed', file: 'apps/api/test/f.test.ts', test: '(the file: boom)', retried: null },
     ];
-    expect(V.vitestResults(`${lines.map((l) => JSON.stringify(l)).join('\n\n')}\n`)).toEqual({
+    const text = `${lines.map((l) => JSON.stringify(l)).join('\n\n')}\n`;
+    expect(V.vitestResults(text, () => false)).toEqual({
       flaky: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > c'],
+      races: [],
       failed: ['apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races', 'apps/api/test/f.test.ts > (the file: boom)'],
       // Only a test that failed without its retry: a race test (retry 0). A file that failed outside its tests isn't one.
       neverRetried: ['apps/api/test/e.test.ts > races'],
     });
-    expect(V.vitestResults('')).toEqual({ flaky: [], failed: [], neverRetried: [] });
+    // One that looks like a race test without `{ retry: 0 }`: its pass on the retry is a failure, and failing (its retry
+    // too) is a never-retried failure, as if it had set it. A file that failed outside its tests still isn't one.
+    const asked: string[] = [];
+    expect(V.vitestResults(text, (file, test) => (asked.push(`${file} > ${test}`), /\/[ad]\.test/u.test(file)))).toEqual({
+      flaky: ['apps/api/test/c.test.ts > c'],
+      races: ['apps/api/test/a.test.ts > a > b'],
+      failed: ["apps/api/test/a.test.ts > a > b (passed only on its retry, which doesn't count: it looks like a race test)", 'apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races', 'apps/api/test/f.test.ts > (the file: boom)'],
+      neverRetried: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/d.test.ts > d', 'apps/api/test/e.test.ts > races'],
+    });
+    expect(asked).toEqual(['apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > c', 'apps/api/test/d.test.ts > d']);
+    expect(V.vitestResults('')).toEqual({ flaky: [], failed: [], neverRetried: [], races: [] });
     // A line it can't read counts as a never-retried failure: what it was is not known.
-    expect(V.vitestResults('{oops')).toEqual({ flaky: [], failed: ['(an unreadable record: {oops)'], neverRetried: ['(an unreadable record: {oops)'] });
+    expect(V.vitestResults('{oops')).toEqual({ flaky: [], failed: ['(an unreadable record: {oops)'], neverRetried: ['(an unreadable record: {oops)'], races: [] });
   });
 
   it('Playwright: the "flaky" tests of its JSON report, with their describe titles and browser', () => {
@@ -2089,6 +2101,25 @@ process.exit(101);
       expect([out.failures, out.named]).toEqual([['. --test e2e: slow_one'], true]);
     });
 
+    it('vitest: a retry never saves a test that looks like a race test: the step fails, and no resume goes past it', async () => {
+      const root = testTempDir('hana-verify-race-');
+      // The source verify judges is the repo's own: a real race test (its describe set retry 0, so only a record made up
+      // here says it was retried), a real test beside it in time only, and a file that isn't there.
+      const passedOnRetry = (file: string, test: string): Cmd => ({ cmd: 'node', args: ['-e', `require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, ${JSON.stringify(`${JSON.stringify({ kind: 'flaky', file, test, retries: 1 })}\n`)})`], cwd: '.', env: {}, retry: 'vitest' });
+      const source = readFileSync(join(repoRoot, 'apps/api/test/owner-actions.test.ts'), 'utf8');
+      const title = /it\('(relays concurrent copies of one owner token only once[^']*)'/u.exec(source)![1]!;
+      for (const [file, test] of [['apps/api/test/owner-actions.test.ts', title], ['apps/api/test/no-such.test.ts', 'anything']] as const) {
+        const s = stepOf([passedOnRetry(file, test)]);
+        const log = join(root, `${test.length}.log`);
+        const out = await V.runStep(s, log).done;
+        expect([out.ok, out.flaky, out.neverRetried]).toEqual([false, [], [`${file} > ${test}`]]);
+        expect(readFileSync(log, 'utf8')).toContain("which doesn't count for a test that looks like a race test");
+        expect(V.failureRecords([s], new Map([['s', { result: 'FAIL', ms: 1, start: 0, out }]]), { run: 'r', logDir: root })[0]!.refuses).toMatch(/^a never-retried test failed/u);
+      }
+      const plain = await go([passedOnRetry('packages/brand/test/brand.test.ts', 'no title in it')]);
+      expect([plain.ok, plain.flaky]).toEqual([true, ['packages/brand/test/brand.test.ts > no title in it']]);
+    });
+
     const writeJson = (value: unknown) => `require("fs").writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, ${JSON.stringify(JSON.stringify(value))})`;
     const report = (tests: { status: string; results?: { status: string; attachments?: { path: string }[] }[] }[]) => ({
       stats: { flaky: tests.filter((t) => t.status === 'flaky').length, unexpected: tests.filter((t) => t.status === 'unexpected').length },
@@ -2096,11 +2127,11 @@ process.exit(101);
     });
 
     it('vitest and Playwright: what they record is the step\'s flaky list; a Playwright run without its report fails', async () => {
-      const vitest: Cmd = { cmd: 'node', args: ['-e', 'require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "flaky", file: "apps/x/test/a.test.ts", test: "a > b", retries: 1 }) + "\\n")'], cwd: '.', env: {}, retry: 'vitest' };
+      const vitest: Cmd = { cmd: 'node', args: ['-e', 'require("fs").appendFileSync(process.env.HANA_VERIFY_TEST_LOG, JSON.stringify({ kind: "flaky", file: "packages/brand/test/brand.test.ts", test: "a > b", retries: 1 }) + "\\n")'], cwd: '.', env: {}, retry: 'vitest' };
       const pw: Cmd = { cmd: 'node', args: ['-e', writeJson(report([{ status: 'flaky' }]))], cwd: '.', env: {}, retry: 'playwright' };
       const out = await go([vitest, pw]);
       expect(out.ok).toBe(true);
-      expect(out.flaky).toEqual(['apps/x/test/a.test.ts > a > b', 'x.spec.ts:1 › t0 [webkit]']);
+      expect(out.flaky).toEqual(['packages/brand/test/brand.test.ts > a > b', 'x.spec.ts:1 › t0 [webkit]']);
       const none = await go([{ ...pw, args: ['-e', ''] }]);
       expect(none.ok).toBe(false);
       expect(none.log).toContain("Playwright's JSON report is missing");
@@ -2318,7 +2349,8 @@ describe('every vitest suite takes verify\'s one retry, and only under verify (D
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 1 }));
     rep.onTestCaseResult(tc('failed', { flaky: false, retryCount: 0 }));
     rep.onTestRunEnd([{ moduleId: '/repo/apps/api/test/c.test.ts', errors: () => [{ message: 'boom\nat x' }] }, { moduleId: '/repo/apps/api/test/d.test.ts', errors: () => [] }], [{ message: 'stray' }]);
-    expect(V.vitestResults(readFileSync(path, 'utf8'))).toEqual({
+    expect(V.vitestResults(readFileSync(path, 'utf8'), () => false)).toEqual({
+      races: [],
       flaky: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b'],
       failed: ['apps/api/test/a.test.ts > a > b', 'apps/api/test/a.test.ts > a > b', 'apps/api/test/c.test.ts > (the file: boom)', '(outside any test) > stray'],
       neverRetried: ['apps/api/test/a.test.ts > a > b'],

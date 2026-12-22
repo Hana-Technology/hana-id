@@ -16653,11 +16653,14 @@ login on your machine and no token.
       racing can't pass, a token relayed once, a lock that lets one through, two settlements of one row) sets
       `{ retry: 0 }` on itself or its describe, about 90 of them across the API, the email issuer, the console, the
       admin app, the watchdog, the web SDK and the scripts, and `apps/api/test-anvil/halts.test.ts` 9c. A pass on the
-      second try there is the race lost once, a regression. `scripts/test/no-retry-races.test.ts` fails when a test that
-      looks like one (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
+      second try there is the race lost once, a regression. A test that only looks like one needs no list and no label
+      (since 2026-12-22, D1236): it just has no retry to lean on. When a test without `{ retry: 0 }` passes only on its retry, verify reads its source (`scripts/race-tests.mjs`). If it looks
+      like a race test (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
       waits on calls at once through `Promise.all`, `allSettled` or `race`: copies of one call, or two or more promises
-      it had already started) neither sets it nor is on its list of the ones that aren't, each named by its whole title
-      with why (setup made side by side, read sharing, pure functions).
+      it had already started), the pass doesn't count: the step fails, and `--resume` is refused, as for a race test. A
+      name no title in the file fits (built at run time) is judged by the whole file, and a file that can't be read
+      counts as a race. `scripts/test/no-retry-races.test.ts` holds known race tests to their `{ retry: 0 }`. A race test
+      the look misses still needs its `{ retry: 0 }` by hand.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as

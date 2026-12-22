@@ -28,8 +28,9 @@
 //
 // One retry for a failing test (D985): vitest suites (HANA_TEST_RETRY=1, scripts/vitest-retry.mjs), Playwright
 // (--retries=1) and the sandbox lanes' cargo tests (each failed test rerun once by its exact name). Never for the
-// race tests (vitest `{ retry: 0 }`, scripts/test/no-retry-races.test.ts) or the timing-dependent security checks
-// (Playwright files and describes with retries 0, apps/e2e/test/no-retry.test.ts). A test that fails twice fails the
+// race tests (vitest `{ retry: 0 }`; one that looks like a race test without it gets a try whose pass doesn't count,
+// scripts/race-tests.mjs) or the timing-dependent security checks (Playwright files and describes with retries 0,
+// apps/e2e/test/no-retry.test.ts). A test that fails twice fails the
 // run; one that passed only on its retry is named in a loud `!!! PASSED ONLY ON A RETRY` block at the end, with where
 // its failed attempt's traces were kept (`<step>.log.evidence/`). Never retried: the lockfile, gitleaks, the
 // typecheck, the contract crates, the reviewed NEAR rebuild, the EVM delegate, the advisories, the docs checks, the
@@ -98,6 +99,7 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { closure, e2eReach, fileGraph, isTestFile, pathsNamed, resolveFile, scansRepo, withoutComments } from './change-reach.mjs';
 import { CI_FILES, EVM_DIR, checkoutReach, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
+import { raceThatRan } from './race-tests.mjs';
 import { SKIP_ENV, STALE_ENV, WAIT_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
 import { NEVER_CARRIED, PASS_MODES, assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, passProblem, readParts, readPass, stampRefusal, writeParts, writePass, writeStamp } from './verify-stamp.mjs';
 import { RETRY_ENV, TEST_LOG_ENV, TEST_WORKERS_ENV, parseTestWorkers } from './vitest-retry.mjs';
@@ -107,7 +109,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A change to these runs everything, as CI_FILES do in CI: they decide what runs (and, for vitest-retry.mjs, how every
  * vitest suite retries under verify, D985). No package counts as reading them: every vitest config names
  * vitest-retry.mjs, and a change elsewhere in scripts/ must not run every package for that. */
-export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-slow.mjs', 'scripts/vitest-slow.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
+export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/race-tests.mjs', 'scripts/race-tests.d.mts', 'scripts/vitest-slow.mjs', 'scripts/vitest-slow.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
 /** Playwright's reporters under verify: the list for the log, its JSON report (the tests that passed only on their
  * retry, the failed ones), and scripts/playwright-tests.mjs, which writes each attempt as it ends, so a run that is
  * stopped still says what failed (D985). The path is from apps/e2e, where `pnpm run e2e` runs Playwright. */
@@ -1170,11 +1172,13 @@ export function retryEnv(c, logPath, k) {
 
 /**
  * What scripts/vitest-retry.mjs recorded (one JSON line each): the tests that passed only on a retry, the failed ones
- * ("<file> > <test>"), and among those the ones never retried (`{ retry: 0 }`: a race test). An unreadable line counts
- * as a never-retried failure: what it was is not known.
+ * ("<file> > <test>"), and among those the ones never retried (`{ retry: 0 }`: a race test). A test that looks like a race
+ * test (`isRace`, scripts/race-tests.mjs) but didn't set that counts as one that did: its pass on the retry is a failure
+ * (`races` names it), and its failure a never-retried one. An unreadable line counts as a never-retried failure: what it
+ * was is not known.
  */
-export function vitestResults(text) {
-  const out = { flaky: [], failed: [], neverRetried: [] };
+export function vitestResults(text, isRace = (file, test) => raceThatRan(file, test, { root: ROOT })) {
+  const out = { flaky: [], failed: [], neverRetried: [], races: [] };
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let v;
@@ -1191,7 +1195,12 @@ export function vitestResults(text) {
     const name = `${v.file} > ${v.test}`;
     if (v.kind === 'failed') {
       out.failed.push(name);
-      if (v.retried === false) out.neverRetried.push(name);
+      // `retried` null: a file that failed outside its tests, no test of its own.
+      if (v.retried === false || (v.retried !== null && isRace(v.file, v.test))) out.neverRetried.push(name);
+    } else if (isRace(v.file, v.test)) {
+      out.failed.push(`${name} (passed only on its retry, which doesn't count: it looks like a race test)`);
+      out.neverRetried.push(name);
+      out.races.push(name);
     } else out.flaky.push(name);
   }
   return out;
@@ -1443,6 +1452,10 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS, after } = {}) {
         if (c.retry === 'vitest') {
           const r = vitestResults(readText(extra[TEST_LOG_ENV]) ?? '');
           flaky.push(...r.flaky);
+          if (r.races.length) {
+            appendFileSync(fd, `verify: passed only on the retry, which doesn't count for a test that looks like a race test (a lost race is a regression), so the step fails: ${r.races.join('; ')}. Find why its first try failed\n`);
+            code = code || 1;
+          }
           // Since every package runs whatever fails, one may name its failed tests while another crashed: then not all
           // are named. Nor when it ended otherwise than with failed tests' 1: a kill ends the other packages too.
           const unnamed = code === 0 ? [] : unnamedPackages(failedPackages(readFrom(logPath, from)), r.failed);

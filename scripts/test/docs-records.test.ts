@@ -296,10 +296,10 @@ describe('the mainnet readiness summary (docs/mainnet-readiness.md)', () => {
 
   it('system-overview.md and roadmap.md quote the same totals', () => {
     const [rows, done, built, notBuilt, decision] = total;
-    expect(read('docs/system-overview.md')).toContain(
+    expect(read('docs/system-overview.md').replace(/\s+/gu, ' ')).toContain(
       `**${done! + built!} of ${rows}** checklist rows are done (${done}) or built (${built}). ${notBuilt} are not built, ${decision} need a decision.`,
     );
-    expect(read('docs/roadmap.md')).toContain(`everything on the checklist (${rows} rows)`);
+    expect(read('docs/roadmap.md').replace(/\s+/gu, ' ')).toContain(`everything on the checklist (${rows} rows)`);
   });
 
   it('the check bites: a stale count, a repeated row number and unmapped first words are each reported', () => {

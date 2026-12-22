@@ -3874,7 +3874,7 @@ shown.
    asks for it without echoing; never pass a key on a command line, so never `--private-key`.) Later, the address again:
    `cast wallet address --account hana-evm-deployer` (asks for the password).
 2. **Fund it from a Base Sepolia faucet**: Base's list of faucets (docs.base.org, "Network faucets"; Coinbase's
-   Developer Platform faucet is one), to the address from step 1. 0.01 test ETH is far more than the two deploys
+   Developer Platform faucet is one and needs a Coinbase developer account), to the address from step 1. 0.01 test ETH is far more than the two deploys
    cost. Check:
    ```sh
    cast balance <deployer address> --rpc-url https://sepolia.base.org --ether
@@ -11603,16 +11603,21 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    The `evm` line under `wallets` (of the account on scope `s2`) is the same address. Check it on the explorers
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
-6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
-   the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address don't read "would fail". Nothing is spent:
-   every call is signed and thrown away, never sent. The most one window needs is 1 wei plus 100 000 gas at 1 gwei
-   (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent
-   creates no account):
-   - Base Sepolia (84532): the list at docs.base.org, "Network faucets" (Coinbase's Developer Platform faucet is one).
+6. **Fund it, once, by hand.** About 0.0002 test ETH on each chain is enough for the test, so one small claim will do
+   (two of Coinbase's): enough that a preview of the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address
+   don't read "would fail". Nothing is spent: every call is signed and thrown away, never sent. The most one window
+   needs is 1 wei plus 100 000 gas at 1 gwei (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain
+   send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent creates no
+   account). Paste only the address: connect no wallet, pay nothing.
+   - Base Sepolia (84532), from Base's list (docs.base.org, "Network faucets"):
+     - Coinbase Developer Platform: needs a Coinbase developer account, on its page and by its API
+       (docs.cdp.coinbase.com/faucets/introduction/quickstart); 0.0001 ETH per claim.
+     - QuickNode (faucet.quicknode.com/base/sepolia): Base's page says it wants a small mainnet balance.
+     - Chainstack (faucet.chainstack.com): needs a sign-in.
    - Sepolia (11155111): the Google Cloud Web3 faucet (cloud.google.com/application/web3/faucet/ethereum/sepolia), or
      the proof-of-work faucet sepolia-faucet.pk910.de (no account).
 
-   Faucets often give less than 0.01 at a time: repeat once or twice, then check:
+   Then check:
 
    ```sh
    cast balance <wallet 0x address> --rpc-url https://sepolia.base.org --ether

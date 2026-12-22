@@ -438,6 +438,9 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **Relayer allowlists** per pool in the Worker and in the object; gas only from `gas.ts`; receiver always
   `SIGNER_ACCOUNT`. The session pool also relays the three link methods (batch 6); no pool relays an owner,
   governance or updater method (`GOVERNANCE_METHODS`, tested).
+- **A Google token needs `google` in the app's `login_methods`** (`403 login_method_disabled`; `login-token.ts`, D1228), on
+  every route that takes one for an app (`/v1/sessions`, `/v1/login`, the wallet lookup, an added link), even where the
+  scope still takes Google on chain. Removing a link or a passkey is not held to it. A direct contract caller isn't bound by it.
 - **Email tokens** (batch 6, `email-token.ts`, D231): checked against the manifest's email keys (never fetched, so a
   compromised issuer Worker can't change what the API accepts) and the on-chain signer policy (`get_self_issued`:
   every kid a listed signer's active key, `required` distinct signers), in the issuer's exact serialization, with

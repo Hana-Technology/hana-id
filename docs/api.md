@@ -509,7 +509,8 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
    `503 issuer_key_pending` + `retry-after: 30`, `401 token_stale`, `502 near_unavailable`, `403 login_method_disabled` for an app whose
    `login_methods` doesn't list `email`, `503 config_unavailable`). A Google token: RS256 against Google's JWKS, `iss` → provider, `exp` + 60 s skew: `401 invalid_token`, `400 unsupported_issuer`,
    `400 token_expired`, `503 issuer_keys_unavailable` (`verifyIdToken`, `packages/oidc`); an `exp` that isn't a
-   finite number is `401 invalid_token`. `email`, `email_verified`, `iat`, `hd`, `azp`, `amr` and `auth_time` are
+   finite number is `401 invalid_token`. Once verified, `403 login_method_disabled` for an app whose `login_methods`
+   doesn't list `google`, whatever its scope takes on chain (D1228; the gate's own row, no extra read). `email`, `email_verified`, `iat`, `hd`, `azp`, `amr` and `auth_time` are
    not read, and one of the wrong JSON type is ignored, not refused (D201). A valid signature's `kid` is recorded once per isolate after the
    response (`issuer_key_observations.first_token_ms`, here and on `/v1/login`; the kid only, never the token).
 2. Claim allow-list, always (D271; a Google token only, an email token is held to its own claims):

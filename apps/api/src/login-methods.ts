@@ -3,7 +3,7 @@
 // 8; the partner console toggle later), and either of those with `,passkey` once passkeys are on for the app
 // (passkey-spec.md piece 6, P5-a; nothing sets it yet: the console's and the admin CLI's switch is piece 7). Read beside
 // the gate, never in it (apps.ts getAppByKey is the hot path every relay shares): only GET /v1/app and requests that
-// carry an email token read it. The email issuer parses the same column the same way (apps/email-issuer/src/apps.ts).
+// carry an email token or a passkey read it; a Google token is held to the column as the gate's row has it. The email issuer parses the same column the same way (apps/email-issuer/src/apps.ts).
 
 import type { SignInMethods } from '@hana-id/console-core';
 import type { Env } from './env.ts';

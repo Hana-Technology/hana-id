@@ -61,14 +61,7 @@ Your own Google client is an option for later (guide section 6).
   **Sign in with Google** at `/signin`). This address will change when Journear moves to its permanent addresses.
 - **Your app's page** (console, **Apps**): the **App ID** and the **Publishable key** (`pk_test_…`), each with **Copy**,
   and a **Getting started** checklist on its Overview.
-- **The SDK**: four files, `hana-id-core-<version>.tgz`, `hana-id-web-…`, `hana-id-react-…` and `hana-id-sodax-…`, and
-  `SHA256SUMS`. **The GitHub release isn't out yet: until it is, Journear sends you the four files.** They will be a GitHub release (marked pre-release) on `https://github.com/Hana-Technology/hana-id/releases`
-  (tag `sdk-v<version>`); Journear may also send the files directly. The packages go on npm from 0.10.0, once it is published
-  (then `npm install @hana-id/core @hana-id/web`); until then never install them by name: use the files or the release
-  addresses below. Check the
-  files before installing: download them with `SHA256SUMS`, run `shasum -a 256 -c SHA256SUMS` in their folder (every
-  line must end in `OK`), and compare the sums with the copy Journear sends you by email or chat. The release page
-  alone is not enough: the second copy is what catches a swapped file.
+- **The SDK**: on npm. `npm install @hana-id/core @hana-id/web`. Use the same version of every `@hana-id` package.
 - **The sample app** (Vite, React, TypeScript), on `http://localhost:5173`: ask for that origin. Its Connect, Wallet,
   Sign and Identity token pages work with your test key. Its mainnet steps (the USDC trustline, the Sodax swap) need
   the **mainnet demo**: real funds on test keys, at most $9.99 per transaction, on Base, Arbitrum and Stellar's public
@@ -80,21 +73,11 @@ Your own Google client is an option for later (guide section 6).
 
 ## Your first sign-in
 
-1. **Install** the files together: `npm install ./hana-id-core-<version>.tgz ./hana-id-web-<version>.tgz`, plus react
-   and sodax if you use them. Commit them and depend on them by path (guide section 2).
-   Or install from the release without downloading, all four (or the ones you use) in one command, each address being
-   `https://github.com/Hana-Technology/hana-id/releases/download/sdk-v<version>/hana-id-<package>-<version>.tgz`:
-   `npm install <core address> <web address>`, plus react and sodax if you use them. Check the files first, as above.
-   **With pnpm**, also add `overrides` for `@hana-id/core` and `@hana-id/web` in your `package.json`, set to the same
-   two addresses: `"pnpm": { "overrides": { "@hana-id/core": "<core address>", "@hana-id/web": "<web address>" } }`
-   (in `pnpm-workspace.yaml`, a top-level `overrides:` with the same two lines). Without them, pnpm fetches those two
-   from public npm, where only an empty `0.0.0` of ours is, so the install fails. npm
-   uses the addresses you listed, so it needs no overrides.
-2. **Create the client** once per page: `createHana({ publishableKey: 'pk_test_…', environment: 'sandbox-dev' })`
+1. **Create the client** once per page: `createHana({ publishableKey: 'pk_test_…', environment: 'sandbox-dev' })`
    (guide section 3).
-3. **Call `hana.login()` in a click handler**, before any `await`, so the browser lets Journear Passport open its window
+2. **Call `hana.login()` in a click handler**, before any `await`, so the browser lets Journear Passport open its window
    (guide section 4). Signing calls go in the click too (guide section 8).
-4. **Your page**: allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, allow popups,
+3. **Your page**: allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, allow popups,
    don't send `Cross-Origin-Opener-Policy: same-origin`, and pin your dev server's port (guide sections 3 and 5).
 
 If `hana.ready` rejects with `vault_unavailable` and `data.reason: 'no_answer'` (after about 3 seconds), the page's
@@ -102,10 +85,9 @@ origin isn't exactly one of the app's active origins: compare `error.data.origin
 
 ## SDK 0.5.0: what changes for you
 
-**Start on SDK 0.10.0.** It isn't published on npm yet: until it is, use the release files Journear sends you
-(above), and install from npm by name only once Journear tells you it is published. If you are still on 0.4.x, your
-code builds with 0.5.0 as it is, and the guide's section 2 has the steps for each release after it ("Upgrading from
-0.4.x to 0.5.0" up to "Upgrading from 0.9.0 to 0.10.0"). What changed for you at 0.5.0:
+**Start on SDK 0.10.0.** If you are still on 0.4.x, your code builds with 0.5.0 as it is, and the guide's section 2
+has the steps for each release after it ("Upgrading from 0.4.x to 0.5.0" up to "Upgrading from 0.9.0 to 0.10.0").
+What changed for you at 0.5.0:
 
 - **Show `error.userMessage`** to your users, never `error.message`. It is one or two plain sentences: what happened,
   whether anything was done, and what to do. Keep matching on `code` and `data.reason` (guide section 13).

@@ -156,7 +156,13 @@ describe('member_invite and owner_grant', () => {
     const res = await adminRequest('/api/invites', { body: { email, role: 'viewer', orgId: org } });
     expect(res.status).toBe(200);
     const { invite } = await json<{ invite: { id: string } }>(res);
-    expect(JSON.stringify(invite)).not.toMatch(/token/iu);
+    // The field names, and the values with the random ids taken out (runs of letters and digits with a digit in
+    // them): the invite's base58 id can spell "token" by chance.
+    {
+      const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+      expect(names(invite).filter((k) => /token/iu.test(k))).toEqual([]);
+      expect(JSON.stringify(invite).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/token/iu);
+    }
     const fake = new FakeEmail();
     await runMemberNotices(env, fake, big());
     const notice = fake.about(invite.id);

@@ -1,0 +1,3 @@
+# Verified on 2026-12-22: `fix/ci-round5`
+
+- `docs/operations.md`: "CI and git" names `pnpm -r --no-bail test` and gains two bullets (every package's tests run whatever fails; no short piece looked for in random text), checked against `.github/workflows/ci.yml`'s typescript job, `scripts/test/workflows.test.ts`, pnpm 11.3.0's exit code with and without `--no-bail` on a workspace with failing packages, the durations of runs 50868204905 and 50857977150, and the changed tests in `packages/email`, `packages/core`, `apps/api`, `apps/admin`, `apps/console` and `apps/email-issuer` (not merged, not deployed)

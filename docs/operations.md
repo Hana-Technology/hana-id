@@ -9947,7 +9947,8 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 users (step 0), so partners give their testers **email sign-in** (step 8) and call `hana.login({ method: 'email' })`,
 which skips the chooser and so Google's "Access blocked" page. Add a partner's Google accounts as test users only for
 the people who sign in to the partner console and the few testers who must try Google. A partner's own Google client
-(guide section 6) is for later. `docs/partner-start-here.md` says this in the partner's words.
+(guide section 6) is for later. Section 6 of `docs/integration.md` says this in the partner's words;
+`docs/partner-start-here.md` is for email-only partners.
 
 | # | Who | Where | Do | They should see |
 |---|---|---|---|---|

@@ -7,8 +7,8 @@ optional Sodax adapter. Keys and sign-in tokens
 never reach your page. They live in a hidden Journear Passport iframe, and every signature needs the user's Approve in a Journear Passport
 popup, unless it falls under an auto-approve policy you set and the user accepted.
 
-New to Journear Passport? Read the short `partner-start-here.md` first (sent with the SDK files): what to send Journear and your
-first sign-in in four steps. This guide has the detail.
+New to Journear Passport? Read the short `partner-start-here.md` first: what to send Journear, and your first sign-in.
+This guide has the detail.
 
 > **Email only? Start here.** Journear sets up your app; you need no other account.
 > 1. Install the SDK (section 2) and call `createHana` with your key (section 3).
@@ -16,8 +16,10 @@ first sign-in in four steps. This guide has the detail.
 > 3. Allow the Journear frame and pop-ups (section 5).
 > 4. On an error, show its `userMessage` (section 13).
 >
-> Then read 8 (signing), 11 (Sodax) and 15 (your backend). Skip 1 and 6.
+> Then read 8 (signing), 11 (Sodax) and 15 (your backend). Skip 1 and 6. Where this guide sends you to the partner
+> portal, or to an owner, ask Journear instead.
 
+Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 
 > **Renamed.** Hana ID is now called **Journear Passport** (the company, Journear; the users' own page, Passport Home).
 > Only the names you and your users read changed: the popups, emails, error messages, the vault iframe's title, and
@@ -480,7 +482,7 @@ Replace all the tarballs you use together (they depend on each other at `^0.8.0`
 
 In short: **passkey sign-in**. Your users can sign in with a passkey (Face ID, a fingerprint, a screen lock or a
 security key) instead of their usual sign-in. **Passkeys are off for now.** They work only once Journear switches them
-on for your environment and your app, and Journear will tell you when. Until then your users see exactly what they
+on for your environment and your app, and Journear will tell you when. Email-only apps can't have them yet. Until then your users see exactly what they
 see today, and `login({ method: 'passkey' })` rejects with `login_method_unavailable`. Pages on 0.7.0 or earlier
 never offer a passkey, even once they are on.
 
@@ -886,10 +888,9 @@ mainnet demo"). It is off by default, you can't set it in the portal, and it doe
 Journear. Journear's hosted demo has it on, and Journear switches it on for the Sodax pilot's app. With it on, a Sodax swap, deposit or
 USDC bridge from those three networks completes with your test key.
 
-1. Get a **test app** on `sandbox-dev` ([section 1](#1-your-app-and-the-partner-portal)) (Journear sets it up), with your
-   origins: each exact origin your app runs on
-   (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. Copy the publishable
-   key `pk_test_…` from the app's page.
+1. Journear sets up your **test app** on `sandbox-dev` and gives you its publishable key, `pk_test_…`. Send Journear each
+   exact origin your app runs on (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for
+   development.
 2. Install the tarballs above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
 3. Allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, and your RPCs in
    `connect-src` ([section 5](#5-your-page-origins-csp-popups)).
@@ -1006,7 +1007,7 @@ never the code. Suggested:
 | `stage` | When | Suggested words |
 |---|---|---|
 | `popup_connected` | the Journear Passport window opened | "Signing in…" |
-| `google` | the user went to another sign-in page | "Continue in the window" |
+| `google` | not in an email-only app ([section 6](#email-and-google-together)) | "Continue in the window" |
 | `email_code` | a code was emailed | "Check your email for a code" |
 | `passkey` | the device asks for the passkey (SDK 0.8.0) | "Use your passkey" |
 | `token` | the sign-in was accepted | "Signing in…" |
@@ -1117,7 +1118,7 @@ button.addEventListener('click', async () => {
   still allows popups. If the browser blocks it anyway, the vault shows a "Sign in with Journear Passport" button (bottom right)
   and the call resolves once the user clicks it and signs in. That costs the user one more click.
 - Already logged in: `login()` resolves at once. `hana.cancelLogin()` ends a pending one.
-- **After `cancelLogin()`, the Journear Passport window may stay open**. The SDK
+- **After `cancelLogin()`, the Journear Passport window may stay open.** The SDK
   closes it only if it hadn't loaded yet. That's fine: nothing the user does in it can sign them in any more; if they
   carry on, it says "Sign-in stopped" or closes. Don't try to close it yourself or wait for it. A new `login()` opens
   a new window. Journear's card has no Cancel button: your page's Cancel is how your page stops a sign-in.
@@ -1196,7 +1197,8 @@ button.addEventListener('click', async () => {
     Content-Security-Policy would block.
 - **A closed popup**. A user who closes the Journear Passport popup while it waits for them (at any
   sign-in step) ends the sign-in: within about 2 seconds `login()` rejects with `login_cancelled` and
-  `data.reason: 'popup_closed'`, and the status is `logged_out` again. Moving between sign-in pages is never a close,
+  `data.reason: 'popup_closed'`, and the status is `logged_out` again. It can take [longer](#email-and-google-together)
+  only in an app that isn't email only. Moving between sign-in pages is never a close,
   and a slow popup is never cancelled. A popup closed while Journear Passport finishes on its own (the NEAR
   transaction after the sign-in) doesn't stop the sign-in: `login()` resolves as usual. A popup closed before it connected
   is `coop_blocks_popup` at once; one that never connects is `login_timeout` with `data.stage: 'connect'` after 15 s.
@@ -1288,9 +1290,9 @@ button.addEventListener('click', async () => {
   popup; the user stays signed in, and the same request works again once the API answers. With `'none'` there is no
   device to sign out (each page load is its own login).
 - **Email login**. In an email-only app `hana.login()` goes straight to the email step. An app with more methods
-  shows a chooser. The email path
-  asks for the address, mails a 6-digit code, and the user types it into the same Journear Passport popup (never into your page).
-  To skip the chooser, pass the method; to prefill the address you already know, pass `emailHint`:
+  shows a chooser first; pass `method` to skip it. The user types their address, gets a 6-digit code by email, and
+  types it into the same Journear Passport popup (never into your page). To prefill an address you already know, pass
+  `emailHint`:
 
   ```ts
   await hana.login({ method: 'email', emailHint: 'ada@example.com' }); // still in the click
@@ -1304,14 +1306,13 @@ button.addEventListener('click', async () => {
   `loginProgress` adds `email_code` (the code was sent) and `linking` (this login joins two sign-in methods). The popup handles wrong and expired codes, "Resend code"
   and "Use a different email" itself; if the user then cancels, `login()` rejects with `code_invalid`,
   `challenge_expired`, `rate_limited` or `login_cancelled`. Your page never sees the address unless you passed it.
-- <a id="sign-in-methods-and-links"></a>**Sign-in methods and links** (an app with email). What the user sees, by
-  case (Journear Passport decides every case; your page only sees the result):
+- <a id="sign-in-methods-and-links"></a>**Sign-in methods and links.** A new email address gets a new wallet; the same
+  address always opens the same wallet. **In an email-only app there is nothing to link**, so skip to
+  [Support ID](#support-id): `linkAccount()` rejects there with `link_refused` (`provider_taken`) or
+  `login_method_unavailable`.
 
-  | The user… | They see | Result |
-  |---|---|---|
-  | has neither wallet | the usual sign-in | a new wallet for that method |
-
-  While a link is pending, signing in with the
+  In an app with more sign-in methods, a wallet can have one of each kind ([what the user sees, by
+  case](#email-and-google-together)). While a link is pending, signing in with the
   pending method fails with `link_pending` (`data.effectiveAtMs`: when it opens the wallet). The user can cancel it
   from the Journear Passport popup's banner at their next sign-in. An email that waits to join a wallet can
   also cancel it itself: its refused sign-in leaves the popup open on the waiting link, with **Cancel this link** (one
@@ -1324,8 +1325,8 @@ button.addEventListener('click', async () => {
   and the popup finishes the removal (one more check that it's them); a later sign-in with that method opens a new wallet
   of its own. Otherwise the popup closes itself once the sign-in reaches its last step on NEAR ("The window closes
   before `login()` resolves" above).
-  - `await hana.account()` → `{methods: [{provider: 'email', status: 'active' | 'pending', effectiveAtMs,
-    root}]}`: the wallet's own method (`root: true`) and the ones linked to it. With SDK 0.8.0, `provider` can also be
+  - `await hana.account()` → `{methods: [{provider, status: 'active' | 'pending', effectiveAtMs,
+    root}]}` (`provider` is `'email'`, for example): the wallet's own method (`root: true`) and the ones linked to it. With SDK 0.8.0, `provider` can also be
     `'passkey'` (only ever `root: true`), and the answer adds `passkeyRemoval` (null, or the passkey's removal:
     `{effectiveAtMs, requestedByKind, inForce, final}`, [release notes, 0.8.0](#release-notes)). No identifiers, no addresses. Calls
     within 5 s of a read share it. After a login, a link or a banner's action the vault reads afresh, and a call made
@@ -1337,10 +1338,11 @@ button.addEventListener('click', async () => {
   - `hana.on('linkChanged', ({provider, status, effectiveAtMs}) => …)`: a method was added (`pending` or `active`),
     became active, or was `removed`. It fires after a login that linked, at the first `account()` call of a session
     for each pending method, and whenever `account()` sees a change.
-  - `await hana.linkAccount({ method: 'email' })`, in a click like `login()`: adds a sign-in method with
-    another address (for example a work email). The Journear Passport popup signs in the new method, then the
-    wallet's own; the link opens the wallet after 24 h (`{provider, status: 'pending', effectiveAtMs}`). It rejects
-    with `link_refused` (`data.reason`: `provider_taken`, `account_full`, `already_linked`, `has_wallet` when that
+  - `await hana.linkAccount({ method: 'email' })`, in a click like `login()`: adds email to a wallet made with another
+    sign-in method. The address can be a different one (a work email). The Journear Passport popup signs in the new
+    method, then the wallet's own; the link opens the wallet after 24 h, 1 minute on sandbox-dev (`{provider, status:
+    'pending', effectiveAtMs}`). It rejects
+    with `link_refused` (`data.reason`: `provider_taken` when the wallet already has a method of that kind, `account_full`, `already_linked`, `has_wallet` when that
     method already opened a wallet of its own, `links_unavailable`, `wrong_account` when the wallet's own sign-in was
     another account) before any transaction.
     On a wallet made with a passkey (SDK 0.8.0 or later), the new method is the wallet's backup: the popup says
@@ -1499,7 +1501,7 @@ signInButton.addEventListener('click', () => {
 | `login()` and `eth_requestAccounts` run in a click | one extra click (the fallback button). A sign-in started outside a click (a library restoring a connection when the page loads, for example) never opens the window, even where your site allows popups |
 | Signing calls run in a click, before any `await` (or after `hana.prepareApproval()`) | one extra click per signature (the "Review in Journear Passport" button) |
 
-Not supported: another sign-in script on the same page, which the
+Not supported: the sign-in script `accounts.google.com/gsi` on the same page, which the
 SDK warns about in the console; in-app browsers (Instagram, TikTok, … webviews), where sign-in may not work; pages with COOP `same-origin`. A page with `Cross-Origin-Embedder-Policy: require-corp` is
 untested: the vault frame sends no COEP header, so such a page may refuse to embed it.
 
@@ -1525,6 +1527,9 @@ earlier the field is absent, and a notice can't be told from a button.
 Removing an origin from your app signs out the users who signed in there.
 
 ## 6. Google client: shared or your own
+
+Only for apps whose users sign in with Google. Tell Journear before it sets up your app: Google can't be added to an
+email-only app yet. The set-up steps are [below](#setting-up-with-google-sign-in).
 
 | | Shared (default) | Your own |
 |---|---|---|
@@ -1569,14 +1574,13 @@ users' wallets at risk. Keep the client exactly as above, or use the shared clie
   without which Google blocks the console sign-in. The owners Journear registers can change your app's security settings,
   and stay able to until another owner removes them, even after leaving your organisation: name only people who should.
   The owner's own address is fine as the security contact.
-- **Which sign-in your users will use**: email for now (below).
+- **The Google account of each tester who must try Google sign-in**: Journear adds it to the same list.
 
-**Sign-in for your testers: use email for now.** Journear's shared Google sign-in is in Google's testing mode: Google lets
+**Your other testers use email for now.** Journear's shared Google sign-in is in Google's testing mode: Google lets
 through only the accounts Journear adds to its list by hand, and shows anyone else "Access blocked: … has not completed
-the Google verification process". So for your testers, use **email sign-in**: they type their address in Journear
-Passport's window and get a 6-digit code.
+the Google verification process".
 
-An owner turns it on in the partner console: **Apps**, your app, the **Email login** tab. It shows a **Status** and two
+An owner turns email sign-in on in the partner console: **Apps**, your app, the **Email login** tab. It shows a **Status** and two
 steps. Each step's button, **Review and confirm with Google**, opens a confirmation page: click **Confirm with
 Google**, sign in with your console account, and the page says **Done.** with **Back to Email login**, which returns
 to the tab.
@@ -1600,14 +1604,12 @@ choose Google or email; `hana.login({ method: 'email' })` skips the choice, so t
   **Sign in with Google** at `/signin`). This address will change when Journear moves to its permanent addresses.
   Console sessions last 12 hours, ending after 2 hours without activity.
 
-**In the console.** Changes that matter ask you to **Confirm with Google**. Adding an origin (or an auto-approve policy)
-is confirmed with Google. Approving happens in the console, after a fresh Google sign-in. During the pilot Journear
-also adds your Google test users.
+**In the console**, changes that matter for security (a new origin or an auto-approve policy, for example) ask you to
+**Confirm with Google**: a fresh Google sign-in.
 
 ### Email and Google together
 
-**Email login** is off until an owner turns it on for your app in the portal
-([section 1](#1-your-app-and-the-partner-portal)). With email on, `hana.login()` shows a chooser in the Journear Passport
+Once email is on (above), `hana.login()` shows a chooser in the Journear Passport
 popup: "Continue with Google" or "Continue with email". To skip the chooser, pass the method:
 
 ```ts
@@ -1616,8 +1618,8 @@ await hana.login({ method: 'google' }); // still in the click
 
 In React: `<button onClick={() => login({ method: 'google' })}>Continue with Google</button>`.
 
-The user picks a Google account. Google and email with the same verified address open the **same** wallet, once email
-sign-in is live in your app (automatic linking; [Sign-in methods](#sign-in-methods-and-links) in section 4).
+Google and email with the same verified address open the **same** wallet, once email sign-in is live in your app
+([Sign-in methods](#sign-in-methods-and-links) in section 4).
 
 What the user sees with Google, by case:
 
@@ -1625,7 +1627,7 @@ What the user sees with Google, by case:
 |---|---|---|
 | signs in with Google, and an email wallet exists for that Gmail address (or a Workspace address Google hosts) | nothing extra; the popup may show "You can now sign in with Google too" | the email wallet's addresses; Google is linked at once |
 | signs in with Google, and an email wallet exists for an address Google doesn't host | "This email already has a wallet": **Link and continue** (a code to `a…@domain`) or **Sign in with email** | the email wallet either way; linked only after the code |
-| signs in with email, and a Google wallet exists for that address | "This email belongs to a wallet you created by signing in with Google": **Link and continue** or **Sign in with Google**, then Google | the Google wallet's addresses; the email joins it at once (Google-hosted) or after 24 h (other addresses: a pending banner with **Cancel this link**) |
+| signs in with email, and a Google wallet exists for that address | "This email belongs to a wallet you created by signing in with Google": **Link and continue** or **Sign in with Google**, then Google | the Google wallet's addresses; with **Link and continue** the email joins it at once (Google-hosted) or after 24 h, 1 minute on sandbox-dev (other addresses: a pending banner with **Cancel this link**) |
 | signs in with Google for the first time with this Google client | Google's one sign-in screen, which also lists "Email address" (Journear Passport asks for it there); a returning user sees only Google's account chooser | as above |
 | cancels that Google screen | the Journear Passport popup goes back to its chooser: "Google sign-in was cancelled.", with **Continue with Google** and **Continue with email** (only **Continue with Google** when you called `hana.login({ method: 'google' })`; or, if the Google step started from "This email belongs to a wallet you created by signing in with Google", that screen's choices again) | `login()` keeps waiting: Google again or email signs in as usual; closing the popup there rejects with `login_cancelled`, never `google_error` |
 | signs in with Google, has no wallet yet, and Google's answers name two different Google accounts | **Sign in with email instead** or **Try Google again** (Google's "share your email address" for the account they signed in with) | an email wallet, or Google again; Cancel rejects with `login_cancelled` (`data.reason: 'google_account_mismatch'`, or `'email_consent_declined'` after declining that screen) |
@@ -1636,7 +1638,7 @@ gives them a new, empty wallet. So turn email on before your first users.
 
 **Methods and links.**
 
-- `await hana.linkAccount({ method: 'google' })` adds Google as a sign-in method (a second Google account, for example).
+- `await hana.linkAccount({ method: 'google' })` adds Google to a wallet that has no Google sign-in yet.
   `hana.account()` and `linkChanged` then name the `provider` `'google'`. On a wallet made with a passkey, the backup
   offered can be "Add Google as backup".
 - A method linked to someone's wallet is not asked to keep or remove the link when it is a Gmail address linked
@@ -1651,12 +1653,10 @@ gives them a new, empty wallet. So turn email on before your first users.
 - A closed popup, one exception to "within about 2 seconds": a popup closed within a few seconds of reaching Google's
   page. Journear Passport can't tell that close from an identity provider's Cross-Origin-Opener-Policy switching the
   window, so it waits up to about 90 seconds for the sign-in to finish there; if it doesn't, `login()` rejects with the
-  same `login_cancelled` and `data.reason: 'popup_closed'`. (A popup closed within a few seconds of reaching Google's
-  page ends sooner than an unfinished login, in about 90 seconds, with `login_cancelled`.)
+  same `login_cancelled` and `data.reason: 'popup_closed'`.
 - The next sign-in after a sign-out or a disconnect shows Google's account chooser, so the user can pick another account.
 - Not supported: Google Identity Services (the "Sign in with Google" button or One Tap) on the same page, which the SDK
   warns about in the console; and in-app browsers, where Google refuses to sign in (`disallowed_useragent`).
-
 - **Faster sign-in for linked accounts.** (SDK releases since 0.7.0, on sandbox-dev since
   2026-12-14.) A Google sign-in that opens a wallet linked to an email no longer waits for the email check, from the
   second sign-in on a browser. Measured on sandbox-dev: about 8 s from Google's answer
@@ -1664,36 +1664,24 @@ gives them a new, empty wallet. So turn email on before your first users.
 
 **Errors.**
 
-| `code` (`data.reason`) | What happened | What your page does |
-|---|---|---|
-| `login_cancelled` (`email_consent_declined`, `google_account_mismatch`) | A new Google user didn't share their email address with Journear Passport, then cancelled | offer email sign-in |
-
 | Code | Meaning | What to do |
 |---|---|---|
 | `google_error` | Google returned an error (`data.error`), or Journear Passport couldn't check Google's answer (`tokeninfo_unavailable`, `tokeninfo_client_mismatch`, `tokeninfo_invalid`, `google_account_mismatch`, `invalid_response`). The user cancelling Google's sign-in screen is not one: the popup goes back to its chooser, and closing it there is `login_cancelled`. `access_denied` remains only where Journear Passport has no screen to go back to (a login in an environment without Journear Passport's email service, or the fallback Google request a Google-only app makes when Google's tokeninfo can't be reached) | retry; with `access_denied`, the user declined |
 | `no_google_client` | Your scope has no usable Google client | ask Journear |
+| `login_cancelled` with `data.reason: 'email_consent_declined'` or `'google_account_mismatch'` | A new Google user refused Google's email permission (or chose another Google account there), then cancelled | offer email sign-in |
 
-`login_cancelled` also covers a user who cancelled Google's sign-in screen and then closed the Journear Passport popup on the screen it went back to; `data.reason: 'email_consent_declined'` or `'google_account_mismatch'`: a new Google user refused Google's email permission (or chose another Google account there) and cancelled Journear Passport's explanation. For these reasons offer email
-sign-in.
+A user who cancels Google's screen and then closes the Journear Passport popup is a plain `login_cancelled`.
 
-**Settings** (**Login & sessions** in the portal):
+**Setting.** If your scope has several Google web clients, choose one under **Google web client** on **Login & sessions**
+in the portal (the default is the first). It takes effect when you confirm it with Google.
 
-| Setting | Values | Default |
-|---|---|---|
-| Google web client | your scope's web client, when it has several | the first one |
-
-It takes effect when you confirm it with Google.
-
-**Your own Google client.**
-
-- With your own Google client, your client's settings are part of your users' security.
-- An app on its **own Google client** can read the address from Google whatever the user chooses here; the sheet
-  says so.
+**Email sharing.** An app on its **own Google client** can read the user's address from Google whatever they choose on
+Journear Passport's sheet ([section 15](#email-sharing)); the sheet says so.
 
 **Login timings.** The sign-in step of `hana.lastLogin.timings` ([section 12](#12-test-and-live-keys)) is, for Google,
-`google` (the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (when the sign-in
-asks Google for the email permission first, token_first: the window's page that took Google's first answer, its load
-and its work; absent when a returning browser signs in first, switched on, not yet deployed) and `callbackRedirect`,
+`google` (the user and Google's pages, plus the relay's network legs), `firstLoad` and `firstPrep` (only when the
+sign-in asks Google for the email permission first: the window's page that took Google's first answer, its load
+and its work) and `callbackRedirect`,
 `callbackFetch`, `callbackBoot`, `callbackPrep`.
 
 For a Google sign-in of an app with email sign-in, `verify` also holds a check with Journear's email service (about
@@ -1977,8 +1965,8 @@ has listed for payments. If you expected to pay Coffee Club, don't approve.").
   own line always shows the fee). The editor offers 0.01 XLM.
 
 **Proposing.** **Review the change** shows what changes for users (lines added, changed or removed against what they
-see now) and what they would see; Confirming (a fresh sign-in, bound to exactly this document) proposes
-it. Journear then emails your organisation's security contacts, and the change **goes live after the security delay
+see now) and what they would see. You propose it by confirming with a fresh sign-in, bound to exactly this document.
+Journear then emails your organisation's security contacts, and the change **goes live after the security delay
 that follows the email (24 hours on production deployments) unless someone cancels it; Journear may block it if it
 would mislead users.** The page and the email name your environment's delay. If Journear reviews your organisation's
 changes, the page says so: a change then goes live only after Journear allows it, at the earliest the security delay
@@ -3101,7 +3089,7 @@ against the policy, so an injected script on your page can do no more than the p
 
 **How to set one.** An on-chain owner of your scope ([section 1](#on-chain-owners)) writes the policy as JSON (below) and pastes it on your app's **Signing** tab in the portal:
 **Check and preview** runs the same validator the vault uses, lists any problem and shows the consent screen your users
-will see; Proposing it then announces it, and it takes effect after the delay. One
+will see. Then propose it there: it is announced by email, and takes effect after the delay. One
 policy change can wait at a time. You can run the validator yourself first:
 
 ```ts
@@ -3280,8 +3268,6 @@ function SignIn() {
   return (
     <>
       <button onClick={login}>Sign in</button> {/* login must run in the onClick, with no await before it */}
-      <button onClick={() => login()}>Sign in</button>
-      <button onClick={() => login({ method: 'email' })}>Continue with email</button>
     </>
   );
 }
@@ -3544,7 +3530,7 @@ code request), `emailCode` (waiting for the mail and typing the code), `emailVer
 `passkeyPrompt` (the device's passkey sheets) and `passkey` (the rest of that step, with the relay's network legs),
 and none of the others. Breakdown values that aren't added: `appRtt`, `appServer`,
 `appServerGate`, `appServerSettings`, `appServerChain` (inside `app`), `scopeCheck`, `accessRead`, `matchRtt` (inside
-`verify`, a sign-in that waited for the email check), `standing`, `matchLate`,
+`verify`), `standing` and `matchLate` (these three not in an email-only app: [section 6](#email-and-google-together)),
 `chainPrep`, `loginRtt`, `loginServer*`, `vault`.
 
 ## 13. Errors
@@ -3616,8 +3602,8 @@ window, not returned.
 | `popup_blocked` | The browser blocked the popup and the sign-in was cancelled | call `login()` in a click |
 | `coop_blocks_popup` | The popup closed before it connected (COOP `same-origin`, or the user closed it at once) | fix COOP |
 | `login_timeout` | The popup never connected (15 s, `data.stage: 'connect'`), or the sign-in was left unfinished for 5 min (`data.stage: 'pending'`: the popup left open) | retry |
-| `login_cancelled` | `cancelLogin()`, or a `login()` that replaced this one ([section 4](#a-repeat-login-joins)), or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; sometimes up to 90 s), or the user cancelled the email step; `data.reason: 'link_remove'`: the user chose to remove this sign-in method from the wallet it was linked to (it will open a wallet of its own next time) | don't show it as a failure; for `link_remove` show `userMessage` ([section 4](#when-sign-in-doesnt-finish)) |
-| `login_method_unavailable` | `login({method})` named a method your app doesn't offer (email not turned on) | offer the other method |
+| `login_cancelled` | `cancelLogin()`, or a `login()` that replaced this one ([section 4](#a-repeat-login-joins)), or the user closed the Journear Passport popup (`data.reason: 'popup_closed'`: within about 2 s; [longer](#email-and-google-together) only in an app that isn't email only), or the user cancelled the email step; `data.reason: 'link_remove'`: the user chose to remove this sign-in method from the wallet it was linked to (it will open a wallet of its own next time) | don't show it as a failure; for `link_remove` show `userMessage` ([section 4](#when-sign-in-doesnt-finish)) |
+| `login_method_unavailable` | `login({method})` named a method your app doesn't offer | call `login()` without a method |
 | `code_invalid`, `challenge_expired` | Email login: the user cancelled after a wrong or expired code | let them retry |
 | `link_pending` | This sign-in method is waiting to join a wallet (`data.effectiveAtMs`: when it can open it) | show when; the Journear Passport window says what to do (an email's window offers to cancel the link) |
 | `link_refused` | The sign-in methods can't be linked (`data.reason`); `login()` with the wallet's own method still works | offer the other method |
@@ -3626,7 +3612,7 @@ window, not returned.
 | `wallet_check_failed` | Instant sign-in: an address your page was sent early, marked "not yet confirmed", differed from the one the key derived; the sign-in was stopped and its session ended. No money was moved. Only for apps that receive early addresses | throw away the early addresses (the `discard` end comes first); show `userMessage` ("The sign-in stopped to keep your wallet safe. No money was moved. Please sign in again."); the user signs in again. Once deployed, the error's `message` is "Sign-in stopped. We stopped it to keep your wallet safe. No money was moved." and Journear's card shows "Sign-in stopped." with "Sign in again" |
 | `ckd_failed`, `derive_failed`, `pairing_failed`, `address_mismatch` | The key couldn't be produced (`derive_failed` with `data.reason: 'link_restart'`: a linking login was interrupted and its session revoked; `'webcrypto_unsupported'`: the browser has no Ed25519 in WebCrypto, so Journear Passport can't make the sign-in's session key: Chrome and Edge before 137, Firefox before 129, Safari before 17; `'webcrypto_failed'`: the browser refused to make the key, `data.error` the platform error's name; both in a login, `linkAccount()` and the export window's sign-in) | the user logs in again; with `webcrypto_unsupported`, ask them to update the browser or use another |
 | `session_consumed` | Someone replayed the login transaction first | the vault offers "Continue signing in" |
-| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer for a new user), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way and nothing was signed: try again in a few seconds, as its `userMessage` says from SDK 0.5.3) | back off, or contact Journear |
+| `rate_limited`, `app_suspended`, `origin_not_allowed`, `api_unavailable` | From Journear Passport's API (`rate_limited` also after 3 key exports of one account in an hour), or NEAR's RPC couldn't be read. `api_unavailable` with `data.reason`: `mainnet_demo_unconfirmed` (Journear's sandbox mainnet demo couldn't be confirmed on, section 12), `email_match_unavailable` (Journear Passport's email service didn't answer; not in an email-only app), `path_unconfirmed` (a linked sign-in method's wallet couldn't be confirmed on both of Journear Passport's NEAR providers), `path_disputed` (they disagree: report it), `share_unconfirmed` (a signature or an identity token: Journear Passport's API couldn't confirm for 3 minutes that this device is still signed in, "Signed out from Journear Passport" in section 4; or it couldn't be reached when a tab left unused for 2 hours needed its key back, "Sessions" in section 4. The user stays signed in either way and nothing was signed: try again in a few seconds, as its `userMessage` says from SDK 0.5.3) | back off, or contact Journear |
 | `near_*` reasons, and the codes of `hana.near.relay` and `hana.near.activate` | NEAR: refusals before Journear Passport's window, and Journear Passport's relay (`4100`, `rate_limited` or `api_unavailable` with the API's code in `data.reason`) | the table in [section 8, NEAR](#near-errors) |
 | `storage_unavailable` | The Journear Passport popup couldn't store what its next step needs (blocked or full browser storage). From `logout()` with `data.reason: 'logout_incomplete'`: the browser kept the saved sign-in and Journear Passport couldn't be reached; the user is signed out in that tab | ask the user to allow site data, or try another browser; after a `logout_incomplete`, let them sign out again |
 | `busy` | An export is already running, or a sponsored action of the same user (`data.reason: 'sponsor_in_flight'`) | wait |
@@ -3679,7 +3665,7 @@ them.
   address: after a bounce (a full or closed mailbox) or after its mail was marked as spam. The sign-in window doesn't
   say so, so nobody can find out from it which addresses are stopped.
 - **"Too many attempts."** The address had too many codes or wrong tries. It works again after 00:00 UTC at the latest.
-- **Meanwhile** the user can sign in another way only if they linked one. Another
+- **Meanwhile** the user can get in only if their wallet has another sign-in method. Another
   email address opens a different wallet.
 - **Ask Journear for help**: send the app, when it happened (with the time zone), what the user saw, your support case
   reference, and the user's email address, privately (never in a shared channel), once the user agrees. Journear then

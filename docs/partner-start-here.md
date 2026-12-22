@@ -3,7 +3,7 @@
 Journear Passport gives each of your users a Stellar wallet and an EVM wallet (and, with SDK 0.4.0, a NEAR account) when they
 sign in with a code sent to their email. There is no extension and no seed phrase. Keys never reach your page: they stay in a hidden Journear Passport frame,
 and every signature needs the user's Approve in a Journear Passport window. This page is the short version. The integration guide
-(`integration.md`, sent with the SDK) has the detail; each step below names the guide's section.
+(`integration.md`) has the detail; each step below names the guide's section.
 
 > **Renamed.** Hana ID is now called **Journear Passport** (the company, Journear; the users' own page, Passport Home).
 > Only the names you and your users read changed. The packages (`@hana-id/*`), the API (`createHana`, `HanaError`,
@@ -22,14 +22,15 @@ Last verified against code with every change.
   like a web address or a wallet address, contain "Journear" or "Passport Home", or have a word starting with "Hana"
   (guide section 1, "App names").
 - **Every origin the app runs on**, exactly: scheme, host and port, no path. For development, for example
-  `http://localhost:5173` (`http://localhost:5174` is a different origin). At most 20 per app.
+  `http://localhost:5173` (`http://localhost:5174` is a different origin), or `http://localhost:*` for every port. At
+  most 20 per app.
 - **A security contact**: an email address for the security notices ("What to expect on testnet").
 
-**Sign-in.** Your users type their email address and a 6-digit code. We turn this on for you.
+**Sign-in.** Your users type their email address and a 6-digit code. We turn this on for you; there is nothing to set
+up. Want other sign-in methods? Read section 6 of the guide first.
 
 ## What you get back
 
-- **Changes**: we manage the app for you. Tell us what to change.
 - The **App ID** and the **Publishable key** (`pk_test_…`).
 - **The SDK**: four files, `hana-id-core-<version>.tgz`, `hana-id-web-…`, `hana-id-react-…` and `hana-id-sodax-…`, and
   `SHA256SUMS`. **The GitHub release isn't out yet: until it is, Journear sends you the four files.** They will be a GitHub release (marked pre-release) on `https://github.com/Hana-Technology/hana-id/releases`
@@ -95,13 +96,9 @@ code builds with 0.5.0 as it is, and the guide's section 2 has the steps for eac
 
 ## What to expect on testnet
 
-**Changes are announced before they count.** Adding an origin (or an auto-approve policy) is announced by email to
-your security contacts and to Journear within about 5 minutes. It then takes effect:
-
-- **at once**, when announced, for a `http://localhost:<port>` origin (or `http://localhost:*`) on a test app, and for
-  any change while nobody has signed in yet and none of your origins has been active (the origins Journear adds when it
-  creates your app usually take effect this way);
-- **otherwise 1 minute after the announcement** (24 hours in production). Removing an origin is immediate.
+**A new origin.** Send it to Journear: we add it. An email announces it to your security contacts within about 5
+minutes, and it works at most 1 minute after the announcement (24 hours in production), localhost too. An auto-approve
+policy goes the same way. Removing an origin is immediate.
 
 **The emails you will receive** (from `team@hanawallet.io`; on testnet the subject starts with `[SANDBOX]`):
 
@@ -129,7 +126,7 @@ out, sign in again"; no reload is needed (guide section 3).
 
 ## What you do, and what Journear does
 
-**You**: tell us what to change (web addresses, name, logo, keys, limits).
+**You**: tell us what to change (origins, name, logo, keys, session limits). You need no account with us.
 
 **Journear, during the pilot**: creates your organisation and your apps, registers your scope (the on-chain record that
 holds your users' wallets), sets your security contacts and makes the changes you ask for.
@@ -137,10 +134,6 @@ holds your users' wallets), sets your security contacts and makes the changes yo
 **Optional, from SDK 0.7.0:** your page can show a returning user's addresses a few seconds sooner, while they finish
 signing in. Ask Journear to switch this on for your app. Until an address is confirmed, show it shortened, don't offer
 a copy button, and never use it as a deposit address. See section 4 of the guide.
-
-**Later, from SDK 0.8.0:** your users can sign in with a passkey (Face ID, a fingerprint or a screen lock). It is off
-for now: it works only once Journear switches it on for your environment and your app. See the guide's 0.8.0 release
-notes (section 2).
 
 **From SDK 0.9.0:** a `4001` says why it wasn't signed in `error.data.reason` (`rejected`, `window_closed` or
 `timed_out`; it can be missing). Solana and Sui addresses come later: they are off until Journear switches them on.
@@ -168,7 +161,7 @@ requests are still refused. See the guide's 0.10.0 release notes (section 2).
 
 ## Getting help
 
-- **Support ID** (`HANA-XXXX-XXXX`): a user sees it in Journear Passport's approval window under Show details, and on Passport Home
+- **Support ID** (`HANA-XXXX-XXXX`): a user sees it in Journear Passport's approval window under More details, and on Passport Home
   (on your app's page there).
   Your page has it as `hana.supportId`: show it where your users look for help.
 - **Request ID**: on an error that came from Journear Passport's API, `error.requestId` in the SDK.

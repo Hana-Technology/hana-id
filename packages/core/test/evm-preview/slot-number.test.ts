@@ -1,5 +1,5 @@
-// The slot number (EIP-7843, SLOTNUM): on a chain with it, the simulated block a provider returns must be the slot after
-// the base block's, wherever both blocks carry one. Without it on either, the run is what it always was. Scripted nodes
+// The slot number (EIP-7843, SLOTNUM): where either provider's base block has one, the simulated block each returns must
+// carry the next slot's. Where neither has one, the run is what it always was. Scripted nodes
 // (fake-node.ts) and the real answers the other tests replay; no network.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -45,12 +45,43 @@ describe('the simulated block\'s slot number', () => {
     expect(await run(bad, good)).toEqual(refused);
   });
 
-  it('on one block only (the block the upgrade starts at, or a provider that doesn\'t report it): not checked, the run as before', async () => {
+  it('a base block without one (no upgrade, or the last block before it; null counts as none): nothing to compare, the run as before', async () => {
     const without = await run(undefined);
-    expect(await run(slots(undefined, q(SLOT)))).toEqual(without);
-    expect(await run(slots(undefined, '0x0'))).toEqual(without);
-    expect(await run(slots(q(SLOT), undefined))).toEqual(without);
-    for (const odd of [null, '', 'x', 7]) expect(await run(slots(odd, odd))).toEqual(without);
+    for (const base of [undefined, null]) for (const sim of [undefined, null, '0x0', q(SLOT)]) expect(await run(slots(base, sim))).toEqual(without);
+  });
+
+  it('a simulated block without one, when its base block has one, is refused, from both providers or from one', async () => {
+    const good = slots(q(SLOT), q(SLOT + 1n));
+    for (const sim of [undefined, null]) {
+      const bad = slots(q(SLOT), sim);
+      expect(await run(bad)).toEqual(refused);
+      expect(await run(good, bad)).toEqual(refused);
+      expect(await run(bad, good)).toEqual(refused);
+    }
+  });
+
+  it('a provider leaving it out of its base block can\'t switch the check off: the other\'s counts for both, whichever comes first', async () => {
+    const without = await run(undefined);
+    const good = slots(q(SLOT), q(SLOT + 1n));
+    const pairs = async (silent: FakeEndpoint['tamper']) => [await run(good, silent), await run(silent, good)];
+    for (const base of [undefined, null]) {
+      expect(await pairs(slots(base, q(SLOT + 1n)))).toEqual([without, without]);
+      for (const sim of [undefined, '0x0', q(SLOT)]) expect(await pairs(slots(base, sim))).toEqual([refused, refused]);
+    }
+  });
+
+  it('two providers with different slot numbers for one block: stale, as for any other difference in it', async () => {
+    const other = slots(q(SLOT + 1n), q(SLOT + 2n));
+    const good = slots(q(SLOT), q(SLOT + 1n));
+    for (const [a, b] of [[good, other], [other, good]] as const) expect(await run(a, b)).toEqual({ kind: 'unavailable', why: 'stale' });
+  });
+
+  it('one that is there but can\'t be read is refused, on either block', async () => {
+    for (const odd of ['', '0x', '0x01', 'x', 7, true, {}]) {
+      expect(await run(slots(odd, q(SLOT + 1n)))).toEqual(refused);
+      expect(await run(slots(q(SLOT), odd))).toEqual(refused);
+      expect(await run(slots(undefined, odd))).toEqual(refused);
+    }
   });
 
   it('a chain whose blocks aren\'t Ethereum\'s 12 s slots isn\'t held to it', async () => {

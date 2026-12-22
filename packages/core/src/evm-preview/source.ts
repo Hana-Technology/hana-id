@@ -191,7 +191,9 @@ async function both<T>(eps: readonly [Endpoint, Endpoint], step: (e: Endpoint) =
 }
 
 const sameHeader = (a: BlockHeader, b: BlockHeader): boolean =>
-  a.number === b.number && a.hash === b.hash && a.timestamp === b.timestamp && a.gasLimit === b.gasLimit && a.miner === b.miner && a.baseFee === b.baseFee && a.l1BlockNumber === b.l1BlockNumber;
+  a.number === b.number && a.hash === b.hash && a.timestamp === b.timestamp && a.gasLimit === b.gasLimit && a.miner === b.miner && a.baseFee === b.baseFee && a.l1BlockNumber === b.l1BlockNumber &&
+  // One of them may leave the slot number out (it is then the other's, below); two different ones for a block can't both be right.
+  (a.slotNumber === undefined || b.slotNumber === undefined || a.slotNumber === b.slotNumber);
 
 /** One provider's round as a run on its own. */
 function asRun(o: RoundOutcome, baseBlock: bigint): PreviewRun {
@@ -269,6 +271,10 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     });
     if (!sameHeader(ha, hb)) return { kind: 'unavailable', why: 'stale' };
 
+    // The slot number from whichever provider reports it: one leaving it out can't switch its check off (measure.ts).
+    const slotNumber = ha.slotNumber ?? hb.slotNumber;
+    const base: BlockHeader = slotNumber === undefined ? ha : { ...ha, slotNumber };
+
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
     // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4;
     // 8.8 million each on Arbitrum) beside the user's call. The app chose the gas limit, and both providers reported
@@ -293,7 +299,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const ours = [...readers, helper];
     const taken = new Set([user, tx.to.toLowerCase(), ha.miner, feeRecipient]);
     if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base: ha, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
+    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };

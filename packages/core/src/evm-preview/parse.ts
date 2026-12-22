@@ -119,8 +119,8 @@ export interface BlockHeader {
   readonly slotNumber?: bigint;
 }
 
-/** A block's `slotNumber`, or nothing when it has none (or none that can be read): the blocks of most chains don't. */
-const slotOf = (v: StrictJson | undefined): { readonly slotNumber?: bigint } => (typeof v === 'string' && QUANTITY.test(v) ? { slotNumber: BigInt(v) } : {});
+/** A block's `slotNumber`, or nothing when it is absent or null: the blocks of most chains have none. Anything else unreadable is refused. */
+const slotOf = (v: StrictJson | undefined, what: string): { readonly slotNumber?: bigint } => (v === undefined || v === null ? {} : { slotNumber: quantity(v, what) });
 
 /**
  * Reads an `eth_getBlockByNumber` result. A missing block (null) or a block with no base fee is refused, and on an
@@ -136,7 +136,7 @@ export function parseHeader(result: StrictJson, family: ChainFamily = 'ethereum'
     miner: address(o.miner, 'block miner'),
     baseFee: quantity(o.baseFeePerGas, 'block base fee'),
     ...(family === 'arbitrum' ? { l1BlockNumber: quantity(o.l1BlockNumber, 'block l1BlockNumber') } : {}),
-    ...slotOf(o.slotNumber),
+    ...slotOf(o.slotNumber, 'block slot number'),
   };
 }
 
@@ -216,7 +216,7 @@ export function parseSimulation(result: StrictJson, gasLimits: readonly bigint[]
     gasLimit: quantity(b.gasLimit, 'simulated gas limit'),
     baseFee: quantity(b.baseFeePerGas, 'simulated base fee'),
     miner: address(b.miner, 'simulated miner'),
-    ...slotOf(b.slotNumber),
+    ...slotOf(b.slotNumber, 'simulated slot number'),
     calls: calls.map((c, i) => parseCall(c, gasLimits[i] as bigint)),
   };
 }

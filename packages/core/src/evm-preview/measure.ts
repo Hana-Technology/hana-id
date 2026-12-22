@@ -180,11 +180,12 @@ export function readRound(
     malformed('simulated block');
   }
   // SLOTNUM (EIP-7843) can't be overridden, and the shared reader can't ask for it (it would fail on a chain without it).
-  // Where both blocks carry a slot number, the simulated one must be the next slot's: a node that left it at zero or at
-  // the base block's is refused. This is the block the provider returned, not proof of what a contract read; the provider
-  // probe reads the opcode itself. Without the field on either block, nothing is checked.
+  // Where the base block has a slot number (either provider's word: source.ts), the simulated block must have the next
+  // slot's: a node that left it out, at zero or at the base block's is refused. This is the block the provider returned,
+  // not proof of what a contract read; the provider probe reads the opcode itself. A base block without one (a chain
+  // without the upgrade, or the last block before it): nothing to compare with.
   const slot = plan.base.slotNumber;
-  if (plan.family === 'ethereum' && plan.blockSeconds === ETHEREUM_SLOT_SECONDS && slot !== undefined && sim.slotNumber !== undefined && sim.slotNumber !== slot + 1n) {
+  if (plan.family === 'ethereum' && plan.blockSeconds === ETHEREUM_SLOT_SECONDS && slot !== undefined && sim.slotNumber !== slot + 1n) {
     malformed('simulated slot number');
   }
   const [first, user, last] = sim.calls;

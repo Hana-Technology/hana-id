@@ -187,6 +187,17 @@ describe('alerts', () => {
     expect(issuer.markOf(`google:${marked}`)!.hasWallet).toBe(true);
   });
 
+  it('a full page of them is looked up in one statement: a run may only make so many', async () => {
+    await readyAt(5000);
+    await setSwitch('on');
+    for (let i = 0; i < 60; i++) await row({ firstSeen: 5001 + i });
+    const batch = vi.spyOn(env.DB, 'batch');
+    await run();
+    // The clean-up's two at the end, and nothing that grows with the sign-ins.
+    expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual([2]);
+    expect((await events()).map((e) => e.detail.wallets)).toEqual([60]);
+  });
+
   it('nothing of that before the check was ever on', async () => {
     await row({ firstSeen: 5001 });
     await run();

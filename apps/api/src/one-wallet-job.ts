@@ -124,18 +124,27 @@ async function callImport(env: Env, body: WalletImportRequest, budget: CallBudge
   }
 }
 
-/** The rows that aren't on the list of sign-ins sent without a check: those are known, just not handed over yet. */
+/**
+ * The rows that aren't on the list of sign-ins sent without a check: those are known, just not handed over yet. One
+ * statement however many rows (a run's statements are limited, and many strangers is when the alert matters most), and
+ * one pass over the list.
+ */
 async function notListed(env: Env, rows: DirectoryRow[]): Promise<DirectoryRow[]> {
   if (rows.length === 0) return [];
-  const found = await env.DB.batch<{ n: number }>(rows.map((r) => env.DB.prepare('SELECT COUNT(*) AS n FROM one_wallet_unchecked WHERE scope_id = ?1 AND provider = ?2 AND sub = ?3').bind(r.scope_id, r.provider, r.sub)));
-  return rows.filter((_, i) => found[i]!.results[0]!.n === 0);
+  const { results } = await env.DB.prepare('SELECT j.key AS i FROM json_each(?1) AS j WHERE (j.value ->> 0, j.value ->> 1, j.value ->> 2) IN (SELECT scope_id, provider, sub FROM one_wallet_unchecked)')
+    .bind(JSON.stringify(rows.map((r) => [r.scope_id, r.provider, r.sub])))
+    .all<{ i: number }>();
+  const listed = new Set(results.map((r) => r.i));
+  return rows.filter((_, i) => !listed.has(i));
 }
 
-/** Set, not added: a run repeated in the same hour counts the same marks again. */
+/** Set, not added: a run repeated in the same hour counts the same marks again. One statement for every scope. */
 async function countUnknown(env: Env, hour: number, unknown: readonly { scopeId: string; count: number }[]): Promise<void> {
   const some = unknown.filter((u) => u.count > 0);
   if (some.length === 0) return;
-  await env.DB.batch(some.map((u) => env.DB.prepare("INSERT INTO one_wallet_hours (hour_ms, who, metric, count) VALUES (?1, ?2, 'unknown', ?3) ON CONFLICT (hour_ms, who, metric) DO UPDATE SET count = excluded.count").bind(hour, u.scopeId, u.count)));
+  await env.DB.prepare("INSERT INTO one_wallet_hours (hour_ms, who, metric, count) SELECT ?1, value ->> 0, 'unknown', value ->> 1 FROM json_each(?2) WHERE true ON CONFLICT (hour_ms, who, metric) DO UPDATE SET count = excluded.count")
+    .bind(hour, JSON.stringify(some.map((u) => [u.scopeId, u.count])))
+    .run();
 }
 
 async function alerts(env: Env, at: number, row: { state: OneWalletState; changed_at: number; ready_at: number | null }, unseen: Map<string, number> | null): Promise<void> {

@@ -10148,7 +10148,8 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   0048.
 - `app:settings <app> --login-methods google|email|google,email --reason "<why>" [--yes]` (D1228): the sign-in methods of
   every app on the app's scope, in one write (all or none); a passkey stays. Alone, a dry run without `--yes`, refused
-  without a one-line reason. The rules are the API's (docs/api.md "Sign-in methods"). Each app gets a `settings.changed`
+  without a one-line reason. The rules are the API's (docs/api.md "Sign-in methods"); `email` and `google` alone need the
+  scope read on chain, and are refused when it can't be. Each app gets a `settings.changed`
   row with `{ loginMethods, reason }`, and its contacts the email about sign-in changes. `app:create --login-methods` only
   states what the new app gets anyway, and is refused when it doesn't fit the scope.
 

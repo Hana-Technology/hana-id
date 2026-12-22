@@ -10,12 +10,14 @@ import {
   SIGN_IN_GOOGLE_ON_CHAIN,
   SIGN_IN_GOOGLE_STAYS,
   SIGN_IN_METHODS,
+  SIGN_IN_LAST_METHOD,
   SIGN_IN_NO_GOOGLE_YET,
   SIGN_IN_PASSKEY_NEEDS_GOOGLE,
   SIGN_IN_SAME_METHODS,
   type SignInChange,
   type SignInScope,
   addGoogleProblem,
+  emailOffScopeProblem,
   emailOnlyScopeProblem,
   newAppSignIn,
   signInChangeProblem,
@@ -93,6 +95,17 @@ describe('a scope that can be email only', () => {
     expect(emailOnlyScopeProblem(S, scope({ clients: [EMAIL, GOOGLE] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
     expect(emailOnlyScopeProblem(S, scope({ pending: [{ change: { AddClient: { provider: 'google', aud: 'x' } } }] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
     expect(emailOnlyScopeProblem(S, scope({ pending: [{ change: { SetAllowShared: { allow: true } } }] }))).toBe(SIGN_IN_GOOGLE_ON_CHAIN);
+  });
+});
+
+describe('a scope where email can go off', () => {
+  it('takes Google now; a waiting change that would add it is not enough', () => {
+    expect(emailOffScopeProblem(S, scope())).toBe(SIGN_IN_LAST_METHOD);
+    expect(emailOffScopeProblem(S, scope({ pending: [{ change: { SetAllowShared: { allow: true } } }] }))).toBe(SIGN_IN_LAST_METHOD);
+    expect(emailOffScopeProblem(S, scope({ allow_shared: true }))).toBeNull();
+    expect(emailOffScopeProblem(S, scope({ clients: [EMAIL, GOOGLE] }))).toBeNull();
+    // No email client there either: email signs nobody in, so turning it off takes nothing away.
+    expect(emailOffScopeProblem(S, scope({ clients: [] }))).toBeNull();
   });
 });
 

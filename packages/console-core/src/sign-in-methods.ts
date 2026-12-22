@@ -63,6 +63,14 @@ export function emailOnlyScopeProblem(scopeId: string, s: SignInScope): string |
   return null;
 }
 
+/**
+ * Why an app on this scope can't stop offering email, or null: the contract takes email there but no Google sign-in yet
+ * (a waiting change that would add Google doesn't count), so with Google alone nobody could sign in.
+ */
+export function emailOffScopeProblem(scopeId: string, s: SignInScope): string | null {
+  return hasEmailClient(scopeId, s) && !s.allow_shared && !s.clients.some(([p]) => p === 'google') ? SIGN_IN_LAST_METHOD : null;
+}
+
 /** The part of the rules that needs only the app itself: what adding Google to an email-only app may do. */
 export function addGoogleProblem(from: SignInMethods, to: SignInMethods, addGoogleOn: boolean): string | null {
   if (has(from, 'google') || !has(to, 'google')) return null;
@@ -84,8 +92,8 @@ export interface SignInChange {
 }
 
 /**
- * Why an app's ways to sign in can't change like this, or null. A change to email alone also needs
- * `emailOnlyScopeProblem` of the scope as the chain has it.
+ * Why an app's ways to sign in can't change like this, or null. A change to one way alone also asks the scope as the
+ * chain has it: `emailOnlyScopeProblem` for email, `emailOffScopeProblem` for Google.
  */
 export function signInChangeProblem(c: SignInChange): string | null {
   if (c.from === c.to) return null;

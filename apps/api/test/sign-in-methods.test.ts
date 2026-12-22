@@ -16,6 +16,7 @@ import {
 } from '@hana-id/console-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearViewCaches } from '../src/views.ts';
+import { STOP_SCOPE_READ_MS } from '../src/changes/settings.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { ConsoleRpc } from '../src/rpc/console.ts';
 import { appHeaders, call, chain, newKey, seedApp, uid } from './helpers.ts';
@@ -39,6 +40,8 @@ function onChain(s: Partial<Scope> | ((id: string) => Partial<Scope>) = {}) {
   };
   return near;
 }
+/** For `onChain`: our email client and a Google client. */
+const both = (id: string): Partial<Scope> => ({ clients: [['email', `email:${id}`], GOOGLE] });
 const setMethods = (app: { id: string }, m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?1 WHERE id = ?2').bind(m, app.id).run();
 const methodsOf = async (id: string) => (await appRow(id)).login_methods;
 /** An app nobody has ever signed in to, on a scope of its own. */
@@ -173,9 +176,46 @@ describe('an email-only app', () => {
   });
 });
 
+describe('email can go off only where Google signs people in', () => {
+  it('refused, by the setting and the kill switch, on a scope that takes no Google now; allowed with a Google client or shared login', async () => {
+    const app = await freshApp({ methods: 'google,email' });
+    for (const pending of [[], [{ id: 1, change: { SetAllowShared: { allow: true } }, unlock_at_ms: 1 }]]) {
+      onChain({ pending });
+      expect(await set(app, 'google')).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+      expect(await off(app)).toMatchObject(refused(SIGN_IN_LAST_METHOD));
+    }
+    expect(await methodsOf(app.id)).toBe('google,email');
+    onChain(both);
+    expect(await set(app, 'google')).toEqual({ ok: true, version: 1 });
+    await setMethods(app, 'google,email');
+    onChain({ allow_shared: true });
+    expect(await off(app, 1)).toEqual({ ok: true, version: 2 });
+    expect(await methodsOf(app.id)).toBe('google');
+  });
+
+  it('the chain down or silent: the kill switch still works; the setting says to try again', async () => {
+    const down = () => {
+      throw new Error('down');
+    };
+    onChain().views.get_scope = down;
+    const app = await freshApp({ methods: 'google,email' });
+    expect(await set(app, 'google')).toMatchObject({ ok: false, code: 'near_unavailable' });
+    expect(await methodsOf(app.id)).toBe('google,email');
+    expect(await off(app)).toEqual({ ok: true, version: 1 });
+    expect(await methodsOf(app.id)).toBe('google');
+    // Silent: every request to NEAR hangs.
+    await setMethods(app, 'google,email');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined));
+    const from = performance.now();
+    expect(await off(app, 1)).toEqual({ ok: true, version: 2 });
+    expect(performance.now() - from).toBeLessThan(STOP_SCOPE_READ_MS + 2_000);
+    expect(await methodsOf(app.id)).toBe('google');
+  }, 15_000);
+});
+
 describe('apps that share a wallet', () => {
   it('one of several that offer the same can’t change alone, on or off; a deleted one doesn’t count', async () => {
-    onChain();
+    onChain(both);
     const a = await freshApp();
     const b = await sibling(a);
     expect(await set(a, 'google,email')).toMatchObject(refused(SIGN_IN_SAME_METHODS));
@@ -198,7 +238,7 @@ describe('apps that share a wallet', () => {
   });
 
   it('another app of the scope changed between the read and the write: nothing is written', async () => {
-    onChain();
+    onChain(both);
     const a = await freshApp({ methods: 'google,email' });
     const b = await sibling(a);
     const env2 = { ...env, DB: racingDb(() => setMethods(b, 'google,email')) };

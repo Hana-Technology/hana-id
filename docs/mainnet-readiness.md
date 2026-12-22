@@ -32,7 +32,7 @@ with what became of each.
 | Group | Rows | done | built, not deployed | not built | decision needed | unclear: check |
 |---|---|---|---|---|---|---|
 | 1. Decisions still open | 29 | 8 | 0 | 0 | 21 | 0 |
-| 2. Keys and custody | 15 | 0 | 1 | 13 | 1 | 0 |
+| 2. Keys and custody | 16 | 0 | 1 | 13 | 2 | 0 |
 | 3. Governance | 9 | 2 | 4 | 3 | 0 | 0 |
 | 4. Infrastructure and accounts | 34 | 1 | 3 | 24 | 4 | 2 |
 | 5. Monitoring and paging | 12 | 0 | 6 | 5 | 1 | 0 |
@@ -40,7 +40,7 @@ with what became of each.
 | 7. Builds not done | 41 | 8 | 14 | 18 | 1 | 0 |
 | 8. Address freeze | 7 | 1 | 1 | 2 | 2 | 1 |
 | 9. Legal and product | 12 | 1 | 0 | 7 | 3 | 1 |
-| **Total** | **169** | **23** | **31** | **77** | **33** | **5** |
+| **Total** | **170** | **23** | **31** | **77** | **34** | **5** |
 
 Counted from each row's Status (its first words). Every row counts, lettered ones (2.5a, 7.1b–7.1i, 7.4a) and closed
 ones included. A Status that starts with other words counts as: `closed` as done (nothing is left before mainnet);
@@ -128,6 +128,7 @@ readings to confirm came off the list on 2026-11-09: the user settled them.
 | 2.11 | Mainnet relayer account, two key pools, allowances, funding (manual top-ups) | Logins stop when a key runs out | not built | Tech Lead | D19, D150 |
 | 2.12 | Mainnet CKD key pinned from ≥ 3 providers run by 3 different operators (`ckdSourceOperators` declared for every source host: the schema, `deploy-check` and `fetch-ckd-key` refuse fewer on a production network, D904; not in force until the schema admits another network, and a declaration checked in review, not proof) and compared with NEAR's published MPC key, code-owner review | A wrong pin derives keys nobody else can reproduce; every source must agree, so a wrong pin needs every operator behind them | not built (the operator rule built, D904) | Tech Lead | D100 (OPER-1), D904; operations.md "Create an environment" |
 | 2.13 | Mainnet watchdog NEAR account and its function-call key; mainnet updater key | The watchdog's cancel and pause powers; Google key sync | not built | Tech Lead, council | D82, D86; operations.md "Watchdog service" |
+| 2.14 | A backup owner for apps we own for a partner, before mainnet: such an app has one on-chain owner, the Tech Lead's Google account. No backup for the pilot (the Tech Lead, 2026-12-22) | If that account is lost, nobody can change the owners or add Google, short of a new scope with new wallets | decision needed | Tech Lead | conversation (the Tech Lead, 2026-12-22) |
 
 ## 3. Governance
 

@@ -63,9 +63,8 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
   switch app or environment, remount it (a `key`). A config `createHana` refuses (unknown environment, malformed
   key) throws from its render, to your error boundary.
-- `login(options)` passes `{ method: 'google' | 'email' | 'passkey', emailHint }` to `hana.login()` (`'passkey'`
-  from 0.8.0); the event `onClick={login}` passes is ignored (SDK releases after 0.2.0; 0.2.0's `login` ignores every
-  argument, so use `useHana().client.login({ method })` there).
+- `login(options)` passes `{ method, emailHint }` to `hana.login()`; the event `onClick={login}` passes is ignored (SDK
+  releases after 0.2.0; 0.2.0's `login` ignores every argument, so use `useHana().client.login({ method })` there).
 - A failed login (`4001`, `popup_blocked`, `login_cancelled`, …) lands in `useHana().error` (a `HanaError`; one from
   the Journear Passport API has `error.requestId`, to send Journear with `useHana().supportId`), and the promise
   `login()` returns is already marked handled, so `onClick={login}` never raises an unhandled rejection. `logout()`

@@ -8,6 +8,7 @@ import { SECRET_NAMES } from '../src/env.ts';
 import { AccessVerifier } from '../src/access.ts';
 import { base64Encode, base64UrlEncode, utf8 } from '../src/bytes.ts';
 import { suppressionKey } from '../src/keys.ts';
+import { STEPS } from '../src/log.ts';
 import { GOOGLE_CLIENT, captureLogs, env, harness, nonceFor, seedApp, sessionCommitment, uid } from './helpers.ts';
 
 const jwt = async (key: CryptoKey, claims: Record<string, unknown>): Promise<string> => {
@@ -35,6 +36,20 @@ const derOf = (p1363: Uint8Array): Uint8Array => {
   const s = int(p1363.subarray(32));
   return Uint8Array.of(0x30, r.length + s.length, ...r, ...s);
 };
+
+/** Every `request` line holds the fields it may and no other; its step times are named steps and whole milliseconds. */
+const REQUEST_FIELDS = new Set(['level', 'ts', 'service', 'event', 'requestId', 'endpoint', 'outcome', 'status', 'code', 'appId', 'scopeId', 'purpose', 'jti', 'decision', 'count', 'latencyMs', 'phases', 'firstInInstance', 'scopeCached', 'rpcFailover']);
+function onlyNamedFields(lines: string[]): void {
+  const requests = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request');
+  expect(requests.some((l) => l.phases !== undefined)).toBe(true);
+  for (const l of requests) {
+    expect(Object.keys(l).filter((k) => !REQUEST_FIELDS.has(k))).toEqual([]);
+    for (const [step, ms] of Object.entries((l.phases ?? {}) as Record<string, unknown>)) {
+      expect(STEPS).toContain(step);
+      expect(Number.isSafeInteger(ms) && (ms as number) >= 0, `${step}: ${String(ms)}`).toBe(true);
+    }
+  }
+}
 
 describe('nothing personal or secret is ever logged', () => {
   it('start, resend, wrong and right codes, google-match (case A and B), provider failures', async () => {
@@ -94,6 +109,7 @@ describe('nothing personal or secret is ever logged', () => {
     }
     // And the lines are the structured ones only.
     for (const l of lines) expect(l.startsWith('{"level"')).toBe(true);
+    onlyNamedFields(lines);
     // The verified login's address is in the directory (D269), normalized, under its sub; no other table holds it.
     expect(await directoryEmail('email', await emailSub((await h.deps.keys()).sub, normalized))).toBe(normalized);
     expect(await otherTables()).not.toContain(local.toLowerCase());
@@ -141,6 +157,7 @@ describe('nothing personal or secret is ever logged', () => {
     expect(all).toContain('/v1/email/google-record');
     for (const needle of [address, address.toLowerCase(), local, local.toLowerCase(), ...secrets]) expect(all).not.toContain(needle);
     for (const l of [...lines, ...down.lines]) expect(l.startsWith('{"level"')).toBe(true);
+    onlyNamedFields([...lines, ...down.lines]);
   });
 
   it('the staff routes, the webhook, the suppressed path, a guessing trip, case A with a code and its link notice (L7)', async () => {
@@ -226,6 +243,7 @@ describe('nothing personal or secret is ever logged', () => {
     expect(h0.sender.to(corp).some((x) => x.kind === 'link_notice')).toBe(true);
     for (const needle of [victim, vAddr, victim.toLowerCase(), supp, corp, ...secrets]) expect(all).not.toContain(needle);
     for (const l of lines) expect(l.startsWith('{"level"')).toBe(true);
+    onlyNamedFields(lines);
     // Case A's verified code put its address in the directory (D269); the guessed-at and the suppressed addresses never
     // passed a code, so they are in no table (suppressions and the audit hold HMAC prefixes only).
     const eSub = await emailSub((await h.deps.keys()).sub, corp);

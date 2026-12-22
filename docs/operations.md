@@ -15304,14 +15304,10 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
    - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that
-     releases it, before the deploy the tag is cut on (the READMEs ship in the tarballs), removes the "isn't released
-     yet" note above the install block in the four `packages/*/README.md`, and sets `RELEASED_SDK_VERSION`
-     (`scripts/lib/docs-records.mjs`), the install lines and the "coming" line under "Current release" in
-     `docs/integration.md` to that version; the docs tests fail until all of it agrees.
-   - **0.10.0 only: the READMEs name npm.** npm shows the README inside the tarball, so before the tag the "Install"
-     section of the four `packages/*/README.md` drops "The packages aren't on a registry yet …" and the tarball line
-     for the same packages by name (`npm install @hana-id/core @hana-id/web`), and the README half of the
-     install-line check in `packages/core/test/integration-doc.test.ts` changes with it.
+     releases it, before the deploy the tag is cut on, sets `RELEASED_SDK_VERSION` (`scripts/lib/docs-records.mjs`), the
+     install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
+     of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
+     (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the

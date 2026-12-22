@@ -8,15 +8,14 @@ Optional Sodax wallet-provider adapters over `@hana-id/web` (Journear Passport's
 > messages among them). The package names (`@hana-id/*`), the exported names, error codes and every signed or hashed
 > format are unchanged, so no code change is needed.
 
+> **Testnet only** for now. Don't keep real funds in these wallets.
+
 ## Install
 
-The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
-install them together:
-
-> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+Use the same version of every `@hana-id` package.
 
 ```sh
-npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz ./hana-id-sodax-0.10.0.tgz @sodax/types@2.4.0
+npm install @hana-id/core @hana-id/web @hana-id/sodax @sodax/types@2.4.0
 ```
 
 Peer dependency: `@sodax/types` `^2.4.0` (tested with 2.4.0; releases up to 0.8.0 took `^2.2.0`). Install the version
@@ -189,11 +188,16 @@ accept (`4100`, `data.reason: 'mainnet_not_allowed'`), so no Sodax transaction c
 Build the transaction before the click (`createIntent({ raw: true })` when the user enters the amount), then call
 `evmProvider.sendTransaction(tx)` in the click: `sodax.swaps.swap()` awaits allowance and simulation first, which costs
 the click its popup. Real Sodax swaps through Journear Passport wait for its mainnet launch (live keys). Journear's own
-sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps. Swaps that start on
-Sonic (`createIntent` straight on Sodax's Intents contract) are built into it but off; with SDK 0.10.0 or later they
-will show up in `hana.mainnetDemo.evmChains` as 146 once Journear switches them on. So is the USDC bridge to and from
+sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps. In that demo,
+with SDK 0.10.0 or later and where Journear has Sonic on (`hana.mainnetDemo.evmChains` has 146), it also signs swaps
+that start on Sonic (`createIntent` straight on Sodax's Intents contract) and the USDC and USDT bridges to and from
 Sonic (`bridge.approve` to the user's own Sodax wallet on Sonic for the exact amount, then `bridge.createBridgeIntent`;
-USDC only, one move per request), behind the same switch.
+one move per request).
 
 Page requirements and error codes: the `@hana-id/web` README. The Journear Passport partner guide (ask Journear for the
 current copy) has the rest.
+
+## Licence
+
+This package is Apache-2.0 (see `LICENSE`). It depends on `@hana-id/core`, which is under the Business Source
+License 1.1: you may use it on test networks; production use needs an agreement with Hana Tech Pty Ltd.

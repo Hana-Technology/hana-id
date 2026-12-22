@@ -170,8 +170,8 @@ test('Sonic mainnet (146) without the build’s Sonic block: refused before any 
   expect(windows).toBe(0);
 });
 
-// USDT (Base's, Arbitrum's and Sonic's) is built but off: its three rows are listed, but the e2e build has no Sonic
-// block, so today a demo app's USDT request on Base or Arbitrum is refused before any popup (its
+// USDT (Base's, Arbitrum's and Sonic's) without the Sonic switch: its three rows are listed, but this e2e build has no
+// Sonic block, so a demo app's USDT request on Base or Arbitrum is refused before any popup (its
 // token has no price in the demo), with no USDT bridge line anywhere. The on-state is in the window tests
 // (packages/web/test/auth/mainnet-demo-usdt-window.test.ts).
 test('USDT on Base and Arbitrum today: the approval before a USDT bridge and a plain send refused, before any popup', async ({ page }) => {

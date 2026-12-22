@@ -13,7 +13,7 @@
 // - the gate: an older SDK, or a build without passkeys, refuses the backup exactly as before (`root_unsupported`);
 // - key export from a session a backup opened, and none from one the passkey opened.
 import { p256 } from '@noble/curves/nist';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   type FollowNotice,
   type RelayPasskeyAnswer,
@@ -214,36 +214,43 @@ describe('a backup opens the passkey’s wallet: the same path, the same address
     ['email', E],
     ['google', G],
   ] as const) {
-    it(`${who}: after the passkey’s own sign-in, the backup’s sign-in is a second session on that very path, with that wallet’s addresses`, async () => {
-      const b = walletBrowser();
-      const d = esDevice();
-      wallet(b, d, [{ who: ref }]);
-      const path = passkeyPath(d);
+    describe(`${who}: after the passkey’s own sign-in`, () => {
+      let b: Browser;
+      let path: string;
+      let byPasskey: Record<string, string>;
+      beforeEach(async () => {
+        b = walletBrowser();
+        const d = esDevice();
+        wallet(b, d, [{ who: ref }]);
+        path = passkeyPath(d);
 
-      // The passkey itself: its own path.
-      const first = await passkeyLogin(await tab(b), d);
-      expect(first.reply.error).toBeUndefined();
-      expect(sessionPaths(b)).toEqual([path]);
-      const byPasskey = addressesIn(first.reply);
+        // The passkey itself: its own path.
+        const first = await passkeyLogin(await tab(b), d);
+        expect(first.reply.error).toBeUndefined();
+        expect(sessionPaths(b)).toEqual([path]);
+        byPasskey = addressesIn(first.reply);
+      }, 30_000);
 
-      // The backup, in another tab of the same browser: the contract gives its session the same path, and the vault
-      // asked for exactly that path (its pairing check is for the path it computed, so any other would fail).
-      const t = await tab(b);
-      const second = await backupLogin(t, who);
-      expect(second.reply.error).toBeUndefined();
-      expect(sessionPaths(b)).toEqual([path, path]);
-      expect(addressesIn(second.reply)).toEqual(byPasskey);
-      // And they are the wallet's own, worked out here from the test MPC for that path alone.
-      const expected = addressesOf(path);
-      expect(byPasskey).toMatchObject({ stellar: expected.stellar, evm: expected.evm });
-      expect(addressesIn(second.reply)).toMatchObject({ stellar: expected.stellar, evm: expected.evm });
-      // Never the backup's own path: no wallet of its own is made or opened.
-      expect(sessionPaths(b)).not.toContain(ownPathOf(ref));
-      expect(b.backend.opened.has(keyOf(ref))).toBe(false);
-      // What was sent is the backup's own token, for its own session: nothing of the passkey.
-      const body = logins(b).at(-1)!.body as Record<string, unknown>;
-      expect(String(body.jwt).startsWith('passkey:')).toBe(false);
-      expect(body.linkJwt).toBeUndefined();
+      it('the backup’s sign-in is a second session on that very path, with that wallet’s addresses', async () => {
+        // The backup, in another tab of the same browser: the contract gives its session the same path, and the vault
+        // asked for exactly that path (its pairing check is for the path it computed, so any other would fail).
+        const t = await tab(b);
+        const second = await backupLogin(t, who);
+        expect(second.reply.error).toBeUndefined();
+        expect(sessionPaths(b)).toEqual([path, path]);
+        expect(addressesIn(second.reply)).toEqual(byPasskey);
+        // And they are the wallet's own, worked out here from the test MPC for that path alone.
+        const expected = addressesOf(path);
+        expect(byPasskey).toMatchObject({ stellar: expected.stellar, evm: expected.evm });
+        expect(addressesIn(second.reply)).toMatchObject({ stellar: expected.stellar, evm: expected.evm });
+        // Never the backup's own path: no wallet of its own is made or opened.
+        expect(sessionPaths(b)).not.toContain(ownPathOf(ref));
+        expect(b.backend.opened.has(keyOf(ref))).toBe(false);
+        // What was sent is the backup's own token, for its own session: nothing of the passkey.
+        const body = logins(b).at(-1)!.body as Record<string, unknown>;
+        expect(String(body.jwt).startsWith('passkey:')).toBe(false);
+        expect(body.linkJwt).toBeUndefined();
+      });
     });
   }
 

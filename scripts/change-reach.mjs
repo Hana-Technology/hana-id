@@ -172,10 +172,17 @@ export function checkoutFiles(root) {
   return [...new Set(ls.stdout.split('\0').filter(Boolean))].filter((f) => existsSync(join(root, f))).sort();
 }
 
-/** The deepest package dir holding a path, from a list of { name, dir }. */
+/** ownerIn's answers, per package list: a selection asks for the same few thousand files again for each path it follows. */
+const ownersIn = new WeakMap();
+
+/** The deepest package dir holding a path, from a list of { name, dir } that no longer changes. */
 function ownerIn(file, pkgs) {
+  let known = ownersIn.get(pkgs);
+  if (!known) ownersIn.set(pkgs, (known = new Map()));
+  if (known.has(file)) return known.get(file);
   let best;
   for (const p of pkgs) if ((file === p.dir || file.startsWith(`${p.dir}/`)) && (!best || p.dir.length > best.dir.length)) best = p;
+  known.set(file, best);
   return best;
 }
 

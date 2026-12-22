@@ -6,8 +6,9 @@ import type { Page } from '@playwright/test';
 import { LOAD_FAILED_ID, LOAD_FAILED_TEXT } from '../../../../packages/web/src/auth/load-watch.ts';
 import { TEST_MESSAGE } from '../../src/calls.ts';
 import type { CheckContext, SmokeCheck } from '../checks.ts';
+import * as inPage from '../in-page.ts';
 import { classify, type SeenFailure, type Verdict } from '../verdicts.ts';
-import { approveWindow, callResult, openCallWindow } from './window.ts';
+import { approveWindow, callResult, clearWindows, closeLeftOver, openCallWindow } from './window.ts';
 import { CLOSE_4001_MAX_MS, FAILED_LOADS, LINE_SHOW_MS, PENDING_HOLD_MS, RELOAD_SHOW_MS, SETTLE_MS, closedIn, signedOnce, tryAgainHarnessLimit, withoutOwnAborts, type CallOutcome } from './window-rules.ts';
 
 const CALL = 'personal-sign';
@@ -19,23 +20,9 @@ const MESSAGE_PIECE = TEST_MESSAGE.slice(0, 40);
  * or running), so a second answer to one request would be seen. Returns a reader of the outcome so far.
  */
 async function watchResults(page: Page, callId: string): Promise<() => Promise<CallOutcome>> {
-  await page.evaluate((id) => {
-    const w = window as unknown as { __smokeResults?: Record<string, string[]>; __smokeObservers?: Record<string, MutationObserver> };
-    w.__smokeResults ??= {};
-    w.__smokeObservers ??= {};
-    w.__smokeObservers[id]?.disconnect();
-    const seen: string[] = (w.__smokeResults[id] = []);
-    const button = document.querySelector(`button[data-call="${id}"]`);
-    if (!button) return;
-    const observer = new MutationObserver(() => {
-      const r = button.getAttribute('data-result');
-      if (r && r !== 'idle' && r !== 'running') seen.push(r);
-    });
-    observer.observe(button, { attributes: true, attributeFilter: ['data-result'] });
-    w.__smokeObservers[id] = observer;
-  }, callId);
+  await page.evaluate(inPage.recordResults, callId);
   return async () => {
-    const results = await page.evaluate((id) => (window as unknown as { __smokeResults?: Record<string, string[]> }).__smokeResults?.[id] ?? [], callId);
+    const results = await page.evaluate(inPage.recordedResults, callId);
     const button = page.locator(`button[data-call="${callId}"]`);
     const output = (await page.locator(`output[data-output-for="${callId}"]`).textContent()) ?? '';
     return { results, code: await button.getAttribute('data-error-code'), output };
@@ -67,28 +54,9 @@ async function showsRequest(popup: Page, timeoutMs: number): Promise<boolean> {
 
 /** Approve, then the outcome once the page has its result and a second one has had time to come. */
 async function approveAndRead(page: Page, popup: Page, read: () => Promise<CallOutcome>): Promise<CallOutcome> {
-  await approveWindow(popup);
-  await callResult(page, CALL).catch(() => null);
+  if (await approveWindow(popup)) await callResult(page, CALL).catch(() => null);
   await page.waitForTimeout(SETTLE_MS);
   return read();
-}
-
-/**
- * Leaves no window behind: one still open is closed, and a call still running is given its 4001, so the next check's
- * click is not ignored (the page ignores a click while its call runs).
- */
-async function closeLeftOver(page: Page, popup: Page | null): Promise<void> {
-  if (popup && !popup.isClosed()) await popup.close().catch(() => {});
-  if (await pending(page)) await callResult(page, CALL, CLOSE_4001_MAX_MS).catch(() => null);
-}
-
-/**
- * Before a check watches the page: every window an earlier check left open is closed, each 4001 awaited. A window
- * left open (it says "Approved") would be reused for the next request, not a new one opened.
- */
-async function clearWindows(page: Page): Promise<void> {
-  for (const other of page.context().pages()) if (other !== page) await closeLeftOver(page, other);
-  if (await pending(page)) await closeLeftOver(page, null);
 }
 
 type Mark = ReturnType<CheckContext['ledger']['mark']>;

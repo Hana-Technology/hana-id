@@ -15,7 +15,7 @@ import { sessionNonce } from '../src/session-crypto.ts';
 import { clearViewCaches, type ConfigView } from '../src/views.ts';
 import vectors from '../../../packages/core/test/vectors/home-v1.json';
 import { emailEnv, emailToken, withEmail } from './email-helpers.ts';
-import { GOOGLE_ISS, appHeaders, call, chain, google, newSessionKey, seedApp, sessionBody, staleMarkers, uid, type Chain, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, GOOGLE_ISS, appHeaders, call, chain, google, newSessionKey, seedApp, sessionBody, staleMarkers, uid, type Chain, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
 
 const AUTH = env.AUTH_ORIGIN!;
 const SHARED = 'shared-client.apps.googleusercontent.com';
@@ -721,7 +721,7 @@ describe('GET /v1/home/config', () => {
     expect(((await res.json()) as Record<string, unknown>).code).toBe('near_unavailable');
   });
 
-  it(`allows ${HOME_CONFIG_PER_IP_MINUTE} a minute per IP`, async () => {
+  it(`allows ${HOME_CONFIG_PER_IP_MINUTE} a minute per IP`, { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // The limit is per clock minute: start with room for all 61 requests, even on a loaded machine.
     await minuteHeadroom(25_000);
     const ip = '10.77.77.77';

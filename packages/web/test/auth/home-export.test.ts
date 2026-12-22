@@ -1095,11 +1095,16 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
       expect(h.withdrawals()).toHaveLength(1);
     });
 
-    it('a withdrawal failing, refused or never answering changes nothing on the page: the same screen, words and addresses', async () => {
+    it.each<[string, () => Promise<Response> | Response]>([
+      ['failing (503)', () => json(503, { error: 'x', code: 'home_directory_unavailable' })],
+      ['refused (429)', () => json(429, { error: 'x', code: 'rate_limited' })],
+      ['offline', () => Promise.reject(new Error('offline'))],
+      ['never answering', () => new Promise<Response>(() => {})],
+    ])('a withdrawal %s changes nothing on the page: the same screen, words and addresses', async (_name, failing) => {
       const w = want();
       const planted = vector(ROOT).accounts[0]!.stellar.address;
       const seen: string[] = [];
-      for (const withdraw of [undefined, () => json(503, { error: 'x', code: 'home_directory_unavailable' }), () => json(429, { error: 'x', code: 'rate_limited' }), () => Promise.reject(new Error('offline')), () => new Promise<Response>(() => {})]) {
+      for (const withdraw of [undefined, failing]) {
         resetDom();
         const h = start({ scopes: [mineScope({ addresses: [{ chain: 'stellar', address: planted }, { chain: 'evm', address: w.evm }] })], ...(withdraw ? { withdraw } : {}) });
         await h.toApp();
@@ -1114,7 +1119,7 @@ describe('D967: an address is hidden until the wallet is opened here; “Show my
         seen.push(document.body.textContent ?? '');
       }
       // Passport Home looks the same whatever the withdrawal's answer (and as before it existed: no word of it anywhere).
-      expect(new Set(seen).size).toBe(1);
+      expect(seen[1]).toBe(seen[0]);
       expect(seen[0]).not.toMatch(/fingerprint|withdraw/iu);
     });
   });

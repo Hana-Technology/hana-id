@@ -3,7 +3,7 @@
 // method and the code only.
 import type { IssuerApp, IssuerRpcClient } from '@hana-id/console-core';
 import { describe, expect, it } from 'vitest';
-import { ApiUnavailable, appById, appByKey, scopeHasEmailApp } from '../src/apps.ts';
+import { ApiUnavailable, appById, appByKey, isGoogleClient, scopeHasEmailApp } from '../src/apps.ts';
 import { env, harness, seedApp } from './helpers.ts';
 
 const APP: IssuerApp = { id: 'app_x', name: 'X', scopeId: 's1', active: true, emailOn: true, perMinute: 60, perDay: 1000, googleWebClientId: null };
@@ -12,6 +12,7 @@ const fake = (over: Partial<Record<keyof IssuerRpcClient, unknown>>): IssuerRpcC
     appByKey: async () => over.appByKey,
     appById: async () => over.appById,
     scopeHasEmailApp: async () => over.scopeHasEmailApp,
+    isGoogleClient: async () => over.isGoogleClient,
   }) as unknown as IssuerRpcClient;
 const reason = async (p: Promise<unknown>): Promise<string> => {
   const err = await p.then(
@@ -56,5 +57,18 @@ describe('the IssuerRpc client', () => {
     expect(await appById(env.API, app.id)).toMatchObject({ id: app.id, name: app.name });
     expect(await scopeHasEmailApp(env.API, app.scope)).toBe(true);
     expect(await appByKey(env.API, 'pk_test_1111111111111111111111111111111z')).toBeNull();
+  });
+
+  it('reads the one-wallet answers whole: absent is absent, half an answer is no answer', async () => {
+    const pk = 'pk_test_1111111111111111111111111111111a';
+    const oneWallet = { on: true, complete: false };
+    expect((await appByKey(fake({ appByKey: { ok: true, app: { ...APP, oneWallet } } }), pk))?.oneWallet).toEqual(oneWallet);
+    expect((await appByKey(fake({ appByKey: { ok: true, app: APP } }), pk))?.oneWallet).toBeUndefined();
+    for (const bad of [null, {}, { on: true }, { on: 'yes', complete: true }, { complete: true }]) {
+      expect(await reason(appByKey(fake({ appByKey: { ok: true, app: { ...APP, oneWallet: bad } } }), pk)), JSON.stringify(bad)).toBe('appByKey:malformed');
+    }
+    expect(await isGoogleClient(fake({ isGoogleClient: { ok: true, known: true } }), 'c')).toBe(true);
+    expect(await reason(isGoogleClient(fake({ isGoogleClient: { ok: true } }), 'c'))).toBe('isGoogleClient:malformed');
+    expect(await reason(isGoogleClient(undefined, 'c'))).toBe('isGoogleClient:unreachable');
   });
 });

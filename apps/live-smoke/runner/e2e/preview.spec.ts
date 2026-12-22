@@ -1,12 +1,12 @@
 // The preview checks end to end on the local e2e stack, with the preview switched on: E2E_ENV's auth origin is routed
 // to the preview build (LIVE_SMOKE_PREVIEW_UPSTREAM), and the chains' providers (`.test` names) are answered in the
-// browser context by core's scripted node. Nothing leaves the machine. Four runs: a pass on both chains, a provider's
-// 429, a policy that leaves a provider out, and a card that isn't the one expected.
+// browser context by core's scripted node. Nothing leaves the machine. Five runs: a pass on both chains, a provider's
+// 429, a policy that leaves a provider out, a card that isn't the one expected, and a plain send that isn't silent.
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Route } from '@playwright/test';
-import { type World, answer, world } from '../../../../packages/core/test/evm-preview/fake-node.ts';
+import { type Log, type World, answer, world } from '../../../../packages/core/test/evm-preview/fake-node.ts';
 import { routeLiveSmokePreview } from '../../../e2e/src/browser-routes.ts';
 import { E2E_ENV, LIVE_SMOKE_PREVIEW_UPSTREAM, PREVIEW_RPCS } from '../../../e2e/src/stack.ts';
 import { PLAIN_SEND_TO, WETH9, WETH9_DEPOSIT_SELECTOR } from '../../src/calls.ts';
@@ -32,6 +32,8 @@ const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLower
 interface Scenario {
   /** The deposit's world for the wallet `me`; default: 1 wei leaves, 1 WETH9 unit arrives, WETH9 logs its Deposit. */
   deposit?: (chainId: number, me: string) => World;
+  /** The plain send's world for the wallet `me`; default: 1 wei leaves, nothing else. */
+  plain?: (chainId: number, me: string) => World;
   /** A provider (origin) that answers this status to every POST. */
   refuse?: { origin: string; status: number };
   /** A provider (host) left out of `/approve`'s connect-src. */
@@ -49,6 +51,9 @@ const plainWorld = (chainId: number): World => world({ chainId, before: { native
 
 /** keccak-256 of `Deposit(address,uint256)`, WETH9's event (copied: only the approval window may import the preview module). */
 const DEPOSIT_TOPIC = '0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c';
+
+/** keccak-256 of `Transfer(address,address,uint256)`. */
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 let scenario: Scenario = {};
 
@@ -80,7 +85,7 @@ const launch: Launch = async (engine, dir, options) => {
       const chainId = chainOf(origin) as number;
       if (!wallet) throw new Error('the scripted providers need the signed-in wallet');
       const me = wallet;
-      const w = body.includes(WETH9_DEPOSIT_SELECTOR.slice(2)) ? (scenario.deposit ?? depositWorld)(chainId, me) : body.toLowerCase().includes(PLAIN_SEND_TO.slice(2).toLowerCase()) ? plainWorld(chainId) : selfWorld(chainId);
+      const w = body.includes(WETH9_DEPOSIT_SELECTOR.slice(2)) ? (scenario.deposit ?? depositWorld)(chainId, me) : body.toLowerCase().includes(PLAIN_SEND_TO.slice(2).toLowerCase()) ? (scenario.plain ?? plainWorld)(chainId, me) : selfWorld(chainId);
       await route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(answer(w, body)) }).catch(() => undefined);
     },
   );
@@ -112,6 +117,7 @@ async function run(ids: string[], s: Scenario): Promise<{ verdicts: Record<strin
       return r;
     },
     pageUrl: `${server.origin}/`,
+    pageServerId: server.id,
     profileDirOf: (engine) => profileDir(profiles, engine),
     budget,
     launch,
@@ -132,6 +138,10 @@ test('a pass on both chains: the deposit’s card (the coin leaving, an unlisted
   const { verdicts, budget, log } = await run(ids, {});
   test.info().annotations.push({ type: 'window', description: log.filter((l) => / slot /u.test(l)).join('\n') });
   expect(verdicts, log.join('\n')).toEqual(Object.fromEntries(ids.map((id) => [id, { kind: 'passed' }])));
+  // What the watcher in the window recorded, on both chains: both cards awaited through their loading, the plain send quiet.
+  for (const chain of ['84532', '11155111']) {
+    expect(log.filter((l) => l.includes(`${chain}: slot `)).map((l) => / slot ([^;]+);/u.exec(l)?.[1])).toEqual(['loading → result', 'none', 'loading → result']);
+  }
   expect(budget.overCap()).toEqual([]);
   for (const h of origins.previewHosts['84532'] ?? []) expect(budget.spentOf(h)).toBeGreaterThan(0);
 });
@@ -158,4 +168,14 @@ test('a card that isn’t the expected one (WETH9 logs its Deposit but its balan
   expect(v, log.join('\n')).toMatchObject({ kind: 'ours' });
   expect((v as { reason: string }).reason).toMatch(/^expected .*providers: base\.e2e-preview\.test \d+× \[200\]/u);
   expect(signIns.n).toBe(1);
+});
+
+test('a plain send the window can’t vouch for (a token log it can’t read): the amber line is seen and the check is ours, as on Sepolia in the first live run', async () => {
+  const token = '0x00000000000000000000000000000000000abcde';
+  const transfer = (me: string): Log => ({ address: token, topics: [TRANSFER_TOPIC, `0x${word(me)}`, `0x${word(PLAIN_SEND_TO)}`], data: `0x${word(1n)}` });
+  const plain = (chainId: number, me: string): World => ({ ...plainWorld(chainId), unreadable: new Set([token]), user: { kind: 'ok', gasUsed: 21_000n, logs: [transfer(me)] } });
+  const { verdicts, log } = await run(['plain-send-11155111'], { plain });
+  const v = verdicts['plain-send-11155111'];
+  expect(v, log.join('\n')).toMatchObject({ kind: 'ours' });
+  expect((v as { reason: string }).reason).toContain('a preview line showed (slot none → not-tried, lines warning not-tried)');
 });

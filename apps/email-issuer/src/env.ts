@@ -7,7 +7,7 @@ import type { Outbox } from './outbox.ts';
 import type { RateLimiter } from './rate-limiter.ts';
 
 export interface Env {
-  /** The issuer's own D1: email_issuance, email_hints, email_suppressions, email_admin_audit, user_emails, user_email_apps (D269). */
+  /** The issuer's own D1: email_issuance, email_hints, email_suppressions, email_admin_audit, user_emails, user_email_apps (D269), google_addresses, wallet_marks (one-wallet.ts). */
   DB: D1Database;
   /**
    * The API Worker's read-only `IssuerRpc` entrypoint (D434): `pk` or app id → the app's issuer view (scope, status,

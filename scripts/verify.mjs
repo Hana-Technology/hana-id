@@ -104,7 +104,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A change to these runs everything, as CI_FILES do in CI: they decide what runs (and, for vitest-retry.mjs, how every
  * vitest suite retries under verify, D985). No package counts as reading them: every vitest config names
  * vitest-retry.mjs, and a change elsewhere in scripts/ must not run every package for that. */
-export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
+export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-slow.mjs', 'scripts/vitest-slow.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
 /** Playwright's reporters under verify: the list for the log, its JSON report (the tests that passed only on their
  * retry, the failed ones), and scripts/playwright-tests.mjs, which writes each attempt as it ends, so a run that is
  * stopped still says what failed (D985). The path is from apps/e2e, where `pnpm run e2e` runs Playwright. */
@@ -621,7 +621,7 @@ export function sandboxBinaries(root = ROOT) {
 
 /** The stack's ports are its base plus these (apps/e2e/src/ports.ts `portsFrom`; scripts/test/verify.test.ts keeps
  * the two equal). */
-export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 10, 11, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
+export const STACK_PORT_OFFSETS = Object.freeze([0, 1, 2, 3, 4, 10, 11, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
 /** A stack's span: base … base + 50. */
 export const STACK_SPAN = Math.max(...STACK_PORT_OFFSETS) + 1;
 /** The distance between the stacks of one run: more than a stack's span, so they never meet. */

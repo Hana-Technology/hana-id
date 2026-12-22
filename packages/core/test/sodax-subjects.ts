@@ -170,6 +170,15 @@ export function stellarSwapWith(c: Captured, change: (intent: Intent) => Intent)
 }
 
 /**
+ * A swap capture's subject with its minimum output raised far above any floor (the captures' minimums are a million
+ * units of the output, next to nothing in an 18-decimal token): for a case that is about something else than the floor.
+ */
+export const fairSubjectOf = (c: Captured): ApprovalSubject => {
+  const fair = (i: Intent): Intent => ({ ...i, minOutputAmount: 10n ** 30n });
+  return c.chain === 'stellar' ? stellarSubject([stellarSwapWith(c, fair)]) : evmSubject(baseSwapWith(c, fair), CAPTURED_CHAIN_IDS[c.chain]);
+};
+
+/**
  * Sodax's single partner fee entry, as `createIntentFeeData` encodes it: `uint8(1) ‖ abi.encode(uint256 fee, address
  * receiver)`, 65 bytes. `type` and `receiverWord` replace the type byte and the receiver's whole 32-byte word (tests).
  */

@@ -337,9 +337,12 @@ describe('switch on: a fault while building the line shows the refusal, never th
 
 describe('switch on: the automatic-approvals window is not touched (piece 5’s)', () => {
   it('no line at any place; its windows and answered screens as the golden file has them', () => {
-    const on = { ...queueWindows({ queueLine: true }), ...answeredScreens({ queueLine: true }) };
-    for (const [name, html] of Object.entries(on)) {
-      if (!name.startsWith('consent @ ') && !name.startsWith('answered: automatic approvals')) continue;
+    // Only this window's own (the other fixtures' windows are drawn above, one test each).
+    const windows = queueWindows({ queueLine: true }, 'consent');
+    expect(Object.keys(windows)).toEqual(PLACES.map((p) => placeName('consent', p)));
+    const answered = Object.entries(answeredScreens({ queueLine: true })).filter(([name]) => name.startsWith('answered: automatic approvals'));
+    expect(answered).toHaveLength(PLACES.length * 2);
+    for (const [name, html] of [...Object.entries(windows), ...answered]) {
       expect(html, name).not.toContain('queue-line');
       matchesGolden(name, html);
     }

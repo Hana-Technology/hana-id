@@ -316,6 +316,8 @@ export interface DemoSodaxView {
     /** The partner fee, part of what is sent. */
     readonly fee: bigint | null;
   } | null;
+  /** The first address the call names as paid or credited that isn't the user's own; null when there is none to name. */
+  readonly paysOther: string | null;
 }
 
 /** A spender of the signer's own (SummaryContext.ownSpender). */
@@ -2936,7 +2938,8 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary): App
 /**
  * A Sodax swap or bridge in the mainnet demo: what goes in, what comes out, and at most one warning. The receiver is
  * named only when it isn't the user's own wallet ("They get", and the red line with it whole) or when the window can't
- * tell. A call it can't read in full keeps the generic reading and its red "can't check" line, above what goes in.
+ * tell. A call it can't read in full keeps the generic reading and its red "can't check" line, above what goes in;
+ * when it still names someone else, the red line says that instead, with that address whole.
  */
 function demoSodaxSummary(v: DemoSodaxView, generic: ApprovalSummary): ApprovalSummary {
   const row = (direction: SummaryMovement['direction'], chain: SummaryMovement['chain'], a: DemoSodaxAmount, extra: Partial<SummaryMovement> = {}): SummaryMovement => ({
@@ -2954,15 +2957,16 @@ function demoSodaxSummary(v: DemoSodaxView, generic: ApprovalSummary): ApprovalS
   const takes = v.sends.map((a) => ({ token: a.token, units: a.amount }));
   const { movements: _m, programRow, ...base } = generic;
   const r = v.route;
-  if (!r) return { ...base, ...(programRow === undefined ? {} : { programRow }), movements: sends, takes };
+  const goes = (address: string): SummaryText => [' It goes to ', code(address, 'to'), '.'];
+  const someoneElse = (address: string): SummaryWarning => ({ level: 'danger', code: 'pays_someone_else', text: [PAYS_SOMEONE_ELSE_TEXT, ...goes(address)], short: [PAYS_SOMEONE_ELSE_TEXT], spoken: [PAYS_SOMEONE_ELSE_TEXT] });
+  if (!r) return { ...base, ...(programRow === undefined ? {} : { programRow }), ...(v.paysOther === null ? {} : { warnings: [someoneElse(v.paysOther)] }), movements: sends, takes };
   const mine = r.receiverIs === 'user';
-  const goes: SummaryText = [' It goes to ', code(r.receiver, 'to'), '.'];
   const [first] = v.sends;
   const high = first !== undefined && r.fee !== null && r.fee * 100n > first.amount && r.fee < first.amount ? feePercent(r.fee, first.amount) : null;
   const warnings: SummaryWarning[] = !mine
     ? r.receiverIs === 'someone_else'
-      ? [{ level: 'danger', code: 'pays_someone_else', text: [PAYS_SOMEONE_ELSE_TEXT, ...goes], short: [PAYS_SOMEONE_ELSE_TEXT], spoken: [PAYS_SOMEONE_ELSE_TEXT] }]
-      : [{ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT, ...goes], short: [RECEIVER_UNCHECKED_TEXT], spoken: [RECEIVER_UNCHECKED_TEXT] }]
+      ? [someoneElse(r.receiver)]
+      : [{ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT, ...goes(r.receiver)], short: [RECEIVER_UNCHECKED_TEXT], spoken: [RECEIVER_UNCHECKED_TEXT] }]
     : high !== null
       ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(high)] }]
       : [];

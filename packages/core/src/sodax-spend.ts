@@ -1,7 +1,8 @@
-// What a call to one of Sodax's own contracts takes from the signer: which asset and how much, nothing else. The staff
-// mainnet demo (mainnet-demo.ts) values a Sodax swap or bridge with it against its limit per transaction. The demo
-// trusts the Sodax SDK for the rest of the call: who is paid, what comes out, a minimum, a deadline, a partner fee are
-// not checked here (the full readers, sodax-deposit.ts and the two Sonic ones, still read them for the window to show).
+// What a call to one of Sodax's own contracts takes from the signer: which asset and how much, and who it names as paid
+// (sodax-payees.ts, for the window only). The staff mainnet demo (mainnet-demo.ts) values a Sodax swap or bridge with it
+// against its limit per transaction. The demo trusts the Sodax SDK for the rest of the call: who is paid, what comes out,
+// a minimum, a deadline, a partner fee are not checked here (the full readers, sodax-deposit.ts and the two Sonic ones,
+// still read them for the window to show).
 //
 // Pure: signed bytes, the signing address and the caller's listing. `unread` (with the full readers' reasons and words)
 // when the asset or the amount can't be read, or the asset isn't listed. Never throws. The caller has checked that the
@@ -9,12 +10,13 @@
 //
 // SECURITY: it reads what leaves the signer's own address. What the call does with something already in the user's own
 // Sodax wallet (the hub wallet of a deposit, the router wallet on Sonic) is not counted.
-import { type AbiType, type AbiValue, decodeAbiParameters, parseFunctionSignature } from './decode/abi.ts';
+import { parseFunctionSignature } from './decode/abi.ts';
 import type { DecodedEvmTx } from './decode/evm.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
 import { from0xHex } from './bytes.ts';
 import { SODAX_BRIDGE_VAULTS, SODAX_NETWORKS, type SodaxNetwork } from './sodax-networks.ts';
 import { SODAX_HUB_ASSETS } from './sodax-hub-assets.ts';
+import { INTENT_DATA_FEE, type SodaxPayee, depositPayees, feeEntryOf, hubCallPayees, intentEntries, intentPayees } from './sodax-payees.ts';
 import {
   SODAX_CREATE_INTENT,
   type SodaxAssetListing,
@@ -43,6 +45,8 @@ export interface SodaxSpend<A extends SodaxListedAsset = SodaxListedAsset> {
   readonly amount: bigint;
   /** The network's coin sent beside a token, in its smallest unit (0n when none, or when the asset is that coin). */
   readonly extraNativeValue: bigint;
+  /** Everyone the call names as paid or credited, as far as it can be read. For the window: it refuses nothing. */
+  readonly pays: readonly SodaxPayee[];
 }
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
@@ -51,8 +55,8 @@ const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase(
 /** A deposit on an EVM network's asset manager: exactly `transfer(token, to, amount, data)`. */
 export function sodaxEvmDepositSpend<A extends SodaxListedAsset>(tx: DecodedEvmTx, chainId: number, listing: SodaxAssetListing<A, A>): SodaxSpend<A> | SodaxUnread {
   return reading(() => {
-    const { asset, native, token, amount, extraNativeValue } = evmDepositSpend(tx, chainId, listing);
-    return { kind: 'spend', asset, token: native ? null : token, amount, extraNativeValue };
+    const { asset, native, token, amount, extraNativeValue, to, data } = evmDepositSpend(tx, chainId, listing);
+    return { kind: 'spend', asset, token: native ? null : token, amount, extraNativeValue, pays: depositPayees(to, data, { amount, decimals: asset.decimals }) };
   });
 }
 
@@ -65,9 +69,9 @@ export function sodaxStellarDepositSpend<A extends SodaxListedAsset>(tx: Stellar
     const op = tx.operations[index];
     if (!op || op.type !== 'invokeHostFunction' || op.hostFunction.type !== 'invokeContract') return unknownCall('a Sodax call other than a deposit');
     const call = op.hostFunction;
-    const { asset, contract, amount } = stellarDepositSpend(call, signer, listing);
+    const { asset, contract, amount, to, data } = stellarDepositSpend(call, signer, listing);
     checkDepositAuth(op.auth, call, contract, signer, call.contract, amount);
-    return { kind: 'spend', asset, token: contract === listing.stellar.native.assetContract ? null : contract, amount, extraNativeValue: 0n };
+    return { kind: 'spend', asset, token: contract === listing.stellar.native.assetContract ? null : contract, amount, extraNativeValue: 0n, pays: depositPayees(to, data, { amount, decimals: asset.decimals }) };
   });
 }
 
@@ -83,9 +87,10 @@ export function sodaxSonicIntentSpend<H extends SodaxListedAsset>(tx: DecodedEvm
     const relayId = uintOf(items[9]);
     const toNetwork = SODAX_NETWORKS.find((n) => BigInt(n.relayChainId) === relayId) ?? null;
     // S goes with the transaction, so its value is exactly what leaves.
-    if (eq(token, ZERO_ADDRESS)) return { kind: 'spend', asset: hub.native, token: null, amount: tx.value, extraNativeValue: 0n, toNetwork };
+    if (eq(token, ZERO_ADDRESS)) return { kind: 'spend', asset: hub.native, token: null, amount: tx.value, extraNativeValue: 0n, toNetwork, pays: intentPayees(items, { amount: tx.value, decimals: hub.native.decimals }) };
     const asset = tokenOf(ownTokens(hub), token);
-    return { kind: 'spend', asset, token, amount: uintOf(items[4]) + intentFee(from0xHex(bytesOf(items[13]))), extraNativeValue: tx.value, toNetwork };
+    const amount = uintOf(items[4]) + intentFee(from0xHex(bytesOf(items[13])));
+    return { kind: 'spend', asset, token, amount, extraNativeValue: tx.value, toNetwork, pays: intentPayees(items, { amount, decimals: asset.decimals }) };
   });
 }
 
@@ -117,7 +122,8 @@ export function sodaxSonicRouteSpend<H extends SodaxListedAsset>(tx: DecodedEvmT
     if (!first) return unknownCall('a bridge of nothing');
     if (!pulls.every((p) => eq(p.token, first.token))) return unknownCall('a bridge that takes more than one token');
     const data = tx.data.toLowerCase();
-    return { kind: 'spend', token: first.token, asset: first.asset, amount: pulls.reduce((sum, p) => sum + p.amount, 0n), extraNativeValue: tx.value, toHeldNetwork: SOLANA_SUI_HUB_ASSETS.some((a) => data.includes(a)) };
+    const amount = pulls.reduce((sum, p) => sum + p.amount, 0n);
+    return { kind: 'spend', token: first.token, asset: first.asset, amount, extraNativeValue: tx.value, pays: hubCallPayees(calls.items, { amount, decimals: first.asset.decimals }), toHeldNetwork: SOLANA_SUI_HUB_ASSETS.some((a) => data.includes(a)) };
   });
 }
 
@@ -129,35 +135,14 @@ const SOLANA_SUI_HUB_ASSETS: readonly string[] = Object.freeze(
 /** `tokens` only as the listing's own member: inherited, it lists none. */
 const ownTokens = <H extends SodaxListedAsset>(hub: SodaxHubListing<H>): SodaxHubListing<H>['tokens'] => (Object.hasOwn(hub, 'tokens') ? hub.tokens : {});
 
-// An intent's `data` (IntentDataLib): empty, or a type byte and its bytes. Only a fee entry adds to what is taken.
-const INTENT_DATA_ARRAY = 0;
-const INTENT_DATA_FEE = 1;
-const ABI_FEE: readonly AbiType[] = parseFunctionSignature('f(uint256,address)').params;
-const ABI_ENTRIES: readonly AbiType[] = parseFunctionSignature('f(((uint8,bytes)[]))').params;
-
-/** The partner fee the intents contract takes on top of the input: the fee entry's, or 0 without one. */
-function intentFee(data: Uint8Array): bigint {
-  if (data.length === 0) return 0n;
-  if (data[0] === INTENT_DATA_FEE) return feeOf(data.subarray(1));
-  if (data[0] !== INTENT_DATA_ARRAY) return 0n;
-  const entries = decoded(ABI_ENTRIES, data.subarray(1))[0];
-  const list = entries?.kind === 'tuple' ? entries.items[0] : undefined;
-  if (!list || list.kind !== 'array') return unknownCall('a swap whose fee can’t be read');
-  // The contract takes the first fee entry that isn't all zero. The largest is never below it.
-  return list.items.reduce((most, e) => {
-    if (e.kind !== 'tuple') return unknownCall('a swap whose fee can’t be read');
-    if (uintOf(e.items[0]) !== BigInt(INTENT_DATA_FEE)) return most;
-    const fee = feeOf(from0xHex(bytesOf(e.items[1])));
-    return fee > most ? fee : most;
-  }, 0n);
-}
-
-const feeOf = (data: Uint8Array): bigint => uintOf(decoded(ABI_FEE, data)[0]);
-
-function decoded(types: readonly AbiType[], data: Uint8Array): AbiValue[] {
-  try {
-    return decodeAbiParameters(types, data);
-  } catch {
-    return unknownCall('a swap whose fee can’t be read');
-  }
-}
+/**
+ * The partner fee the intents contract takes on top of the input: a fee entry's, or 0 without one. The contract takes
+ * the first fee entry that isn't all zero; the largest is never below it.
+ */
+const intentFee = (data: Uint8Array): bigint =>
+  intentEntries(data)
+    .filter((e) => e.type === INTENT_DATA_FEE)
+    .reduce((most, e) => {
+      const { amount } = feeEntryOf(e.data);
+      return amount > most ? amount : most;
+    }, 0n);

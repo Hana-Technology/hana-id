@@ -47,6 +47,7 @@ import { KNOWN_TOKENS, KNOWN_TOKENS_AWAITING_TECH_LEAD, type KnownTokenEntry } f
 import { SODAX_HUB_DESTINATION, SODAX_NETWORKS, SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
+import type { SodaxPayee } from './sodax-payees.ts';
 import { type SodaxSpend, sodaxEvmDepositSpend, sodaxSonicIntentSpend, sodaxSonicRouteSpend, sodaxStellarDepositSpend } from './sodax-spend.ts';
 import { SODAX_SONIC_BRIDGE_TOKENS, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
@@ -538,6 +539,8 @@ export interface DemoSodaxCall {
   /** The network's coin sent beside a token, if any. */
   readonly alsoSends: { readonly symbol: string; readonly decimals: number; readonly amount: bigint } | null;
   readonly route: SodaxRoute | { readonly bridge: DemoBridge } | null;
+  /** Everyone the call names as paid or credited, as far as it can be read, whether or not `route` is. */
+  readonly pays: readonly SodaxPayee[];
 }
 
 export type DemoAssessment =
@@ -798,9 +801,9 @@ function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepo
  * reading, for the window only: one that can't be read leaves the route unknown and refuses nothing.
  */
 function sodaxCall<A extends DemoAsset>(ctx: BridgeContext, spend: SodaxSpend<A>, native: DemoAsset, value: Valuer, read: DemoSodaxCall['route']): DemoMovement[] {
-  const { asset, token, amount, extraNativeValue } = spend;
+  const { asset, token, amount, extraNativeValue, pays } = spend;
   const alsoSends = extraNativeValue > 0n ? { symbol: native.symbol, decimals: native.decimals, amount: extraNativeValue } : null;
-  ctx.sodax = { symbol: asset.symbol, decimals: asset.decimals, token, amount, alsoSends, route: read };
+  ctx.sodax = { symbol: asset.symbol, decimals: asset.decimals, token, amount, alsoSends, route: read, pays };
   if (read) ctx.found = demoRoute(read);
   const out: DemoMovement[] = [{ what: 'deposit', symbol: asset.symbol, amount, usdMicros: value(amount, asset) }];
   if (extraNativeValue > 0n) out.push({ what: 'send', symbol: native.symbol, amount: extraNativeValue, usdMicros: value(extraNativeValue, native) });
@@ -1239,14 +1242,30 @@ function tokensOn(name: string): { readonly token: string | null; readonly asset
 /**
  * An accepted request's Sodax call as the window's card needs it, or null when it has none. `signer` is the request's
  * address. Whether the receiver is the user's own wallet is compared here with `signer` and `own`: `'unknown'` when the
- * window holds no address of the user's on that network. A part that can't be named leaves the whole route out.
+ * window holds no address of the user's on that network. A part that can't be named leaves the whole route out;
+ * `paysOther` still says whom else the call names (its Sodax wallet, its creator, its refund), if anyone.
  */
 export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAddresses | null): DemoSodaxView | null {
   if (!a.ok || !a.sodax || (a.network.chain !== 'evm' && a.network.chain !== 'stellar')) return null;
   const family = a.network.chain;
-  const { symbol, decimals, token, amount, alsoSends, route } = a.sodax;
+  const { symbol, decimals, token, amount, alsoSends, route, pays } = a.sodax;
   const sends = [{ symbol, decimals, token, amount }, ...(alsoSends ? [{ ...alsoSends, token: null }] : [])];
-  const only: DemoSodaxView = { chain: family, sends, route: null };
+  const ownOn = (kind: 'evm' | 'stellar' | 'solana' | 'sui'): string | undefined => (kind === family ? signer : own?.[kind]);
+  const same = (kind: string, x: string, y: string): boolean => (kind === 'evm' || kind === 'hub' ? eq(x, y) : x === y);
+  // On Sonic the user's own are their address and their Sodax wallets there, one per network they sign on.
+  const onHub = (): string[] => {
+    const evm = ownOn('evm');
+    const wallets = SODAX_NETWORKS.flatMap((n) => {
+      const mine = ownOn(n.kind);
+      return mine === undefined ? [] : [sodaxHubWalletOf(n.id, mine)];
+    });
+    return evm === undefined ? wallets : [evm, sodaxSonicRouterWallet(evm), ...wallets];
+  };
+  const stranger = pays.find((p) => {
+    const mine = p.at === 'hub' ? (ownOn('evm') === undefined ? [] : onHub()) : [ownOn(p.at)].filter((x) => x !== undefined);
+    return mine.length > 0 && !mine.some((x) => same(p.at, x, p.address));
+  });
+  const only: DemoSodaxView = { chain: family, sends, route: null, paysOther: stranger?.address ?? null };
   if (!route) return only;
   const { toChain, recipient } = 'swap' in route ? route.swap : route.bridge;
   const kind = toChain === SODAX_HUB_DESTINATION.name ? 'evm' : SODAX_NETWORKS.find((n) => n.name === toChain)?.kind;
@@ -1254,7 +1273,10 @@ export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAdd
     'bridge' in route ? asset.symbol === route.bridge.symbol : 'outputToken' in route.swap ? eq(t ?? ZERO_TOKEN, route.swap.outputToken) : asset.sodaxHubAsset !== undefined && eq(asset.sodaxHubAsset, route.swap.outputHubAsset),
   );
   if (kind === undefined || !out) return only;
-  const mine = kind === family ? signer : own?.[kind];
+  const mine = ownOn(kind);
+  const receiverIs = mine === undefined ? 'unknown' : same(kind, mine, recipient) ? 'user' : 'someone_else';
+  // Someone else named anywhere else in the call: never a card that says the user gets it.
+  if (receiverIs !== 'someone_else' && stranger) return only;
   const from = family === 'stellar' ? 'Stellar' : MAINNET_DEMO_WITH_SONIC.evm[(a.network as { chainId: number }).chainId]?.name;
   // A bridge delivers exactly what it takes, in the token's units on each network.
   const got = 'swap' in route ? route.swap.minOutputAmount : (amount * 10n ** BigInt(out.asset.decimals)) / 10n ** BigInt(decimals);
@@ -1266,7 +1288,7 @@ export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAdd
       network: toChain === from ? null : toChain,
       gets: { symbol: out.asset.symbol, decimals: out.asset.decimals, token: out.token, amount: got, atLeast: 'swap' in route },
       receiver: recipient,
-      receiverIs: mine === undefined ? 'unknown' : (kind === 'evm' ? eq(mine, recipient) : mine === recipient) ? 'user' : 'someone_else',
+      receiverIs,
       fee: 'swap' in route ? (route.swap.fee?.amount ?? null) : null,
     },
   };

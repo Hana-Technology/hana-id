@@ -1622,3 +1622,5 @@ export { SODAX_CREATE_INTENT, addressOf, bytesOf, checkSwapDestination, checkSwa
 
 // Core-internal, as above. checkDepositAuth stays part of what a Stellar deposit takes.
 export { checkDepositAuth, evmDepositSpend, stellarDepositSpend };
+// And with the reader of whom one names (sodax-payees.ts).
+export { ERC20_TRANSFER, HUB_CALLS, SODAX_SPOKE_TRANSFER, ownRecipient };

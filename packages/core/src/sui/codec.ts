@@ -54,7 +54,8 @@ import { fail } from '../decode/errors.ts';
  */
 export const SUI_TESTNET_CHAIN_IDENTIFIER = '69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD';
 
-/** Journear's size cap for a Sui transaction in phase 1 (Sui's own is 128 KiB; a plain send is a few hundred bytes). */
+// Set in Sui phase 1.
+/** Journear's size cap for a Sui transaction (Sui's own is 128 KiB; a plain send is a few hundred bytes). */
 export const SUI_MAX_TRANSACTION_BYTES = 16 * 1024;
 /** The most gas payment entries a plain send may have (Sui allows 256; each coin is checked on the request's network before any popup). */
 export const SUI_MAX_GAS_COINS = 32;
@@ -558,7 +559,8 @@ export function suiCoinReservationId(owner: string, chainIdentifier: string): st
 
 const fromHexAddress = (a: string): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => parseInt(a.slice(2 + 2 * i, 4 + 2 * i), 16));
 
-/** Why phase 1 refuses a Sui transaction (stable, the vault's error `reason`). */
+// Sui phase 1.
+/** Why the plain-send rule refuses a Sui transaction (stable, the vault's error `reason`); a token send has its own reasons. */
 export type SuiRefusalReason =
   | 'sui_other_sender'
   | 'sui_sponsored'
@@ -616,8 +618,9 @@ const SUI_OTHER_NETWORK_WORDS: Readonly<Record<SuiCheckNetwork, string>> = Objec
   mainnet: 'This is for another Sui network',
 });
 
+// Plan piece M3c.
 /**
- * A refusal in the words for the request's network (M3c): SUI_REFUSALS are testnet's; on mainnet the one sentence that
+ * A refusal in the words for the request's network: SUI_REFUSALS are testnet's; on mainnet the one sentence that
  * names a network is mainnet's own.
  */
 export function suiRefusal(reason: SuiRefusalReason, network: SuiCheckNetwork): SuiRefusal {
@@ -655,16 +658,17 @@ export interface SuiGas {
  */
 export const SUI_EMPTY_PAYMENT_MAX_EPOCHS = 1n;
 
+// `coins` is phase 1's, `coins_or_balance` phase 3's; `network` is plan piece M3c, mainnet's rule M3e.
 /**
  * The sender, sponsor, gas and network rules every Sui transaction the vault signs meets, in this order (their reasons
  * come before any rule about the commands): sent from `me`, its fee paid by `me`, from at most SUI_MAX_GAS_COINS entries
  * of its own coins and at most one reservation of its own SUI balance on `network`, and an expiration that names a
- * chain names `network`'s. `payment` says whether an empty payment may stand: never for a plain SUI send (`coins`,
- * phase 1: `tx.build` never makes one), and for a token send (`coins_or_balance`, phase 3) only with a `ValidDuring` or
+ * chain names `network`'s. `payment` says whether an empty payment may stand: never for a plain SUI send (`coins`:
+ * `tx.build` never makes one), and for a token send (`coins_or_balance`) only with a `ValidDuring` or
  * `Validity` expiration, which names its network (`network`'s, checked just before) in the signed bytes: the fee then
  * comes from the user's SUI address balance, as Sui's own builder does it when that balance covers the budget.
- * `network` (M3c) is required: the approved request's, never a default. The other network's reservation or chain is
- * `sui_other_network`. On mainnet (M3e) a payment that is only a reservation (no coin object to spend) also needs the
+ * `network` is required: the approved request's, never a default. The other network's reservation or chain is
+ * `sui_other_network`. On mainnet a payment that is only a reservation (no coin object to spend) also needs the
  * empty payment's bounded, chain-naming expiration (`sui_no_gas_payment` otherwise), so its replay safety never rests
  * on Sui deduplicating the digest within the reservation's epochs.
  */
@@ -710,8 +714,9 @@ export function suiGasRule(tx: SuiTransactionData, me: string, payment: 'coins' 
   return { ok: true, gasCoins, reservation };
 }
 
+// Sui phase 1.
 /**
- * Phase 1's rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address) on `network`
+ * The plain-send rule: the transaction is exactly a plain SUI send from `me` (a canonical Sui address) on `network`
  * (required; suiGasRule), or the reason it isn't. The transaction must already have decoded (decodeSuiTransactionData).
  * Pure: the same answer in the vault and the approval window.
  */

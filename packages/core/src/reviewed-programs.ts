@@ -35,21 +35,23 @@ import { SODAX_SOLANA, SODAX_SUI, SODAX_NETWORKS, SODAX_USDC_VAULT_MEMBERS, type
 import { REVIEWED_SODAX_LISTING, REVIEWED_SODAX_SOLANA_PAYOUTS, type ReviewedSodaxAsset, SODAX_HUB_ASSETS, type SodaxHubAsset } from './sodax-hub-assets.ts';
 import type { ContractChain } from './verified-contracts.ts';
 
+// The one person who signs a program review (the review procedure's "Who"): the Tech Lead. No one else signs, and an
+// agent never does.
 /**
- * The one person who signs a program review (the review procedure's "Who"): the Tech Lead. No one else signs, and an
- * agent never does.
+ * The name a signed program review carries.
  */
 export const PROGRAM_SIGNER = 'Ting Tze Chuen' as const;
 export type ProgramSigner = typeof PROGRAM_SIGNER;
 
-/** The signed record of one reviewed call (the review procedure's step 3). */
+// The review procedure's step 3.
+/** The signed record of one reviewed call. */
 export interface ProgramReview {
-  /** Gathered or checked the evidence, read every source from its link, wrote or approved the note, and signs. */
+  // Gathered or checked the evidence, read every source from its link, wrote or approved the note, and signs.
+  /** Who signed the review: PROGRAM_SIGNER. */
   readonly signer: ProgramSigner;
-  /**
-   * An independent agent's re-read of the sources, in a few words (what it re-read and where its report is): an extra
-   * check, never a signature. Optional; when present, a non-empty string. A record never names a second person.
-   */
+  // An independent agent's re-read of the sources, in a few words (what it re-read and where its report is): an extra
+  // check, never a signature. A record never names a second person.
+  /** A note on a second reading of the sources, never a signature. Optional; when present, a non-empty string. */
   readonly agentRecheck?: string;
   /** ISO date of the reads. */
   readonly date: string;
@@ -63,14 +65,16 @@ export interface ProgramReview {
   readonly entry: string;
   readonly program: string;
   readonly code: readonly string[];
+  // Plan piece D.
   /**
-   * A swap entry's review of the partner fee (piece D): the intents implementation and its runtime code hash the signer
+   * A swap entry's review of the partner fee: the intents implementation and its runtime code hash the signer
    * read the fee lines from. The "Fee" row shows only when this is exactly SODAX_FEE_READING's; absent, or
    * different (Journear re-read another implementation since), and a swap with a fee stays red.
    */
   readonly fees?: { readonly implementation: string; readonly implementationCodeHash: string };
 }
 
+// The new code is read by the Tech Lead.
 /**
  * The code Journear read the partner fee from: Sodax's intents contract on
  * Sonic, the implementation behind its proxy, read from its source as verified on Sonicscan (exact match). What the
@@ -87,7 +91,7 @@ export interface ProgramReview {
  *   an unknown type byte is ignored by the contract (getData returns no fee, 84): the reader refuses it.
  * Any change of the implementation or its code (the upgrade watch, scripts/check-reviewed-programs.ts) means this no
  * longer describes what runs: the record and this pin must change together, and a review's `fees` must name the new
- * pin, so the row stays off until the Tech Lead has read the new code.
+ * pin, so the row stays off until the new code has been read.
  */
 export const SODAX_FEE_READING = Object.freeze({
   /** The upgrade watch's record of the program (scripts/lib/reviewed-programs-record.ts). */
@@ -154,7 +158,7 @@ export const SODAX_SONIC_INTENT_READING = Object.freeze({
     'IntentDataLib.sol': 'cb90a33a4a4c8ba67ca344a98f8a60678baeb3dfdb5d5013812635ee9dfc2fb3',
     'AddressLib.sol': '13a9064c046d3f3ada662a17cdae341b36078470e1af5190146b446815eddc7c',
   }),
-  /** The lines above, by file, as `first-last` (one line: `n-n`). */
+  /** The source lines the reading rests on, by file, as `first-last` (one line: `n-n`). */
   lines: Object.freeze({
     'AddressLib.sol': Object.freeze({ toAddress: '5-16', exactlyTwentyBytes: '6-6' }),
     'IntentDataLib.sol': Object.freeze({ getDataOfEmptyData: '58-61' }),
@@ -192,10 +196,11 @@ export const PROGRAM_REVIEW_NOTES: Readonly<Record<string, string>> = Object.fre
 
 // S5 is docs/security.md open issue (u). Every route to a network needs that network's own entry live too
 // (`destinationCovered`), so S5 on Ethereum's entries holds every route to Ethereum as well.
+// M5f is the plan piece of that name.
 /**
  * An open question an entry waits on: S1, what happens to a swap that expires unfilled; S5, Ethereum's own asset
  * manager build, whose delivery calls a receiving contract's `hook(token, amount, data)` when the delivery carries data;
- * M5f, the vault and window part of a Sui deposit (piece M5f: the opt-in setting, the user's Sui address in the
+ * 'M5f', the vault and window part of a Sui deposit (the opt-in setting, the user's Sui address in the
  * window): until it exists neither Sui entry can go live, whatever its review. Solana's entries wait on nothing
  * besides S1 for the swap: a deposit signed on Solana is read as a Sodax deposit with both live checks around it (the
  * vault's upgrade check before the popup and before the key, and the window's held test run).
@@ -500,9 +505,11 @@ export function sodaxEntries(options: SodaxEntryOptions): readonly ReviewedProgr
   ]);
 }
 
+// All are unsigned at merge, and the swaps also wait on S1: nothing here takes a red box off until the Tech Lead has
+// signed an entry in a later code release.
 /**
- * The entries, one per source network and reading. All are unsigned at merge (`review: null`), and the swaps also wait on S1: nothing here takes a
- * red box off until the Tech Lead has signed an entry in a later code release.
+ * The entries, one per source network and reading. An unsigned one (`review: null`), or one that waits on a question,
+ * takes no red box off.
  */
 export const REVIEWED_PROGRAMS: readonly ReviewedProgramCall[] = sodaxEntries({ solanaPayouts: REVIEWED_SODAX_SOLANA_PAYOUTS });
 
@@ -517,9 +524,10 @@ const REVIEW_KEYS: ReadonlySet<string | symbol> = new Set(['signer', 'agentReche
 /** Where an entry's review note must be: the partner's folder, named by the review's date and the entry's id. */
 export const reviewNotePath = (entry: Pick<ReviewedProgramCall, 'id' | 'partner'>, date: string): string => `docs/program-reviews/${entry.partner.toLowerCase()}/${date}-${entry.id}.md`;
 
+// No other key, so a record names no second person: a `second` or `reviewer` field is refused. `agentRecheck` never signs.
 /**
- * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's (so
- * it names no second person: a `second` or `reviewer` field is refused), any `agentRecheck` a non-empty string (it never signs), an ISO date, the entry's own id, program
+ * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's, any
+ * `agentRecheck` a non-empty string, an ISO date, the entry's own id, program
  * and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes` (the checked-in notes,
  * PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is no review.
  */
@@ -549,7 +557,8 @@ export function isSignedReview(review: ProgramReview | null | undefined, entry: 
   );
 }
 
-/** An entry counts only when signed by the Tech Lead and waiting on nothing (SECURITY above). */
+// PROGRAM_SIGNER is the Tech Lead; SECURITY above.
+/** An entry counts only when signed by PROGRAM_SIGNER and waiting on nothing. */
 export const isLiveReviewedCall = (e: ReviewedProgramCall, notes: Readonly<Record<string, string>> = PROGRAM_REVIEW_NOTES): boolean => isSignedReview(e.review, e, notes) && e.waitsOn.length === 0;
 
 const sameChain = (a: ContractChain, b: ContractChain): boolean => {
@@ -632,15 +641,17 @@ export interface SodaxReviewedRed {
 
 export type SodaxReviewedReading = SodaxReviewedCard | SodaxReviewedRed;
 
+// `ownAddresses`: plan piece B.
 /**
- * The user's own addresses as the reviewed reading takes them: piece B's `ownAddresses`, and the session's Sui and
+ * The user's own addresses as the reviewed reading takes them: `ownAddresses`, and the session's Sui and
  * Solana addresses when the window was given them (absent today: the approve request carries `{evm, stellar}` only).
  * Without a Sui address no card delivers on Sui, and a payout on Sui or Solana reads as today's window.
  */
 export type SodaxReviewedOwn = OwnAddresses & { readonly sui?: string; readonly solana?: string };
 
 export interface SodaxReviewedOptions {
-  /** The user's own addresses (piece B's `ownAddresses`, as the window took them), or null: no card. */
+  // `ownAddresses`: plan piece B.
+  /** The user's own addresses (`ownAddresses`, as the window took them), or null: no card. */
   readonly own: SodaxReviewedOwn | null;
   /**
    * The window's clock (the device's): a swap's deadline is also held to be after it and at most an hour from it. The
@@ -704,10 +715,12 @@ export function destinationCovered(entry: ReviewedProgramCall, to: SodaxNetwork,
   return to.id !== entry.network && takesPayouts(to, { solanaPayouts }) && live.some((e) => e.partner === entry.partner && e.network === to.id && e.reading === entry.reading);
 }
 
+// The words are approved by the Tech Lead.
+// USDT's as approved for its bridge.
 /**
- * The window's title for a card, in Journear's own words approved by the Tech Lead: "Swap on Sodax" for a swap, and
+ * The window's title for a card, in Journear's own words: "Swap on Sodax" for a swap, and
  * "Move USDC to {network}" for the bridge, naming the network the USDC arrives on ("Move USDT to {network}", "Move USDT
- * to Sonic" for USDT, as approved for its bridge).
+ * to Sonic" for USDT).
  */
 export const cardTitle = (reading: ReviewedProgramCall['reading'], to: { readonly name: string }, symbol: SodaxBridge['symbol'] = 'USDC'): string => (reading === 'swap' ? 'Swap on Sodax' : `Move ${symbol} to ${to.name}`);
 
@@ -860,9 +873,10 @@ function bridgeCard(entry: ReviewedProgramCall, program: string, d: SodaxDeposit
 /** The upgrade watch's record of each sodaUSDT vault member's hub asset: `sodax-hub-asset-{network}-usdt`. */
 const USDT_MEMBER_RECORDS: readonly string[] = SODAX_USDT_VAULT_MEMBERS.map((m) => `sodax-hub-asset-${m.network}-usdt`);
 
+// The reading: the Sodax integration doc, section 13.
 /**
  * What a bridge that starts on Sonic is read against (sodax-sonic-bridge.ts readSodaxSonicBridge): Sodax's wallet
- * router and the code its wallets run, read from their source on 2026-12-21 (the Sodax integration doc, section 13),
+ * router and the code its wallets run, read from their source on 2026-12-21,
  * and the sodaUSDC vault and hub asset manager its last four calls go through, as every bridge's do. What the reader
  * rests on: `route` takes the wallet from the sender alone (salt = keccak256(router ‖ sender)) and nothing in the calls
  * can name another; only the router may make a wallet run calls, and the router's owner (Sodax's Safe on Sonic); a

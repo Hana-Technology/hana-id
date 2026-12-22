@@ -90,7 +90,8 @@ async function verifyRs256(key: EmailChainKey, signingInput: string, signature: 
 const utf8Length = (s: string): number => utf8(s).length;
 
 /**
- * Verifies an email token for the pending login (see the top of this file). Never throws for a bad token. The
+ * Verifies an email token for the pending login: its form, issuer, audience, nonce, expiry and claims, and enough
+ * signatures by the contract's active email keys. Never throws for a bad token. The
  * signatures are checked before the claims are trusted. A kid the chain doesn't list answers `key_pending` (refused,
  * worded "try again later"), anything else wrong `token_invalid`.
  */

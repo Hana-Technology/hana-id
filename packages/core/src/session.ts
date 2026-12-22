@@ -60,7 +60,7 @@ export interface SessionKeyFailure {
  * Classifies what newSessionKey threw. `webcrypto_unsupported`: the browser has no Ed25519 in WebCrypto
  * (`NotSupportedError`: Chrome and Edge before 137, Firefox before 129, Safari before 17), or no WebCrypto at all
  * (`crypto.subtle` is missing outside a secure context: a TypeError). `webcrypto_failed`: anything else, which
- * includes the OperationError described above, after SESSION_KEYGEN_ATTEMPTS refusals; trying again can help there, not with the
+ * includes an OperationError from key generation, after SESSION_KEYGEN_ATTEMPTS refusals; trying again can help there, not with the
  * first.
  */
 export function sessionKeyFailure(e: unknown): SessionKeyFailure {

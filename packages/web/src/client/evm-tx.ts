@@ -116,7 +116,7 @@ const rpcQuantity = (v: unknown, what: string): bigint => {
 
 const hex = (n: bigint): Hex => `0x${n.toString(16)}`;
 
-/** The filled port transaction (see the file comment). Only the missing fields cost RPC calls, made in parallel. */
+/** The filled port transaction: nonce, gas and fees from the chain's RPC where the app gave none. Only the missing fields cost RPC calls, made in parallel. */
 export async function fillTransaction(input: NormalizedTx, ctx: FillContext): Promise<EvmTxRequest> {
   if (input.from !== undefined && input.from.toLowerCase() !== ctx.from.toLowerCase()) {
     throw new ProviderRpcError(ErrorCode.unauthorized, 'tx.from is not the Journear Passport account');

@@ -160,7 +160,7 @@ earlier): a higher price makes the cap stricter and the balance warning earlier,
 | EURC on Stellar | `EURC:GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2` (Circle's page); asset contract `CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV` | 7 | $1.35 |
 | SOL on Solana (M3a, D1137 point 4) | native | 9 | $300 |
 | SUI on Sui (M3a, D1137 point 4) | native | 9 | $3.00 |
-| USDC on Solana, on Sui | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`; `0xdba3…900e7::usdc::USDC` (from @sodax/types 2.4.0; not yet checked against Circle's page by a person) | 6 | $1.05 |
+| USDC on Solana, on Sui | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`; `0xdba3…900e7::usdc::USDC` (from @sodax/types 2.4.0; the Tech Lead checked both against Circle's page on 2026-12-18, D1175) | 6 | $1.05 |
 
 **S and USDT (Sonic mainnet, the Tech Lead's ranges of 2026-12-21):** priced in the vault's book, fixed at their
 ceilings ($0.15 and $1.05), live between $0.008 and $0.15 and between $0.95 and $1.05, under the table's same review

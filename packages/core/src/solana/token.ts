@@ -45,7 +45,8 @@ import {
   solanaPlainTransfer,
 } from './codec.ts';
 
-/** The classic Token program: the only token program phase 3 signs for. */
+// Solana phase 3.
+/** The classic Token program: the only token program signed for. */
 export const SOLANA_TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 // D1113 point 2.
 /** The Token-2022 program: refused for now. */
@@ -141,10 +142,11 @@ export const SOLANA_TOKEN_REFUSALS: Readonly<Record<SolanaTokenRefusalReason, st
   solana_other_network: 'This token is on another Solana network',
 });
 
+// The two-provider check: plan piece M3g.
 /**
  * The most a token send's setup fee (the SOL that opening the recipient's token account locks, which is not in the
  * bytes) is counted as by the mainnet demo, always, whether or not an account is opened: the classic Token program's
- * 165-byte account at the old, higher rent (2,039,280 lamports). The window's two-provider check will refuse (M3g) a
+ * 165-byte account at the old, higher rent (2,039,280 lamports). The window's two-provider check will refuse a
  * send whose real setup fee is above it; until then no Solana mainnet send can be approved. Strict, never short.
  */
 export const SOLANA_TOKEN_SETUP_MAX_LAMPORTS = 2_039_280n;
@@ -175,7 +177,8 @@ export interface SolanaTokenSend {
   readonly decimals: number;
   /** Instruction 1's form: `create` (data empty or 00, fails when the account exists) or `create_idempotent` (01). */
   readonly open: 'create' | 'create_idempotent';
-  /** The network fee, exactly: one signature, no priority fee. The setup fee is not in the bytes (phase 3b's check). */
+  // The setup-fee check: phase 3b.
+  /** The network fee, exactly: one signature, no priority fee. The setup fee is not in the bytes (the setup-fee check reads it). */
   readonly feeLamports: bigint;
   /** base58 of the recent blockhash. */
   readonly recentBlockhash: string;
@@ -200,8 +203,9 @@ function isTokenProgram(program: Uint8Array | undefined): boolean {
   return program !== undefined && (bytesEqual(program, TOKEN) || bytesEqual(program, TOKEN_2022) || bytesEqual(program, ATA));
 }
 
+// Solana phase 3.
 /**
- * Phase 3's rule: the message is exactly a token send from `me` (a canonical Solana address) in the one shape, or the
+ * The token rule: the message is exactly a token send from `me` (a canonical Solana address) in the one shape, or the
  * reason it isn't. The message must already have decoded (decodeSolanaMessage). `network` (required) picks the token
  * list a listed mint's decimals are checked against, and a mint only the other network lists is `solana_other_network`.
  * Pure.
@@ -288,21 +292,24 @@ export function solanaTokenSend(message: SolanaMessage, me: string, network: Sol
   };
 }
 
-/** Every reason the vault refuses a Solana transaction (phase 1's and phase 3's). */
+// Phases 1 and 3.
+/** Every reason the vault refuses a Solana transaction (the plain-send rule's and the token rule's). */
 export type SolanaTransactionRefusalReason = SolanaRefusalReason | SolanaTokenRefusalReason;
 
 /** The words of every Solana transaction refusal, by reason. */
 export const SOLANA_TRANSACTION_REFUSALS: Readonly<Record<SolanaTransactionRefusalReason, string>> = Object.freeze({ ...SOLANA_REFUSALS, ...SOLANA_TOKEN_REFUSALS });
 
-/** What the vault signs on Solana: a plain SOL send (phase 1) or a token send (phase 3), or why not. */
+// Phases 1 and 3.
+/** What the vault signs on Solana: a plain SOL send or a token send, or why not. */
 export type SolanaTransactionResult =
   | { readonly ok: true; readonly send: 'sol'; readonly transfer: SolanaPlainTransfer }
   | { readonly ok: true; readonly send: 'token'; readonly tokenSend: SolanaTokenSend }
   | Refusal<SolanaTransactionRefusalReason>;
 
+// The plain-send rule is phase 1's.
 /**
  * The one entry the vault, the window and the signer use: a message any of whose instructions calls a token program
- * (Token, Token-2022, ATA) is read by the token rule; every other message by phase 1's plain-send rule. Lookup tables
+ * (Token, Token-2022, ATA) is read by the token rule; every other message by the plain-send rule. Lookup tables
  * are refused first, before an instruction's program is read (a program can't come from a table). `network` is
  * required (solanaTokenSend); a plain SOL send reads nothing from it.
  */

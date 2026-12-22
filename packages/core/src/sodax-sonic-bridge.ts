@@ -124,7 +124,7 @@ const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase(
 
 /**
  * A transaction on Sonic mainnet to Sodax's wallet router: `not_sodax` unless the chain is 146 and `tx.to` is exactly
- * the router (SODAX_SONIC.walletRouter). Then exactly `route(calls)` with value 0 and the five calls above, read in
+ * the router (SODAX_SONIC.walletRouter). Then exactly `route(calls)` with value 0 and the bridge's five calls, read in
  * this order, the first failing check giving the refusal: the listing, the call and its value, the number of calls,
  * the receivers, call 1, then calls 2 to 5. Any other call to the router, or any other list of calls (a swap through
  * the router, a cancel, fewer or more calls), is `unread`. Never throws.

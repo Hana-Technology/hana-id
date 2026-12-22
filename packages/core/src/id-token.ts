@@ -9,8 +9,9 @@ import { base64UrlDecode, fromUtf8, utf8, utf8Length } from './bytes.ts';
 export const GOOGLE_ISSUERS: readonly string[] = ['https://accounts.google.com', 'accounts.google.com'];
 export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 
+// Fixed by the 2026-10-28 spike.
 /**
- * The only claims a token may carry (fixed by the 2026-10-28 spike: `scope=openid` gives exactly
+ * The only claims a token may carry (`scope=openid` gives exactly
  * {aud, azp, exp, iat, iss, jti, nbf, nonce, sub}; `auth_time` appears with `max_age`). `at_hash`: Google adds
  * it to an ID token issued with an access token (the console's code flow; an implicit `id_token token` answer), a
  * truncated SHA-256 of that short-lived access token, nothing about the person.
@@ -111,9 +112,10 @@ export interface IdTokenExpectations {
   nowMs: number;
   /** Google's keys, or a lookup by kid (which may refetch on an unknown kid). */
   jwks: readonly Jwk[] | ((kid: string) => Promise<Jwk | null>);
+  // Found by the 2026-10-28 spike (Q33).
   /**
-   * Export only: require `auth_time` no older than this. Off by default: the 2026-10-28 spike found that Google
-   * returns no `auth_time` even with max_age=0 (Q33), so the export window doesn't set it today.
+   * Export only: require `auth_time` no older than this. Off by default: Google
+   * returns no `auth_time` even with max_age=0, so the export window doesn't set it today.
    */
   maxAuthAgeMs?: number;
 }

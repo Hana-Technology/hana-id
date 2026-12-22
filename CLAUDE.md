@@ -1,8 +1,8 @@
 # Hana ID
 
-Embedded wallets from social login (Google now, email later), keys derived by NEAR MPC Confidential Key Derivation (CKD).
-A Privy-style service: partners integrate an SDK; users log in with Google; the NEAR contract `hana-signer` checks the
-Google token on-chain and asks the MPC for the user's key, encrypted so only the user's browser can read it.
+Embedded wallets from social login (Google and email), keys derived by NEAR MPC Confidential Key Derivation (CKD).
+A Privy-style service: partners integrate an SDK; users log in with Google or email; the NEAR contract `hana-signer`
+checks the login token on-chain and asks the MPC for the user's key, encrypted so only the user's browser can read it.
 
 Start with `docs/README.md` (doc index): `docs/architecture.md` for how it works today, `docs/decisions/` for why.
 Plan doc: an internal planning document (not in this repository).
@@ -17,7 +17,7 @@ Plan doc: an internal planning document (not in this repository).
 - Anything that changes how a path or key is derived changes every user's address. Before the address freeze
   (final accounts deployed) that's allowed but must be called out; after it, never.
 - `legacy/` is read-only reference code from wend-widget-demo.
-- Git: remote `Hana-Technology/hana-id` (private). Work on feature branches, PR into `develop`; no `main` yet: SDK releases are tagged on the deployed `develop` commit (D1024).
+- Git: remote `Hana-Technology/hana-id` (private). Work on feature branches, PR into `next`; a release PR merges `next` into `develop`; no `main` yet: SDK releases are tagged on the deployed `develop` commit (D1024).
   A gitleaks pre-commit hook blocks secrets; never bypass it (`--no-verify`).
 - Target is a production MVP (mainnet, real funds): production standards everywhere, tests for every behaviour.
 - Docs ship with the code. Any change to behaviour, an endpoint, a key, a flow, a command or a security property updates

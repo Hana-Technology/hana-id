@@ -9938,7 +9938,7 @@ the people who sign in to the partner console and the few testers who must try G
 | 1 | Staff | Admin console → Organisations → **Invite a new partner** | the organisation's name, the partner's first owner's Google address and its type (**Partner**; on testnet any number, on mainnet only one until passkeys ship, see below the table) | "Invite sent to … The email goes out within 5 minutes; follow it under Pending invites…", and the invite at once under **Pending invites** on the same page (D696): **Waiting for the email to go out**, then within 5 minutes **Email sent, waiting for them to accept** with the time under **Sent** (the link works from then; it expires 7 days after the invite was created in step 1, so the wait for the email counts against those 7 days). The organisation appears in the list when they accept, and the row says **Accepted**. A wrong address or name: **Revoke** on the row (confirmed in the page) and invite again. Ended invites stay listed 30 days |
 | 2 | Partner | the invite email ("You're invited to {org} on Journear Passport") → **Sign in with Google to accept** | sign in with that Google account (a test user, step 0) | the partner console with their organisation and "No apps yet" (during the pilot Hana creates their apps) |
 | 3 | Staff | Admin console → the organisation → **Security contacts**, **Members** | **Replace with** at least one security contact (the partner's choice; the owner's own address is fine), confirmed in the page; invite any further owners (up to 5 on chain in all) and wait for them to accept | the contacts listed and the "No security contact" warning gone: until then the Apps panel says "Add a security contact before creating an app" instead of offering **Create an app**, and the scope panel warns the same. Each owner in Members as **Owner** (an owner invited into an organisation that has one already is a viewer for `ownerGrantDelayMs` first: the panel below lists them under "Not included" until then). An owner who isn't a contact is named under "Owners who aren't security contacts": add them if they should hear about changes |
-| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope always gets Hana's shared login; never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
+| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope gets Hana's shared login, or with **Email only** our email client alone ("An email-only app" below); never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
 | 5 | Staff | a terminal at the repo root, on the machine with `.secrets/<env>/council/` (dev envs) | **Copy the dry run** (each Copy re-reads the members and refuses if a ticked owner left meanwhile) and run it: `pnpm --filter @hana-id/scripts run admin <env> scope:register --allow-shared --owner-google <sub> … --member <a> --approve-with <b>`; check the call it prints; then **Copy the command that sends** (the same with `--yes`) and run it | the dry run: the `admin_register_scope` call and "Dry run". The second: the call, `proposed #N`, both approvals, then **`Registered scope: sN`** (the contract's next id, such as `s5`) and the next step. On an env whose council votes with Ledgers the command (with `--member <you>`) prints each member's vote; the member whose vote passes it sees `Registered scope: s…` (`owner:vote` prints it), else read the `scope_registered` event of that vote on the explorer |
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
@@ -9986,10 +9986,75 @@ for both (D955).
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand
 from the members' `sub`s (`GET /api/orgs/:org` `members[].sub`).
 
+### An email-only app (D1228)
+
+For a partner whose users sign in by email and nothing else: no Google client, no shared login, nothing about Google for
+the partner to set up. Email works from the first minute, with no waiting change. (The wallet
+pages don't open an app without Google yet, D247: don't hand one over until the build that does is deployed.)
+
+Steps 0 to 3 of the checklist above come first. The partner's owners sign in to our console with Google; their users
+don't, so only the owners are added as test users. Then, for sandbox-dev, with the owner's Google account id from the
+panel:
+
+1. See what will be sent. Nothing is sent. The admin console's **Register a scope** panel writes this command and the
+   next with **Email only** chosen:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b>
+   ```
+
+2. Register it:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b> --yes
+   ```
+
+   It prints `Registered scope: sN`.
+
+3. Admin console → the organisation → **Create an app**, with that scope id. The app is email only by itself.
+4. Check: `sign-in methods: email`.
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
+   ```
+
+**To undo**
+
+| Step | Undo |
+|---|---|
+| 1 | Nothing to undo |
+| 2 | A registered scope can't be removed. With no app on it nobody can sign in there: leave it, and register another |
+| 3 | Stop the app at once with the first command below; bring it back with the second. To close it for good, delete it in the admin console |
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:suspend --app <app id> --remote
+```
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:resume --app <app id> --remote
+```
+
+**If another scope is registered first.** The email client's name holds the new scope's id, which the command works out
+before the vote. If that id is taken meanwhile, the contract refuses and nothing is registered. The command says so: run it
+again. Where the members vote one by one (`scope:register` without `--approve-with`), `owner:vote` checks the id before
+each approval, casts no vote that could only fail, and prints the command that rejects the old proposal. Reject it, then
+run `scope:register --email-only` again.
+
+**An existing app can become email only** while nobody has signed in on its scope. First the scope needs our email client
+and no Google: the partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client,
+on the scope's **Wallet settings** page. Then:
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote
+```
+
+The same with `--yes` writes it, for every app on that scope. **This can't be undone for now**: Google can't be added to
+an email-only app until the env's `addGoogleToEmailOnly` is on (`envs/README.md`), which waits for one wallet per person.
+
 ## Admin CLI (`scripts/admin.ts`)
 
 ```text
-admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--remote]
+admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--login-methods google|email|google,email] [--remote]
 admin <env> app:origins:add    --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:suspend        --app <app id | publishable key> [--remote]
@@ -10004,7 +10069,8 @@ admin <env> app:settings <app id | publishable key> [--persistence session|none]
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off]
              [--identity-email off|on_request|at_login] [--remote]
 admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<why>" [--yes] [--remote]   # alone, D1069
-admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
+admin <env> app:settings <app id | publishable key> --login-methods google|email|google,email --reason "<why>" [--yes] [--remote]
+admin <env> scope:register [--client <google client id> …] [--allow-shared | --email-only] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
 admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
@@ -10039,7 +10105,8 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   for an account owner, and on the council path from the `scope_registered` event the passing vote logged (with
   `--approve-with`, in the same run; otherwise `owner:vote` prints it for the member whose vote passes it). The admin
   console's "Register a scope for this organisation" panel writes this command for an organisation ("Onboarding a
-  partner on testnet").
+  partner on testnet"). `--email-only` (D1228; without `--client` and `--allow-shared`, in an env with an email issuer on
+  chain): the scope has our email client and nothing else. "An email-only app" below has the steps.
 - `scope:add-email-client --scope <id>` (dev envs only, D253): adds the scope's email client `("email",
   "email:<id>")` with a locally minted client proof, signed by the scope's NEAR owner; prints the plan without
   `--yes`. Steps and checks: "Email login demo on sandbox-dev (batch 8a)" step 3.
@@ -10079,6 +10146,11 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
   reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration
   0048.
+- `app:settings <app> --login-methods google|email|google,email --reason "<why>" [--yes]` (D1228): the sign-in methods of
+  every app on the app's scope, in one write (all or none); a passkey stays. Alone, a dry run without `--yes`, refused
+  without a one-line reason. The rules are the API's (docs/api.md "Sign-in methods"). Each app gets a `settings.changed`
+  row with `{ loginMethods, reason }`, and its contacts the email about sign-in changes. `app:create --login-methods` only
+  states what the new app gets anyway, and is refused when it doesn't fit the scope.
 
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin <env> scope:register --client <id>.apps.googleusercontent.com --allow-shared --owner-near <account> --yes

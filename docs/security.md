@@ -1726,6 +1726,14 @@ actor only, its input can't even name a platform actor), and staff never confirm
   what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in). It rides the feed's cursor, so
   it is at-least-once and within the run's call budget; it gives notice and adds no delay. It covers `settings.changed` rows with
   `loginMethods`, whoever wrote them (a console owner or Hana staff), since the row is written by the API.
+- **An email-only app has Google really off (D1228).** It can become one only on a scope the contract takes no Google
+  sign-in for (read uncached at that moment: no Google client, shared login off, none waiting), so Google is refused by the
+  contract and not only hidden. It is refused once anything shows that anyone signed in on the scope, since a sign-in isn't
+  recorded with its method everywhere: a person who used Google would lose their way to that wallet. Adding Google back is
+  refused by the API until the env's `addGoogleToEmailOnly` is on, in the settings and in the owner actions it relays,
+  because a person would get a second wallet. Residual: a scope's on-chain owner can call the contract directly and add a
+  Google client or shared login after the timelock; the app still offers email only (`GET /v1/app`), and the change notices
+  go out as for any scope change.
 - `ConsoleIssuerRpc` is bound only by the console Worker (a gen test checks every Worker's bindings) and has no route. Its
   `clientProof` keeps the staff route's checks and audits every mint (`email_admin_audit`, `partner-console`), 20 per scope a day;
   a proof binds one scope and action nonce, and only an on-chain owner's token can use it (the contract checks it). A

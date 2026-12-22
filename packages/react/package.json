@@ -2,7 +2,6 @@
   "name": "@hana-id/react",
   "version": "0.10.0",
   "description": "React bindings for Journear Passport (formerly Hana ID) over @hana-id/web: HanaProvider, useHana, useWallet.",
-  "private": true,
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,6 +21,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": {
         "types": "./dist/index.d.ts",
@@ -35,6 +35,7 @@
   "scripts": {
     "build:lib": "tsx ../../scripts/sdk-build.ts",
     "prepack": "pnpm run build:lib",
+    "prepublishOnly": "node -e \"console.error('Publish the .tgz from pack (docs/operations.md), not from this folder.'); process.exit(1)\"",
     "test": "pnpm --filter @hana-id/web gen:envs && vitest run",
     "typecheck": "pnpm --filter @hana-id/web gen:envs && tsc --noEmit && tsc --noEmit -p tsconfig.node.json"
   },

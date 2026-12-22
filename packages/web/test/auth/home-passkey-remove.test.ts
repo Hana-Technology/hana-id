@@ -612,43 +612,42 @@ describe('never on the API’s word alone: the result is shown only where both p
     expect(outcomeOf()).toBe('unknown');
   });
 
-  it('refused before anything ran: “Removal not started” with the reason, only while nothing waits on chain', async () => {
-    const cases: [ApiError, string[]][] = [
-      [apiError(403, 'home_account_mismatch'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'invalid_token'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'not_shared_client'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(403, 'backup_only'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
-      [apiError(422, 'link_refused', { reason: 'stale_epoch' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(422, 'link_refused', { reason: 'not_in_account' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(422, 'contract_rejected', { reason: 'last_sign_in' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(409, 'link_pending'), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
-      [apiError(429, 'rate_limited'), [CANCEL_TEXT.notNow]],
-      [apiError(503, 'paused'), [CANCEL_TEXT.notNow]],
-      [apiError(502, 'near_unavailable'), [CANCEL_TEXT.notNow]],
-      [apiError(404, 'not_found'), [CANCEL_TEXT.notNow]],
-      [apiError(401, 'some_other_401'), [CANCEL_TEXT.notNow]],
-    ];
-    for (const [err, lines] of cases) {
-      resetDom();
-      const h = await harness();
-      await h.start();
-      h.hello();
-      h.reply = async () => {
-        throw err;
-      };
-      await h.google();
-      expect(outcomeOf(), err.code).toBe('not_started');
-      expect(titleOf()).toBe('Removal not started');
-      expect(panelLines(), err.code).toEqual([...lines, `Error code (for support): ${err.code}`]);
-      expect(h.signedOut).toBe(0);
-      // Close: the row is as it was, with its button; the list is not read again.
-      const reads = h.section.reads;
-      h.click('home-passkey-remove-close');
-      expect(openButton()).not.toBeNull();
-      expect(h.section.reads).toBe(reads);
-    }
-    // The same refusal while a removal does wait on chain: what the chain shows is said instead.
-    resetDom();
+  // One test per refusal: each opens its own page.
+  const REFUSED: [ApiError, string[]][] = [
+    [apiError(403, 'home_account_mismatch'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'invalid_token'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'not_shared_client'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(403, 'backup_only'), [CANCEL_TEXT.notYou, CANCEL_TEXT.notYouGoogle]],
+    [apiError(422, 'link_refused', { reason: 'stale_epoch' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(422, 'link_refused', { reason: 'not_in_account' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(422, 'contract_rejected', { reason: 'last_sign_in' }), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(409, 'link_pending'), [CANCEL_TEXT.changed, CANCEL_TEXT.changedNext]],
+    [apiError(429, 'rate_limited'), [CANCEL_TEXT.notNow]],
+    [apiError(503, 'paused'), [CANCEL_TEXT.notNow]],
+    [apiError(502, 'near_unavailable'), [CANCEL_TEXT.notNow]],
+    [apiError(404, 'not_found'), [CANCEL_TEXT.notNow]],
+    [apiError(401, 'some_other_401'), [CANCEL_TEXT.notNow]],
+  ];
+  it.each(REFUSED.map(([err, lines]) => [`${err.status} ${err.code}${typeof err.details.reason === 'string' ? ` (${err.details.reason})` : ''}`, err, lines] as const))('refused before anything ran: “Removal not started” with the reason: %s', async (_name, err, lines) => {
+    const h = await harness();
+    await h.start();
+    h.hello();
+    h.reply = async () => {
+      throw err;
+    };
+    await h.google();
+    expect(outcomeOf(), err.code).toBe('not_started');
+    expect(titleOf()).toBe('Removal not started');
+    expect(panelLines(), err.code).toEqual([...lines, `Error code (for support): ${err.code}`]);
+    expect(h.signedOut).toBe(0);
+    // Close: the row is as it was, with its button; the list is not read again.
+    const reads = h.section.reads;
+    h.click('home-passkey-remove-close');
+    expect(openButton()).not.toBeNull();
+    expect(h.section.reads).toBe(reads);
+  });
+
+  it('refused before anything ran, while a removal does wait on chain: what the chain shows is said instead', async () => {
     const h = await harness();
     await h.start();
     h.hello();

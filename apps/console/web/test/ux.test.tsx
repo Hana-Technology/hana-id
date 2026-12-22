@@ -630,14 +630,16 @@ describe('empty states and the app overview', () => {
   });
 
   it('an announced change still ahead: waiting with Cancel and its next step not reached; at its time the app is read once more and it moves to in effect', async () => {
-    const at0 = Date.now() + 300;
-    const pending = { id: 'gc_8', appId: 'app_1', kind: 'origin_add', origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, status: 'pending', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: at0 - 120_000, notifiedAt: at0 - 60_000, activeFrom: at0 };
-    signedIn({ origins: [...APP.origins, { origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, activeFrom: at0, changeId: 'gc_8' }], changes: [pending] });
+    signedIn();
+    // The change's time is set when the page's read is answered (300 ms after it), not when the test starts: however
+    // long the page takes to get that far, the change is still ahead when it is first drawn.
+    let at0 = 0;
     let reads = 0;
     routes['/api/orgs/org_a/apps/app_1'] = () => {
       reads++;
-      const status = reads === 1 ? 'pending' : 'active';
-      return { body: { app: { ...APP, origins: [...APP.origins, { origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, activeFrom: at0, changeId: 'gc_8' }], changes: [{ ...pending, status }] } } };
+      if (reads === 1) at0 = Date.now() + 300;
+      const pending = { id: 'gc_8', appId: 'app_1', kind: 'origin_add', origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, status: reads === 1 ? 'pending' : 'active', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: at0 - 120_000, notifiedAt: at0 - 60_000, activeFrom: at0 };
+      return { body: { app: { ...APP, origins: [...APP.origins, { origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, activeFrom: at0, changeId: 'gc_8' }], changes: [pending] } } };
     };
     at('/orgs/org_a/apps/app_1');
     const item = (await screen.findByText('Add web address https://new.partner.example')).closest('li')!;
@@ -647,7 +649,10 @@ describe('empty states and the app overview', () => {
     expect([...track.querySelectorAll('li')].map((li) => li.className)).toEqual(['done', 'done', 'current']);
     expect(within(track).getByText('Takes effect')).toBeTruthy();
     expect(within(track).queryByText('In effect')).toBeNull();
-    await waitFor(() => expect(screen.queryByText('Changes waiting')).toBeNull(), { timeout: 4000 });
+    // The re-read itself is waited for, not only the panel going: the timer's own render already drops the panel (the
+    // change's time has passed on the clock), one step before its effect sends the request.
+    await waitFor(() => expect(reads).toBe(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText('Changes waiting')).toBeNull());
     expect(reads).toBe(2);
     expect(screen.getByText('Allow your app’s web addresses').closest('li')!.textContent).toContain('2 web addresses are active.');
   });
@@ -674,13 +679,16 @@ describe('empty states and the app overview', () => {
 
   it('a reader’s clock 3 h slow: a change in force on the server isn’t waiting, and one due shortly is re-read at the server’s time', async () => {
     const real = Date.now.bind(Date);
-    const serverT = real();
-    const passed = { id: 'gc_p', appId: 'app_1', kind: 'origin_add', origin: 'http://localhost:5173', display: 'http://localhost:5173', idn: false, status: 'pending', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: serverT - 240_000, notifiedAt: serverT - 60_000, activeFrom: serverT - 60_000 };
-    const soon = { ...passed, id: 'gc_s', origin: 'https://new.partner.example', display: 'https://new.partner.example', activeFrom: serverT + 300 };
     signedIn();
+    // The server's time is taken when the page's read is answered, not when the test starts: the change due 300 ms
+    // later is still ahead when the page is first drawn, however long the page takes to get that far.
+    let serverT = 0;
     let reads = 0;
     routes['/api/orgs/org_a/apps/app_1'] = () => {
       reads++;
+      if (reads === 1) serverT = real();
+      const passed = { id: 'gc_p', appId: 'app_1', kind: 'origin_add', origin: 'http://localhost:5173', display: 'http://localhost:5173', idn: false, status: 'pending', proposedByKind: 'hana', proposedBy: 'hana', proposedAt: serverT - 240_000, notifiedAt: serverT - 60_000, activeFrom: serverT - 60_000 };
+      const soon = { ...passed, id: 'gc_s', origin: 'https://new.partner.example', display: 'https://new.partner.example', activeFrom: serverT + 300 };
       const origins = [...APP.origins, { origin: 'http://localhost:5173', display: 'http://localhost:5173', idn: false, activeFrom: passed.activeFrom, changeId: 'gc_p' }, { origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, activeFrom: soon.activeFrom, changeId: 'gc_s' }];
       return { body: { app: { ...APP, origins, changes: [passed, reads === 1 ? soon : { ...soon, status: 'active' }] }, now: real() } };
     };
@@ -689,7 +697,9 @@ describe('empty states and the app overview', () => {
     expect(await screen.findByText('Add web address https://new.partner.example')).toBeTruthy();
     expect(screen.queryByText('Add web address http://localhost:5173')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
-    await waitFor(() => expect(screen.queryByText('Changes waiting')).toBeNull(), { timeout: 4000 });
+    // As above: the re-read is waited for, not only the panel going.
+    await waitFor(() => expect(reads).toBe(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText('Changes waiting')).toBeNull());
     expect(reads).toBe(2);
     expect(screen.getByText('Allow your app’s web addresses').closest('li')!.textContent).toContain('3 web addresses are active.');
   });

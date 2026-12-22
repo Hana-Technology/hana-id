@@ -36,11 +36,13 @@ function classifyCli(...files: string[]): Classification {
 }
 
 describe('path rules', () => {
+  // Its own limit: it starts the script as its own process, and took 2 to 3 s on a CI runner (2 CPUs, the
+  // other packages’ suites beside it).
   it('the command line prints the same classification as the rules', () => {
     const files = ['contracts/hana-signer/src/lib.rs', 'docs/a.md'];
     expect(classifyCli(...files)).toEqual({ rust: true, web: false, e2e: false });
     expect(classify(...files)).toEqual({ rust: true, web: false, e2e: false });
-  });
+  }, 20_000);
 
   it('docs only: neither the Rust jobs nor the web jobs', () => {
     expect(classify('docs/operations.md', 'docs/decisions.md', 'README.md', 'apps/e2e/README.md')).toEqual({ rust: false, web: false, e2e: false });
@@ -201,6 +203,8 @@ describe('base commit', { timeout: 30_000 }, () => {
     expect(run({ ...push, CI_BASE: good }).outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: ALL });
   });
 
+  // Its own limit: it starts the script as its own process, and took 2 to 3 s on a CI runner (2 CPUs, the
+  // other packages’ suites beside it).
   it('the command line (CI_EVENT, CI_REF, CI_BASE in; $GITHUB_OUTPUT and the log out) gives the decision’s outputs', () => {
     const good = repo();
     commit('contracts/hana-signer/src/lib.rs');
@@ -210,7 +214,7 @@ describe('base commit', { timeout: 30_000 }, () => {
     expect(cli.outputs).toEqual({ rust: 'true', web: 'false', e2e: 'false', evm: 'false', playwright_browsers: CHROMIUM });
     expect(run(env).outputs).toEqual(cli.outputs);
     expect(cli.log).toBe(`2 file(s) changed since ${good}\n  contracts/hana-signer/src/lib.rs\n  docs/b.md\nrust=true\nweb=false\ne2e=false\nevm=false\nplaywright_browsers=["chromium"]\n`);
-  });
+  }, 20_000);
 
   it('a develop push of docs only, measured from the last good run, skips both', () => {
     const good = repo();

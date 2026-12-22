@@ -46,12 +46,12 @@ export type ProgramSigner = typeof PROGRAM_SIGNER;
 // The review procedure's step 3.
 /** The signed record of one reviewed call. */
 export interface ProgramReview {
-  /** Gathered or checked the evidence, read every source from its link, wrote or approved the note, and signs. */
+  // Gathered or checked the evidence, read every source from its link, wrote or approved the note, and signs.
+  /** Who signed the review: PROGRAM_SIGNER. */
   readonly signer: ProgramSigner;
-  /**
-   * An independent agent's re-read of the sources, in a few words (what it re-read and where its report is): an extra
-   * check, never a signature. Optional; when present, a non-empty string. A record never names a second person.
-   */
+  // An independent agent's re-read of the sources, in a few words (what it re-read and where its report is): an extra
+  // check, never a signature. A record never names a second person.
+  /** A note on a second reading of the sources, never a signature. Optional; when present, a non-empty string. */
   readonly agentRecheck?: string;
   /** ISO date of the reads. */
   readonly date: string;
@@ -524,9 +524,10 @@ const REVIEW_KEYS: ReadonlySet<string | symbol> = new Set(['signer', 'agentReche
 /** Where an entry's review note must be: the partner's folder, named by the review's date and the entry's id. */
 export const reviewNotePath = (entry: Pick<ReviewedProgramCall, 'id' | 'partner'>, date: string): string => `docs/program-reviews/${entry.partner.toLowerCase()}/${date}-${entry.id}.md`;
 
+// No other key, so a record names no second person: a `second` or `reviewer` field is refused. `agentRecheck` never signs.
 /**
- * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's (so
- * it names no second person: a `second` or `reviewer` field is refused), any `agentRecheck` a non-empty string (it never signs), an ISO date, the entry's own id, program
+ * Whether `review` is a whole signed record of `entry`: signed by PROGRAM_SIGNER, with no key but ProgramReview's, any
+ * `agentRecheck` a non-empty string, an ISO date, the entry's own id, program
  * and upgrade-watch records, its note at `reviewNotePath` with a non-zero sha256 that `notes` (the checked-in notes,
  * PROGRAM_REVIEW_NOTES) holds for that path, and a decision. Anything less (null included) is no review.
  */

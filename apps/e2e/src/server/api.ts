@@ -33,6 +33,8 @@
 //                                     (with publishableKey: created once, then the same app is returned, its
 //                                     early_addresses set to earlyAddresses when that is given (D1148: the demo's own
 //                                     app); live: a pk_live_ key, on LIVE_SCOPE_ID unless scopeId says otherwise)
+//   POST /__e2e/add-google            {pk}: Google turned on for an app without it: shared login on its scope on the
+//                                     mocked chain, then `login_methods` 'google,email'
 //   POST /__e2e/apps/<pk>/revoke      every live share of the app is revoked (an unlock then gets 410 share_revoked)
 //   GET  /__e2e/apps/<pk>/shares      [{counter, revoked, partnerOrigin}], oldest first
 //   GET  /__e2e/health                {ok, fingerprint, clockOffsetMs} (fingerprint.ts; the run's clock, clock-offset.ts)
@@ -125,6 +127,7 @@ import { base58 } from '@scure/base';
 import { e2eRelayer } from '../relayer-key.ts';
 import { API_URL, AUTH_ORIGIN, DEMO_PK, E2E_DEMO_SPONSOR_TARGETS, E2E_ENV, E2E_SPONSOR_TARGETS, ENV_NAME, LIVE_SCOPE_ID, NEAR_RPC, VAULT_ORIGIN, e2eEvmSponsorVar } from '../stack.ts';
 import type { ApiApp, ApiCtx, ApiEnv, ApiModules } from './api-modules.ts';
+import { EMAIL_CONSENT_KEY, IDENTITY_SEAL_KEY } from './email-sharing-keys.ts';
 import { CHANGE_DELAY_MS, type Chain, type RelayedTx, mpcAnswer } from './chain.ts';
 import type { D1Shim } from './d1.ts';
 import { json } from './http.ts';
@@ -195,6 +198,8 @@ function identityBindings(apiUrl: string): Record<string, string> {
     IDENTITY_ACTIVE_KID: active.public.kid,
     IDENTITY_SIGNING_KEY: active.private,
     IDENTITY_SIGNING_KEY_STANDBY: standby.private,
+    IDENTITY_SEAL_KEY,
+    EMAIL_CONSENT_KEY,
     IDENTITY_SUB_KEY: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64'),
   };
 }
@@ -204,6 +209,8 @@ function sharedSecrets(env: ApiEnv): Partial<ApiEnv> {
   const { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK } = env;
   return { IDENTITY_ISS, IDENTITY_PUBLIC_KEYS, IDENTITY_ACTIVE_KID, IDENTITY_SIGNING_KEY, IDENTITY_SIGNING_KEY_STANDBY, IDENTITY_SUB_KEY, USER_ID_KEY, VAULT_KEK };
 }
+
+type LoginMethodsColumn = 'google' | 'email' | 'google,email' | 'google,passkey' | 'google,email,passkey';
 
 export interface AppSpec {
   name?: string;
@@ -223,10 +230,19 @@ export interface AppSpec {
    */
   live?: boolean;
   /**
-   * `apps.login_methods` (migrations 0010, 0048): `'google,email'` turns email login on (default: Google only); with
+   * `apps.login_methods` (migrations 0010, 0048): `'google,email'` turns email login on (default: Google only), `'email'`
+   * is an app without Google (with `noGoogleOnScope`, as its scope is registered); with
    * `passkey` the app lists a passkey too and its scope's passkey client is put in force on the mocked chain.
    */
-  loginMethods?: 'google' | 'google,email' | 'google,passkey' | 'google,email,passkey';
+  loginMethods?: LoginMethodsColumn;
+  /**
+   * The scope takes no Google at all: no Google client of its own (no scope here has one) and shared login off, as one
+   * registered for an email-only app. With `loginMethods: 'email'` that is an app without Google; with `'google,email'`
+   * an app that lists Google and has lost its client.
+   */
+  noGoogleOnScope?: boolean;
+  /** `apps.identity_email` (migration 0014): when the app may ask to see a person's email (default off). */
+  identityEmail?: 'off' | 'on_request' | 'at_login';
   /**
    * `apps.first_login_at` is set, as the Worker's own /v1/login sets it at an app's first login (the mocked one here
    * doesn't): Hana Home then lists the app to a user the wallet directory has no row for (GET /v1/home/apps, D462).
@@ -495,6 +511,8 @@ export class MockApi {
       );
     if (spec.status === 'suspended') this.d1.db.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').run(appId);
     if (spec.loginMethods) this.d1.db.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').run(spec.loginMethods, appId);
+    if (spec.identityEmail) this.d1.db.prepare('UPDATE apps SET identity_email = ? WHERE id = ?').run(spec.identityEmail, appId);
+    if (spec.noGoogleOnScope) this.setSharedLogin(scopeId, false);
     if (spec.loginMethods?.split(',').includes('passkey') && !this.chain.passkeyScopes.has(scopeId)) {
       this.chain.passkeyScopes.add(scopeId);
       // The scope's clients changed on the chain: GET /v1/app sees the passkey client at once, not after a view of the
@@ -510,6 +528,21 @@ export class MockApi {
     const frameOnly = this.d1.db.prepare('UPDATE app_origins SET frame_only = 1 WHERE app_id = ? AND origin = ?');
     for (const o of spec.frameOnly ?? []) frameOnly.run(appId, o);
     return { appId, pk };
+  }
+
+  /** Shared login of a scope on the mocked chain, on or off (the contract's `SetAllowShared`), seen by the API at once. */
+  private setSharedLogin(scopeId: string, on: boolean): void {
+    if (on) this.chain.sharedLoginOff.delete(scopeId);
+    else this.chain.sharedLoginOff.add(scopeId);
+    this.api.forgetScope(scopeId);
+  }
+
+  /** Google turned on for an app that had none: shared login on its scope, then the app's list, in the real order. */
+  private addGoogle(pk: string): void {
+    const app = this.d1.db.prepare('SELECT a.id, a.scope_id FROM apps a JOIN app_keys k ON k.app_id = a.id WHERE k.key = ?').get(pk) as { id: string; scope_id: string } | undefined;
+    if (!app) throw new HttpError(404, 'no_app');
+    this.setSharedLogin(app.scope_id, true);
+    this.d1.db.prepare("UPDATE apps SET login_methods = 'google,email' WHERE id = ?").run(app.id);
   }
 
 
@@ -719,6 +752,8 @@ export class MockApi {
     const link = typeof b.linkJwt === 'string' ? { jwt: b.linkJwt, immediate: b.linkImmediate === true } : null;
     const signed = isPasskey ? passkeyCkdPayload(b.jwt, b.pk1, b.pk2) : link ? linkedCkdPayload(b.pk1, b.pk2, link.jwt, link.immediate) : ckdPayload(b.pk1, b.pk2);
     if (!(await verifyEd25519(sessionPublicKey, bytes(b.signature), sessionMessage(1, signed)))) throw new HttpError(401, 'invalid_signature');
+    // The contract refuses a Google token on a scope with no Google client and shared login off.
+    if (who.provider === 'google' && this.chain.sharedLoginOff.has(app.scope_id)) throw new HttpError(403, 'shared_login_disabled');
     const self = { provider: who.provider, sub: who.sub };
     if (this.chain.pathIdentity(app.scope_id, self) === 'pending') throw new HttpError(409, 'link_pending');
     // The relayer sends create_session_and_derive: what reached the chain (the contract may still refuse a link below).
@@ -1024,6 +1059,10 @@ export class MockApi {
     if (p === '/__e2e/evm-sponsor') return this.sponsorControl(req, url);
     if (p === '/__e2e/wallets' && req.method === 'GET') return json(200, this.walletUsers(url.searchParams.get('address') ?? ''));
     if (p === '/__e2e/apps' && req.method === 'POST') return json(201, this.createApp((await req.json()) as AppSpec));
+    if (p === '/__e2e/add-google' && req.method === 'POST') {
+      this.addGoogle(((await req.json()) as { pk: string }).pk);
+      return json(200, { ok: true });
+    }
     if (p === '/__e2e/instant-signin' && req.method === 'POST') {
       // Counted (switch-holders.ts): the suite's instant sign-in tests run in parallel, each turning the env's switch on
       // and then off in its `finally`; global-setup resets it, so an `on` left by a killed run doesn't outlive it.

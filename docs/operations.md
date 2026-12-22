@@ -892,6 +892,19 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
    Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
    `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
 
+   **Pages that open an app without Google: the API and both page Workers before the first such app.** The usual order
+   (the API, then `deploy:pages`: the vault, then the sign-in pages) is safe for every app with Google, whose messages
+   are unchanged. For an app without Google each piece must be this build:
+   - *A sign-in window older than the vault* ignores a message without a Google client and stops after 15 s ("didn't
+     answer"). `deploy:pages` puts the vault out first, so this holds between its two deploys. Don't create an app
+     without Google, or switch one to email alone, before `deploy-check <env>` shows both page Workers on the build.
+   - *An older vault* refuses such an app (`api_unavailable`), as before.
+   - *An API older than the pages* answers an app that lists Google and lost its client as if it had none, and the
+     pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
+     these pages are out.
+   - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
+     together with the sign-in pages.
+
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
    network its name in `rpcFallbackSpareOperators` at the same place). Check first that the new endpoint answers a
@@ -15464,7 +15477,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
 | `vault_unavailable` on a partner page (`data.reason`) | `csp_frame_src`: the page's CSP; `no_answer` (after one retry, about 3 s; `data.origin` is the page's origin: compare it with the app's origins in force, D427): the vault page refused the frame (origin not in force, key unknown or suspended, wrong env build) or its script didn't run; `frame_timeout` / `ready_timeout`: network or cold Workers, often right after a deploy (D262) | fix the origin or CSP; for timeouts, reload, and check the `vault_page` and `/v1/vault/unlock` latencies in the request log |
 | A login's `app` stage takes seconds (`pk_test_` timings) | the `GET /v1/app` the vault asked after `ready` was still out: `appServer*` say whether the API (D1, the registry views) or the network took the time (D261) | look at the `/v1/app` request log line's `phases` and `colo`; a stalled RPC view now fails after 8 s (every view, logins included) and `/v1/app` is asked once more |
-| `409 no_google_client` on `/v1/app` | scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
+| `409 no_google_client` on `/v1/app` | the app lists Google (with email on or not), and its scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
 | `admin`: "No wrangler config in apps/api" | `wrangler.jsonc` missing | `corepack pnpm --filter @hana-id/api run gen <env>` |
 | `admin user:*`: "No wrangler config in apps/email-issuer" | the issuer's `wrangler.jsonc` missing (local D1 only) | `corepack pnpm --filter @hana-id/email-issuer gen <env> --d1-id <issuer uuid>` |
 | `admin user:* --remote`: "No Cloudflare credentials" | not logged in to wrangler, and no `CLOUDFLARE_API_TOKEN` | `corepack pnpm --dir apps/email-issuer exec wrangler login` |

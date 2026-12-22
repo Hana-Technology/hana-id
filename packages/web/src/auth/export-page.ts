@@ -128,6 +128,9 @@ export function exportChainField(chain: WalletChain, app: AppConfig | null): { e
   return { exportChain: chain };
 }
 
+/** The first step's line in an app without Google: the re-sign-in is a new code. */
+export const EXPORT_EMAIL_INTRO = 'To be sure it’s you, enter a new code sent to your email.';
+
 /**
  * Every line the passkey step adds, as the Tech Lead chose them; nothing else is drawn in words for it. The step's
  * other lines are this window's existing ones ("Sign in again to continue", "Export stopped", "The export could not
@@ -442,6 +445,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         throw new PageError(code, errorMessage(code));
       }
       if (app.signer !== env.signer || app.scopeId !== msg.scopeId) throw new PageError('config_mismatch', 'This export didn’t match this app’s settings, so it was stopped. Start again from the app.');
+      // An app without Google signs in again by email: with no email sign-in here either, there is nothing to offer.
+      if (app.google === null && msg.passkeySub === undefined && !emailOffered(app, msg.scopeId)) throw new PageError('config_mismatch', 'This export didn’t match this app’s settings, so it was stopped. Start again from the app.');
       clock.sync(app.serverTimeMs);
       if (finished()) return;
       if (msg.passkeySub !== undefined) {
@@ -478,7 +483,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
     state = 'ready';
     const byPasskey = ctx.passkeySub !== undefined;
     const both = !byPasskey && app !== null && emailOffered(app, ctx.scopeId);
-    const start = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button' } }, both || byPasskey ? 'Sign in again to continue' : 'Sign in with Google to continue');
+    const start = d.h('button', { class: `primary ${BTN.primary} jp-btn-lg`, attrs: { type: 'button' } }, 'Sign in again to continue');
     start.addEventListener('click', (e) => {
       if (!isGesture(e) || state !== 'ready') return;
       if (byPasskey) beginPasskey();
@@ -495,7 +500,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
         byPasskey
           ? d.h('p', { class: 'muted', attrs: { id: 'export-passkey-intro' } }, EXPORT_PASSKEY_TEXT.intro)
-          : d.h('p', { class: 'muted' }, both ? 'To be sure it’s you, sign in again first, with Google or with a code sent to your email.' : 'To be sure it’s you, sign in with Google again first.'),
+          : d.h('p', { class: 'muted' }, app?.google === null ? EXPORT_EMAIL_INTRO : both ? 'To be sure it’s you, sign in again first, with Google or with a code sent to your email.' : 'To be sure it’s you, sign in with Google again first.'),
         d.h('div', { class: 'actions' }, start),
       ),
     );
@@ -572,8 +577,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         ...(ctx.frame ? { frame: { ...ctx.frame } } : {}),
         scopeId: ctx.scopeId,
         signer: env.signer,
-        clientId: a.google.clientId,
-        mode: a.google.mode,
+        clientId: a.google?.clientId ?? null,
+        mode: a.google?.mode ?? null,
         sessionPublicKey: sessionKey.publicKey,
         expiresAtMs,
         salt,
@@ -582,9 +587,9 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         nonce: sessionNonce(nonceInput),
         relayId,
         relayKey: Uint8Array.from(relayKey),
-        // An app with email (build plan batch 8b, D246 lifted): the child offers both methods; an email
+        // An app with email (build plan batch 8b, D246 lifted): the child offers it, beside Google if the app has it; an email
         // re-authentication is a code over this window's own session (purpose `session`, D258).
-        ...(emailOffered(a, ctx.scopeId) ? { methods: ['google', 'email'] as TokenLoginMethod[] } : {}),
+        ...(emailOffered(a, ctx.scopeId) ? { methods: [...(a.google ? (['google'] as const) : []), 'email'] as TokenLoginMethod[] } : {}),
       };
       if (child !== opened || state !== 'signing_in') {
         relayKey.fill(0);
@@ -640,6 +645,8 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
       });
       if ('error' in payload) {
         if (payload.error.startsWith('email_')) throw new PageError('login_cancelled', 'The sign-in was cancelled. Try again.');
+        // An app without Google never asks it anything, so an odd error here isn't its answer.
+        if (p.params.clientId === null) throw new PageError('token_invalid', errorMessage('token_invalid'));
         throw new PageError('google_error', `${errorMessage('google_error')} Google’s error (for support): ${payload.error}.`);
       }
       if (!isRelayToken(payload) || payload.accessToken !== undefined || payload.access !== undefined || payload.caseB !== undefined || payload.as !== undefined) {
@@ -652,14 +659,17 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         if (!emailOffered(app as AppConfig, ctx.scopeId)) throw new PageError('token_invalid', errorMessage('token_invalid'));
         who = await checkEmailToken(idToken, p.params.nonce, ctx.scopeId);
       } else {
-        const checked = await verifyGoogleIdToken(idToken, { clientId: p.params.clientId, nonce: p.params.nonce, nowMs: clock.now(), jwks }).catch(() => {
+        // No Google token is ever taken for an app without Google: refused before Google's keys are asked for.
+        const clientId = p.params.clientId;
+        if (clientId === null) throw new PageError('token_invalid', errorMessage('token_invalid'));
+        const checked = await verifyGoogleIdToken(idToken, { clientId, nonce: p.params.nonce, nowMs: clock.now(), jwks }).catch(() => {
           throw new PageError('api_unavailable', 'Journear couldn’t check your Google sign-in right now. Try again.');
         });
         if (!checked.ok) throw new PageError(checked.code, errorMessage(checked.code));
         // Google sends no auth_time today even with max_age=0 (Q33), so its absence is accepted; when present it must
         // be fresh, which is what max_age=0 asks for.
         if (checked.token.authTime !== null && checked.token.authTime * 1000 < clock.now() - EXPORT_MAX_AUTH_AGE_MS) {
-          throw new PageError('token_invalid', 'Google did not ask you to sign in again. Try again.');
+          throw new PageError('token_invalid', 'Sign in again to continue.');
         }
         who = { provider: 'google', sub: checked.token.sub, expMs: checked.token.exp * 1000 };
       }

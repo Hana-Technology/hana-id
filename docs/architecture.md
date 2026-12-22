@@ -347,10 +347,15 @@ Browser steps: `packages/web/src/auth/login-page.ts`, `email-page.ts`, `email-ap
    bundle pins an email issuer (manifest `emailIssuer`: `emailIssuerUrl`, `emailIss`), does the vault add `methods:
    ["google", "email"]` (and `method`, `emailHint` from `hana.login(options)`) to `hana:auth-params`. A Google-only
    app's message is batch B's, key for key. `method: 'email'` for an app without email ends the login with
-   `login_method_unavailable`. In the background it reads `scope_for_client("email", "email:<scopeId>")`,
+   `login_method_unavailable`. **An app without Google** (`google: null`): the message has `clientId` and `mode` null
+   and `methods: ["email"]`, and `hana:auth-params` takes null only that way (`authGoogleFields`,
+   `packages/core/src/protocol.ts`). The scope is confirmed by its email client instead of a Google one;
+   `method: 'google'` and `linkAccount({method: 'google'})` end with `login_method_unavailable` before the window is
+   told anything; no Google key is fetched and a Google token is `token_invalid`. In the background it reads `scope_for_client("email", "email:<scopeId>")`,
    `get_issuer_keys("email")` and `get_self_issued("email")` from its own RPC.
 2. `/login` (still fetch-free, D77) shows "Continue with Google" (the primary provider) / "Continue with email" (or
-   skips to the preselected method; D765's login modal pattern, no passkey; the email step's fields are labelled above
+   skips to the preselected method, or straight to email for an app without Google, for which no Google address is
+   made; D765's login modal pattern, no passkey; the email step's fields are labelled above
    and checked on blur). Email: it stores the email context (public facts: app, parent origin, the session commitment, the Google
    client for case B; `hana.email.<relayId>` in `sessionStorage`, beside the relay key entry) and navigates the same
    window to `/login/email#<relayId>`.

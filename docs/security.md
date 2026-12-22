@@ -5690,8 +5690,18 @@ into one). Off,
   pairing check against the pinned CKD key still guards the result.
 - **Email is accepted only where it was offered**: a JWS JSON token in a login whose auth-params didn't offer email
   (a Google-only app, an env without `emailIssuer`) is `token_invalid`; the `email_*` relay errors (D245) count only
-  in such a login, and are Google's answer otherwise. So are the follow-up fields of the relay payload
+  in such a login, and are Google's answer otherwise (or refused as `token_invalid` in an app without Google). So are the follow-up fields of the relay payload
   (`accessToken`, `access`, `caseB`, `as`): refused in a login that didn't offer email.
+- **Google is accepted only where the app has it**: an app without Google (`google: null`, `login_methods` email alone)
+  takes no Google token anywhere on our pages. The vault (`TokenCheck.google`) and the export window refuse one before
+  Google's keys are asked for; the sign-in window has no client, so it can't build a Google address; `login` and
+  `linkAccount` with Google are refused before the window is told anything. **A missing client is never read as "no
+  Google"**: the API answers `409 no_google_client` for an app that lists Google and lost its client, and `isAppConfig`
+  and `hana:auth-params` refuse every answer or message where the client and the list disagree. The person's email would
+  still open only their own wallet, but the app would have lost its Google sign-in without a word. This rests on the API being this build
+  or later (docs/operations.md, "Pages that open an app without Google"). Tests:
+  `packages/core/test/login-methods-google.test.ts`, `packages/web/test/vault/email-only.test.ts`,
+  `packages/web/test/auth/login-page-email-only.test.ts`, `apps/e2e/tests/email-only.spec.ts`.
 - **The path is the contract's, read on the vault's own RPC** (batch 7, D249 superseded): `get_identity` of the
   signed-in identity, its `key` checked against the identity key the vault computes (`packages/core/src/links.ts`
   `pathIdentity`); own → its own path, active member → its account root's, pending → refused (`link_pending`), a

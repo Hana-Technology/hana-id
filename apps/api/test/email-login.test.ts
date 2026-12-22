@@ -13,7 +13,7 @@ import { sessionStanding } from '../src/session-standing.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { autoLinkNonce, createProofPayload, linkAccountNonce, linkChangeNonce, linkNewNonce, linkedCkdPayload, sessionNonce, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { EMAIL_ISS, type EmailChain, emailAud, emailEnv, emailSigner, emailToken, ikSync, issuer, setLoginMethods, withEmail } from './email-helpers.ts';
-import { MINUTE_WAIT_LIMIT_MS, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
+import { type Chain, MINUTE_WAIT_LIMIT_MS, type SeededApp, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
 import { appKey, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { panic } from './near-mock.ts';
 import { ledger } from './usage-ledger.ts';
@@ -397,6 +397,41 @@ describe('GET /v1/app: the sign-in methods', () => {
   it('email only, with its client: google null', async () => {
     const { app } = await setup('email');
     expect(await body(await get(app))).toMatchObject({ google: null, loginMethods: ['email'], email: { aud: emailAud(app.scope) } });
+  });
+
+  it('an app that lists Google but lost its Google client is refused, never answered as email only', async () => {
+    // The wallet page takes `google: null` as "this app has no Google", so each way to lose the client must be an error.
+    const lost: [string, (app: SeededApp, near: Chain) => Promise<void>][] = [
+      ['no Google client in the scope, shared login off', async () => undefined],
+      [
+        'shared login on, but the contract has no shared client',
+        async (app, near) => {
+          near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['email', emailAud(app.scope)]], pending: [], action_nonce: 0, allow_shared: true });
+        },
+      ],
+      ['its own web client no longer in the scope', async (app) => void (await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(newAud(), app.id).run())],
+    ];
+    for (const [name, lose] of lost) {
+      const app = await seedApp();
+      const near = withEmail(chain({}), [app.scope]);
+      await setLoginMethods(app.id, 'google,email');
+      await lose(app, near);
+      clearViewCaches();
+      const res = await get(app);
+      const answer = await body(res);
+      expect([res.status, answer.code], name).toEqual([409, 'no_google_client']);
+      expect(answer, name).not.toHaveProperty('loginMethods');
+      // The same scope serves an app that lists email alone: that one chose to have no Google.
+      await setLoginMethods(app.id, 'email');
+      expect(await body(await get(app)), name).toMatchObject({ google: null, loginMethods: ['email'] });
+    }
+  });
+
+  it('email only on a scope that still has a Google client: google null, the client not named', async () => {
+    const { app, aud } = await setup('email');
+    const res = await get(app);
+    expect(JSON.stringify(await body(res.clone()))).not.toContain(aud);
+    expect(await body(res)).toMatchObject({ google: null, loginMethods: ['email'] });
   });
 
   it('D1 refuses an unknown method', async () => {

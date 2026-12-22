@@ -59,7 +59,7 @@ const MESSAGES: Partial<Record<HanaErrorCode, string>> = {
   rate_limited: 'Too many attempts. Wait a minute and try again.',
   api_unavailable: `${BRAND.company} isn’t reachable right now. Try again in a moment.`,
   config_mismatch: 'This sign-in didn’t match this app’s settings, so it was stopped. Start again from the app.',
-  token_invalid: `${BRAND.company} couldn’t check your Google sign-in. Try again.`,
+  token_invalid: `${BRAND.company} couldn’t check your sign-in. Try again.`,
   token_has_pii: `Google sent more account details than ${BRAND.company} accepts, so the sign-in was stopped.`,
   google_error: 'Google didn’t finish the sign-in. Try again.',
   login_timeout: 'The sign-in took too long. Start again from the app.',

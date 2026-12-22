@@ -895,8 +895,9 @@ type AuthParams = {
   parentOrigin: string;
   scopeId: string;
   signer: string;
-  clientId: string;
-  mode: 'own' | 'shared';
+  /** The app's Google client; both null for an app without Google (core `hana:auth-params`). */
+  clientId: string | null;
+  mode: 'own' | 'shared' | null;
   sessionPublicKey: Uint8Array;
   expiresAtMs: number;
   salt: Uint8Array;
@@ -916,6 +917,12 @@ type AuthParams = {
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
+
+/** The app offers no Google (core `isAppConfig`: `google` is null only then), so nothing may go to Google for it. */
+const noGoogle = (): VaultError => fail('login_method_unavailable', 'Google sign-in is not available for this app');
+/** A window's `{error}` in such an app that isn't one of the email step's: never Google's answer, nothing asked Google. */
+const noGoogleAnswer = (error: string): VaultError =>
+  error === 'storage_unavailable' ? fail('storage_unavailable', 'This browser blocked the storage the sign-in needs') : fail('token_invalid', 'The sign-in answer was refused');
 
 /**
  * D1043: the word remembered beside the pin, or null: none, a store without one, a read that fails or doesn't answer
@@ -1221,6 +1228,8 @@ abstract class PopupTask<T> {
   protected helloSource: unknown = null;
   /** Email is offered in this login (set once the app config is read). */
   protected emailOffered = false;
+  /** Google is offered in this login or link: false only for an app without Google (set once the app config is read). */
+  protected googleOffered = true;
   /** token_first's record-only login (an app without email login, D270): the token may say `access: 'follow'`. */
   protected recordOffered = false;
   /**
@@ -1581,6 +1590,8 @@ abstract class PopupTask<T> {
    */
   acceptProgress(e: WindowMessageEvent, stage: PopupSignal): boolean {
     if (this.abortError || !this.fromPopup(e)) return false;
+    // No window of an app without Google goes there: a `google` stage must not start the fetch of Google's keys.
+    if (stage === 'google' && !this.googleOffered) return false;
     // D347: every navigation to Google and a self-close, whatever the app offers.
     this.notePopup(stage);
     this.ackPopup(stage);
@@ -2040,8 +2051,14 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // and this env's bundle pins an email issuer. Otherwise the login is batch B's Google login, message for message.
     const emailAud = `email:${config.scopeId}`;
     const emailOn = !!(env.emailIssuerUrl && env.emailIss && ctx.issuer && app.loginMethods?.includes('email') && app.email?.aud === emailAud);
-    if (this.request.method === 'email' && !emailOn) throw fail('login_method_unavailable', 'Email sign-in is not available for this app');
+    // The app's settings decide whether Google is offered; an app that has it but lost its client never gets here (the
+    // API refuses it). Asked for by name where there is none: refused now, before the window goes anywhere.
+    const googleOn = app.google !== null;
+    if (this.request.method === 'google' && !googleOn) throw noGoogle();
+    // Without Google, email is the only sign-in left: refused too where this env or scope can't serve it.
+    if ((this.request.method === 'email' || !googleOn) && !emailOn) throw fail('login_method_unavailable', 'Email sign-in is not available for this app');
     this.emailOffered = emailOn;
+    this.googleOffered = googleOn;
     // D269, D270: under token_first every Google login of an env with an email issuer asks for the email; an app
     // without email login sends it to the issuer's directory only (google-record), never to google-match.
     const recordOn = !emailOn && (ctx.googleEmailFlow ?? GOOGLE_EMAIL_FLOW) === 'token_first' && !!(env.emailIssuerUrl && ctx.issuer);
@@ -2075,13 +2092,15 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     Object.assign(timings, serverDetail('app', app.timings, APP_SERVER_GROUPS));
     // Q7, in the background: settled before the chain step, never an unhandled rejection.
     const scopeStarted = ctx.perfNow();
-    const scopeCheck = this.checkScope(app).then(
-      (problem) => ({ problem, ms: ctx.perfNow() - scopeStarted }),
-      () => ({ problem: 'unchecked' as const, ms: ctx.perfNow() - scopeStarted }),
-    );
+    const googleScope = app.google ? this.checkGoogleScope(app.google) : null;
     // Email: the scope's email client and the on-chain email keys and policy (email tokens and link tokens), read
     // while the user is at Google or types the code.
     const emailChain: Promise<EmailChain | 'unchecked'> | null = emailOn ? this.readEmailChain(emailAud).catch(() => 'unchecked' as const) : null;
+    // Without Google, the registry confirms the scope by its email client, from the read above.
+    const scopeCheck = (googleScope ?? this.checkEmailScope(emailChain)).then(
+      (problem) => ({ problem, ms: ctx.perfNow() - scopeStarted }),
+      () => ({ problem: 'unchecked' as const, ms: ctx.perfNow() - scopeStarted }),
+    );
 
     // D385: a browser that can't make the key gets derive_failed with the reason, not api_unavailable.
     const sessionKey = await newSessionKey().catch((e: unknown) => {
@@ -2114,8 +2133,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         ...(ctx.frame ? { frame: ctx.frame } : {}),
         scopeId: config.scopeId,
         signer: env.signer,
-        clientId: app.google.clientId,
-        mode: app.google.mode,
+        clientId: app.google?.clientId ?? null,
+        mode: app.google?.mode ?? null,
         sessionPublicKey: sessionKey.publicKey,
         expiresAtMs,
         salt: Uint8Array.from(salt),
@@ -2126,7 +2145,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         relayKey: Uint8Array.from(relayKey),
         ...(emailOn
           ? {
-              methods: ['google', 'email', ...(passkeyOn ? (['passkey'] as const) : [])] as LoginMethod[],
+              methods: [...(googleOn ? (['google'] as const) : []), 'email', ...(passkeyOn ? (['passkey'] as const) : [])] as LoginMethod[],
               ...(this.request.method ? { method: this.request.method } : {}),
               ...(this.request.emailHint && (this.request.method === undefined || this.request.method === 'email') ? { emailHint: this.request.emailHint } : {}),
               followKey: Uint8Array.from(followKey as Uint8Array),
@@ -4315,16 +4334,23 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     return e;
   }
 
+  /** `checkGoogleScope` for an app without Google: 'mismatch' when the scope's email client is another scope's. */
+  private async checkEmailScope(emailChain: Promise<EmailChain | 'unchecked'> | null): Promise<'mismatch' | null> {
+    const chain = await emailChain;
+    if (!chain || chain === 'unchecked') throw new Error('email_unchecked');
+    return chain.scope === this.ctx.config.scopeId ? null : 'mismatch';
+  }
+
   /**
    * The registry's view of the app's scope (Q7): 'mismatch' when the Google client the API named belongs to another
    * scope (own client), or, in shared mode, the scope can't take shared logins or the client isn't one of the
    * contract's shared clients in force (sweep VAUL-4), else null. Throws when the RPC can't answer.
    */
-  private async checkScope(app: AppConfig): Promise<'mismatch' | null> {
+  private async checkGoogleScope(google: NonNullable<AppConfig['google']>): Promise<'mismatch' | null> {
     const { near, config } = this.ctx;
-    if (app.google.mode === 'own') return (await near.scopeForClient('google', app.google.clientId)) === config.scopeId ? null : 'mismatch';
+    if (google.mode === 'own') return (await near.scopeForClient('google', google.clientId)) === config.scopeId ? null : 'mismatch';
     const [scope, shared] = await Promise.all([near.getScope(config.scopeId), near.sharedClients()]);
-    const isShared = shared.some(([provider, aud]) => provider === 'google' && aud === app.google.clientId);
+    const isShared = shared.some(([provider, aud]) => provider === 'google' && aud === google.clientId);
     return scope && scope.id === config.scopeId && scope.allow_shared && isShared ? null : 'mismatch';
   }
 
@@ -4351,6 +4377,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const claim = 'claim' in payload && typeof payload.claim === 'string' ? { claim: payload.claim.slice(0, 64) } : undefined;
         throw fail('token_has_pii', 'The Google token carries a claim outside the allow-list', claim);
       }
+      if (!this.googleOffered) throw noGoogleAnswer(payload.error);
       throw fail('google_error', 'Google returned an error', { error: payload.error });
     }
     // Piece 6: a passkey's answer only in a login that offered a passkey (passkey.ts `passkeyOffered`): anywhere else
@@ -4634,9 +4661,12 @@ export class PendingLink extends PopupTask<MadeLink> {
     if (passkeyRoot && ctx.signingWaits?.()) throw fail('busy', 'A signing request is waiting; try again after it');
     const emailAud = `email:${scopeId}`;
     const emailOn = !!(env.emailIssuerUrl && env.emailIss && app.loginMethods?.includes('email') && app.email?.aud === emailAud);
+    // Google by name, or needed to prove a wallet Google opened: refused before the window goes anywhere.
+    if ((task.method === 'google' || root.provider === 'google') && app.google === null) throw noGoogle();
     if (task.method === 'email' && !emailOn) throw fail('login_method_unavailable', 'Email sign-in is not available for this app');
     if (root.provider === 'email' && !emailOn) throw fail('login_method_unavailable', 'Email sign-in is not available for this app');
     this.emailOffered = emailOn;
+    this.googleOffered = app.google !== null;
     const emailChain = emailOn ? this.readEmailChain(emailAud) : null;
 
     // The account as it is now: room for a member of this provider, links open. A passkey wallet's account is read on
@@ -4696,8 +4726,8 @@ export class PendingLink extends PopupTask<MadeLink> {
         ...(ctx.frame ? { frame: ctx.frame } : {}),
         scopeId,
         signer: env.signer,
-        clientId: app.google.clientId,
-        mode: app.google.mode,
+        clientId: app.google?.clientId ?? null,
+        mode: app.google?.mode ?? null,
         sessionPublicKey: sessionKey.publicKey,
         expiresAtMs,
         salt: Uint8Array.from(sessionSalt),
@@ -4706,7 +4736,7 @@ export class PendingLink extends PopupTask<MadeLink> {
         nonce,
         relayId,
         relayKey: Uint8Array.from(relayKey),
-        ...(emailOn ? { methods: ['google', 'email'] as TokenLoginMethod[] } : {}),
+        ...(emailOn ? { methods: [...(app.google ? (['google'] as const) : []), 'email'] as TokenLoginMethod[] } : {}),
         followKey: Uint8Array.from(followKey),
         task: { kind: 'link', provider: task.method, prove, ...(passkeyRoot ? { backup: true as const } : {}) },
       };
@@ -4721,6 +4751,7 @@ export class PendingLink extends PopupTask<MadeLink> {
       const first = await this.popupWait(() => readSlot(ctx.api, ctx.timers, relayKey, relayId, relayReadKey, this.abortCtl.signal, () => this.abortError));
       if ('error' in first) {
         if (Object.hasOwn(EMAIL_RELAY_ERRORS, first.error)) throw fail('login_cancelled', 'The sign-in was cancelled');
+        if (!this.googleOffered) throw noGoogleAnswer(first.error);
         throw fail('google_error', 'Google returned an error', { error: first.error });
       }
       if (!isRelayToken(first) || first.as !== undefined || first.accessToken !== undefined || first.access !== undefined || first.caseB !== undefined) throw fail('token_invalid', 'The sign-in answer was refused');
@@ -4851,9 +4882,12 @@ class TokenCheck {
   }
 
   async google(idToken: string, nonce: string): Promise<Who> {
+    // An app without Google takes no Google token at all: refused before Google's keys are even asked for.
+    const google = this.app.google;
+    if (google === null) throw fail('token_invalid', 'The sign-in token was refused');
     let jwksUnavailable = false;
     const verified = await verifyGoogleIdToken(idToken, {
-      clientId: this.app.google.clientId,
+      clientId: google.clientId,
       nonce,
       nowMs: this.ctx.clock.now(),
       jwks: async (kid) => {

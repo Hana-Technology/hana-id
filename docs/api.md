@@ -450,11 +450,13 @@ vault/login.ts).
 `loginMethods` (L, D231) is what the app's D1 `login_methods` enables (migration 0010; `'google'` by default, read
 here, never in the gate; a database before 0010 reads as Google-only) and the scope can serve on chain, in the order
 google, email: Google as below; email only with the scope's client `("email", "email:<scopeId>")`, then `email:
-{aud}` is present. A Google-only app (every app until build plan batch 8) answers exactly as before with
-`loginMethods: ["google"]` added, and keeps its `409 no_google_client`. An app with email on gets `google: null` when
-only email is available and `409 no_login_method` when neither is. The vault (batch 8a) offers email in the popup
-only for `["google","email"]` with `email.aud = "email:<scopeId>"` in an env whose bundle pins an email issuer; it
-refuses an answer with `google: null` for now (D247).
+{aud}` is present. **`google: null` means one thing: the app's `login_methods` don't list Google** (`["email"]`). An app
+that lists Google and has no usable Google client is `409 no_google_client`, with email on too: the wallet page and the
+sign-in window open an app without Google by email alone, so a missing client must never look like one. An app without
+Google whose scope has no email client is `409 no_login_method`. The vault checks the pair (`isAppConfig`,
+`packages/core/src/api-types.ts`): `google: null` only with `["email"]`, a client exactly when the list has `google`,
+and refuses every other mix. It offers email in the popup only with `email.aud = "email:<scopeId>"` in an env whose
+bundle pins an email issuer.
 
 `passkey` (passkey-spec.md piece 6, P5-a) comes last, and only with all of: this env's `PASSKEYS` var exactly `"on"`
 (the manifest's `passkey` block, "Configuration"; sandbox-dev's since D1068), `passkey` in the app's `login_methods` (migration
@@ -481,8 +483,8 @@ when the scope has `allow_shared`.
 | Status | Code | When |
 |---|---|---|
 | 409 | `scope_not_registered` | `get_scope` is null |
-| 409 | `no_google_client` | a Google-only app: `google_web_client_id` no longer in the scope, or no own client and no usable shared client |
-| 409 | `no_login_method` (L) | an app with email on: neither Google nor the scope's email client is available |
+| 409 | `no_google_client` | an app that lists Google (with email on or not): `google_web_client_id` no longer in the scope, or no own client and no usable shared client |
+| 409 | `no_login_method` (L) | an app without Google: the scope's email client isn't there |
 | 502 | `near_unavailable` | registry read failed |
 | 503 | `config_unavailable` | the app's settings row or `login_methods` could not be read |
 

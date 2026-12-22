@@ -231,6 +231,8 @@ describe('start', () => {
     expect(h.calls.map((c) => c.url.pathname)).toEqual(['/v1/home/config']);
     expect(h.calls[0]?.header).toBeNull();
     expect(document.getElementById('home-sign-in')?.textContent).toBe('Continue with Google');
+    // No email login in this build: Google is the main button.
+    expect(document.getElementById('home-sign-in')?.classList.contains('primary')).toBe(true);
     expect(document.getElementById('home-title')?.textContent).toBe('Passport Home');
   });
 
@@ -559,7 +561,7 @@ describe('your apps', () => {
     (document.querySelector('.home-row[data-scope="s2"]') as HTMLElement).click();
     expect(document.getElementById('home-shared-seen')).toBeNull();
     expect(document.getElementById('home-support-id')!.closest('.home-support')!.querySelector('h2')?.textContent).toBe('Support ID');
-    expect(document.getElementById('home-support-line')?.textContent).toBe('Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.');
+    expect(document.getElementById('home-support-line')?.textContent).toBe('Give this to the app’s support team if you need help. It doesn’t reveal who you are.');
   });
 
   it('opens an app’s page: addresses hidden (D967), no explorer link, the Support ID, copy', async () => {

@@ -312,8 +312,8 @@ no fuller record of the deploys between `8fcf414a3583` (tag `sandbox-dev-2026-12
   "EVM preview").
 - **Owed (not yet done; none has a recorded result):** the person checks: the EVM preview browser check, R1,
   in Chrome only ("EVM transaction preview", "Check after the deploy"); 3 timed passkey sign-ins with the demo's diagnostics; and
-  the optional stay-unlocked raise for the Sodax demo app. Also still open: the `sdk-v0.9.0` tag (D1193 point 1 asks for it on
-  this commit; no such tag exists yet), `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
+  the optional stay-unlocked raise for the Sodax demo app. The `sdk-v0.9.0` tag is on this commit (D1193 point 1). Also
+  still open: `floor:refresh`, and the Tech Lead's acknowledgement of the watchdog's
   governance alert for the upgrade. The COOP canary is done: it ran on sandbox-dev on 2026-12-21 at about 11:20 and
   passed.
 - **Paused until mainnet preparation** (D1205, the Tech Lead 2026-12-21): the same preview check in Firefox and
@@ -1309,8 +1309,8 @@ step (`--only api`, say) makes no tag.
 **Real runs**: on sandbox-dev, 2026-12-10 (three migrations) and 2026-12-15 (migration 0049, the comparison
 `identical`), each by the Tech Lead ("What sandbox-dev runs"). Both commands are also tested with stand-ins for
 wrangler, `usage-migrate` and `ledger-check` (`scripts/test/deploy-prepare.test.ts`). `deploy:env`'s tag, made and
-pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself has not run on a
-real env yet.
+pushed, was seen on a real run on 2026-12-15 (`sandbox-dev-2026-12-15b`, pushed to origin). `deploy:all` itself ran on sandbox-dev on
+2026-12-18, from the deploy console's Deploy button ("What sandbox-dev runs").
 
 **Watching it: the deploy console** (D1086 phase 1 shows status; D1094 phase 2 adds the Deploy button, below; phase 3
 adds the contract's **Build** and **Check**, "Build and Check from the console" below, and, started with `--sign`, its
@@ -11505,11 +11505,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
   first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
-- **The test app** (setup by hand, below): not built yet.
+- **The test app**: set up once, by hand (below).
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 
-Needs: the mailbox from the plan (an AgentMail inbox with a one-inbox, read-only key in
+Needs: staff access to sandbox-dev's admin portal, the mailbox from the plan (an AgentMail inbox with a one-inbox, read-only key in
 `.secrets/sandbox-dev/live-smoke/mailbox.json`, done), `apps/api/wrangler.jsonc` written by `gen sandbox-dev`, and
 Cloudflare access for sandbox-dev's account (`CLOUDFLARE_ACCOUNT_ID` pinned, "sandbox-dev Cloudflare account"). Run
 every command from the repo root. Use the inbox's address wherever `<inbox address>` appears; it is not a secret, but
@@ -11522,46 +11522,63 @@ and no on-chain step. `apps/api/src/origins.ts` allows a loopback origin only wh
 meets both. The origin is an ordinary staff proposal: sandbox-dev's `appChangeDelayMs` is 60 s, and the admin Worker's
 next 5-minute notice run announces it. Stop and ask if any of these fails:
 
-- `app:create` refuses the origin (`originProblem`: plain `http` is allowed only for loopback on a test scope in a dev
+- "Create an app" refuses the origin (`originProblem`: plain `http` is allowed only for loopback on a test scope in a dev
   env). It means the scope is not a test scope or the env is not a dev env: do not change the scope, stop.
-- `app:create` refuses the scope (not on chain, or it was moved to an organisation less than `appChangeDelayMs` ago,
-  or `s2` has been marked for per-app User IDs and refuses staff origins: "Per-app User IDs in practice"). Stop.
+- "Create an app" refuses the scope (not on chain; it belongs to another organisation; an owner of it on chain is not an
+  owner of the organisation; or it was moved there less than `appChangeDelayMs` ago), or the organisation has no
+  security contact. Stop.
+- `s2` is marked as shared by several partners' apps: a web address staff add then waits for a second person. Stop.
 - The app's origin never comes into force (step 2 below): the admin Worker is not announcing. Stop.
 
-1. **Create the app** (name "Live smoke", only origin `http://localhost:5176`; the precedent is Stamp Trail's
-   `app:create`, "Stamp Trail"):
+1. **Create the app** on the staff admin portal, not with the CLI: `s2` belongs to an organisation other than Legacy, so
+   `app:create --org org_legacy` answers "Scope s2 belongs to …, not org_legacy". Find that organisation: the CLI
+   prints `org=` for each app, so read it on an `s2` app (the demo's):
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:create --org org_legacy --name "Live smoke" \
-     --scope s2 --environment test --origin http://localhost:5176 --remote
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
 
-   It prints the app id (`app_…`) and the `pk_test_…` key (public, not a secret). In your shell, never in a file in
+   Open `<admin origin>/orgs/<that org id>` (`<admin origin>` is `admin.origin` in `envs/sandbox-dev.json`). Under
+   **Apps**, press **Create an app**, fill in the form and press **Create app**:
+
+   | Field | Value |
+   |---|---|
+   | Scope id | `s2` |
+   | Environment | Test |
+   | App name | `Live smoke` |
+   | Allowed origins | `http://localhost:5176` |
+
+   It shows the app id (`app_…`) and the `pk_test_…` key (public, not a secret). In your shell, never in a file in
    the repo:
 
    ```sh
    export HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_…
    ```
 
-2. **Wait for the origin, then check it.** About 6 minutes at most (the notice run, then 60 s):
+2. **Wait for the origin, then check it.** It comes into force in a few minutes, about 6 at most (the notice run, then
+   60 s):
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
 
-   "Live smoke" shows `pk_test_`, scope `s2`, `active`, and `http://localhost:5176` in force (not pending), and no
-   other origin. If it stays pending after 10 minutes, stop.
+   "Live smoke" shows `pk_test_`, scope `s2` and `active`. Until the address is in force it shows only as
+   `pending … origin_add http://localhost:5176`, with "not announced" and later "in force from <time>". Done when
+   `origins:` lists `http://localhost:5176` and nothing else (the `pending` line may still show after that time). If
+   `origins:` is still empty after 10 minutes, stop.
 
-3. **Turn email sign-in on.** No admin command sets sign-in methods, so for a Legacy app on a dev env it is the direct
-   D1 update, as for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's
-   own setting is enough:
+3. **Turn email sign-in on.** No admin command sets sign-in methods, so on a dev env it is the direct D1 update, as
+   for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's own setting is
+   enough:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # google,email
    ```
 
-   Email alone, not `google,email`: the test identity only signs in by email, and Google refuses automated browsers.
+   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
+   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
 
@@ -11569,19 +11586,21 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    corepack pnpm --filter @hana-id/live-smoke dev      # http://localhost:5176
    ```
 
-   Open it in Chrome, choose email sign-in, type `<inbox address>` exactly (the issuer's identity is over the exact
+   Open it in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
+   `<inbox address>` exactly (the issuer's identity is over the exact
    address, `+tag` kept, so the runner must always use this same one), and read the 6-digit code from the inbox (the
    AgentMail console). Limits: 5 codes per 15 minutes per mailbox on sandbox-dev. The wallet exists once the vault
    shows the signed-in state. It is the identity of this address on scope `s2`: the same wallet this address would have
    on the public demo.
 
-5. **Read the wallet's EVM address** (read only; the wallet directory fills after the sign-in):
+5. **Note the wallet's EVM address.** The signed-in test calls page shows it (`0x…`, the same on Base Sepolia and
+   Sepolia). To check it from the directory too (optional, read only; it fills after the sign-in):
 
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev user:find --remote --email '<inbox address>'
    ```
 
-   The line "EVM" is the `0x…` address (the same on Base Sepolia and Sepolia). Check it on the explorer
+   The `evm` line under `wallets` (of the account on scope `s2`) is the same address. Check it on the explorers
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
 6. **Fund it, once, by hand.** The plan's amount is about 0.01 test ETH on each chain: enough that a preview of
@@ -11604,7 +11623,7 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
 7. **Record it** (no secrets) in the `docs/verified` note of the branch that does the next piece, one line under
    this doc: the app id (`app_…`), the scope (`s2`), the date, the wallet's `0x…` address, the two funding
-   transactions (hashes) and the balances read, and "origin in force, `login_methods` `email`". The key
+   transactions (hashes) and the balances read, and "origin in force, `login_methods` `google,email`". The key
    (public, but kept in the shell), the inbox address, the mailbox key and the code never go in the note or the repo.
 
 ## Browser tests (`apps/e2e`, Playwright)
@@ -15654,16 +15673,15 @@ login on your machine and no token.
   the moment after a busy spell longer than that fails with ECONNRESET (run 50935261778: `apps/e2e/test/stack.test.ts`
   got 502 `near_unavailable` from the API's read of the mocked chain, about 5 s after the read before it; `apps/e2e/README.md`
   "Idle connections").
-- **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
-  to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
-  up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`
-  (next bullets) is the only gate. `pnpm verify` stays the rule before a merge with CI on as well. A green CI run on a
+- **CI: on since 2026-12-21** (D857, amending D387; D1200, D1203). The workflow was disabled in GitHub on 2026-11-05
+  to save billed minutes while the repository was private (D387). The repository is public now, `ci.yml` is set up to
+  cost nothing, and the Tech Lead has enabled it again. `pnpm verify` (next bullets) stays the rule before a merge with
+  CI on as well. A green CI run on a
   PR that touches `.github/` or `scripts/ci-changes.mjs` proves nothing until that diff is read (the PR runs its own
   copy of the workflow and of the script that picks the jobs), and `pnpm verify` stays the merge gate. Before CI
   becomes a required check, CODEOWNERS must cover those two paths (it does today: `/.github/` and `/scripts/`). **D1200 (2026-12-21,
   amending D985): hosted CI goes back on.** The Tech Lead changed the three Actions settings and checked the $0 budget
-  on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8); the workflow itself is still `disabled_manually` until they
-  enable it, so until then the paragraph above holds. D1200 also moves batch checks to the Mac mini over SSH (the
+  on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8), then enabled the workflow. D1200 also moves batch checks to the Mac mini over SSH (the
   laptop as fallback; `verify --full` before a deploy stays on the laptop, where the deploy stamp is). The mini is fully
   set up (Homebrew's `xz` for its near-sandbox lanes, 2026-12-21; a full check there took 14m17s against the laptop's
   28m10s), and batch checks run there; the laptop only when the mini can't be reached, and then the Tech Lead is told.

@@ -284,6 +284,18 @@ describe('rendering', () => {
     expect(mail('google').subject).toContain('Email login turned off for app_1');
   });
 
+  it('email turned on: an app that shares its wallet is told what it can do, never to turn email off by itself', () => {
+    const row = { seq: 1, at: Date.UTC(2026, 11, 22, 3), orgId: 'org_1', appId: 'app_1', scopeId: 's1', kind: 'settings.changed', actorKind: 'member', actorId: 'usr_1', requestId: 'req_12345678', detail: { loginMethods: 'google,email' } } as never;
+    const text = (o: { sharesWallet?: boolean }) => loginMethodsChanged(ctx, row, { ...o, undoUrl: 'https://console.test/orgs/org_1/apps/app_1/email' }).text.replace(/\s+/gu, ' ');
+    const line = 'Several of your apps share this wallet: to stop email sign-in, suspend the app or ask Journear.';
+    expect(text({ sharesWallet: true })).toContain(line);
+    expect(text({ sharesWallet: true })).not.toContain('turn it off now');
+    for (const o of [{}, { sharesWallet: false }]) {
+      expect(text(o)).not.toContain(line);
+      expect(text(o)).toContain('turn it off now');
+    }
+  });
+
   // D1005: what a partner reads in the digest when staff stop an app's passkey sign-in by hand, or clear the stop.
   it('a staff passkey stop reads in the digest as the chosen sentence with its reason, never as a link', () => {
     const row = (kind: string, reason: string) => ({ seq: 1, at: Date.UTC(2026, 11, 10, 3), orgId: 'org_1', appId: 'app_1', scopeId: 's1', kind, actorKind: 'hana', actorId: 'cli:staff', requestId: 'cli_1', detail: { reason } }) as never;

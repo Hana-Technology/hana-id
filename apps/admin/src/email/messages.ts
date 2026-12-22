@@ -218,7 +218,7 @@ export function ownerGrantNotice(c: MailContext, n: MemberNotice, o: { orgName?:
  * The notice that an app's login methods changed (D444 as amended): already in force, so it says what changed, on which
  * app, and how to undo it. To the alias and the org's security contacts, from the feed's walk of `app_changes`.
  */
-export function loginMethodsChanged(c: MailContext, r: AppChange, o: { appName?: string; undoUrl: string }): Rendered {
+export function loginMethodsChanged(c: MailContext, r: AppChange, o: { appName?: string; sharesWallet?: boolean; undoUrl: string }): Rendered {
   const on = String(r.detail.loginMethods).split(',').includes('email');
   // Email alone: what changed is Google, and email can't be turned off again.
   const emailOnly = r.detail.loginMethods === 'email';
@@ -245,7 +245,10 @@ export function loginMethodsChanged(c: MailContext, r: AppChange, o: { appName?:
         : on
         ? ([
             { kind: 'p', text: 'Users of this app can sign in with email once the scope’s email client is on chain. If the scope already has that client, they can do so now.' },
-            { kind: 'p', text: 'If you did not expect this, turn it off now: any owner can do so on the app’s Email login page in the console. It takes effect at once and needs no fresh sign-in. Journear security can also turn it off.' },
+            // Apps that share a wallet change together, so the owner can't turn email off for this one.
+            o.sharesWallet
+              ? { kind: 'p', text: 'Several of your apps share this wallet: to stop email sign-in, suspend the app or ask Journear.' }
+              : { kind: 'p', text: 'If you did not expect this, turn it off now: any owner can do so on the app’s Email login page in the console. It takes effect at once and needs no fresh sign-in. Journear security can also turn it off.' },
           ] as Block[])
         : ([{ kind: 'p', text: 'New sign-ins with email for this app stop at once. If you did not expect this, an owner can turn it on again on the app’s Email login page in the console, or ask Journear security.' }] as Block[])),
       { kind: 'link', label: 'Open the app’s Email login page', url: o.undoUrl },

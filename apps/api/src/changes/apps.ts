@@ -57,7 +57,8 @@ export interface OriginRow {
  * never deleted while it lives). Read in the app's own row, so no extra read.
  */
 const DETAIL_EXTRA = raw(`a.partner_bit_by AS partner_bit_by,
-  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by`);
+  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by,
+  EXISTS (SELECT 1 FROM apps oa WHERE oa.scope_id = a.scope_id AND oa.id != a.id AND oa.deleted_at IS NULL) AS other_apps`);
 
 /** An app's detail: one batch of four indexed reads (the app, its origins, its open changes, its keys). */
 export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number; canAddGoogle?: boolean } = {}): Promise<AppDetail> {
@@ -98,6 +99,7 @@ export async function storedMainnetDemo(db: HotDb, appId: string): Promise<boole
 export interface DetailExtra {
   partner_bit_by?: 'member' | 'platform' | null;
   first_key_by?: string | null;
+  other_apps?: number;
 }
 
 export async function detailView(
@@ -134,6 +136,7 @@ export async function detailView(
     // D919: the User ID the app gives its users ('app': its own; anything unexpected is shown as its own too, the
     // stricter reading, as the token mint refuses it).
     userIds: row.user_ids === 'scope' ? 'scope' : 'app',
+    ...(row.other_apps === 1 ? { otherAppsOnWallet: true as const } : {}),
     // D930: the platform key that created it (a platform-created app), and who holds the partner bit while it is set
     // (a bit set before migration 0033, with no holder recorded, reads as a member's, as the writers read it).
     ...(row.created_by_kind === 'platform' && typeof row.first_key_by === 'string' && row.first_key_by.startsWith('pkc_') ? { createdByKey: row.first_key_by } : {}),

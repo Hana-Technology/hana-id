@@ -23,7 +23,7 @@ the glossary: every term in bold is there.
 1. Everything runs on NEAR **testnet** only, in one environment (**sandbox-dev**), on the Tech Lead's personal
    Cloudflare, Neon and Google accounts, on free tiers.
 2. **No external audit** has happened. Every security review so far is internal.
-3. Mainnet readiness: **53 of 169** checklist rows are done (22) or built (31). 78 are not built, 33 need a decision.
+3. Mainnet readiness: **54 of 169** checklist rows are done (23) or built (31). 77 are not built, 33 need a decision.
 4. Many protections are designed and built but proven only in tests, with stand-ins (a mock MPC, fake AWS KMS, a
    paging stand-in). Say "built and tested", not "proven in production".
 
@@ -618,8 +618,8 @@ anything. After a forged key, the runbook retires older sessions before unpausin
 - **Identity tokens:** testnet key is a Worker secret; partners must not rely on them for value yet.
 - **Home billing:** strangers can run up a partner's Home line (about $10 a day at the default ceiling); left uncapped
   for now, to settle before mainnet.
-- **CI is off** (ready to switch on at no cost while the repository is public, D857; the Tech Lead's step): checks run
-  locally (`pnpm verify`) before merges; nothing enforces them until it is on.
+- **CI is on** since 2026-12-21 (D857, D1200; at no cost while the repository is public): it is a second check;
+  `pnpm verify` before merges stays the gate.
 
 Sources: `docs/security.md` "Trust roots", "What a compromise gives", "The exit client", "Hana Home's derive", "Hana
 Home's billing", "Known open issues" (c), (e), (j), (k), (l), (o)–(r); `docs/governance-spec.md` "Pause", "What each
@@ -800,8 +800,7 @@ two to three months away."
 
 **28. Is it production-ready? How is it tested?**
 *Say:* "It's a testnet pilot built to production standards: tests for every behaviour, browser tests on three engines.
-It hasn't been load-tested or audited, and our CI is switched off while only testnet runs; we run the full checks
-locally before merging."
+It hasn't been load-tested or audited. We run the full checks before merging, and CI runs them again on GitHub."
 
 **29. Has your alerting been proven?**
 *Say:* "Email alerts yes; phone paging no. Choosing a production pager is on the list."
@@ -877,7 +876,7 @@ against a fake); the mainnet creation plan for the contract (no full-access key 
 address freeze; a production pager and Slack; the outside identity probe (switched off; to be rebuilt outside GitHub); the external
 audit; a staging environment and rehearsal; user key rotation; partner-member passkeys; public upgrade notices to
 partners; Hana Home H12 (linking Home from the consent and approval screens, and real testnet runs of the remaining
-cases; not started); a standalone recovery tool; CI (switched off).
+cases; not started); a standalone recovery tool.
 
 **Priority as of 10 November:** partners being able to test end to end on testnet comes first. Mainnet preparation is
 at least two to three months away.

@@ -182,7 +182,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
   for (const [chainId, name, coin] of six) {
     await injectTx(popup, me, chainId);
     await expect(headline).toHaveText(`Send 0.01 ${coin} to ${short(RECIPIENT)}`);
-    await expect(fact('Network')).toHaveText(`${name} (real money)`);
+    await expect(fact('Network')).toHaveText(`${name} (mainnet)`);
     await expect(fact('Network fee')).toHaveText(`Up to 0.0001 ${coin}`);
     // The folded details count the raw number in the chain's own unit, at the same scale (D922): weibars on Hedera.
     const unit = chainId === 295 ? 'weibars' : 'wei';
@@ -199,7 +199,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
     await expect(risk).toBeVisible();
     await expect(risk).toContainText('Journear can’t check what this does');
     await expect(popup.locator('div.request')).toContainText(`1 ${coin}`);
-    await expect(fact('Network')).toHaveText(`${name} (real money)`);
+    await expect(fact('Network')).toHaveText(`${name} (mainnet)`);
   }
 });
 

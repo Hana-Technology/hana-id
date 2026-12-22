@@ -293,10 +293,6 @@ describe('userMessage by source, and the closer sentences of D871', () => {
     }
   });
 
-  it('a mainnet demo swap under its floor (M3f, D1174): the approved wording, exactly, with no value in it', () => {
-    expect(userMessageFor(4100, { reason: 'mainnet_demo_low_minimum', inputUsd: '1.04895', minimumUsd: '0.094405', minimumPercent: '8.99', floorPercent: '80' })).toBe('This swap could return much less than it takes.');
-  });
-
   it('the NEAR vault refusals, the sandbox mainnet demo, the app setup and email sharing have closer sentences', () => {
     const generic = userMessageFor(4100, undefined);
     for (const r of ['near_key_unknown', 'near_delegate_nonce_used', 'near_delegate_nonce_stale', 'near_delegate_nonce_too_large', 'near_delegate_expiry', 'near_delegate_test_app_action', 'near_delegate_test_app_receiver', 'mainnet_demo_over_cap', 'mainnet_demo_unknown_call', 'mainnet_demo_wrong_destination', 'mainnet_demo_unpriced', 'mainnet_demo_prices_stale', 'missing_key', 'unknown_app', 'scope_conflict']) {

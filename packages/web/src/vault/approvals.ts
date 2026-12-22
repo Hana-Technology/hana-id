@@ -197,6 +197,13 @@ export interface WindowOwnAddresses {
   readonly sodaxData?: SodaxDataHex;
 }
 
+/** What the window of a Sodax swap or bridge in the mainnet demo is told: the wide form only when it pays out there. */
+export function demoOwnAddresses(own: OwnAddresses, paysOutOn: string): WindowOwnAddresses {
+  const narrow = { evm: own.evm, stellar: own.stellar };
+  const extra = paysOutOn === 'sui' && own.sui !== undefined ? { sui: own.sui } : paysOutOn === 'solana' && own.solana !== undefined ? { solana: own.solana } : null;
+  return { narrow, wide: extra && { ...narrow, ...extra }, needsTakes: false };
+}
+
 const copyOwn = (o: OwnAddresses): OwnAddresses => ({ evm: o.evm, stellar: o.stellar, ...(o.sui !== undefined ? { sui: o.sui } : {}), ...(o.solana !== undefined ? { solana: o.solana } : {}) });
 
 /** `item.paused()`, as a plain boolean: a check that throws shows no line. */

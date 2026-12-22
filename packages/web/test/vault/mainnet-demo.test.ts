@@ -207,7 +207,7 @@ describe('the mainnet demo in the vault', () => {
   });
 
   it.each([
-    ['over the cap', () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` }), 'mainnet_demo_over_cap', 'Refused: over Journear’s $9.99 mainnet demo limit per transaction'],
+    ['over the cap', () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` }), 'mainnet_demo_over_cap', 'Over the $9.99 limit for one payment. Try a smaller amount.'],
     ['a token with no price', () => send({ to: '0x4200000000000000000000000000000000000006', value: '0x0', data: usdcTransfer(EVM_VAULT, 1n) }), 'mainnet_demo_unpriced', 'Refused: Journear has no price for an asset this moves (mainnet demo)'],
     ['calldata Hana can’t value', () => send({ value: '0x0', data: '0xdeadbeef' }), 'mainnet_demo_unknown_call', 'Refused: Journear can’t tell how much this mainnet request moves'],
   ] as const)('on: refuses %s before any popup, and says so in the launcher', async (_, make, reason, flash) => {
@@ -236,29 +236,34 @@ describe('the mainnet demo in the vault', () => {
       expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: '8453', kind: 'evm_tx', usdMicros: '1050001', walletProof: { address: s.evm } });
     });
 
-    it('to another wallet: refused before any popup (the vault compares it with the session’s own address, encoded)', async () => {
+    it('to another wallet: through the popup, with the user’s own addresses so the window can say it isn’t theirs', async () => {
       const s = await session();
-      const reply = await s.t.request('eth_signTransaction', { tx: bridge(OTHER, s.evm) });
-      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-      await sleepReal(20);
-      expect(approvePopups(s.t)).toHaveLength(0);
-      expect(demoEvents(s.t)).toHaveLength(0);
+      const tx = bridge(OTHER, s.evm);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
 
-    it('with another hub wallet as the spoke `to`: refused before any popup, though the recipient is the user’s own (D476)', async () => {
+    it('with another hub wallet as the spoke `to`: through the popup (its window can’t read where it goes)', async () => {
       const s = await session();
-      const reply = await s.t.request('eth_signTransaction', { tx: bridge(s.stellar, s.evm, `0x${'22'.repeat(20)}`) });
-      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-      await sleepReal(20);
-      expect(approvePopups(s.t)).toHaveLength(0);
-      expect(demoEvents(s.t)).toHaveLength(0);
+      const tx = bridge(s.stellar, s.evm, `0x${'22'.repeat(20)}`);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m.ownAddresses).toBeUndefined();
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
   });
 
   describe('a swap whose deadline comes while the popup is up', () => {
     const STELLAR_AM = 'CCGF33A4CO6D3BXFEKPXVCFCZBK76I3AQOZK6KIKRPAWAZR3632WHCJ3';
     const STELLAR_USDC_SAC = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75';
-    const DEADLINE_WORDS = 'a swap with no deadline, a past one, or one more than an hour away';
     type S = { evm: string; stellar: string };
     const base = (s: S, deadline: bigint) => ['eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('base', 'base', s.evm, s.evm, deadline) }) }] as const;
     const stellar = (s: S, deadline: bigint) => {
@@ -274,30 +279,11 @@ describe('the mainnet demo in the vault', () => {
     const NOW_S = BigInt(NOW / 1000);
 
     it.each([
-      ['Base', base, { chain: 'evm', chainId: 8453 }],
-      ['Stellar', stellar, { chain: 'stellar' }],
-    ] as const)('H from %s: refused after Approve (the vault assesses again on its fresh clock), nothing signed, no event', async (_n, make, where) => {
-      const s = await session();
-      const [method, params] = make(s, NOW_S + 5n);
-      const reply = s.t.request(method, params);
-      await waitLauncher(s.t, 'Review in Journear Passport');
-      const popup = openApproval(s.t);
-      const m = await popup.next('hana:approve-request');
-      s.t.browser.timers.advance(11_000);
-      answer(s.t, popup, m, true);
-      const error = (await reply).error as { code: number; message: string; data: Record<string, unknown> };
-      expect(error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', ...where } });
-      expect(error.message).toContain(DEADLINE_WORDS);
-      await sleepReal(20);
-      expect(demoEvents(s.t)).toHaveLength(0);
-    });
-
-    it.each([
       ['Base', base],
       ['Stellar', stellar],
-    ] as const)('from %s, a deadline still ahead after the popup: signed', async (_n, make) => {
+    ] as const)('from %s: signed; the deadline is the app’s own to set', async (_n, make) => {
       const s = await session();
-      const [method, params] = make(s, NOW_S + 600n);
+      const [method, params] = make(s, NOW_S + 5n);
       const reply = s.t.request(method, params);
       await waitLauncher(s.t, 'Review in Journear Passport');
       const popup = openApproval(s.t);
@@ -312,7 +298,6 @@ describe('the mainnet demo in the vault', () => {
     type S = { evm: string; stellar: string };
     const swap = (s: S, hubWallet?: string) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { to: hubWallet }) });
     const empty = (s: S, hubWallet?: string) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEmptyDeposit(s.evm, hubWallet) });
-    const WRONG_FLASH = 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
 
     it.each([
       ['a swap', swap],
@@ -327,26 +312,28 @@ describe('the mainnet demo in the vault', () => {
     });
 
     it.each([
-      ['a swap', swap],
-      ['an empty-data deposit', empty],
-    ] as const)('%s to another hub wallet: refused before any popup', async (_name, make) => {
+      ['a swap to another hub wallet', (s: S) => swap(s, `0x${'22'.repeat(20)}`), false],
+      ['an empty-data deposit to another hub wallet', (s: S) => empty(s, `0x${'22'.repeat(20)}`), false],
+      ['a swap to another wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(OTHER, s.evm) }), true],
+      ['a swap created for another hub wallet', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { creator: `0x${'22'.repeat(20)}` }) }), false],
+      ['a swap with no deadline', (s: S) => send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { deadline: 0n }) }), false],
+    ] as const)('%s: through the popup, signed', async (_name, make, readable) => {
       const s = await session();
-      const reply = await s.t.request('eth_signTransaction', { tx: make(s, `0x${'22'.repeat(20)}`) });
-      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-      expect(s.t.launcher.history).toContain(WRONG_FLASH);
-      await sleepReal(20);
-      expect(approvePopups(s.t)).toHaveLength(0);
-      expect(demoEvents(s.t)).toHaveLength(0);
+      const tx = make(s);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m.ownAddresses !== undefined).toBe(readable);
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
 
-    it.each([
-      ['to another wallet', (s: S) => sodaxSwapDeposit(OTHER, s.evm)],
-      ['created for another hub wallet', (s: S) => sodaxSwapDeposit(s.stellar, s.evm, { creator: `0x${'22'.repeat(20)}` })],
-    ] as const)('a swap %s: refused before any popup, with the right flash', async (_name, data) => {
+    it('to a contract that isn’t Sodax’s, or over the limit: refused before any popup', async () => {
       const s = await session();
-      const reply = await s.t.request('eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: data(s) }) });
-      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-      expect(s.t.launcher.history).toContain(WRONG_FLASH);
+      const data = sodaxSwapDeposit(s.stellar, s.evm);
+      expect((await s.t.request('eth_signTransaction', { tx: send({ to: EVM_VAULT, value: '0x0', data }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
+      expect((await s.t.request('eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: `0x${(2n * 10n ** 15n).toString(16)}`, data }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_over_cap' } });
       await sleepReal(20);
       expect(approvePopups(s.t)).toHaveLength(0);
       expect(demoEvents(s.t)).toHaveLength(0);
@@ -359,7 +346,6 @@ describe('the mainnet demo in the vault', () => {
     const payout = (s: { evm: string }, to: 'solana' | 'sui', recipient: string, from: 'base' | 'arbitrum' = 'base') =>
       send({ ...(from === 'arbitrum' ? { chainId: '0xa4b1' } : {}), to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit(from, to, s.evm, recipient) });
     const own = (s: { solana?: string; sui?: string }, to: 'solana' | 'sui') => bytesHex(to === 'solana' ? parseSolanaAddress(s.solana!) : parseSuiAddress(s.sui!));
-    const WRONG_FLASH = 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
 
     it.each([
       ['Base', 'solana', 'base', 8453],
@@ -375,8 +361,8 @@ describe('the mainnet demo in the vault', () => {
       const popup = openApproval(s.t);
       const m = await popup.next('hana:approve-request');
       expect(m).toMatchObject({ context: { chainId }, mainnetDemo: true });
-      // A partner app's card has no Solana or Sui entry: the vault sends no own addresses for this one.
-      expect(m.ownAddresses).toBeUndefined();
+      // The two addresses every window takes; the one it pays out to goes only to a window that says it takes the wide form.
+      expect(m.ownAddresses).toMatchObject({ evm: s.evm, stellar: s.stellar });
       answer(s.t, popup, m, true);
       expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
       // The event is reported: the vault reads it again with the same addresses the signing check used.
@@ -390,45 +376,34 @@ describe('the mainnet demo in the vault', () => {
       ['the user’s Sui address on Solana', 'solana', 'sui'],
       ['the user’s Solana address on Sui', 'sui', 'solana'],
       ['the user’s EVM address on Solana', 'solana', 'evm'],
-    ] as const)('to %s: refused before any popup, with the right flash', async (_n, to, recipient) => {
+    ] as const)('to %s: through the popup, signed', async (_n, to, recipient) => {
       const s = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
       const r = recipient === 'evm' ? s.evm : recipient === 'solana' || recipient === 'sui' ? own(s, recipient) : recipient;
-      const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, r) });
-      expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-      expect(s.t.launcher.history).toContain(WRONG_FLASH);
-      await sleepReal(20);
-      expect(approvePopups(s.t)).toHaveLength(0);
-      expect(demoEvents(s.t)).toHaveLength(0);
+      const tx = payout(s, to, r);
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
 
     it.each([
       ['an SDK older than Solana’s and Sui’s (0.8.0)', { env: SOLSUI_ENV, sdk: '0.8.0' }],
       ['a build with both switches off', { env: ENV, sdk: '0.9.0' }],
-    ] as const)('with %s: no such address in the session, so refused before any popup, exactly as before', async (_n, o) => {
+    ] as const)('with %s: no such address in the session: through the popup, without one', async (_n, o) => {
       const s = await session(o);
       expect(s.solana).toBeUndefined();
       expect(s.sui).toBeUndefined();
-      // The addresses the request names: what a Solana and Sui build gives this user.
-      const full = await session({ env: SOLSUI_ENV, sdk: '0.9.0' });
-      expect(full.evm).toBe(s.evm);
-      for (const to of ['solana', 'sui'] as const) {
-        const reply = await s.t.request('eth_signTransaction', { tx: payout(s, to, own(full, to)) });
-        expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 8453 } });
-        expect(reply.error?.message).toBe('This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it');
-      }
-      await sleepReal(20);
-      expect(approvePopups(s.t)).toHaveLength(0);
-      expect(demoEvents(s.t)).toHaveLength(0);
+      const tx = payout(s, 'solana', bytesHex(new Uint8Array(32).fill(3)));
+      const reply = s.t.request('eth_signTransaction', { tx });
+      await waitLauncher(s.t, 'Review in Journear Passport');
+      const popup = openApproval(s.t);
+      const m = await popup.next('hana:approve-request');
+      expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
+      answer(s.t, popup, m, true);
+      expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
     });
-  });
-
-  it('a Sodax swap with no deadline: refused before any popup, as a call Hana can’t value (D492)', async () => {
-    const s = await session();
-    const reply = await s.t.request('eth_signTransaction', { tx: send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { deadline: 0n }) }) });
-    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call', chain: 'evm', chainId: 8453 } });
-    await sleepReal(20);
-    expect(approvePopups(s.t)).toHaveLength(0);
-    expect(demoEvents(s.t)).toHaveLength(0);
   });
 
   it('on: a USDC transfer under the cap is allowed; other mainnets and typed data stay refused', async () => {
@@ -465,13 +440,11 @@ describe('the mainnet demo in the vault', () => {
     expect(demoEvents(s.t)[0]!.body).toMatchObject({ chain: 'evm', network: String(chainId), kind: 'evm_tx', walletProof: { address: s.evm } });
   });
 
-  it('on: on Arbitrum, over the cap, typed data and a swap paying someone else stay refused before any popup, as on Base', async () => {
+  it('on: on Arbitrum, over the cap and typed data stay refused before any popup, as on Base', async () => {
     const s = await session();
     expect((await s.t.request('eth_signTransaction', { tx: arbitrum({ value: '0x470de4df820000' }) })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_over_cap', chain: 'evm', chainId: 42161 } });
     const typed = JSON.stringify({ types: { EIP712Domain: [{ name: 'chainId', type: 'uint256' }], M: [{ name: 'a', type: 'uint256' }] }, primaryType: 'M', domain: { chainId: 42161 }, message: { a: '1' } });
     expect((await s.t.request('eth_signTypedData_v4', [s.evm, typed])).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
-    const toOther = arbitrum({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxEvmSwapDeposit('arbitrum', 'base', s.evm, EVM_VAULT) });
-    expect((await s.t.request('eth_signTransaction', { tx: toOther })).error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chain: 'evm', chainId: 42161 } });
     await sleepReal(20);
     expect(approvePopups(s.t)).toHaveLength(0);
     expect(demoEvents(s.t)).toHaveLength(0);
@@ -544,6 +517,9 @@ describe('the mainnet demo in the vault', () => {
     const FIXED_PAGE = { atMs: null, assets: { ETH: { usdMicros: '8000000000', source: 'fixed' }, XLM: { usdMicros: '1000000', source: 'fixed' }, USDC: { usdMicros: '1050000', source: 'fixed' }, EURC: { usdMicros: '1350000', source: 'fixed' } } };
     const FIXED_SUI = { usdMicros: '3000000', source: 'fixed' };
     const FIXED_S = { usdMicros: '150000', source: 'fixed' };
+    /** Another live price of SUI and of S (a fixed one never replaces a live one still in date). */
+    const NEXT_SUI = { usdMicros: '1700000', source: 'live' };
+    const NEXT_S = { usdMicros: '26000', source: 'live' };
     /** 0.002 ETH: $16 at the fixed table, refused; about $4.50 at the market. */
     const big = () => send({ value: `0x${(2n * 10n ** 15n).toString(16)}` });
     const pricesOf = (t: Tab) => t.events.filter((e) => e.event === 'mainnetDemoPrices').map((e) => e.data);
@@ -578,63 +554,26 @@ describe('the mainnet demo in the vault', () => {
       expect(approvePopups(s.t)).toHaveLength(0);
     });
 
-    // M3f (D1174): a swap's minimum against its deposit, with both prices live. The fixture swaps 1 USDC on Base
-    // (USDC live at $1.04895: $1.04895 in) for Stellar USDC (7 decimals); its own minimum, 0.09 USDC, is about 9%.
-    describe('a swap’s minimum (M3f)', () => {
-      const swapWithMinimum = (s: { evm: string; stellar: string }, minOutput?: bigint) =>
-        send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, minOutput === undefined ? {} : { minOutput }) });
-      const LOW_FLASH = 'Refused: this swap could return much less than it takes.';
-
-      it('under 80% of the deposit at live prices: refused before any popup, the values in data only', async () => {
-        const s = await withPrices(LIVE);
-        const reply = await s.t.request('eth_signTransaction', { tx: swapWithMinimum(s) });
-        expect(reply.error).toMatchObject({
-          code: 4100,
-          data: { reason: 'mainnet_demo_low_minimum', chain: 'evm', chainId: 8453, inputUsd: '1.04895', minimumUsd: '0.094405', minimumPercent: '8.99', floorPercent: '80' },
-        });
-        expect(reply.error?.message).toBe('This swap could return much less than it takes: its minimum is worth under 80% of what goes in, so the mainnet demo won’t sign it');
-        expect(s.t.launcher.history).toContain(LOW_FLASH);
-        await sleepReal(20);
-        expect(approvePopups(s.t)).toHaveLength(0);
-        expect(demoEvents(s.t)).toHaveLength(0);
-      });
-
-      it('one unit under exactly 80% is refused; exactly 80% goes to the popup and is signed', async () => {
-        const under = await withPrices(LIVE);
-        // 0.8 USDC at $1.04895 is $0.83916, exactly 80% of $1.04895.
-        expect((await under.t.request('eth_signTransaction', { tx: swapWithMinimum(under, 7_999_999n) })).error).toMatchObject({ data: { reason: 'mainnet_demo_low_minimum', minimumPercent: '79.99' } });
-        const s = await withPrices(LIVE);
-        const tx = swapWithMinimum(s, 8_000_000n);
+    it('a swap with a poor minimum at live prices, or with an asset on the fixed table: through the popup, signed', async () => {
+      for (const book of [LIVE, undefined]) {
+        const s = await withPrices(book);
+        const tx = send({ to: SODAX_ASSET_MANAGER_BASE, value: '0x0', data: sodaxSwapDeposit(s.stellar, s.evm, { minOutput: 1n }) });
         const reply = s.t.request('eth_signTransaction', { tx });
         await waitLauncher(s.t, 'Review in Journear Passport');
         const popup = openApproval(s.t);
         answer(s.t, popup, await popup.next('hana:approve-request'), true);
         expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
-      });
+      }
+    });
 
-      it.each<[string, unknown]>([
-        ['no prices at all (the fixed table)', undefined],
-        ['a book past the age limit (the fixed table)', { ...LIVE, atMs: NOW - 16 * 60_000 }],
-        ['USDC’s price fixed', { atMs: NOW, assets: { ...LIVE.assets, USDC: { usdMicros: '1050000', source: 'fixed' } } }],
-      ])('no floor with %s: the 9%% minimum goes to the popup, as before', async (_name, book) => {
-        const s = await withPrices(book);
-        const reply = s.t.request('eth_signTransaction', { tx: swapWithMinimum(s) });
-        await waitLauncher(s.t, 'Review in Journear Passport');
-        const popup = openApproval(s.t);
-        answer(s.t, popup, await popup.next('hana:approve-request'), true);
-        expect((await reply).error).toBeUndefined();
-      });
-
-      it('never touches a send: a plain ETH send and a USDC transfer at live prices go to the popup', async () => {
-        for (const tx of [send(), send({ to: USDC_BASE, value: '0x0', data: usdcTransfer(EVM_VAULT, 1_000_000n) })]) {
-          const s = await withPrices(LIVE);
-          const reply = s.t.request('eth_signTransaction', { tx });
-          await waitLauncher(s.t, 'Review in Journear Passport');
-          const popup = openApproval(s.t);
-          answer(s.t, popup, await popup.next('hana:approve-request'), true);
-          expect((await reply).error).toBeUndefined();
-        }
-      });
+    it('a live book is kept while the API answers the fixed table (a cold start), until it is 15 minutes old', async () => {
+      const s = await withPrices({ ...LIVE, atMs: NOW - 10 * 60_000 });
+      expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
+      s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: { atMs: null, assets: Object.fromEntries(Object.entries({ ...FIXED_PAGE.assets, SOL: { usdMicros: '300000000' }, SUI: FIXED_SUI, S: FIXED_S, USDT: { usdMicros: '1050000' } }).map(([k, a]) => [k, { ...a, source: 'fixed' }])) } };
+      s.t.browser.timers.advance(60_000);
+      expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
+      s.t.browser.timers.advance(5 * 60_000);
+      expect((await s.t.request('eth_signTransaction', { tx: big() })).error).toMatchObject({ data: { reason: 'mainnet_demo_over_cap', usd: '$16.01' } });
     });
 
     it.each<[string, unknown]>([
@@ -713,16 +652,16 @@ describe('the mainnet demo in the vault', () => {
       expect(fixed.atMs).toBeNull();
       expect(Object.keys(fixed.assets)).toEqual(['ETH', 'XLM', 'USDC', 'EURC', 'SOL', 'SUI', 'S', 'USDT']);
       const told = pricesOf(t).length;
-      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI } } };
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: NEXT_SUI } } };
       browser.timers.advance(5 * 60_000 + 1);
       await t.waitUntil(() => pricesOf(t).length > told, 'the SUI change');
-      expect((pricesOf(t).at(-1) as { assets: { SUI: unknown } }).assets.SUI).toEqual(FIXED_SUI);
+      expect((pricesOf(t).at(-1) as { assets: { SUI: unknown } }).assets.SUI).toEqual(NEXT_SUI);
       // A change to S alone is told too.
       const toldS = pricesOf(t).length;
-      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: FIXED_SUI, S: FIXED_S } } };
+      browser.backend.app = { ...browser.backend.app, mainnetDemoPrices: { ...LIVE, assets: { ...LIVE.assets, SUI: NEXT_SUI, S: NEXT_S } } };
       browser.timers.advance(5 * 60_000 + 1);
       await t.waitUntil(() => pricesOf(t).length > toldS, 'the S change');
-      expect((pricesOf(t).at(-1) as { assets: { S: unknown } }).assets.S).toEqual(FIXED_S);
+      expect((pricesOf(t).at(-1) as { assets: { S: unknown } }).assets.S).toEqual(NEXT_S);
     });
 
     it.each([['0.9.0'], ['0.10.0-rc.1'], ['0.10']])('an SDK %s page still gets the four-asset view', async (sdk) => {

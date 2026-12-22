@@ -27,7 +27,7 @@ test.describe.configure({ retries: 0 });
 const BANNER = 'Real money, test system: you could lose it.';
 /** The vault's POLICY_FRESH_MS (how old its last read of the staff switch may be), and half a second more. */
 const SWITCH_STALE_MS = VAULT_POLICY_FRESH_MS + 500;
-const OVER_CAP = 'Refused: over Journear’s $9.99 mainnet demo limit per transaction';
+const OVER_CAP = 'Over the $9.99 limit for one payment. Try a smaller amount.';
 
 interface Signed {
   appId: string;

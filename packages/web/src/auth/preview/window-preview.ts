@@ -19,7 +19,7 @@
 // it holds the press with the amber "couldn't try" line (on every window: the security review of PR 455).
 import type { DecodedApproval } from '@hana-id/core/decode';
 import type { ApprovalSummary } from '@hana-id/core/decode';
-import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, isPreviewChain, isPreviewMainnetDemoChain, notTriedView, previewKind, previewSource, previewView } from '@hana-id/core/evm-preview';
+import { type PreviewRun, type PreviewSource, type PreviewView, fetchTransport, isPreviewChain, isPreviewMainnetDemoChain, notTriedView, previewKind, previewSource, previewView, silentView } from '@hana-id/core/evm-preview';
 import { evmChainInfo } from '@hana-id/core';
 import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 import type { HanaEnv } from '../../hana-env.ts';
@@ -91,7 +91,7 @@ export const mainnetPreviewChains = (env: Pick<HanaEnv, 'evmMainnetPreview'>): n
  *   (a) the build has `evmMainnetPreview` and is a testnet dev build;
  *   (b) the request is an EVM transaction on a chain the block names and the engine's mainnet-demo table has;
  *   (c) the request is the demo's: the vault opened it under the mainnet demo (`mainnetDemo` with `testApp`, the
- *       message the red "Real money" banner is shown for), its chain is one of the demo's networks, and the window's own
+ *       message its window opens with), its chain is one of the demo's networks, and the window's own
  *       assessment of the bytes (`assessMainnetDemo`) is ok;
  *   (d) on Sonic (146), the request's target is one the demo has pinned (`pinnedTarget`: core sonicPreviewTarget, the
  *       intents contract or a listed token; never a send with no data, which runs any code at its address). Sonic's test run is always 12 s after its base block while
@@ -275,7 +275,9 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
   /** Which of the engine's tables the request's chain is looked up in (core view.ts PreviewViewOptions). */
   const table = deps.mainnetDemo === true ? { mainnetDemo: true } : {};
 
-  const showView = (s: PreviewSlot, view: PreviewView, changed = false) => {
+  const showView = (s: PreviewSlot, given: PreviewView, changed = false) => {
+    // The demo shows one warning at most: "couldn't try this out first" stays out beside a warning of the request's own.
+    const view = demo && check && (summary?.warnings.length ?? 0) > 0 && given.lines.length === 1 && given.lines[0]?.code === 'not_tried' ? silentView() : given;
     onShow = view;
     if (changed) s.show(view, true);
     else s.show(view);

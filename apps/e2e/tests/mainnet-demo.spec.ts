@@ -108,7 +108,7 @@ test('over the cap: refused before any popup, and the launcher says why; without
   await login(page);
   await runAction(page, 'big', 'stellarSignPubnet', '20');
   expect(await errorOf(page, 'big')).toMatchObject({ code: 4100, reason: 'mainnet_demo_over_cap' });
-  await expect(launcher(page).getByText('Refused: over Journear’s $9.99 mainnet demo limit per transaction')).toBeVisible();
+  await expect(launcher(page).getByText('Over the $9.99 limit for one payment. Try a smaller amount.')).toBeVisible();
   await shot(page, 'mainnet-2-cap-refusal', browserName);
 
   const plain = await newApp();

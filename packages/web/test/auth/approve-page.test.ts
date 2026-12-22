@@ -2410,7 +2410,7 @@ describe('/approve consent screen', () => {
   it('names a known chain with its number beside it, and gives native amounts their unit', () => {
     send(consentRequest());
     const h2 = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('8453'));
-    expect(h2?.firstChild?.textContent).toBe('Base (real money)');
+    expect(h2?.firstChild?.textContent).toBe('Base (mainnet)');
     expect(h2?.querySelector('span.chain-id')?.textContent).toBe('network no. 8453');
     const dds = [...document.querySelectorAll('dd')].map((x) => x.textContent);
     expect(dds).toEqual(expect.arrayContaining(['0.000000000000101 ETH (101000 wei)', '0.0000000000003015 ETH (301500 wei)', '0.0000000000001 ETH (100000 wei)']));

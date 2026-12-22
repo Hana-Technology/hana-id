@@ -33,7 +33,11 @@ describe('google-seen', () => {
     const h = await harness();
     setOneWallet(h, undefined, ['partner.apps.googleusercontent.com']);
     const tables = ['email_hints', 'user_emails', 'user_email_apps', 'wallet_marks', 'email_issuance'];
-    const count = async () => (await Promise.all(tables.map((t) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first<number>('n')))).join();
+    const count = async () => {
+      const out: (number | null)[] = [];
+      for (const t of tables) out.push(await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first<number>('n'));
+      return out.join();
+    };
     const before = await count();
     for (const [aud, hosted] of [[SHARED_CLIENT, 1], ['partner.apps.googleusercontent.com', 0]] as const) {
       const acc = account(hosted ? `seen${uid()}@gmail.com` : `seen${uid()}@corp.example`);

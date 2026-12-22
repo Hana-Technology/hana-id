@@ -119,7 +119,7 @@ describe('google-match and google-record seal the Google-verified address (D438)
     const app = await seedApp(h);
     const unverified = gAccount(`u${uid()}@gmail.com`, { emailVerified: false });
     const m = await google(h, '/v1/email/google-match', app, unverified);
-    expect(m.body).toEqual({ decision: 'none', googleHosted: false, linkable: false });
+    expect(m.body).toEqual({ decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_verified' });
     const r = await google(h, '/v1/email/google-record', app, gAccount(`v${uid()}@gmail.com`, { emailVerified: false }));
     expect(r.body).toEqual({ accepted: true });
     // Verified, but not an address normalizeEmail accepts.
@@ -134,7 +134,7 @@ describe('google-match and google-record seal the Google-verified address (D438)
       const h = await harness({ env: { ...h0.deps.env, IDENTITY_SEAL_KEY }, sealKey: () => importSealKey(IDENTITY_SEAL_KEY) });
       const app = await seedApp(h);
       const m = await google(h, '/v1/email/google-match', app, gAccount(`n${uid()}@gmail.com`));
-      expect([m.res.status, m.body]).toEqual([200, { decision: 'none', googleHosted: true, linkable: false }]);
+      expect([m.res.status, m.body]).toEqual([200, { decision: 'none', googleHosted: true, linkable: false, check: 'clear', address: 'known' }]);
       const r = await google(h, '/v1/email/google-record', app, gAccount(`r${uid()}@gmail.com`));
       expect([r.res.status, r.body]).toEqual([200, { accepted: true }]);
       const login = await emailLogin(h, app, `e${uid()}@example.com`);

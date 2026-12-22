@@ -48,7 +48,7 @@ describe('a new wallet, where every wallet has a mark', () => {
     expect(await ask(h, newScope(), ['email', e])).toEqual(opened('first'));
   });
 
-  it('Google and email at the same moment through the route: never both', async () => {
+  it('Google and email at the same moment through the route: never both', { retry: 0 }, async () => {
     const h = await harness();
     for (let i = 0; i < 20; i++) {
       const { scope, g, e } = await pair(h);
@@ -570,7 +570,7 @@ describe('the private routes', () => {
     }
   });
 
-  it('no limit: a shared office’s hundred new people in one minute all get their answer', async () => {
+  it('no limit: a shared office’s hundred new people in one minute all get their answer', { retry: 0 }, async () => {
     const h = await harness();
     const scope = newScope();
     const answers = await Promise.all(Array.from({ length: 150 }, () => ask(h, scope, ['email', newEmail()])));

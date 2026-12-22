@@ -111,7 +111,7 @@ describe('one transaction decides', () => {
     expect(await changes(email(s, a, newMarkId(), set))).toEqual([1]);
   });
 
-  it('300 pairs of Google and email at the same moment, the address landing with them: always exactly one', async () => {
+  it('300 pairs of Google and email at the same moment, the address landing with them: always exactly one', { retry: 0 }, async () => {
     const s = newScope();
     let both = 0;
     let none = 0;
@@ -128,7 +128,7 @@ describe('one transaction decides', () => {
     expect({ both, none }).toEqual({ both: 0, none: 0 });
   });
 
-  it('200 replacements against the owner’s own retry at the same moment: never both', async () => {
+  it('200 replacements against the owner’s own retry at the same moment: never both', { retry: 0 }, async () => {
     const s = newScope();
     let both = 0;
     let none = 0;

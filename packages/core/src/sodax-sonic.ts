@@ -1,5 +1,6 @@
-// Sodax on its hub's own network, Sonic mainnet (146): the data a swap that starts or pays out on Sonic will be read
-// with. Nothing reads it yet, and nothing here signs: no build signs anything on 146 because of this file.
+// Sodax on its hub's own network, Sonic mainnet (146): the data a swap that starts or pays out on Sonic is read
+// with. It switches nothing on: the staff mainnet demo reads it, and signs on 146 only in a build whose env manifest
+// names Sonic (`evm.mainnet.preview`, chain 146).
 //
 // - SODAX_SONIC: the chain, Sodax's intents contract (the shared reader's) and its wallet router.
 // - sodaxSonicRouterWallet: the address Sodax's wallet router answers for a user on Sonic itself, derived offline.

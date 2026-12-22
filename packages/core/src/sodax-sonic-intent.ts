@@ -2,7 +2,8 @@
 // `createIntent(intent)` straight on Sodax's intents contract, as @sodax/sdk builds it (SonicSpokeService
 // `createSwapIntent`). No deposit, no hub wallet, no hub calls: the contract pulls the input from the sender itself.
 // Pure: it reads only the signed bytes, the signing address and the caller's listing, and derives the user's Sodax
-// wallet on Sonic offline. Nothing calls it yet, and no build signs anything on 146 because of it.
+// wallet on Sonic offline. The staff mainnet demo calls it, with a listing that has Sonic, only in a build whose env
+// manifest names Sonic (`evm.mainnet.preview`, chain 146); no other build signs anything on 146.
 //
 // A swap is read completely or not read: `not_sodax` (not a call to the intents contract on Sonic), `unread` with
 // the reason and the words (the deposit reader's reasons), or `swap`, the same swap reading a deposit's hub calls give

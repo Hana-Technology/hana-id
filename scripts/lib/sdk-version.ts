@@ -24,11 +24,10 @@ export const UNRELEASED_SDK_MINIMUMS: Readonly<Record<string, string>> = Object.
 
 /**
  * SDK versions that must not be tagged or packed yet, each with why (shown as the refusal). The deploy console's tag
- * and tarball steps refuse a version listed here (heldSdkVersionProblem), read from the console's own checkout when it
- * starts; the PR that ends a hold removes its line. Empty: 0.10.0's hold (Sonic swaps) ended with Sonic's switch-on on
- * sandbox-dev, in the same PR, so the commit that is deployed and then tagged carries it.
+ * and tarball steps refuse a version listed here (heldSdkVersionProblem); the PR that ends a hold removes its line.
+ * 0.10.0 ships with Sonic swaps: until then a 0.10.0 tag or tarball would reach partners without them.
  */
-export const HELD_SDK_VERSIONS: Readonly<Record<string, string>> = Object.freeze({});
+export const HELD_SDK_VERSIONS: Readonly<Record<string, string>> = Object.freeze({ '0.10.0': 'it ships with Sonic swaps, which are not finished' });
 
 /** Why `version` may not be tagged or packed (it is in `held`, exactly), or null. */
 export function heldSdkVersionProblem(version: string, held: Readonly<Record<string, string>> = HELD_SDK_VERSIONS): string | null {

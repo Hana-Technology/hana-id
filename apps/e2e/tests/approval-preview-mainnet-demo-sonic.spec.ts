@@ -27,12 +27,12 @@ const BASE = MAINNET_PREVIEW_RPCS[8453];
 const SONIC_ON = { testApp: true, mainnetDemo: true, mainnetDemoSonic: true } as const;
 const GAS = { nonce: '0x1', gas: '0x7a120', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', type: '0x2' };
 /**
- * The demo's price book as the vault sends it, with S's price live (at its fixed value): a swap valued at S's price is
- * refused while S is on the fixed table, so the allowed swap needs S live.
+ * The demo's price book as the vault sends it, every price live (at its fixed value): a Sonic swap is refused while
+ * either side's price is on the fixed table, so the allowed swap needs both live.
  */
-const sLivePrices = () => {
+const livePrices = () => {
   const b = fixedMainnetDemoPrices();
-  return { atMs: Date.now(), assets: { ...b.assets, S: { usdMicros: b.assets.S.usdMicros, source: 'live' } } };
+  return { atMs: Date.now(), assets: Object.fromEntries(Object.entries(b.assets).map(([k, v]) => [k, { usdMicros: v.usdMicros, source: 'live' }])) };
 };
 /** The same book with every price on the fixed table, S's included. */
 const fixedPrices = () => ({ ...fixedMainnetDemoPrices(), atMs: Date.now() });
@@ -42,12 +42,12 @@ const INTENT_ABI = parseAbi([
 ]);
 /** The fixtures' user. */
 const ME = SONIC_SWAPS.user;
-/** The SDK's own S → Base USDC swap (core's built fixture), remade for 10 S (about $1.50 at S's ceiling: under the cap). */
+/** The SDK's own S → Base USDC swap (core's built fixture), remade for 10 S (about $1.50 at S's ceiling: under the cap), at least 1.50 USDC out. */
 const sonicSwap = (): Record<string, string> => {
   const built = SONIC_SWAPS.swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
   const intent = decodeFunctionData({ abi: INTENT_ABI, data: built.tx.data as Hex }).args[0];
   const amount = 10n * 10n ** 18n;
-  const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
+  const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1_500_000n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
   return { ...GAS, gas: '0x493e0', chainId: '0x92', to: built.tx.to, value: `0x${amount.toString(16)}`, data };
 };
 
@@ -126,11 +126,11 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     for (const o of [SONIC.rpc, SONIC.rpcFallback, BASE.rpc, BASE.rpcFallback]) expect(policy, o).toContain(o);
   });
 
-  test('a Sonic swap (10 S → USDC on Base), S’s price live: the demo’s banner, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
+  test('a Sonic swap (10 S → USDC on Base), prices live: the demo’s banner, its preview asked of Sonic’s two providers, and Approve answers', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(146);
     const popup = await openWindow(page);
-    const id = await show(popup, sonicSwap(), ME, { demoPrices: sLivePrices() });
+    const id = await show(popup, sonicSwap(), ME, { demoPrices: livePrices() });
     await expect(popup.getByText(/This can move about \$/u)).toBeVisible();
     await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
     await expect(popup.locator('.preview-slot')).toBeVisible();

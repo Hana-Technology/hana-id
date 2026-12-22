@@ -1,9 +1,10 @@
 // Manifest `evm.mainnet.preview`: the approval window's EVM transaction preview on the staff mainnet demo's mainnets
 // (Base and Sonic mainnet). Off when absent; sandbox-dev's manifest alone has it, after the Tech Lead's re-derive of each
-// chain's Permit2 pin. The other cases put a block in a copy in memory.
+// chain's Permit2 pin: Base alone, or Base and Sonic (Sonic's switch), so Sonic can be turned off in the manifest alone. The other cases put a block in a copy in memory.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { BASE_MAINNET_PAIR, MAINNET_PREVIEW_STATES, SONIC_MAINNET_PAIR, SONIC_OFF, SONIC_ON, inMainnetPreviewState, mainnetPreviewStateOf } from './mainnet-preview.fixture.ts';
 import { type EvmPreview, evmMainnetPreviewPinProblems, evmMainnetPreviewProblems, evmPreviewOrigins, evmPreviewPageChains, loadEnv, manifestPath, manifestSchema, PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS, PREVIEW_TEST_EVM_CHAIN_IDS, repoRoot } from './index.ts';
 
 const raw = (name = 'sandbox-dev'): Record<string, unknown> => JSON.parse(readFileSync(manifestPath(name), 'utf8')) as Record<string, unknown>;
@@ -20,7 +21,7 @@ const problems = (preview: EvmPreview, name = 'sandbox-dev', network = 'testnet'
 const PIN = `0x${'ab'.repeat(32)}`;
 
 describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when absent', () => {
-  it('sandbox-dev alone has an `evm.mainnet` block (the Sonic switch): Base and Sonic, the planned providers; no other manifest names 8453 or 146 under `evm`', () => {
+  it('sandbox-dev alone has an `evm.mainnet` block: Base alone, or Base and Sonic (the Sonic switch), exactly the reviewed providers; no other manifest names 8453 or 146 under `evm`', () => {
     const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
     expect(names).toContain('sandbox-dev');
     for (const n of names) {
@@ -33,20 +34,37 @@ describe('evm.mainnet.preview: the staff mainnet demo’s preview, off when abse
       expect(evm, n).not.toContain('"mainnet"');
       for (const id of ['"8453"', '"146"']) expect(evm, `${n} ${id}`).not.toContain(id);
     }
-    const dev = loadEnv('sandbox-dev');
-    expect(dev.evm?.mainnet).toEqual({
-      preview: {
-        chains: {
-          '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' },
-          '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' },
-        },
-      },
+    expect(MAINNET_PREVIEW_STATES).toContain(mainnetPreviewStateOf(loadEnv('sandbox-dev')));
+  });
+
+  it('the two states are the reviewed ones, and nothing else passes for either: another URL, a chain more, one less, a key more', () => {
+    expect(SONIC_OFF.chains).toEqual({ '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } });
+    expect(SONIC_ON.chains).toEqual({
+      '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' },
+      '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' },
     });
-    // Its pins: refused without one, or while one awaits the Tech Lead's re-derive; passing with both pinned and re-derived.
-    expect(evmMainnetPreviewPinProblems(dev, {}, [])).toEqual([146, 8453].map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`));
-    expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [8453, 146])).toEqual([146, 8453].map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`));
-    expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [146])).toHaveLength(1);
-    expect(evmMainnetPreviewPinProblems(dev, { 146: PIN, 8453: PIN }, [])).toEqual([]);
+    const of = (mainnet: unknown) => () => mainnetPreviewStateOf({ evm: { mainnet } } as never);
+    for (const s of MAINNET_PREVIEW_STATES) expect(of({ preview: { chains: Object.fromEntries(Object.entries(s.chains).reverse()) } })(), s.name).toBe(s);
+    for (const [why, mainnet] of [
+      ['absent', undefined],
+      ['Sonic alone', { preview: { chains: { '146': SONIC_MAINNET_PAIR } } }],
+      ['no chain', { preview: { chains: {} } }],
+      ['a third chain', { preview: { chains: { ...SONIC_ON.chains, '1': BASE_MAINNET_PAIR } } }],
+      ['another Sonic provider', { preview: { chains: { ...SONIC_ON.chains, '146': { ...SONIC_MAINNET_PAIR, rpcFallback: 'https://sonic.example' } } } }],
+      ['Base’s two swapped', { preview: { chains: { '8453': { rpc: BASE_MAINNET_PAIR.rpcFallback, rpcFallback: BASE_MAINNET_PAIR.rpc } } } }],
+      ['a key more', { preview: { chains: SONIC_OFF.chains }, sponsor: {} }],
+    ] as const) expect(of(mainnet), why).toThrow(/in neither reviewed state/u);
+  });
+
+  it.each(MAINNET_PREVIEW_STATES)('sandbox-dev with $name: valid; its pins refused when missing or awaiting the Tech Lead’s re-derive, passing with each pinned and re-derived', (s) => {
+    const dev = manifestSchema.parse(inMainnetPreviewState(raw(), s));
+    expect(evmMainnetPreviewProblems(dev)).toEqual([]);
+    expect(dev.evm?.mainnet).toEqual({ preview: { chains: s.chains } });
+    const pinned = { 146: PIN, 8453: PIN };
+    expect(evmMainnetPreviewPinProblems(dev, {}, [])).toEqual(s.ids.map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: no Permit2 code hash is pinned for chain ${id} (PERMIT2_CODE_HASHES, docs/operations.md "Permit2 code hash pins"): pin it in a reviewed change before the preview is switched on for that chain`));
+    expect(evmMainnetPreviewPinProblems(dev, pinned, [8453, 146])).toEqual(s.ids.map((id) => `envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive (PERMIT2_PINS_AWAITING_TECH_LEAD, docs/operations.md "Permit2 code hash pins"): the preview can't be switched on for that chain until then`));
+    expect(evmMainnetPreviewPinProblems(dev, pinned, [146])).toHaveLength(s.sonic ? 1 : 0);
+    expect(evmMainnetPreviewPinProblems(dev, pinned, [])).toEqual([]);
   });
 
   it('the chains are the engine’s mainnet-demo table’s (Base and Sonic mainnet), never a test network', () => {

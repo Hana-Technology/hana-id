@@ -372,8 +372,8 @@ demo only. For any other app a mainnet request is still refused.
   USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, go through
   the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
   USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between
-  Sonic and Solana or Sui are not signed. While S's price is on the fixed table (no live price), a swap valued at S's
-  price is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an
+  Sonic and Solana or Sui are not signed. While either asset's price is on the fixed table (no live price), a swap that starts or
+  ends on Sonic is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an
   SDK older than 0.10.0 is never told about it. For an app without the demo a Sonic request is refused like any other mainnet
   (`4100`, `mainnet_not_allowed`).
 - New, sandbox mainnet demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
@@ -3375,7 +3375,8 @@ the wallet's balance. You can't switch it on yourself, and in production it does
   anywhere but the user's own wallets: another hub wallet, recipient or destination chain),
   `mainnet_demo_prices_stale` (only once the fixed prices a request depends on are past their date),
   `mainnet_demo_low_minimum` (a Sodax swap whose minimum output is worth less than 80% of its deposit, checked only
-  when both assets' prices are `live`; with either on the fixed table there is no such check); any other mainnet
+  when both assets' prices are `live`; with either on the fixed table there is no such check, and a swap that starts or
+  ends on Sonic is refused, `mainnet_demo_unknown_call`); any other mainnet
   stays `mainnet_not_allowed`. `data.usd` and `data.capUsd` are strings such as `"$12.40"`,
   always rounded up to the cent; compare numbers with `usdMicros`, not these. A `mainnet_demo_low_minimum` refusal's
   `data` has `inputUsd` (the deposit, rounded up) and `minimumUsd` (the minimum, rounded down), exact dollars such as

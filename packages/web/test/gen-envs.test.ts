@@ -12,6 +12,7 @@ import { ckdKeyProblem } from '../scripts/ckd-key.ts';
 import { GENERATED_PATH, awaitingPinProblems, envsModule, hanaEnv, loadManifests, main, mainnetPreviewProblems, nearReviewedOf, packageEnvsProblem, placeholderProblems, mainnetCheckProblems, previewProblems, solanaPreviewProblems, sponsorProblems, suiPreviewProblems, writeAtomically } from '../scripts/gen-envs.ts';
 import { REVIEWED_NEAR_DEPLOYS } from '@hana-id/core';
 import { FIXTURE_DELEGATE, FIXTURE_PINNED_DELEGATES, FIXTURE_PINNED_DELEGATES_SONIC, FIXTURE_RELAYER, fixtureAddress, sonicSponsorFixture, sponsorFixture } from '../../env/src/evm-sponsor.fixture.ts';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../env/src/mainnet-preview.fixture.ts';
 import type { HanaEnv } from '../src/hana-env.ts';
 import { connectSources, previewOrigins } from '../src/auth/pages.ts';
 
@@ -843,12 +844,8 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
     for (const id of PREVIEW_MAINNET_DEMO_EVM_CHAIN_IDS) expect(isPreviewChain(id), String(id)).toBe(false);
   });
 
-  it('sandbox-dev alone names it, Base and Sonic with the planned providers; the real build takes it and only its page has them', async () => {
-    const chains = {
-      '146': { rpc: 'https://rpc.soniclabs.com', rpcFallback: 'https://sonic-rpc.publicnode.com' },
-      '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' },
-    };
-    expect(checkedInSandbox.evm?.mainnet?.preview?.chains).toEqual(chains);
+  it('sandbox-dev alone names it, in one of its two reviewed states (Base alone, or Base and Sonic); the real build takes it and only its page has it', async () => {
+    const { chains } = mainnetPreviewStateOf(checkedInSandbox);
     for (const m of loadManifests()) {
       if (m.name !== 'sandbox-dev') expect(m.evm?.mainnet, m.name).toBeUndefined();
       expect(mainnetPreviewProblems(m), m.name).toEqual([]);
@@ -859,11 +856,15 @@ describe('the staff mainnet demo’s EVM preview in the build (`evm.mainnet.prev
     expect(Object.entries(all).filter(([, e]) => e.evmMainnetPreview !== undefined).map(([n]) => n)).toEqual(['sandbox-dev']);
   });
 
-  it('the real manifests’ build is refused while either pin sandbox-dev’s block names awaits the Tech Lead, or is missing', () => {
-    for (const id of [8453, 146]) {
-      expect(() => envsModule(loadManifests(), { permit2Awaiting: [id] }), String(id)).toThrow(new RegExp(`envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`, 'u'));
+  it.each(MAINNET_PREVIEW_STATES)('the real manifests with sandbox-dev’s block as $name: built, exactly that block in its page alone; refused while a pin it names awaits the Tech Lead, or is missing', async (s) => {
+    const manifests = loadManifests().map((m) => (m.name === 'sandbox-dev' ? manifestSchema.parse(inMainnetPreviewState(m, s)) : m));
+    const all = await generated(manifests);
+    expect(all['sandbox-dev']?.evmMainnetPreview).toEqual(s.chains);
+    expect(Object.entries(all).filter(([, e]) => e.evmMainnetPreview !== undefined).map(([n]) => n)).toEqual(['sandbox-dev']);
+    for (const id of s.ids) {
+      expect(() => envsModule(manifests, { permit2Awaiting: [id] }), String(id)).toThrow(new RegExp(`envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`, 'u'));
       const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
-      expect(() => envsModule(loadManifests(), { permit2Pins: rest }), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+      expect(() => envsModule(manifests, { permit2Pins: rest }), String(id)).toThrow(new RegExp(`evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
     }
   });
 

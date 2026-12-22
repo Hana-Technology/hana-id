@@ -2824,7 +2824,9 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
    rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
    with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
-   price fixed there is no floor. Sends, transfers, approvals, bridges and plain deposits are never checked.
+   price fixed no floor can be computed: a swap that starts or ends on Sonic is then refused
+   (`mainnet_demo_unknown_call`, D1216, D1223), any other is taken without one. Sends, transfers,
+   approvals, bridges and plain deposits are never checked.
 3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
    wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
    Solana and Sui mainnet (M3g) are read from the build's pinned mainnet providers for the window
@@ -4874,10 +4876,10 @@ Tests: `packages/core/test/sodax-own-addresses.test.ts`, `packages/web/test/vaul
 `apps/e2e/tests/approval-own-addresses.spec.ts`. `docs/security.md` "The approval window trusts the vault for the
 user's own addresses" has the trust and its limits.
 
-### Sodax on Sonic itself: the data (Sonic swaps piece A1; built, nothing reads it, nothing signs on 146)
+### Sodax on Sonic itself: the data (Sonic swaps piece A1; built, read by the demo behind the Sonic switch)
 
-The data a swap that starts or pays out on Sonic mainnet (146) will be read with. No build signs on 146 because of it;
-the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on Sonic itself: paying out there", below).
+The data a swap that starts or pays out on Sonic mainnet (146) is read with. It switches nothing on: a build signs on
+146 only behind the Sonic switch ("Sonic mainnet (146)" in `docs/operations.md`). The shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on Sonic itself: paying out there", below).
 - **`packages/core/src/sodax-sonic.ts`.** `SODAX_SONIC`: chain 146, Sodax's intents contract (the shared reader's
   `SODAX.intents`) and its wallet router `0xC67C…4733` (from `@sodax/sdk` 2.4.0's config, `walletRouter`).
   `sodaxSonicRouterWallet(user)`: the address the router's `getDeployedAddress(user)` answers, derived offline:
@@ -4959,7 +4961,7 @@ Tests: `packages/core/test/sodax-sonic.test.ts` (the router's answers, the recor
 answers, awaiting rows answering nothing, and every existing derived address unchanged: the frozen derivation vectors
 and the hub wallets), `packages/core/test/sodax-s6a1-differential.test.ts`, `scripts/test/reviewed-programs-check.test.ts`.
 
-### A swap that starts on Sonic: the `createIntent` reader (Sonic swaps piece B1; built, nothing calls it, nothing signs on 146)
+### A swap that starts on Sonic: the `createIntent` reader (Sonic swaps piece B1; built, called by the demo behind the Sonic switch)
 
 `packages/core/src/sodax-sonic-intent.ts` `readSodaxSonicIntent(tx, signer, { listing, receivers, nowMs })`: pure, no
 network, never throws. A swap that starts on Sonic is one plain transaction from the user's own address,
@@ -5074,12 +5076,12 @@ mutations; the bridge one field at a time), `packages/web/test/auth/reviewed-pro
 REVIEWED_PROGRAMS_ENV).
 `docs/operations.md` "Reviewed program calls" has signing, removing and the switch; D1080 the choices made while building.
 
-### Sodax on Sonic itself: paying out there (Sonic swaps piece B2; built, no listing has it, nothing signs on 146)
+### Sodax on Sonic itself: paying out there (Sonic swaps piece B2; built, in the demo behind the Sonic switch)
 
 The shared reader can read a swap that pays out on Sonic itself, from any source it reads (Base, Arbitrum and the
-other EVM networks, Stellar, Sui, Solana), but only for a caller whose listing has a `hub` member. Neither the demo's
-listing nor the partner cards' has one, so every caller reads exactly as before: a payout on Sonic is "a swap to a
-chain the demo doesn't list". The demo's Sonic piece adds the member to `MAINNET_DEMO`, behind Sonic's one switch.
+other EVM networks, Stellar, Sui, Solana), but only for a caller whose listing has a `hub` member: the staff demo's Sonic config (`MAINNET_DEMO_WITH_SONIC`),
+used behind Sonic's one switch. For every other caller (`MAINNET_DEMO`, the partner cards' listing) a payout on Sonic is
+"a swap to a chain the demo doesn't list".
 - **The destination.** `sodax-networks.ts` `SODAX_HUB_DESTINATION` (`Sonic`, relay id 146: the hub's own id, also
   its chain id) is no row of the table, and `checkedNetworks` refuses a spoke row with its id or name.
   `sodax-deposit.ts` `checkSwapDestination` reads `dstChain` 146 as Sonic only when the listing has `hub` as its own
@@ -5111,13 +5113,12 @@ Sui addresses; the floor), `packages/core/test/sodax-s6b2-differential.test.ts` 
 against the reader from before, with and without the member: only payouts on Sonic differ, and only with it), and
 `reviewed-programs.test.ts` (the partner cards: every built payout on Sonic still not read, red W7).
 
-### Sodax on Sonic itself: the USDC bridge there (Sonic swaps piece D1; built, no listing has it, nothing signs on 146)
+### Sodax on Sonic itself: the USDC bridge there (Sonic swaps piece D1; built, in the demo behind the Sonic switch)
 
 The shared reader can read a USDC bridge to Sonic itself from every source it reads a bridge from (Base, Arbitrum and
 the other EVM networks with a vault member, Stellar, Sui, Solana), but only for a caller whose listing has a `hub`
-member that lists Sonic's USDC. Neither the demo's listing nor the partner cards' has one, so every caller reads
-exactly as before: such a bridge is "a bridge withdrawal that differs from the deposit". The demo's Sonic piece adds
-the member behind Sonic's one switch. The user signs nothing new and nothing on Sonic: the deposit is today's deposit
+member that lists Sonic's USDC: the staff demo's Sonic config, used behind Sonic's one switch. For every other caller
+such a bridge is "a bridge withdrawal that differs from the deposit". For a bridge to Sonic the user signs nothing new and nothing on Sonic: the deposit is today's deposit
 on the source network, and the user's hub wallet runs the hub calls.
 - **The bridge's members.** `sodax-networks.ts` `SODAX_USDC_VAULT_MEMBERS` are the vault's spoke members (one per
   network, each a network's USDC hub asset and its decimals), as before. `SODAX_USDC_VAULT_HUB_MEMBER` is the vault's

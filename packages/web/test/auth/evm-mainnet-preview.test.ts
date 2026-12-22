@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-// The EVM transaction preview on the staff mainnet demo's mainnets (Base mainnet today), behind the build's
-// `evmMainnetPreview` (manifest `evm.mainnet.preview`, absent from every manifest today). The window builds a mainnet
+// The EVM transaction preview on the staff mainnet demo's mainnets (Base's cases here, Sonic's in
+// evm-mainnet-preview-sonic.test.ts), behind the build's `evmMainnetPreview` (manifest `evm.mainnet.preview`, in
+// sandbox-dev's manifest alone). The window builds a mainnet
 // source only when (a) the build has the block, (b) the request's chain is in it and in the engine's mainnet-demo
 // table, and (c) the request is the demo's: the vault opened it under the mainnet demo and the window's own assessment
 // of the bytes is ok. Otherwise nothing runs and nothing is fetched for it. It never holds Approve. The CSP names the
@@ -15,6 +16,7 @@ import { connectSources, previewOrigins } from '../../src/auth/pages.ts';
 import { FIRST_RUN_WAIT_MS, PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, mainnetDemoPreviewWanted, mainnetPreviewChains, windowMainnetPreviewSource } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { HANA_ENVS } from '../../src/envs.generated.ts';
+import { MAINNET_PREVIEW_STATES, mainnetPreviewStateOf } from '../../../env/src/mainnet-preview.fixture.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -305,8 +307,15 @@ describe('/approve’s CSP: the block’s origins only in a build with it', () =
     const envs = Object.values(HANA_ENVS);
     expect(envs.length).toBeGreaterThan(0);
     const dev = HANA_ENVS['sandbox-dev']!;
-    expect(Object.keys(dev.evmMainnetPreview ?? {}).sort()).toEqual(['146', '8453']);
-    expect(connectSources(dev, 'approve')).toEqual(expect.arrayContaining(['https://base-rpc.publicnode.com', 'https://sonic-rpc.publicnode.com']));
+    // sandbox-dev's page has one of the two reviewed blocks (Base alone, or Base and Sonic), and asks exactly its origins.
+    const state = mainnetPreviewStateOf({ evm: { mainnet: { preview: { chains: dev.evmMainnetPreview } } } } as never);
+    expect(previewOrigins(dev).filter((o) => MAINNET_RPC_ORIGINS.includes(o)).sort()).toEqual([...state.origins].sort());
+    // Either state, whichever the manifest is in.
+    for (const s of MAINNET_PREVIEW_STATES) {
+      const e = { ...dev, evmMainnetPreview: s.chains } as HanaEnv;
+      expect(previewOrigins(e).filter((o) => MAINNET_RPC_ORIGINS.includes(o)).sort(), s.name).toEqual([...s.origins].sort());
+      expect(connectSources(e, 'approve'), s.name).toEqual(expect.arrayContaining([...s.origins]));
+    }
     for (const e of envs.filter((x) => x.name !== 'sandbox-dev')) {
       expect(e.evmMainnetPreview, e.name).toBeUndefined();
       for (const o of MAINNET_RPC_ORIGINS) expect(previewOrigins(e), `${e.name} ${o}`).not.toContain(o);

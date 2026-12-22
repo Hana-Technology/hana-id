@@ -101,7 +101,8 @@ The vault (the authority) refuses a `pk_test_` app's mainnet request with 4100 `
    when `minimum × 100 < deposit × 80` (`demoSwapFloor`), on swaps from Base, Arbitrum and Stellar to any listed
    destination, Solana and Sui included. Otherwise 4100 `mainnet_demo_low_minimum`, with the values in `data` only
    (`inputUsd`, `minimumUsd`, `minimumPercent`, `floorPercent`) and the user's line "This swap could return much less
-   than it takes." With either price on the fixed table there is no floor. Nothing but a swap is checked.
+   than it takes." With either price on the fixed table there is no floor: a swap that starts or ends on
+   Sonic is then refused (`mainnet_demo_unknown_call`, D1216, D1223), any other is taken. Nothing but a swap is checked.
 
 A demo request is **never auto-approved**, whatever policy the app has: each one opens the approval popup. Typed data
 whose domain names 8453 stays refused (a `Permit` can move tokens without a transaction), as does every Stellar auth

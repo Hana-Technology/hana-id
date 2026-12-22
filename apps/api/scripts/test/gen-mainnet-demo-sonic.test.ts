@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
 import { loadEnv, type Manifest, manifestSchema, repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../../../packages/env/src/mainnet-preview.fixture.ts';
 import { LOCAL_D1_ID, main, mainnetDemoSonicVars, wranglerConfig } from '../gen-wrangler.ts';
 
 const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, passkey: _p, evm: _v, ...base } = loadEnv('sandbox-dev');
@@ -16,9 +17,11 @@ const withBlock = (chains: Record<string, unknown>): Manifest => manifestSchema.
 const vars = (m: Manifest) => (wranglerConfig(m, LOCAL_D1_ID, {}) as { vars: Record<string, string> }).vars;
 
 describe('MAINNET_DEMO_SONIC', () => {
-  it('sandbox-dev’s manifest has it on (the switch); absent without a 146 block: every other checked-in manifest, and a block for Base alone', () => {
+  it('sandbox-dev’s manifest has it on exactly when its block names Sonic (the switch); absent without a 146 block: every other checked-in manifest, and a block for Base alone', () => {
     expect(vars(manifestSchema.parse(base))).not.toHaveProperty('MAINNET_DEMO_SONIC');
-    expect(mainnetDemoSonicVars(loadEnv('sandbox-dev'))).toEqual({ MAINNET_DEMO_SONIC: 'on' });
+    const dev = loadEnv('sandbox-dev');
+    expect(mainnetDemoSonicVars(dev)).toEqual(mainnetPreviewStateOf(dev).sonic ? { MAINNET_DEMO_SONIC: 'on' } : {});
+    for (const s of MAINNET_PREVIEW_STATES) expect(mainnetDemoSonicVars(manifestSchema.parse(inMainnetPreviewState(dev, s))), s.name).toEqual(s.sonic ? { MAINNET_DEMO_SONIC: 'on' } : {});
     const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
     expect(names).toContain('sandbox-dev');
     for (const n of names.filter((x) => x !== 'sandbox-dev')) expect(mainnetDemoSonicVars(loadEnv(n)), n).toEqual({});

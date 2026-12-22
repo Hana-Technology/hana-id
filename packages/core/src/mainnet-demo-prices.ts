@@ -10,7 +10,7 @@
 // SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
 // Sui sends (M3c); a price alone enables nothing (no Solana or Sui mainnet request is signed before the Tech Lead's
 // switch-on of the env's `demoSends` flags). S and USDT (Sonic mainnet) are in it the same way: a price alone signs
-// nothing on Sonic, which the demo doesn't sign on yet. The SDK's page gets the whole book from SDK 0.10.0
+// nothing on Sonic, where the demo signs only in a build whose env manifest names it. The SDK's page gets the whole book from SDK 0.10.0
 // (MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN), and a four-asset view of it
 // (mainnetDemoPagePrices) before that: a 0.9.0 SDK checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and
 // EURC and drops anything else.

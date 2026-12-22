@@ -1316,6 +1316,11 @@ export function assessMainnetDemoDecoded(
   let swapFloor: DemoSwapFloor | null | 'unlisted';
   try {
     swapFloor = ctx.swap ? ('outputToken' in ctx.swap ? sonicSwapFloor(ctx.swap, prices, Object.hasOwn(demo, 'hub') ? demo.hub : undefined) : liveSwapFloor(ctx.swap, prices)) : null;
+    // No floor at all (a price on the fixed table): a page could then set any minimum. A swap that starts or ends on
+    // Sonic is refused; the other networks' swaps keep the older rule (signed without a floor).
+    if (swapFloor === null && ctx.swap && ('outputToken' in ctx.swap || (decoded.kind === 'evm_tx' && decoded.chainId === MAINNET_DEMO_SONIC_CHAIN_ID))) {
+      cantValue('a swap that starts or ends on Sonic while a price it needs is on the fixed price table');
+    }
   } catch (e) {
     return failedReading(e, network);
   }
@@ -1337,7 +1342,8 @@ export function assessMainnetDemoDecoded(
 /**
  * A swap valued at S's price on either side (S or wS in or out, by price asset) while S's price is on the fixed table:
  * refused in the demo's "can't value" words. With S fixed such a swap would have no floor, and S's ceiling is several
- * times its market, so nothing would hold its minimum to a fair price. Other fixed prices keep the old rule (no floor).
+ * times its market, so nothing would hold its minimum to a fair price. Another fixed price gives no floor (null), which
+ * the assessment refuses for a swap that starts or ends on Sonic and takes for the others.
  */
 function refuseOnFixedS(input: MainnetDemoAsset, output: MainnetDemoAsset, prices: MainnetDemoPriceBook): void {
   if ((input === 'S' || output === 'S') && prices.assets.S.source !== 'live') cantValue('a swap valued at S’s price while S is on the fixed price table');

@@ -700,23 +700,19 @@ describe('the SDK tag: every check before it', () => {
     expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toContain('`sdk-v0.9.0` exists already (on origin; git fetch origin --tags).');
   });
 
-  it('refuses a held version, naming why; 0.10.0 (held for Sonic until its switch-on) is no longer held', () => {
-    expect(HELD_SDK_VERSIONS).toEqual({});
+  it('refuses a held version (HELD_SDK_VERSIONS: 0.10.0, held for Sonic), naming why', () => {
+    expect(HELD_SDK_VERSIONS).toEqual({ '0.10.0': 'it ships with Sonic swaps, which are not finished' });
     const held = sdkFixture({ versions: { core: '0.10.0', web: '0.10.0', react: '0.10.0', sodax: '0.10.0' } });
-    const sonicHold = { '0.10.0': 'it ships with Sonic swaps, which are not finished' };
-    expect(refusals(sdkTagPlan(ENV, planDeps(held, { heldVersions: sonicHold })))).toEqual(['SDK 0.10.0 is held: it ships with Sonic swaps, which are not finished. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
-    // With the hold lifted (today's list) the same commit passes; a hold on another version refuses that one only.
-    expect(refusals(sdkTagPlan(ENV, planDeps(held)))).toEqual([]);
+    expect(refusals(sdkTagPlan(ENV, planDeps(held)))).toEqual(['SDK 0.10.0 is held: it ships with Sonic swaps, which are not finished. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
+    // With the hold lifted the same commit passes; a hold on another version refuses that one only.
     expect(refusals(sdkTagPlan(ENV, planDeps(held, { heldVersions: {} })))).toEqual([]);
     expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture(), { heldVersions: { '0.9.0': 'a test hold' } })))).toEqual(['SDK 0.9.0 is held: a test hold. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
     expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture())))).toEqual([]);
   });
 
   it('heldSdkVersionProblem: exact versions only, own keys only', () => {
-    const hold = { '0.10.0': 'a test hold' };
-    expect(heldSdkVersionProblem('0.10.0', hold)).toMatch(/^SDK 0\.10\.0 is held: /u);
-    expect(heldSdkVersionProblem('0.10.0')).toBeNull();
-    for (const v of ['0.9.0', '0.10.1', '0.10.0-rc.1', '0.10', 'toString', '__proto__', 'constructor']) expect(heldSdkVersionProblem(v, hold), v).toBeNull();
+    expect(heldSdkVersionProblem('0.10.0')).toMatch(/^SDK 0\.10\.0 is held: /u);
+    for (const v of ['0.9.0', '0.10.1', '0.10.0-rc.1', '0.10', 'toString', '__proto__', 'constructor']) expect(heldSdkVersionProblem(v), v).toBeNull();
   });
 
   it('refuses a checkout with changes', () => {

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { type Manifest, manifestPath, parseManifest, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { strictDeployLine } from '@hana-id/env/local-build';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../packages/env/src/mainnet-preview.fixture.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
@@ -1103,18 +1104,21 @@ describe('deploy:env: refusals before anything runs', () => {
     expect((await harness([ENV, '--yes'], { manifest: off, pins: {} })).code).toBe(0);
   });
 
-  it('sandbox-dev’s own `evm.mainnet.preview` (Base and Sonic): taken with core’s pins; refused with no pin for either chain, and nothing runs', async () => {
-    const parsed = JSON.parse(MANIFEST) as { evm?: { mainnet?: { preview?: { chains?: Record<string, unknown> } } } };
-    expect(Object.keys(parsed.evm?.mainnet?.preview?.chains ?? {}).sort()).toEqual(['146', '8453']);
+  it('sandbox-dev’s own `evm.mainnet.preview` is in one of its two reviewed states: Base alone, or Base and Sonic', () => {
+    expect(MAINNET_PREVIEW_STATES).toContain(mainnetPreviewStateOf(parseManifest(ENV, MANIFEST)));
+  });
+
+  it.each(MAINNET_PREVIEW_STATES)('sandbox-dev’s `evm.mainnet.preview` as $name: taken with core’s pins; refused with no pin for a chain it names, and nothing runs', async (s) => {
+    const manifest = JSON.stringify(inMainnetPreviewState(JSON.parse(MANIFEST) as { evm?: unknown }, s), null, 2);
     // Core's own tables (no pins passed): both pins re-derived by the Tech Lead on 2026-12-22, so a run goes through.
-    expect((await harness([ENV, '--yes'])).code).toBe(0);
-    const real = parseManifest(ENV, MANIFEST);
+    expect((await harness([ENV, '--yes'], { manifest })).code).toBe(0);
+    const real = parseManifest(ENV, manifest);
     expect(previewRefusals(real, PERMIT2_CODE_HASHES)).toEqual([]);
-    for (const id of [146, 8453]) {
+    for (const id of s.ids) {
       // Awaiting the Tech Lead: refused (the default list reaching the pre-flight: deploy-env-awaiting-default.test.ts).
       expect(previewRefusals(real, PERMIT2_CODE_HASHES, [id])).toEqual([expect.stringContaining(`envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`)]);
       const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
-      await refused(harness([ENV, '--yes'], { pins: rest }), new RegExp(`REFUSED: envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+      await refused(harness([ENV, '--yes'], { manifest, pins: rest }), new RegExp(`REFUSED: envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
     }
   });
 

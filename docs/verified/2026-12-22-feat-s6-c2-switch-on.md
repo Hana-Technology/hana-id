@@ -7,3 +7,6 @@
 - `docs/mainnet-demo-and-key-export-spec.md`: the three Sonic "Current state" blocks against the same switch and token list (not merged, not deployed)
 - `envs/README.md`: `evm.mainnet.preview` is in sandbox-dev's manifest alone (not merged, not deployed)
 - `docs/sodax-sdk-integration.md`: the USDT bridge paragraph: on with sandbox-dev's Sonic switch alone (not merged, not deployed)
+- `docs/operations.md`, after the independent review: the expected output of the four vault reads as `cast` prints it; the hold on 0.10.0 stays until a small PR after the hand tests (`HELD_SDK_VERSIONS`, the console's tag and tarball steps, `sdkTagPlan`, `coopPassProblem`); a private pack made with the hold on; the rollback order (demo off per app, deploy, reload, demo on) against the vault's re-read of the app's switch and the build's own Sonic flag; the refusal of a Sonic swap with a fixed price (`mainnet-demo-sonic-fixed-s.test.ts`)
+- `docs/security.md`, `docs/architecture.md`, `docs/sodax-sdk-integration.md`: the Sonic readers' rows, headings and paragraphs no longer say nothing reads them: only the staff demo's Sonic config (`MAINNET_DEMO_WITH_SONIC`) lists Sonic, and only behind the switch; the Sonic swap without a floor is refused (D1223)
+- `docs/integration.md`, `docs/mainnet-demo-and-key-export-spec.md`: that refusal (not merged, not deployed)

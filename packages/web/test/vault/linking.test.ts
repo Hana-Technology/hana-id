@@ -2139,16 +2139,22 @@ describe('D263: a root pin read that never answers (or fails) fails closed', () 
     return b;
   }
 
-  it('a member path: after PIN_READ_TIMEOUT_MS it is confirmed on both providers again (twice the second provider’s reads)', async () => {
-    expect(PIN_READ_TIMEOUT_MS).toBe(1_000);
-    const plain = linkedBrowser();
-    expect(((await login(await tab(plain, ENV2), g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
-    const b = linkedBrowser();
-    const reads = stuckPins(b);
-    const { reply } = await login(await tab(b, ENV2), g);
-    expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
-    expect(reads.n).toBe(1);
-    expect(fallbackIdentityReads(b)).toBe(2 * fallbackIdentityReads(plain));
+  describe('beside the same sign-in with a pin that can be read', () => {
+    let plain: Browser;
+    beforeEach(async () => {
+      plain = linkedBrowser();
+      expect(((await login(await tab(plain, ENV2), g)).reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+    }, 30_000);
+
+    it('a member path: after PIN_READ_TIMEOUT_MS it is confirmed on both providers again (twice the second provider’s reads)', async () => {
+      expect(PIN_READ_TIMEOUT_MS).toBe(1_000);
+      const b = linkedBrowser();
+      const reads = stuckPins(b);
+      const { reply } = await login(await tab(b, ENV2), g);
+      expect((reply.result as { addresses: unknown }).addresses).toEqual(addressesOf(pathOf(E)));
+      expect(reads.n).toBe(1);
+      expect(fallbackIdentityReads(b)).toBe(2 * fallbackIdentityReads(plain));
+    });
   });
 
   it('a member path whose second confirmation the second provider disputes is refused (path_disputed, no /v1/login)', async () => {

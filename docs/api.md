@@ -5174,7 +5174,7 @@ answer and never changing it; errors and `409`s record nothing.
   registered in the mailbox object, at most 5 live per address, a newer one revoking the oldest); batch 8's popup keeps it on `authOrigin` and sends it with the next `start`. A verified challenge also
   gives its recipient-domain places back and raises that domain's cap (D198).
 - `session`: case B is when a Google identity that reported this address as verified (`email_hints`; for a
-  non-Google-hosted address only if it did so within 180 days, D199) has the wallet in this scope and the email identity has none. The email login then gets no `idToken`, so
+  non-Google-hosted address only if it did so within 180 days, D199; an older row is kept but never counts, D1227) has the wallet in this scope and the email identity has none. The email login then gets no `idToken`, so
   it can't open a second wallet; the popup continues with Google. `linkTicket` (32 random bytes, single use, 10 min,
   bound to the app, this address's `sub` and the hinted Google identities) only when the contract would accept the join
   and the target account's root is not a passkey. `root: "passkey"` (D1061) when a hinted Google identity is in an
@@ -5513,8 +5513,8 @@ D340): 365 × 100 + 37 × 2 ≈ 36,574 a year, ≈ 3.7% (testnet: no real funds)
 
 Issuer D1 (`apps/email-issuer/migrations/0001_init.sql`, `0002_user_emails.sql`, `0003_directory_audit.sql`): `email_issuance(jti, app_id, purpose, kid, iat)` (24 months,
 D90; the pruning job is a batch C13 follow-up), `email_hints(scope_id, email_sub, google_sub, hosted, updated_at_ms)`
-(a hosted one kept while the scope exists, D122; a non-hosted one honoured and kept 180 days after its last login,
-D199), `email_suppressions(email_key = HMAC(K_sup, exact normalized address), reason
+(kept while the scope exists, D122, D1227: nothing deletes a row; a hosted one always counts, a non-hosted one for 180
+days after its last login, D199), `email_suppressions(email_key = HMAC(K_sup, exact normalized address), reason
 bounce|complaint, at_ms)` (K_sup derived from K_sub), `email_admin_audit(id, at_ms, staff, action
 client_proof|unlock|unsuppress|revoke_tickets|user_search|user_view|support_lookup, ticket (1–64; null only on a
 user_search), scope_id?, action_nonce?, jti?, subject?, detail? JSON)` (rebuilt by 0003 with every row kept; indexes

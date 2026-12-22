@@ -622,7 +622,7 @@ async function appEndpoint(request: Request, env: Env, endpoint: AppEndpoint, ct
     // 5. The token is genuine and unexpired: a Google ID token (RS256 against Google's JWKS), or an email token (JWS
     //    JSON against the email keys and the on-chain signer policy, for an app with email on), with a nonce...
     //    A Google token with a claim outside the allow-list is refused (400 token_has_pii), always (D271): nothing is relayed.
-    const verified = await verifyLoginToken(env, req.jwt, now, { appId: app.id, exec });
+    const verified = await verifyLoginToken(env, req.jwt, now, { app, exec });
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     const token = verified.token;
     if (token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');

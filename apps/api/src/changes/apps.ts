@@ -2,7 +2,7 @@
 // and the plan read every app write starts with. Every org-facing query has `WHERE org_id = ?`: org A asking for org
 // B's app is `not_found`, exactly like an app that doesn't exist.
 import type { AppDetail, AppSummary, GuardedChange } from '@hana-id/console-core';
-import { autoApproveRefused, originDisplay } from '@hana-id/console-core';
+import { type ScopeSignIn, type SignInMethods, autoApproveRefused, googleMaybeUsedSql, originDisplay, scopeLoginMethods, scopeLoginMethodsSql } from '@hana-id/console-core';
 import { NOT_YET, type Writer, refuse, refuseReplay, replayRow } from './cas.ts';
 import type { HotDb } from './db.ts';
 import { tokenMethodsSetting } from '../login-methods.ts';
@@ -57,10 +57,11 @@ export interface OriginRow {
  * never deleted while it lives). Read in the app's own row, so no extra read.
  */
 const DETAIL_EXTRA = raw(`a.partner_bit_by AS partner_bit_by,
-  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by`);
+  CASE WHEN a.created_by_kind = 'platform' THEN (SELECT k.created_by FROM app_keys k WHERE k.app_id = a.id ORDER BY k.created_at, k.id LIMIT 1) END AS first_key_by,
+  EXISTS (SELECT 1 FROM apps oa WHERE oa.scope_id = a.scope_id AND oa.id != a.id AND oa.deleted_at IS NULL) AS other_apps`);
 
 /** An app's detail: one batch of four indexed reads (the app, its origins, its open changes, its keys). */
-export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number } = {}): Promise<AppDetail> {
+export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number; canAddGoogle?: boolean } = {}): Promise<AppDetail> {
   const [app, origins, changes, keys] = await db.batch([
     q`SELECT ${raw(APP_COLUMNS)}, ${COUNTS(now)}, ${DETAIL_EXTRA} FROM apps a JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ${appId} AND ${orgFilter(orgId)}`,
     q`SELECT o.origin, o.active_from, o.change_id, o.frame_only FROM app_origins o JOIN apps a ON a.id = o.app_id WHERE o.app_id = ${appId} AND ${orgFilter(orgId)} ORDER BY o.origin`,
@@ -76,7 +77,9 @@ export async function getApp(db: HotDb, appId: string, orgId: string | null, now
   // Staff only (AdminRpc): a partner's view never carries the mainnet demo switch (and keeps its read budget).
   // D1008: the longest session length this env takes (vault/settings.ts `sessionTtlMaxMs`), so the console's and the
   // staff console's forms check and name the limit the API will apply. `sessionTtlMs` is the stored value as it is.
-  const withMax = opts.sessionTtlMaxMs === undefined ? detail : { ...detail, settings: { ...detail.settings, sessionTtlMaxMs: opts.sessionTtlMaxMs } };
+  // An email-only app's view also says whether Google can be added to it here, so the console refuses it before a sign-in.
+  const adds = opts.canAddGoogle !== undefined && detail.settings.loginMethods === 'email' ? { canAddGoogle: opts.canAddGoogle } : {};
+  const withMax = { ...detail, settings: { ...detail.settings, ...(opts.sessionTtlMaxMs === undefined ? {} : { sessionTtlMaxMs: opts.sessionTtlMaxMs }), ...adds } };
   return opts.mainnetDemo ? { ...withMax, settings: { ...withMax.settings, mainnetDemo: await storedMainnetDemo(db, appId) } } : withMax;
 }
 
@@ -96,6 +99,7 @@ export async function storedMainnetDemo(db: HotDb, appId: string): Promise<boole
 export interface DetailExtra {
   partner_bit_by?: 'member' | 'platform' | null;
   first_key_by?: string | null;
+  other_apps?: number;
 }
 
 export async function detailView(
@@ -132,6 +136,7 @@ export async function detailView(
     // D919: the User ID the app gives its users ('app': its own; anything unexpected is shown as its own too, the
     // stricter reading, as the token mint refuses it).
     userIds: row.user_ids === 'scope' ? 'scope' : 'app',
+    ...(row.other_apps === 1 ? { otherAppsOnWallet: true as const } : {}),
     // D930: the platform key that created it (a platform-created app), and who holds the partner bit while it is set
     // (a bit set before migration 0033, with no holder recorded, reads as a member's, as the writers read it).
     ...(row.created_by_kind === 'platform' && typeof row.first_key_by === 'string' && row.first_key_by.startsWith('pkc_') ? { createdByKey: row.first_key_by } : {}),
@@ -164,6 +169,20 @@ export async function listChanges(db: HotDb, orgId: string, beforeSeq: number | 
   return rows.map(appChangeView);
 }
 
+/** What the console needs to know before Google is let into, or taken from, one of the org's scopes: one read, no chain. */
+export async function scopeSignIn(db: HotDb, orgId: string, scopeId: string, addGoogle: boolean): Promise<ScopeSignIn> {
+  const r = await db.first<{ methods: string; used: number }>(
+    q`SELECT ${raw(scopeLoginMethodsSql('s.scope_id'))} AS methods, ${raw(googleMaybeUsedSql('s.scope_id'))} AS used FROM scopes s WHERE s.scope_id = ${scopeId} AND s.org_id = ${orgId}`,
+  );
+  if (!r) return refuse('not_found', 'No such scope');
+  const methods = scopeLoginMethods(r.methods);
+  return { methods, googleMaybeUsed: r.used !== 0, canAddGoogle: addGoogle || !methods.includes('email') };
+}
+
+/** App `a`'s scope: the other apps' `login_methods` as a JSON array, and 1 unless nobody has ever signed in there. */
+export const OTHER_SIGN_IN = scopeLoginMethodsSql('a.scope_id', 'a.id');
+export const GOOGLE_MAYBE_USED = googleMaybeUsedSql('a.scope_id');
+
 /** What an app write plans from: the app (with its scope), optionally its origins, open changes and keys, and the replay check. */
 export interface AppPlan {
   /** `partner_bit_by` (migration 0033, D929) only when the plan asked for it (`with.partnerBit`). */
@@ -173,6 +192,8 @@ export interface AppPlan {
    * `with.platformWaiting`: the platform's proposal checks its cap before its batch, as its create does).
    */
   platformWaiting?: number;
+  /** The other apps' ways to sign in on the scope, and whether anyone may have used Google there (`with.signIn` only). */
+  signIn?: { others: SignInMethods[]; othersJson: string; googleMaybeUsed: boolean };
   origins: OriginRow[];
   openChanges: ChangeRow[];
   keys: KeyRow[];
@@ -185,7 +206,7 @@ export interface AppPlan {
  */
 export async function planApp(
   db: HotDb,
-  i: { appId: string; orgId: string | null; w: Writer; with?: { origins?: boolean; changes?: boolean; keys?: boolean; partnerBit?: boolean; platformWaiting?: string }; keyId?: string; allowDeleted?: boolean },
+  i: { appId: string; orgId: string | null; w: Writer; with?: { origins?: boolean; changes?: boolean; keys?: boolean; partnerBit?: boolean; platformWaiting?: string; signIn?: boolean }; keyId?: string; allowDeleted?: boolean },
 ): Promise<AppPlan> {
   const extra: Q[] = [];
   if (i.with?.platformWaiting !== undefined) {
@@ -202,6 +223,7 @@ export async function planApp(
     extra.push(raw(`(SELECT json_group_array(${CHANGE_JSON('g')}) FROM guarded_changes g WHERE g.app_id = a.id AND g.status IN ('pending', 'active')) AS changes_json`));
   }
   if (i.with?.partnerBit) extra.push(raw('a.partner_bit_by AS partner_bit_by'));
+  if (i.with?.signIn) extra.push(raw(`${OTHER_SIGN_IN} AS other_methods, ${GOOGLE_MAYBE_USED} AS google_maybe_used`));
   if (i.with?.keys) {
     // D929: only the keys a key write needs, never the app's whole history (revoked keys pile up; one JSON value of
     // them all would grow without bound): those unrevoked or still in their rotation grace at the write's time, and
@@ -216,7 +238,7 @@ export async function planApp(
   }
   const cols = extra.length ? q`, ${join(extra, ', ')}` : raw('');
   // The replay check is a scalar subquery: it is answered even when the app doesn't match (another org's, deleted).
-  const r = await db.first<AppRow & { replay: string | null; app_id: string | null; origins_json?: string; changes_json?: string; keys_json?: string; platform_waiting?: number }>(
+  const r = await db.first<AppRow & { replay: string | null; app_id: string | null; origins_json?: string; changes_json?: string; keys_json?: string; platform_waiting?: number; other_methods?: string; google_maybe_used?: number }>(
     q`SELECT ${replayRow(i.w.requestId)} AS replay, a.id AS app_id, ${raw(APP_COLUMNS)}${cols}
         FROM (SELECT 1) LEFT JOIN apps a ON a.id = ${i.appId} AND ${orgFilter(i.orgId)}${i.w.reach ? q` AND ${i.w.reach.app}` : raw('')} LEFT JOIN scopes s ON s.scope_id = a.scope_id`,
   );
@@ -227,6 +249,7 @@ export async function planApp(
   return {
     app: r,
     ...(r.platform_waiting === undefined ? {} : { platformWaiting: r.platform_waiting }),
+    ...(r.other_methods === undefined ? {} : { signIn: { others: scopeLoginMethods(r.other_methods), othersJson: r.other_methods, googleMaybeUsed: r.google_maybe_used !== 0 } }),
     origins: jsonRows<OriginRow>(r.origins_json),
     openChanges: jsonRows<ChangeRow>(r.changes_json),
     keys: jsonRows<KeyRow>(r.keys_json),

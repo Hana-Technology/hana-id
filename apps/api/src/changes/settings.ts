@@ -9,15 +9,30 @@
 // - proposeChange: a policy set or raw-signing enable as a pending guarded change, nothing in `apps` until its notice
 //   is acked (lifecycle.ts): a staff proposal (AdminRpc) or a member's with the API-verified step-up (ConsoleRpc,
 //   changes/step-up.ts, the settings-change layout over the policyId and the stored settings_version).
-import { LOGO_KEY_RE, SHARED_WALLET_NO_AUTO_APPROVE, newId, nonceOf, normalisePartnerAppName, settingsChangeDigest } from '@hana-id/console-core';
+import {
+  LOGO_KEY_RE,
+  SHARED_WALLET_NO_AUTO_APPROVE,
+  SIGN_IN_EMAIL_NOT_READY,
+  SIGN_IN_LAST_METHOD,
+  SIGN_IN_METHODS,
+  type SignInMethods,
+  emailOffScopeProblem,
+  emailOnlyScopeProblem,
+  newId,
+  nonceOf,
+  normalisePartnerAppName,
+  settingsChangeDigest,
+  signInChangeProblem,
+} from '@hana-id/console-core';
 import type { Env } from '../env.ts';
 import { IDLE_TTL_MIN_MS, SESSION_TTL_MIN_MS, sessionTtlMaxMs } from '../vault/settings.ts';
 import { mainnetDemoEnv } from '../mainnet-demo-setting.ts';
-import { expectVersion, planApp, sharedWallet, storedMainnetDemo } from './apps.ts';
+import { type AppPlan, GOOGLE_MAYBE_USED, OTHER_SIGN_IN, expectVersion, planApp, sharedWallet, storedMainnetDemo } from './apps.ts';
 import { type Writer, actorId, closeChanges, commitOnApp, committed, NOT_YET, refuse, runWrite, expectReplay } from './cas.ts';
-import { scopeGoogleClients } from './chain.ts';
+import { scopeGoogleClients, scopeOnChain } from './chain.ts';
 import type { HotDb } from './db.ts';
-import { tokenMethodsSetting, withTokenMethods } from '../login-methods.ts';
+import { type ScopeView, getScope } from '../views.ts';
+import { addGoogleOn, parseLoginMethods, tokenMethodsSetting, withTokenMethods } from '../login-methods.ts';
 import { requireChangeConfig } from './origins.ts';
 import { fitsTtl, pendingPolicy, policyInForce, rawSignInForce, storedPolicy, validatePolicy } from './policy.ts';
 import { type Q, join, q, raw } from './sql.ts';
@@ -45,14 +60,62 @@ export interface SettingsInput {
   googleWebClientId?: string | null;
   name?: string;
   identityEmail?: 'off' | 'on_request' | 'at_login';
-  loginMethods?: 'google' | 'google,email';
+  loginMethods?: SignInMethods;
+}
+
+/** How long email's kill switch waits for the chain before it goes on without it. */
+export const STOP_SCOPE_READ_MS = 3_000;
+
+/** The scope read uncached, or null when it isn't registered, can't be read or takes longer than `ms`. */
+async function scopeWithin(env: Env, scopeId: string, ms: number): Promise<ScopeView | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), ms)));
+  try {
+    return await Promise.race([getScope(env, scopeId, { fresh: true }).catch(() => null), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Refuses a change of the app's ways to sign in that the shared rules don't allow (console-core sign-in-methods.ts),
+ * and answers what the commit must still find: the scope's other apps as read, and, when Google goes, nobody signed in
+ * meanwhile. Email alone also needs a scope the contract takes no Google sign-in for (read uncached): from then on no
+ * Google wallet can be opened there, so nobody can slip in between that read and the commit. Google alone needs a scope
+ * that takes Google, or nobody could sign in. `stop` (the kill switch) goes on without that check when the chain doesn't
+ * answer: a stop must work while NEAR is down.
+ */
+async function signInHolds(env: Env, plan: AppPlan, to: SignInMethods, o: { stop?: boolean } = {}): Promise<Q> {
+  const a = plan.app;
+  const s = plan.signIn!;
+  const problem = signInChangeProblem({
+    from: tokenMethodsSetting(a.login_methods),
+    to,
+    others: s.others,
+    googleMaybeUsed: s.googleMaybeUsed,
+    passkey: parseLoginMethods(a.login_methods).includes('passkey'),
+    addGoogleOn: addGoogleOn(env),
+  });
+  if (problem) refuse('conflict', problem);
+  if (to === 'email') {
+    const scope = await scopeOnChain(env, a.scope_id);
+    const onChain = scope ? emailOnlyScopeProblem(a.scope_id, scope) : SIGN_IN_EMAIL_NOT_READY;
+    if (onChain) refuse('conflict', onChain);
+  }
+  if (to === 'google') {
+    const scope = o.stop ? await scopeWithin(env, a.scope_id, STOP_SCOPE_READ_MS) : await scopeOnChain(env, a.scope_id);
+    const onChain = scope && emailOffScopeProblem(a.scope_id, scope);
+    if (onChain) refuse('conflict', onChain);
+  }
+  return q`${raw(OTHER_SIGN_IN)} = ${s.othersJson} AND (${to === 'email' ? raw(`NOT ${GOOGLE_MAYBE_USED}`) : raw('1')})`;
 }
 
 export async function updateSettings(db: HotDb, env: Env, w: Writer, i: SettingsInput): Promise<{ version: number }> {
   expectReplay(w, ['settings.changed', 'app.renamed']);
-  const plan = await planApp(db, { appId: i.appId, orgId: i.orgId, w, with: { changes: true } });
+  const plan = await planApp(db, { appId: i.appId, orgId: i.orgId, w, with: { changes: true, signIn: i.loginMethods !== undefined } });
   const a = plan.app;
   expectVersion(a.settings_version, i.expectedVersion);
+  let holds: Q = raw('1');
   const set: Q[] = [];
   const changed: Record<string, unknown> = {};
   if (i.persistence !== undefined && i.persistence !== a.persistence) {
@@ -94,7 +157,8 @@ export async function updateSettings(db: HotDb, env: Env, w: Writer, i: Settings
   // The partner sets the column's Google and email part; a `passkey` in it stays (passkey-spec.md piece 6, P5-a), and
   // the ledger row names the part the partner set, as before.
   if (i.loginMethods !== undefined && i.loginMethods !== tokenMethodsSetting(a.login_methods)) {
-    if (i.loginMethods !== 'google' && i.loginMethods !== 'google,email') refuse('bad_request', 'loginMethods must be google or google,email');
+    if (!SIGN_IN_METHODS.includes(i.loginMethods)) refuse('bad_request', `loginMethods must be one of: ${SIGN_IN_METHODS.join(' | ')}`);
+    holds = await signInHolds(env, plan, i.loginMethods);
     set.push(q`login_methods = ${withTokenMethods(a.login_methods, i.loginMethods)}`);
     changed.loginMethods = i.loginMethods;
   }
@@ -108,7 +172,7 @@ export async function updateSettings(db: HotDb, env: Env, w: Writer, i: Settings
   if (!set.length) return { version: a.settings_version };
   const kind = Object.keys(changed).length === 1 && 'name' in changed ? 'app.renamed' : 'settings.changed';
   await runWrite(db, w, [
-    commitOnApp(w, { kind, detail: changed }, i.appId, i.orgId, q`a.settings_version = ${i.expectedVersion} AND a.deleted_at IS NULL`),
+    commitOnApp(w, { kind, detail: changed }, i.appId, i.orgId, q`a.settings_version = ${i.expectedVersion} AND a.deleted_at IS NULL AND ${holds}`),
     q`UPDATE apps SET settings_version = settings_version + 1, ${join(set, ', ')} WHERE id = ${i.appId} AND ${committed(w.requestId)}`,
   ]);
   return { version: i.expectedVersion + 1 };
@@ -128,17 +192,21 @@ export async function setLogo(db: HotDb, w: Writer, i: { orgId: string | null; a
 }
 
 /** turnOff: the policy removed, or raw signing off; immediate. Nothing to turn off answers the current version unchanged. */
-export async function turnOff(db: HotDb, w: Writer, i: { orgId: string | null; appId: string; what: 'policy' | 'raw_sign' | 'email'; expectedVersion: number }): Promise<{ version: number }> {
+export async function turnOff(db: HotDb, env: Env, w: Writer, i: { orgId: string | null; appId: string; what: 'policy' | 'raw_sign' | 'email'; expectedVersion: number }): Promise<{ version: number }> {
   expectReplay(w, ['policy.removed', 'raw_sign.off', 'email.off']);
-  const plan = await planApp(db, { appId: i.appId, orgId: i.orgId, w, with: { changes: true } });
+  const plan = await planApp(db, { appId: i.appId, orgId: i.orgId, w, with: { changes: true, signIn: i.what === 'email' } });
   const a = plan.app;
   expectVersion(a.settings_version, i.expectedVersion);
   if (i.what === 'email') {
     // Off for this app at once, whatever the scope's client (a kill switch, as the policy and raw signing): logins with
     // email stop as soon as the issuer and `/v1/app` read this. Removing the scope's on-chain client is a separate owner action.
+    // Refused where nothing would be left (the app's own methods, or a scope that takes no Google on chain), or where
+    // another app on the scope would keep email beside this one's Google.
     if (!a.login_methods.split(',').includes('email')) return { version: a.settings_version };
+    if (tokenMethodsSetting(a.login_methods) === 'email') refuse('conflict', SIGN_IN_LAST_METHOD);
+    const holds = await signInHolds(env, plan, 'google', { stop: true });
     await runWrite(db, w, [
-      commitOnApp(w, { kind: 'email.off', detail: {} }, i.appId, i.orgId, q`a.settings_version = ${i.expectedVersion} AND a.deleted_at IS NULL`),
+      commitOnApp(w, { kind: 'email.off', detail: {} }, i.appId, i.orgId, q`a.settings_version = ${i.expectedVersion} AND a.deleted_at IS NULL AND ${holds}`),
       q`UPDATE apps SET settings_version = settings_version + 1, login_methods = ${withTokenMethods(a.login_methods, 'google')} WHERE id = ${i.appId} AND ${committed(w.requestId)}`,
     ]);
     return { version: i.expectedVersion + 1 };

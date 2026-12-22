@@ -115,8 +115,9 @@ owners of the organisation, and registering one is a council action, so the pane
 lists the organisation's owners who have accepted (each with their Google account, the digits-only `sub` the
 contract stores) as checkboxes, none ticked (an on-chain owner stays one after leaving the organisation, and the panel
 says so, D657; at most 5), and everyone who can't be one yet with why (an owner invite not accepted, an owner in the
-grant period, a disabled owner). A new scope always gets Journear's shared login: there is no client-id field, and the
-partner adds their own client with its proof from their console (D656). It checks the choices as the contract and
+grant period, a disabled owner). Staff choose how its users sign in: Google through Journear's shared login (the
+default), or, in an env with email sign-in, **Email only** (`--email-only`: our email client and nothing else, D1228). There
+is no client-id field, and the partner adds their own client with its proof from their console (D656). It checks the choices as the contract and
 "Create an app" would and shows two commands for the env, the dry run and the one with `--yes` (`GET /api/me`
 `scopeRegistration`, from the `SCOPE_REGISTRATION` var): both council votes in one run on a dev env on testnet
 (`--member`/`--approve-with`), the member chosen by radio button elsewhere, the owner's key for an account owner; each

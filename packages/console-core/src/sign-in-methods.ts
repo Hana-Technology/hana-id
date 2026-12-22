@@ -71,6 +71,29 @@ export function emailOffScopeProblem(scopeId: string, s: SignInScope): string | 
   return hasEmailClient(scopeId, s) && !s.allow_shared && !s.clients.some(([p]) => p === 'google') ? SIGN_IN_LAST_METHOD : null;
 }
 
+/**
+ * What an owner must be told before the last Google sign-in leaves a scope on chain (its last Google client removed, or
+ * shared login turned off with no Google client left): at most one of the two, the one that is true there.
+ * - `stops_all_sign_in`: nobody could sign in to any app on the scope, by email either.
+ * - `locks_out_google_users`: email goes on, but people who may have used Google can't get in, or one of the apps offers
+ *   Google alone.
+ */
+export type GoogleRemovalWarning = 'stops_all_sign_in' | 'locks_out_google_users';
+
+/**
+ * The warning for the scope as it is, or null: none is needed, or Google stays (another client, or shared login). It is a
+ * warning, never a refusal: a misused client must be stoppable at once. A passkey is no way left: it is offered only
+ * beside Google. `known` is null when the API didn't say what the apps offer: then someone may have used Google.
+ */
+export function googleRemovalWarning(scopeId: string, s: SignInScope, known: Pick<ScopeSignIn, 'methods' | 'googleMaybeUsed'> | null): GoogleRemovalWarning | null {
+  if ((s.allow_shared ? 1 : 0) + s.clients.filter(([p]) => p === 'google').length !== 1) return null;
+  if (!hasEmailClient(scopeId, s)) return 'stops_all_sign_in';
+  if (!known) return 'locks_out_google_users';
+  const withEmail = known.methods.filter((m) => has(m, 'email')).length;
+  if (known.methods.length > 0 && withEmail === 0) return 'stops_all_sign_in';
+  return known.googleMaybeUsed || withEmail < known.methods.length ? 'locks_out_google_users' : null;
+}
+
 /** The part of the rules that needs only the app itself: what adding Google to an email-only app may do. */
 export function addGoogleProblem(from: SignInMethods, to: SignInMethods, addGoogleOn: boolean): string | null {
   if (has(from, 'google') || !has(to, 'google')) return null;

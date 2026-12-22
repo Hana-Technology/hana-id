@@ -6,8 +6,8 @@
 // What a partner sees (D296): on-chain owners that are members of the org by their user id and address (the org's own
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
-import { clientProofNonce, scopeIdInput } from '@hana-id/console-core';
-import type { Actor, ScopeSignIn } from '@hana-id/console-core';
+import { clientProofNonce, googleRemovalWarning, scopeIdInput } from '@hana-id/console-core';
+import type { Actor, GoogleRemovalWarning, ScopeSignIn } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
 import { NearUnavailable, type ScopeView, viewScope } from './near.ts';
@@ -86,6 +86,11 @@ export interface ScopeAnswer {
     owners: DecodedOwner[];
     pending: { id: number; change: Record<string, unknown>; unlockAt: number; executable: boolean }[];
   };
+  /**
+   * What to warn before the last Google sign-in leaves these wallet settings (the one Google client's removal, or turning
+   * shared login off): exactly the warning that is true here, or null for none (console-core `googleRemovalWarning`).
+   */
+  googleRemovalWarning: GoogleRemovalWarning | null;
   /** Owner drift: the org's owners not on chain, members on chain who aren't org owners, and on-chain strangers. */
   drift: { hasDrift: boolean; missingOnChain: { userId: string; email: string }[]; notOrgOwners: { userId: string; email: string }[]; unknownOnChain: number };
   /** Whether the signed-in member is an on-chain owner (owner actions need it). */
@@ -94,7 +99,7 @@ export interface ScopeAnswer {
   now: number;
 }
 
-export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number): ScopeAnswer {
+export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number, signIn: ScopeSignIn | null): ScopeAnswer {
   const decoded = s.owners.map((o) => decodeOwner(o, owners));
   const onChainSubs = new Set(s.owners.flatMap((o) => ('Oidc' in o && o.Oidc.provider === 'google' ? [o.Oidc.sub] : [])));
   const missingOnChain = owners.subs.filter((sub) => !onChainSubs.has(sub)).map((sub) => ({ userId: owners.members.get(sub)!.userId, email: owners.members.get(sub)!.email }));
@@ -109,6 +114,7 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
       owners: decoded,
       pending: s.pending.map((p) => ({ id: p.id, change: decodeChange(p.change, owners), unlockAt: p.unlock_at_ms, executable: p.unlock_at_ms <= now })),
     },
+    googleRemovalWarning: googleRemovalWarning(s.id, s, signIn),
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
     now,
@@ -127,7 +133,8 @@ export async function scopeRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   }
   if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
   const now = Date.now();
-  return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now));
+  const [owners, signIn] = await Promise.all([orgOwnerSet(env, orgId, now), scopeSignInOf(env, ctx, orgId, scopeId)]);
+  return json(200, scopeAnswer(s, owners, mySub, now, signIn));
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/gu, (c) => `&#${c.charCodeAt(0)};`);

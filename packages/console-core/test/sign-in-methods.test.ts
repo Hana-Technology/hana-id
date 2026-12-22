@@ -19,6 +19,7 @@ import {
   addGoogleProblem,
   emailOffScopeProblem,
   emailOnlyScopeProblem,
+  googleRemovalWarning,
   newAppSignIn,
   signInChangeProblem,
   signInMethodsOf,
@@ -110,6 +111,34 @@ describe('a scope where email can go off', () => {
     expect(emailOffScopeProblem(S, scope({ clients: [EMAIL, GOOGLE] }))).toBeNull();
     // No email client there either: email signs nobody in, so turning it off takes nothing away.
     expect(emailOffScopeProblem(S, scope({ clients: [] }))).toBeNull();
+  });
+});
+
+describe('the warning before the last Google sign-in leaves a scope', () => {
+  const warn = (s: Partial<SignInScope>, methods: SignInChange['from'][] | null, googleMaybeUsed = true) => googleRemovalWarning(S, scope(s), methods && { methods, googleMaybeUsed });
+  const one = { clients: [EMAIL, GOOGLE] };
+  it('nothing left to sign in with: it stops all sign-in, used or not', () => {
+    for (const used of [false, true]) {
+      expect(warn({ clients: [GOOGLE] }, ['google,email'], used)).toBe('stops_all_sign_in');
+      expect(warn({ clients: [], allow_shared: true }, ['google'], used)).toBe('stops_all_sign_in');
+      expect(warn(one, ['google', 'google'], used)).toBe('stops_all_sign_in');
+    }
+    expect(warn({ clients: [GOOGLE] }, null)).toBe('stops_all_sign_in');
+    // Another scope's email client signs nobody in here.
+    expect(warn({ clients: [['email', 'email:s5'], GOOGLE] }, ['google,email'])).toBe('stops_all_sign_in');
+  });
+  it('email goes on: it locks out people who may have used Google, or an app that offers Google alone; else nothing to warn of', () => {
+    for (const s of [one, { allow_shared: true }]) {
+      expect(warn(s, ['google,email'])).toBe('locks_out_google_users');
+      expect(warn(s, ['google,email'], false)).toBeNull();
+      expect(warn(s, ['google,email', 'google'], false)).toBe('locks_out_google_users');
+      expect(warn(s, null)).toBe('locks_out_google_users');
+    }
+  });
+  it('Google stays, or was never there: no warning', () => {
+    expect(warn({ clients: [EMAIL, GOOGLE], allow_shared: true }, ['google'])).toBeNull();
+    expect(warn({ clients: [GOOGLE, ['google', 'ios.apps.googleusercontent.com']] }, ['google'])).toBeNull();
+    expect(warn({}, ['email'])).toBeNull();
   });
 });
 

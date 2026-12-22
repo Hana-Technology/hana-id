@@ -32,6 +32,7 @@ import {
   type SignInMethods,
   STEP_UP_KINDS,
   addGoogleProblem,
+  googleRemovalWarning,
   appIdInput,
   b64url,
   guardedChangeIdInput,
@@ -531,6 +532,8 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
   }
   const owners: OwnerSet = await orgOwnerSet(env, c.orgId, now);
   if (p.change?.kind === 'SetAllowShared' || p.change?.kind === 'AddClient') await refuseGoogleForEmailOnly(env, c, ctx, p.scopeId);
+  /** What the owner must read before the last Google sign-in goes; it never blocks. */
+  const removalWarning = async () => googleRemovalWarning(p.scopeId, scope, await scopeSignInOf(env, ctx, c.orgId, p.scopeId));
   const args: Record<string, unknown> = { scope_id: p.scopeId };
   let decoded: Record<string, unknown> = {};
   switch (p.method) {
@@ -593,13 +596,13 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
       if (scope.clients.length <= 1 && !scope.allow_shared) no('conflict', 'The last client can’t be removed while shared login is off');
       args.provider = provider;
       args.aud = aud;
-      decoded = { method: p.method, provider, aud, immediate: true };
+      decoded = { method: p.method, provider, aud, immediate: true, ...(provider === 'google' ? { googleRemovalWarning: await removalWarning() } : {}) };
       break;
     }
     case 'disable_shared_login': {
       if (!scope.allow_shared) no('conflict', 'Shared login is already off');
       if (scope.clients.length === 0) no('conflict', 'Shared login must stay on while there is no Google client of your own');
-      decoded = { method: p.method, immediate: true };
+      decoded = { method: p.method, immediate: true, googleRemovalWarning: await removalWarning() };
       break;
     }
   }

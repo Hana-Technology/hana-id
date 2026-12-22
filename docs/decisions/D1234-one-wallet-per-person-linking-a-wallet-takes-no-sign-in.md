@@ -72,10 +72,12 @@
 
   **A login already on its way when its sign-in is removed.** Google is in wallet P and signs in. A member isn't checked, so
   that login leaves no mark. Google is removed from P before the login lands, so the login opens a wallet of Google's own.
-  Email, with no wallet yet, signs in before that one is in a final block: nothing shows it, and email opens a second. It takes a removal
-  and two sign-ins within about a second (longer only if the first login is held up on its way), and works the same with the
-  two methods swapped. It was so before point 8: 2 of 4,000 simulated people, in a run built to provoke it. An owner's login
-  that is unread and unasked (point 8) has the same second or two, beside a Google wallet with no known address.
+  Email, with no wallet yet, signs in or is added to P before that wallet is in a final block: nothing shows it, and the
+  person has two. The same with the two methods swapped. It takes a removal and two sign-ins (or a sign-in and an add) within
+  about a second; if the first login is held up on its way, the time is longer, at most until its token ends. It was so before
+  point 8: 2 of 4,000 simulated people in a run built to provoke it (one of them with a login held up for two minutes), 1 of
+  6,000 in another. An owner's login that is unread and unasked (point 8) has the same second or two, beside a Google wallet
+  with no known address.
 - Address impact: **none**.
 
 Amends: D1230, D1231

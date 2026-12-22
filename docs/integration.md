@@ -2996,6 +2996,15 @@ const failed = (e: unknown) => {
   note.textContent = 'Something went wrong. Try again.'; // section 13 has better words
 };
 let built: BuiltSwap | null = null;
+let locked = false; // true from sending until the swap is done: a second try could pay twice
+
+/** After a failed send: may it have gone out all the same? False only for errors that always come before that. */
+function maybeSent(e: unknown): boolean {
+  const { code, message, data } = e as { code?: number; message?: string; data?: { reason?: string } };
+  if ([4001, 4100, 4200, 4900, 4902, -32602, 3].includes(code ?? 0)) return false; // rejected, refused, signed out, …
+  if (data?.reason === 'receipt_rpc_unreachable') return false; // checked before signing
+  return !/insufficient funds|execution reverted|gas required exceeds/i.test(message ?? ''); // the network refused it
+}
 
 signIn.addEventListener('click', () => {
   hana.login().then(() => (note.textContent = 'Signed in'), failed);
@@ -3003,9 +3012,11 @@ signIn.addEventListener('click', () => {
 
 prepare.addEventListener('click', async () => {
   const address = hana.addresses?.evm;
-  if (!address) return;
+  if (!address || locked) return;
   try {
-    built = await buildSwap(address, 1_000_000_000_000_000n); // 0.001 ETH
+    const next = await buildSwap(address, 1_000_000_000_000_000n); // 0.001 ETH
+    if (locked) return;
+    built = next;
     note.textContent = 'Ready to swap';
   } catch (e) {
     failed(e);
@@ -3014,35 +3025,51 @@ prepare.addEventListener('click', async () => {
 
 swap.addEventListener('click', async () => {
   const current = built;
-  if (!current) return;
+  if (!current || locked) return;
+  locked = true;
   built = null; // one swap per build
   let txHash: string;
   try {
     txHash = await sendSwap(current);
   } catch (e) {
-    return failed(e);
+    console.error(e);
+    locked = maybeSent(e);
+    note.textContent = locked
+      ? 'This may have been sent. Check your address on basescan.org before you swap again.'
+      : 'Not sent. Prepare the swap again.';
+    return;
   }
   note.textContent = `Sent: ${txHash}. Keep this page open.`;
+  let state: Awaited<ReturnType<typeof swapStatus>> = 'pending';
   try {
     await submitToSodax(current, txHash);
-    let state = await swapStatus(txHash);
-    while (state === 'pending') {
+    const giveUpAt = Date.now() + 10 * 60_000;
+    while ((state = await swapStatus(txHash)) === 'pending' && Date.now() < giveUpAt) {
       await new Promise((done) => setTimeout(done, 5_000));
-      state = await swapStatus(txHash);
     }
-    note.textContent = state === 'solved' ? 'Swap done' : 'The swap failed';
   } catch (e) {
     console.error(e);
-    // The money has left. Don't send again: call submitToSodax again with the same hash.
-    note.textContent = `Not finished yet. Transaction: ${txHash}`;
+  }
+  if (state === 'solved') {
+    locked = false;
+    note.textContent = 'Swap done';
+  } else if (state === 'failed') {
+    note.textContent = `Sodax reports a problem. Don't swap again yet. Send Sodax this transaction: ${txHash}`;
+  } else {
+    note.textContent = `Not finished yet. Don't swap again. Transaction: ${txHash}`;
   }
 });
 ```
 
 - **The money leaves at `sendSwap`; the swap finishes only once Sodax has the hash.** If `submitToSodax` fails, call it
   again with the same hash. Never send a second transaction for the same swap.
-- **From a token such as USDC**, Sodax needs an approval first: `sodax.swaps.isAllowanceValid`, then `buildApproveTxs`,
-  each sent with the same provider. **From Stellar**, send with `stellarProvider.signAndSendTransaction(built.tx)`.
+- **Before you go live, save the hash and the built swap** (in `localStorage`, for example) before `submitToSodax`: a reload
+  loses both, and the lock. When the page loads, lock again and finish a saved swap. JSON can't hold the built swap's
+  bigints: turn them into strings and back.
+- **From a token such as USDC**, Sodax needs an approval first, if `sodax.swaps.isAllowanceValid` says no. `buildApproveTxs`
+  gives an `approveTx` and, for some tokens, a `resetTx`. Send `resetTx` first if there is one, then `approveTx`, then
+  the swap. After each of the first two, wait with the same provider's `waitForTransactionReceipt`, and go on only if the
+  receipt's `status` is `'success'`. **From Stellar**, send with `stellarProvider.signAndSendTransaction(built.tx)`.
   **From Sonic**, there is nothing to relay. The [sample
   app](https://github.com/Hana-Technology/hana-id-sodax-sample) has all three (`src/sodax/swap.ts`: `checkApproval`,
   `sendSwap`, `submitToSodax`).
@@ -3680,7 +3707,7 @@ Rules:
 6. Verifying takes under 1 ms once the JWKS is cached.
 
 Other languages: any JOSE/OIDC library works with the same checks: compact JWS, `alg` ES256 only, a key from the JWKS
-by `kid`, `typ` `hana-identity+jwt`, `iss`, `aud`, `exp` (and `iat` for freshness), with up to 30 s of clock skew.
+by `kid` whose thumbprint is one of your pins, `typ` `hana-identity+jwt`, `iss`, `aud`, `exp` (and `iat` for freshness), with up to 30 s of clock skew.
 
 <a id="support-id-from-sub"></a>**The Support ID from the `sub`.** The Support ID `HANA-XXXX-XXXX` the SDK shows
 (`hana.supportId`) is computed from the `sub` alone, with no key:

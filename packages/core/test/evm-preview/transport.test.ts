@@ -99,7 +99,7 @@ describe('the module in the package', () => {
   // D976 phase 2: the approval window (packages/web src/auth/preview/, and the page build's env check in
   // scripts/gen-envs.ts) is its one caller, with that package's tests and the e2e suite's preview spec. D1076: the
   // auth Worker's config generator and deploy:env's pre-flight read the pinned Permit2 table only (PINS_ONLY).
-  const PINS_ONLY: readonly string[] = ['apps/api/scripts/gen-wrangler.ts', 'apps/api/scripts/test/gen-wrangler.test.ts', 'apps/api/scripts/test/gen-mainnet-demo-sonic.test.ts', 'apps/api/scripts/test/pages-wrangler.test.ts', 'scripts/lib/deploy-env.ts'];
+  const PINS_ONLY: readonly string[] = ['apps/api/scripts/gen-wrangler.ts', 'apps/api/scripts/test/gen-wrangler.test.ts', 'apps/api/scripts/test/gen-mainnet-demo-sonic.test.ts', 'apps/api/scripts/test/pages-wrangler.test.ts', 'scripts/lib/deploy-env.ts', 'scripts/test/deploy-env.test.ts'];
   it('nothing else in the repository imports it but its tests, the probe script and the approval window', () => {
     const repo = join(root, '..', '..');
     const users: string[] = [];
@@ -134,6 +134,7 @@ describe('the module in the package', () => {
       p === 'apps/e2e/test/stack.test.ts' ||
       p === 'apps/e2e/tests/approval-preview.spec.ts' ||
       p === 'apps/e2e/tests/approval-preview-mainnet-demo.spec.ts' ||
+      p === 'apps/e2e/tests/approval-preview-mainnet-demo-sonic.spec.ts' ||
       // The live smoke runner's own e2e test: the scripted node answers its stand-in providers.
       p === 'apps/live-smoke/runner/e2e/preview.spec.ts' ||
       PINS_ONLY.includes(p);

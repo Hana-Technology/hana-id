@@ -35,7 +35,7 @@ import {
 import { MAINNET_DEMO_PRICE_BOUNDS } from '../src/mainnet-demo-prices.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
-import { type Captured, NOW as PAYOUT_NOW, SDK_FIXTURES, WALLETS as BASE_WALLETS, subjectOf } from './sodax-subjects.ts';
+import { type Captured, NOW as PAYOUT_NOW, SDK_FIXTURES, WALLETS as BASE_WALLETS, fairSubjectOf, subjectOf } from './sodax-subjects.ts';
 
 interface BuiltSwap {
   name: string;
@@ -135,13 +135,10 @@ const live = (): MainnetDemoPriceBook => {
   const b = fixedMainnetDemoPrices();
   return { ...b, assets: Object.fromEntries(Object.entries(b.assets).map(([k, v]) => [k, { ...v, source: 'live' }])) } as MainnetDemoPriceBook;
 };
-/** The fixed table with S's price live: a swap valued at S's price is refused while S is fixed (refuseOnFixedS). */
-const sLive = (): MainnetDemoPriceBook => {
-  const b = fixedMainnetDemoPrices();
-  return { ...b, assets: { ...b.assets, S: { ...b.assets.S, source: 'live' } } } as MainnetDemoPriceBook;
-};
+/** A minimum far above any floor: the cases about something else than the floor (a Sonic swap always has one, or is refused). */
+const FAIR = 10n ** 30n;
 const assess = (tx: Tx, o: { demo?: MainnetDemoConfig; prices?: MainnetDemoPriceBook; now?: number; recipients?: Parameters<typeof assessMainnetDemo>[3]; address?: string; chainId?: number } = {}): DemoAssessment =>
-  assessMainnetDemo(subject(tx, o.chainId ?? 146, o.address ?? USER), o.now ?? NOW, o.prices ?? fixedMainnetDemoPrices(), o.recipients ?? { wallets: WALLETS }, undefined, undefined, o.demo ?? FULL);
+  assessMainnetDemo(subject(tx, o.chainId ?? 146, o.address ?? USER), o.now ?? NOW, o.prices ?? live(), o.recipients ?? { wallets: WALLETS }, undefined, undefined, o.demo ?? FULL);
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
 const unknownCall = (why: string) => ['mainnet_demo_unknown_call', `Journear can’t tell how much this moves (${why}), so the mainnet demo won’t sign it`];
 const wrongDestination = (why: string) => ['mainnet_demo_wrong_destination', `This sends funds somewhere other than your own wallet (${why}), so the mainnet demo won’t sign it`];
@@ -269,15 +266,15 @@ describe('a swap from Sonic, with the Sonic config', () => {
       expect(refusal(r), name).toEqual(held);
       expect(r, name).toMatchObject({ detail: 'no live review for a swap from Sonic to Solana or Sui' });
       // The same token paying out on Base is read (an amount well under the cap).
-      expect(assess(swapTx(name, (i) => toBase({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n }))).ok, name).toBe(true);
+      expect(assess(swapTx(name, (i) => toBase({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: FAIR }))).ok, name).toBe(true);
     }
-    for (const name of ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM', 'Sonic USDC → Arbitrum ETH']) expect(assess(swapTx(name, (i) => ({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: 1n })), { prices: sLive() }).ok, name).toBe(true);
+    for (const name of ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM', 'Sonic USDC → Arbitrum ETH']) expect(assess(swapTx(name, (i) => ({ ...i, inputAmount: i.inputAmount / 100n, minOutputAmount: FAIR }))).ok, name).toBe(true);
   });
 
   it.each(FIVE)('%s: valued on its own (what it spends and its fee at its most), at the cap to the cent', (name, symbol, decimals, price, route) => {
     const room = MAINNET_DEMO.txCapUsdMicros - usdOfFee;
     const most = (room * 10n ** BigInt(decimals)) / price;
-    const at = assess(swapTx(name, (i) => route({ ...i, inputAmount: most, minOutputAmount: 1n })), { prices: sLive() });
+    const at = assess(swapTx(name, (i) => route({ ...i, inputAmount: most, minOutputAmount: FAIR })));
     expect(at.ok, name).toBe(true);
     if (at.ok) {
       expect(at.movements).toEqual([
@@ -287,7 +284,7 @@ describe('a swap from Sonic, with the Sonic config', () => {
       expect(at.usdMicros).toBeLessThanOrEqual(MAINNET_DEMO.txCapUsdMicros);
       expect(at.swap).toMatchObject({ recipient: expect.any(String) });
     }
-    const over = assess(swapTx(name, (i) => route({ ...i, inputAmount: most + 1n, minOutputAmount: 1n })));
+    const over = assess(swapTx(name, (i) => route({ ...i, inputAmount: most + 1n, minOutputAmount: FAIR })));
     expect(over.ok ? 'ok' : over.reason, name).toBe('mainnet_demo_over_cap');
   });
 
@@ -346,8 +343,8 @@ describe('a swap from Sonic, with the Sonic config', () => {
     const atFloor = (usdcIn * 8n * 10n ** 18n + 10n * eth - 1n) / (10n * eth);
     expect(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: atFloor })), { prices: live() }).ok).toBe(true);
     expect(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: atFloor - 10n ** 12n })), { prices: live() })).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
-    // On the fixed table there is no floor.
-    expect(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: 1n }))).ok).toBe(true);
+    // On the fixed table there is no floor, so it is refused whatever its minimum.
+    for (const min of [1n, atFloor, FAIR]) expect(refusal(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: min })), { prices: fixedMainnetDemoPrices() })), String(min)).toEqual(['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS]);
   });
 
   it('a plain S send on 146: valued as a send, fee included', () => {
@@ -442,18 +439,18 @@ describe('a payout on Sonic, from another network', () => {
     for (const c of [fixture(EVM, 'Base USDC → Sonic USDC'), fixture(EVM, 'Arbitrum ETH → Sonic S'), fixture(STELLAR, 'Stellar XLM → Sonic S')]) {
       const off = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
       expect(refusal(off), c.name).toEqual(wrongDestination('a swap to a chain the demo doesn’t list'));
-      const on = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
+      const on = assessMainnetDemo(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
       expect(on.ok ? on.swap?.toChain : refusal(on), c.name).toBe('Sonic');
     }
     // The held Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
-    expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
+    expect(assessMainnetDemo(fairSubjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
   });
 
   it('from Stellar: refused with the held Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
     const xlmToS = fixture(STELLAR, 'Stellar XLM → Sonic S');
     const xlmToUsdc = fixture(STELLAR, 'Stellar XLM → Sonic USDC');
-    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets }, undefined, undefined, demo);
+    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets }, undefined, undefined, demo);
     expect(at(xlmToUsdc, FULL)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
     expect(at(xlmToUsdc, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
     expect(at(xlmToS, MAINNET_DEMO_WITH_SONIC)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
@@ -504,5 +501,41 @@ describe('sonicPreviewTarget: the window previews only targets the demo pinned o
     expect(sonicPreviewTarget(tx(null), FULL)).toBe(false);
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234'), MAINNET_DEMO)).toBe(false);
     expect(sonicPreviewTarget(tx(INTENTS, '0x1234', 8453n), FULL)).toBe(false);
+  });
+});
+
+// The switch-on (sandbox-dev's `evm.mainnet.preview` names 146): the vault then reads requests with the Sonic config,
+// built from the token lists. With the six rows held awaiting the Tech Lead again (this file's mock), each of their
+// tokens is refused though the switch is on: never listed, its approval and its transfer unpriced, on Sonic, Base and
+// Arbitrum alike. With today's lists: mainnet-demo-sonic-listed-today.test.ts.
+describe('the switch on with rows awaiting the Tech Lead (held here): every awaiting token refused', () => {
+  const rows = () => Object.entries(awaitingList.original).flatMap(([id, r]) => Object.keys(r).map((address) => [Number(id), address] as const));
+  const transfer = (token: string): Tx => ({ to: token as Hex, value: 0n, data: encodeFunctionData({ abi: ABI, functionName: 'transfer', args: [OTHER as Hex, 1_000_000n] }) });
+
+  it('the rows held: the six of 2026-12-22', () => {
+    expect(rows().map(([id, a]) => `${id} ${a}`).sort()).toEqual([`146 ${USDC}`, `146 ${USDT}`, `146 ${WETH}`, `146 ${WS}`, '42161 0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', '8453 0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'].sort());
+  });
+
+  it('none is listed in the Sonic config: on Sonic S alone, on Base and Arbitrum no USDT', () => {
+    expect(mainnetDemoSonicOn({ '146': {} }, '0.10.0')).toBe(true);
+    const demo = mainnetDemoConfig(true);
+    expect(demo).toBe(MAINNET_DEMO_WITH_SONIC);
+    expect(Object.keys(demo.hub?.tokens ?? {})).toEqual(Object.keys(mainnetDemoSonicListing(awaitingList.original[146]).tokens));
+    for (const [id, address] of rows()) {
+      const chain = demo.evm[id];
+      expect(chain, String(id)).toBeDefined();
+      expect(Object.keys(chain!.tokens).map((a) => a.toLowerCase()), `${id} ${address}`).not.toContain(address.toLowerCase());
+      expect(Object.keys(demo.hub?.tokens ?? {}).map((a) => a.toLowerCase())).not.toContain(address.toLowerCase());
+    }
+  });
+
+  it('its approval (to the intents contract on Sonic, to anyone elsewhere) and its transfer: refused', () => {
+    for (const [id, address] of rows()) {
+      const spender = id === MAINNET_DEMO_SONIC_CHAIN_ID ? INTENTS : OTHER;
+      for (const tx of [approve(address, spender, 1_000_000n), transfer(address)]) {
+        const r = assess(tx, { chainId: id, demo: MAINNET_DEMO_WITH_SONIC });
+        expect(r.ok, `${id} ${address}`).toBe(false);
+      }
+    }
   });
 });

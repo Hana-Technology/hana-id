@@ -142,7 +142,7 @@ export function vaultChainOrigins(m: Manifest, name: string, origins: string[]):
 /**
  * The API's side of Sonic's one switch in the staff mainnet demo: MAINNET_DEMO_SONIC `"on"` only where the manifest's
  * `evm.mainnet.preview` names Sonic (146), so POST /v1/mainnet-demo/events takes an event on 146 only in an env whose
- * build signs there. Empty without it (every manifest today). Refused outside a testnet `local*`/`sandbox*` env, as the
+ * build signs there. Empty without it (every manifest but sandbox-dev's). Refused outside a testnet `local*`/`sandbox*` env, as the
  * schema does; the block's Permit2 pins are checked before any config is written (main: the pages' configs,
  * evmMainnetPreviewGenProblem), so `gen api` refuses a 146 block whose pin awaits the Tech Lead.
  */

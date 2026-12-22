@@ -180,7 +180,7 @@ describe('solana.mainnet: two mainnet providers (one only in the staff demo, D11
 
   it('no checked-in manifest has it', () => {
     const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
-    for (const n of names) expect(JSON.stringify(JSON.parse(readFileSync(manifestPath(n), 'utf8'))), n).not.toContain('"mainnet":{');
+    for (const n of names) expect(JSON.stringify((JSON.parse(readFileSync(manifestPath(n), 'utf8')) as { solana?: unknown }).solana ?? {}), n).not.toContain('"mainnet":{');
   });
 
   it('a two-provider block parses in sandbox-dev; loopback pairs parse in local-e2e', () => {

@@ -42,9 +42,9 @@ const target = (fields: Record<string, unknown>) => ({ address: FIXTURE_CHECK_IN
 const problems = (sponsor: EvmSponsor, name = 'sandbox-dev', network = 'testnet') => evmSponsorProblems({ name, network, evm: { sponsor } }).map((p) => p.message);
 
 describe('evm.sponsor: optional, off when absent (D834)', () => {
-  it('sandbox-dev has no evm.sponsor block, so sponsorship is off there (its evm block holds only the preview, D1076)', () => {
+  it('sandbox-dev has no evm.sponsor block, so sponsorship is off there (its evm block holds only the preview and the staff mainnet demo’s preview)', () => {
     expect(loadEnv('sandbox-dev').evm?.sponsor).toBeUndefined();
-    expect(Object.keys((raw() as { evm?: object }).evm ?? {})).toEqual(['preview']);
+    expect(Object.keys((raw() as { evm?: object }).evm ?? {})).toEqual(['preview', 'mainnet']);
   });
 
   it('accepts no block, an empty evm block, and the spec’s block', () => {

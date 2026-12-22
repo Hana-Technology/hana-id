@@ -2402,7 +2402,7 @@ async function appPage(main, orgId, appId) {
       : settingRow(
           'Mainnet demo',
           app.settings.mainnetDemo
-            ? `On: signs on Base, Arbitrum and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
+            ? `On: signs on Base, Arbitrum, Sonic (where it’s switched on) and Stellar’s public network, up to $9.99 per transaction, every request through the approval popup.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`
             : `Off: mainnets refused (D39).${app.sharedWallet ? ' This app shares one wallet with other apps: turning it on asks you to confirm that too.' : ''}`,
           !ro && app.environment === 'test'
             ? actionButton(
@@ -2410,7 +2410,7 @@ async function appPage(main, orgId, appId) {
                 () => api('POST', `${base}/mainnet-demo`, { orgId, on: !app.settings.mainnetDemo, expectedVersion: app.settingsVersion }),
                 app.settings.mainnetDemo
                   ? 'Turn the mainnet demo off? Open wallets stop signing on mainnets within 10 s.'
-                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
+                  : `Turn the mainnet demo on? This test app’s users can then sign real-funds transactions on Base, Arbitrum, Sonic (where it’s switched on) and Stellar (up to $9.99 each) with testnet-MPC keys, which can be lost. It takes effect at once.${app.sharedWallet ? ` ${SHARED_WALLET_MAINNET_WARNING}` : ''}`,
                 !app.settings.mainnetDemo,
                 { done: app.settings.mainnetDemo ? 'The mainnet demo is off.' : 'The mainnet demo is on.' },
               )

@@ -45,7 +45,7 @@ import '../port-env.ts'; // first: this checkout's port base, before stack.ts re
 import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, SOLSUI_ENV_NAME, SOLSUI_PREVIEW_ORIGINS, SOLSUI_VAULT_ORIGINS } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, PREVIEW_SONIC_AUTH_ORIGIN, PREVIEW_SONIC_ENV_NAME, PREVIEW_SONIC_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, SOLSUI_ENV_NAME, SOLSUI_PREVIEW_ORIGINS, SOLSUI_VAULT_ORIGINS } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { installClockPropagation } from './stack-clock.ts';
@@ -96,6 +96,7 @@ export async function startStack(fingerprint: string): Promise<void> {
   // here (D1088 review): the one auth host left with /login's passkeys-off policy (`frame-ancestors 'none'` alone), so
   // a spec still loads /login under it (tests/approval-preview.spec.ts).
   await serve(PORTS.previewAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, authOrigin: PREVIEW_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false }));
+  await serve(PORTS.previewSonicAuth, loopback, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_SONIC_ENV_NAME, authOrigin: PREVIEW_SONIC_AUTH_ORIGIN, evmPreviewOrigins: PREVIEW_SONIC_ORIGINS.join(' '), passkeys: false }));
   // The same build behind E2E_ENV's own auth origin, for the live smoke runner's test (it routes AUTH_ORIGIN here).
   await serve(PORTS.liveSmokePreviewAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, { ...E2E_PAGES, envName: PREVIEW_ENV_NAME, evmPreviewOrigins: PREVIEW_ORIGINS.join(' '), passkeys: false })));
   // Passkeys on (piece 6-2): served at localhost, as a WebAuthn domain must be a name.

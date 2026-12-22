@@ -1,12 +1,13 @@
 // gen-wrangler for Sonic in the staff mainnet demo (piece C1): MAINNET_DEMO_SONIC "on" (the API's half of the one Sonic
 // switch: it then takes a demo event for 146) only when the manifest's evm.mainnet.preview block names 146; absent
-// without it (every checked-in manifest), refused outside a testnet local*/sandbox* env.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+// without it (every checked-in manifest but sandbox-dev's), refused outside a testnet local*/sandbox* env.
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD } from '@hana-id/core/evm-preview/permit2-pins';
-import { loadEnv, type Manifest, manifestSchema } from '@hana-id/env';
+import { loadEnv, type Manifest, manifestSchema, repoRoot } from '@hana-id/env';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../../../packages/env/src/mainnet-preview.fixture.ts';
 import { LOCAL_D1_ID, main, mainnetDemoSonicVars, wranglerConfig } from '../gen-wrangler.ts';
 
 const { identityToken: _i, emailIssuer: _e, console: _c, files: _f, admin: _a, usage: _u, email: _m, ownerGrantDelayMs: _o, passkey: _p, evm: _v, ...base } = loadEnv('sandbox-dev');
@@ -16,9 +17,14 @@ const withBlock = (chains: Record<string, unknown>): Manifest => manifestSchema.
 const vars = (m: Manifest) => (wranglerConfig(m, LOCAL_D1_ID, {}) as { vars: Record<string, string> }).vars;
 
 describe('MAINNET_DEMO_SONIC', () => {
-  it('absent without a 146 block: every checked-in manifest, and a block for Base alone', () => {
+  it('sandbox-dev’s manifest has it on exactly when its block names Sonic (the switch); absent without a 146 block: every other checked-in manifest, and a block for Base alone', () => {
     expect(vars(manifestSchema.parse(base))).not.toHaveProperty('MAINNET_DEMO_SONIC');
-    expect(mainnetDemoSonicVars(loadEnv('sandbox-dev'))).toEqual({});
+    const dev = loadEnv('sandbox-dev');
+    expect(mainnetDemoSonicVars(dev)).toEqual(mainnetPreviewStateOf(dev).sonic ? { MAINNET_DEMO_SONIC: 'on' } : {});
+    for (const s of MAINNET_PREVIEW_STATES) expect(mainnetDemoSonicVars(manifestSchema.parse(inMainnetPreviewState(dev, s))), s.name).toEqual(s.sonic ? { MAINNET_DEMO_SONIC: 'on' } : {});
+    const names = readdirSync(join(repoRoot, 'envs')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+    expect(names).toContain('sandbox-dev');
+    for (const n of names.filter((x) => x !== 'sandbox-dev')) expect(mainnetDemoSonicVars(loadEnv(n)), n).toEqual({});
     expect(vars(withBlock({ '8453': BASE }))).not.toHaveProperty('MAINNET_DEMO_SONIC');
   });
 

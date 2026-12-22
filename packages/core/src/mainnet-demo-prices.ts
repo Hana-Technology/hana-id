@@ -10,7 +10,7 @@
 // SOL and SUI (M3a of Solana and Sui mainnet, D1137 point 4, D1167) are in the book so the demo can value Solana and
 // Sui sends (M3c); a price alone enables nothing (no Solana or Sui mainnet request is signed before the Tech Lead's
 // switch-on of the env's `demoSends` flags). S and USDT (Sonic mainnet) are in it the same way: a price alone signs
-// nothing on Sonic, which the demo doesn't sign on yet. The SDK's page gets the whole book from SDK 0.10.0
+// nothing on Sonic, where the demo signs only in a build whose env manifest names it. The SDK's page gets the whole book from SDK 0.10.0
 // (MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN and MAINNET_DEMO_SONIC_SDK_MIN), and a four-asset view of it
 // (mainnetDemoPagePrices) before that: a 0.9.0 SDK checks the `mainnetDemoPrices` event for exactly ETH, XLM, USDC and
 // EURC and drops anything else.
@@ -49,8 +49,8 @@ export const MAINNET_DEMO_PRICE_BOUNDS: Readonly<Record<MainnetDemoAsset, { read
 /**
  * The price asset of each Sonic mainnet (146) token the demo will list, by EIP-55 address (the token data on Journear's
  * list must name the same addresses): wS is S wrapped 1:1, and WETH on Sonic is valued as ETH, at ETH's price and band,
- * though it is only a claim on bridged ETH. `native` is the coin S. Nothing reads this to sign until Sonic joins
- * MAINNET_DEMO.evm. A token with no issuer page is dropped here (its line) and from the token data together; dropping
+ * though it is only a claim on bridged ETH. `native` is the coin S. A request is read with these only in
+ * the Sonic config (mainnetDemoWithSonic), behind the Sonic switch. A token with no issuer page is dropped here (its line) and from the token data together; dropping
  * USDT also drops its price asset.
  */
 export const MAINNET_DEMO_SONIC_PRICE_ASSETS: Readonly<{ native: MainnetDemoAsset; tokens: Readonly<Record<string, MainnetDemoAsset>> }> = Object.freeze({

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { type Manifest, manifestPath, parseManifest, repoRoot } from '@hana-id/env';
 import { LOCAL_D1_PLACEHOLDER, adminFeedLine, rehearsalLine, usageCaptureLine } from '@hana-id/env/gen-report';
 import { strictDeployLine } from '@hana-id/env/local-build';
+import { MAINNET_PREVIEW_STATES, inMainnetPreviewState, mainnetPreviewStateOf } from '../../packages/env/src/mainnet-preview.fixture.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Stamp, gitIn } from '../verify-stamp.mjs';
 import { CliError } from '../lib/cli.ts';
@@ -79,6 +80,7 @@ import { dotEnvAssigned } from '@hana-id/env/local-build';
 import { redact } from '../lib/run-record.ts';
 import type { RunEvent } from '../lib/run-record.ts';
 import { testTempDir } from './temp.ts';
+import { PERMIT2_CODE_HASHES } from '@hana-id/core/evm-preview/permit2-pins';
 import { apiDeployOutput } from './wrangler-output.ts';
 import { dotEnvFiles, fakeDotEnv } from './dotenv-fs.ts';
 
@@ -1102,21 +1104,22 @@ describe('deploy:env: refusals before anything runs', () => {
     expect((await harness([ENV, '--yes'], { manifest: off, pins: {} })).code).toBe(0);
   });
 
-  it('the staff mainnet demo’s EVM preview (`evm.mainnet.preview`): with today’s pins (Base mainnet’s re-derived) not refused for its pin; refused with no pin', async () => {
-    const parsed = JSON.parse(MANIFEST) as { evm?: Record<string, unknown> };
-    // Today: sandbox-dev's manifest has no such block.
-    expect(parsed.evm).not.toHaveProperty('mainnet');
-    const withBlock = JSON.stringify({ ...parsed, evm: { ...parsed.evm, mainnet: { preview: { chains: { '8453': { rpc: 'https://mainnet.base.org', rpcFallback: 'https://base-rpc.publicnode.com' } } } } } }, null, 2);
-    // Re-derived by the Tech Lead on 2026-12-22: the pre-flight no longer refuses it for its pin (previewRefusals below
-    // still refuses a pin on the awaiting list).
-    const pinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock });
-    expect(pinned.out).not.toMatch(/REFUSED: .*evm\.mainnet\.preview/u);
-    expect(pinned.out).not.toContain('awaits the Tech Lead');
-    // The run went all the way through: nothing else refused it either.
-    expect(pinned.code).toBe(0);
-    const unpinned = await harness([ENV, '--yes', '--dry-run'], { manifest: withBlock, pins: { 84532: `0x${'a'.repeat(64)}`, 11155111: `0x${'a'.repeat(64)}` } });
-    expect(unpinned.code).toBe(1);
-    expect(unpinned.out).toContain('REFUSED: envs/sandbox-dev.json evm.mainnet.preview.chains.8453: no Permit2 code hash is pinned for chain 8453');
+  it('sandbox-dev’s own `evm.mainnet.preview` is in one of its two reviewed states: Base alone, or Base and Sonic', () => {
+    expect(MAINNET_PREVIEW_STATES).toContain(mainnetPreviewStateOf(parseManifest(ENV, MANIFEST)));
+  });
+
+  it.each(MAINNET_PREVIEW_STATES)('sandbox-dev’s `evm.mainnet.preview` as $name: taken with core’s pins; refused with no pin for a chain it names, and nothing runs', async (s) => {
+    const manifest = JSON.stringify(inMainnetPreviewState(JSON.parse(MANIFEST) as { evm?: unknown }, s), null, 2);
+    // Core's own tables (no pins passed): both pins re-derived by the Tech Lead on 2026-12-22, so a run goes through.
+    expect((await harness([ENV, '--yes'], { manifest })).code).toBe(0);
+    const real = parseManifest(ENV, manifest);
+    expect(previewRefusals(real, PERMIT2_CODE_HASHES)).toEqual([]);
+    for (const id of s.ids) {
+      // Awaiting the Tech Lead: refused (the default list reaching the pre-flight: deploy-env-awaiting-default.test.ts).
+      expect(previewRefusals(real, PERMIT2_CODE_HASHES, [id])).toEqual([expect.stringContaining(`envs/sandbox-dev.json evm.mainnet.preview.chains.${id}: the Permit2 pin for chain ${id} awaits the Tech Lead's re-derive`)]);
+      const { [id]: _gone, ...rest } = PERMIT2_CODE_HASHES;
+      await refused(harness([ENV, '--yes'], { manifest, pins: rest }), new RegExp(`REFUSED: envs/sandbox-dev\\.json evm\\.mainnet\\.preview\\.chains\\.${id}: no Permit2 code hash is pinned for chain ${id}`, 'u'));
+    }
   });
 
   it('the staff mainnet demo’s EVM preview in a manifest that skipped the schema (not a sandbox* env): refused by the pre-flight whatever the pins say', () => {

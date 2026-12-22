@@ -4435,7 +4435,7 @@ loopback port with `--base-fee 10000000 --slots-in-an-epoch 4`, so `safe` is hea
 also on failure). Without `anvil` and `cast` on the PATH every test skips and says why; `HANA_ANVIL_REQUIRED=1` makes
 that a failure. `pnpm verify` runs it (required) when the change touches sponsorship code (`EVM_SPONSOR_INPUTS` in
 `scripts/verify.mjs`: the handlers, the relayer, core's `evm-sponsor`, the delegate, the migrations, the lane itself)
-and anvil is installed, and always under `--full`; CI's TypeScript job (which installs Foundry) runs it too.
+and anvil is installed, and always under `--full`; CI's `TypeScript (typecheck, anvil lanes)` job (which installs Foundry) runs it too.
 
 What it checks, each on chain (receipts, logs, account code, both nonces, balances) and in the service's records
 (audit row, billing record, budgets, the relayer's verdict at confirmed depth, the reconciler):
@@ -5428,7 +5428,7 @@ dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) run
 id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
 which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
-TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
+`TypeScript (typecheck, anvil lanes)` job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
@@ -15967,10 +15967,10 @@ login on your machine and no token.
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
   near build non-reproducible-wasm` for `hana-signer`, `hana-guestbook` and `hana-stamps`; the EVM delegate (`forge
   fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, Foundry 1.5.1 from its
-  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r --no-bail test`
-  (every package's tests whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
+  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, every package's tests
+  in four jobs side by side (whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
-  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
+  beside the typecheck, required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser and quarter of the suite, side by side, D1203, D1224); sandbox e2e in two jobs
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
   usual duration are in the table under "What runs when" below. A newer push to the same PR cancels the run it
@@ -16040,17 +16040,28 @@ login on your machine and no token.
   a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
   first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
   (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
-- **The TypeScript job runs every package's tests, whatever fails** (2026-12-22): `pnpm -r --no-bail test`. Without
+- **CI's long jobs run in parallel parts** (D1224, 2026-12-22), so a run takes about 10 min when runners are free
+  (a run on `next` took 32 to 50 before). A plain `strategy.matrix`, `fail-fast` off, in `ci.yml`:
+  - `TypeScript (…)`: the typecheck with the two anvil lanes, and four groups of packages: `api`; `core`; `web` and
+    `scripts`; all the others. The last group is written as "every package but those four" (`--filter=!…`), so a new
+    package is tested without a change to CI. `scripts/test/workflows.test.ts` fails unless every workspace package
+    with a `test` script is in exactly one group. To move a package out of the last group, name it in another group
+    and exclude it in the last. Two packages run at a time (`--workspace-concurrency=2`), each with vitest's 3 workers
+    on the runner's 4 cores; four at a time was 12 workers and made tests wait past their time limits.
+  - `Playwright (<browser> <n>/4)`: Playwright's `--shard`.
+  - `Sandbox e2e (…)`: `e2e` and `governance`; then the other test files and the API's `test:sandbox`. They no longer
+    wait for the contract job. A new file in `contracts/integration-tests/tests/` must be added to one of the two
+    (`targets`); the same test fails until it is.
+  - **The limit is 20 jobs at once** for the whole organisation (GitHub's free plan). A run with everything is 25 jobs
+    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer (2026-12-22, with four other runs: a PR's run took 14
+    min, some of its jobs waiting up to 7). The Rust cache of the two sandbox jobs is one, saved by the second.
+- **Every package's tests run, whatever fails** (2026-12-22): `pnpm -r … --no-bail test` in each group. Without
   `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
-  the rest (run 50926539523: one chance failure in `packages/email`, and most packages' tests never finished). With
-  it pnpm runs every package, lists each failed one under "Summary: N fails, M passes" at the end of the step's log,
-  and exits non-zero (checked with pnpm 11.3.0 on a four-package workspace with two failing packages: exit 1, all four
-  ran; exit 0 when all pass). The tests and the two anvil lanes also run after a failed step before them (`if: ${{
-  !cancelled() && steps.install.outcome == 'success' }}`: not after a failed install, not in a cancelled run), and a
-  failed step still fails the job: no `continue-on-error`. So a failed run now takes as long as a green one (the test
-  step 22 to 27 min, the job 26 to 32 min on 2026-12-21, under its 45-minute limit). Locally `pnpm -r test` still
-  stops at the first failed package; add `--no-bail` to see them all. `scripts/test/workflows.test.ts` holds the
-  step's shape.
+  the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
+  passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
+  after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
+  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
   short: three letters turn up in 55 characters of base64url about once in 5,000 runs (`packages/email`'s sealed
@@ -16134,8 +16145,8 @@ login on your machine and no token.
        `disabled_manually`).
     4. A first run, everything on `next`: `gh workflow run CI -R Hana-Technology/hana-id --ref next` (a manual run runs
        every job and all three browsers). `gh run list -R Hana-Technology/hana-id --workflow ci.yml --limit 1` gives
-       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 35-60 min wall clock: the
-       sandbox e2e waits for the contract job, each browser's Playwright job about 20-35 min. If every job fails within
+       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 10 min when runners
+       are free (D1224), longer when other runs share the 20 jobs. If every job fails within
        seconds with no steps run and a note about billing or a spending limit, it is the $0 stop budget (above): untick
        "stop usage", keep the alerts, re-run, and tell the assistant.
     5. Then tell the assistant the run id. It reads the results without changing anything:
@@ -16143,10 +16154,10 @@ login on your machine and no token.
        `gh run view <id> -R Hana-Technology/hana-id --log-failed` (the failed steps' logs only),
        `gh run view <id> -R Hana-Technology/hana-id --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`
        (each job's duration, to set the timeouts from), and for a Playwright failure the report artifact:
-       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<attempt>` (kept 3 days). It
+       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<quarter>-<attempt>` (kept 3 days). It
        fixes what failed in a PR into `next`; that PR's own run then checks the fix (Chromium only on a PR, so a
        WebKit or Firefox fix is confirmed by the push after the merge, or by another manual run). A job that ran out
-       of time is split further (Playwright: `--shard`), not given more than the 60-minute cap.
+       of time is split further (D1224), not given more than the 60-minute cap.
     The first runs' known risks (none of them could be checked without a runner, 2026-12-21): the jobs' durations on
     a 4-vCPU runner (only the 2026-11-04 runs, with far fewer tests, were measured: Playwright 13 min for all three
     browsers, TypeScript 10 min, sandbox e2e 21 min); Linux-only and timing failures in the Playwright suite (it has
@@ -16737,33 +16748,33 @@ login on your machine and no token.
   and has no skip switch of its own. It runs the `--quick` tier only: the default tier before a merge stays the rule.
 - What runs when (D383, D857). Minutes are free while the repository is public, but CI still runs only the jobs a
   change can affect, so a PR's checks come back quickly and a docs-only change skips the heavy jobs. The `changes` job
-  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are expected ones on
-  a standard 4-vCPU runner (the last runs before D387, 2026-11-04, plus what was added since); every job has a
+  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are measured on
+  a standard 4-vCPU runner (2026-12-22); every job has a
   `timeout-minutes`:
 
   | Job | Runs when | Usually | Timeout |
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
-  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
-  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
+  | gitleaks (history + rule self-test), dependency advisories, TypeScript (five jobs side by side: typecheck with the anvil lanes, and four groups of packages' tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories under 1 min; TypeScript 4–9 min each | 10, 10, 30 each |
+  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
-  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 10 min when runners are free | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
-  cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count
+  cancelled (a newer push to the same PR; on a branch, only a waiting run is replaced: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
   push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
-  kind) is caught on the merge that brought it. Each browser is its own job, `Playwright (<browser>)`, from the
+  kind) is caught on the merge that brought it. Each browser has its own four jobs, `Playwright (<browser> <n>/4)`, from the
   `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,
-  so one browser's failure doesn't cancel the others (D1203). On a CI runner the config uses 2 workers, one retry,
+  so one job's failure doesn't cancel the others (D1203, D1224). On a CI runner the config uses 2 workers, one retry,
   `failOnFlakyTests`, and gives the local stack 5 minutes to build and start (2 locally). D857's `ci.yml` has no `schedule`: GitHub runs one only from the
   default branch's copy (`develop`), and the pushes now cover what the nightly did; `develop` has carried that file
   since 2026-12-01, so nothing runs nightly. On a Playwright
   failure the run keeps the HTML report with the failed tests' traces as the artifact
-  `playwright-report-<browser>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
+  `playwright-report-<browser>-<quarter>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
   dropped (rerun the test locally for one). A new file the Rust tests read outside `contracts/` must be added to
   `RUST_EXTERNAL_INPUTS` in `scripts/ci-changes.mjs`; `scripts/test/ci-changes.test.ts` fails if a repo-root path read
   by the Rust tests is missing.

@@ -15455,7 +15455,8 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
 
 ### npm set-up, once
 
-**Done on 2026-12-22: steps 1 to 4, and step 9.**
+**Done on 2026-12-22: all nine steps.** The publishing-access setting of step 6 can't be read from outside; the Tech
+Lead reports it on for all four packages.
 
 The Tech Lead, by hand, once, on any day before 0.10.0 is released (D1221). It creates the four names on npm with an
 empty `0.0.0`, so 0.10.0 itself is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new

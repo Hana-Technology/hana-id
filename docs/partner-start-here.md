@@ -88,7 +88,7 @@ Your own Google client is an option for later (guide section 6).
    **With pnpm**, also add `overrides` for `@hana-id/core` and `@hana-id/web` in your `package.json`, set to the same
    two addresses: `"pnpm": { "overrides": { "@hana-id/core": "<core address>", "@hana-id/web": "<web address>" } }`
    (in `pnpm-workspace.yaml`, a top-level `overrides:` with the same two lines). Without them, pnpm fetches those two
-   from public npm, where nothing of ours is published yet: it fails, or worse, installs a package that isn't ours. npm
+   from public npm, where only an empty `0.0.0` of ours is, so the install fails. npm
    uses the addresses you listed, so it needs no overrides.
 2. **Create the client** once per page: `createHana({ publishableKey: 'pk_test_…', environment: 'sandbox-dev' })`
    (guide section 3).

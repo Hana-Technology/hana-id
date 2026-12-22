@@ -28,7 +28,7 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | One wallet across partner sites | **Works** (one scope); the sign-in and approval windows say the wallet is also used on other apps (D912) |
 | A switch in Sodax's portal | **Built, on sandbox-dev since 2026-12-01, switched on for no organisation**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
 | A per-partner-app usage report for Sodax's backend | **Built, deployed nowhere yet** (D1132 phases 1 and 2): counts per app and UTC day or month (sign-ins, wallet opens, new and active users, failures), read with the platform key, `GET /v1/platform/usage` (`platform-guide.md` "The usage report"); never billed on; approvals and pilot signatures are phases 3 and 4, not built |
-| Our SDK on npm | **No** (tarballs, D706) |
+| Our SDK on npm | **No**: only an empty `0.0.0` (tarballs, D706) |
 | Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum and Stellar, $9.99 a transaction); real launch needs live keys |
 | Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet, and on mainnet for Journear's staff mainnet demo only (the vault refuses every other app), plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
 
@@ -189,14 +189,13 @@ minified, 31 kB gzipped, loaded only when on. Tested: bundling Sodax's kit with 
 for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a partner already using Sodax's kit has
 its bundler set up for that.
 
-**npm.** Not published: `@hana-id/core`, `@hana-id/web` and `@hana-id/sodax` answered "not found" on the public npm
-registry (checked 2026-11-24). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
+**npm.** Only an empty `0.0.0` is on npm: `@hana-id/core`, `web`, `react` and `sodax` hold no code there
+(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
 `SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
 2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then).
 0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
-eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes with 0.10.0, with provenance (before it, npm has at most an empty `0.0.0`, D1221); `@hana-id/core` stays BUSL-1.1 (D747).
-The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204; the registry shows the scope with no
-packages), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
+eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
+The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
 

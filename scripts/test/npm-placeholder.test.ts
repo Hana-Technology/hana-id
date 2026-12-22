@@ -44,7 +44,8 @@ function tool(dir: string, name: string, body: string): void {
 
 const make = (args: string[], env: NodeJS.ProcessEnv = process.env) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: tmp, encoding: 'utf8', env });
 
-describe('scripts/npm-placeholder.mjs', () => {
+// Both start real programs (npm, tar, bash), which are slow on a busy machine.
+describe('scripts/npm-placeholder.mjs', { timeout: 30_000 }, () => {
   it('covers the packages pack:check does', () => {
     expect(PLACEHOLDER_DIRS).toEqual(SDK_PACKAGES.map((p) => p.dir));
     expect(PLACEHOLDER_VERSION).toBe('0.0.0');
@@ -161,7 +162,7 @@ describe('scripts/npm-placeholder.mjs', () => {
   });
 });
 
-describe('publish-sdk.yml, its publish step as written', () => {
+describe('publish-sdk.yml, its publish step as written', { timeout: 30_000 }, () => {
   const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'publish-sdk.yml'), 'utf8');
   /** The `run: |` script of the step with this name. */
   const script = (name: string) => {
@@ -259,24 +260,28 @@ describe('publish-sdk.yml, its publish step as written', () => {
     expect(other.calls).toEqual([]);
   });
 
-  it('fails when npm cannot be read, publishing nothing: only E404 means "not there"', () => {
-    for (const code of ['ECONNREFUSED', 'E401', 'E500', 'EAI_AGAIN']) {
-      for (const distTag of ['next', 'latest']) {
-        const r = publish({ distTag, viewFails: { code, packages: order } });
-        expect(r.status, `${code} ${distTag}`).toBe(1);
-        expect(r.out).toContain('::error::could not read @hana-id/core from npm: nothing is published, run again');
-        expect(r.out).toContain(code);
-        expect(r.calls).toEqual([]);
-      }
-    }
+  // One test per run of the step: each run starts a shell and packs four tarballs.
+  it.each(['ECONNREFUSED', 'E401', 'E500', 'EAI_AGAIN'].flatMap((code) => ['next', 'latest'].map((distTag) => [code, distTag] as const)))(
+    'fails when npm cannot be read, publishing nothing: only E404 means "not there" (%s, %s)',
+    (code, distTag) => {
+      const r = publish({ distTag, viewFails: { code, packages: order } });
+      expect(r.status).toBe(1);
+      expect(r.out).toContain('::error::could not read @hana-id/core from npm: nothing is published, run again');
+      expect(r.out).toContain(code);
+      expect(r.calls).toEqual([]);
+    },
+  );
+
+  it('fails when npm cannot be read for the last package only, publishing nothing', () => {
     const last = publish({ distTag: 'latest', viewFails: { code: 'E500', packages: ['sodax'] } });
     expect(last.status).toBe(1);
     expect(last.calls).toEqual([]);
   });
 
+  const all = (v: string) => Object.fromEntries(order.map((p) => [p, v]));
+  const same = Object.fromEntries(order.map((p) => [p, 'same' as const]));
+
   it('never ends green with latest elsewhere: a version already on npm that is not latest stops a run asked for latest', () => {
-    const all = (v: string) => Object.fromEntries(order.map((p) => [p, v]));
-    const same = Object.fromEntries(order.map((p) => [p, 'same' as const]));
     // Published under next by mistake: the person moves the tag, then a re-run is green.
     const stuck = publish({ distTag: 'latest', published: same });
     expect(stuck.status).toBe(1);
@@ -286,14 +291,18 @@ describe('publish-sdk.yml, its publish step as written', () => {
     const done = publish({ distTag: 'latest', latest: all('0.10.0'), published: same });
     expect(done.status, done.out).toBe(0);
     expect(done.calls).toEqual([]);
-    // An old version run again as latest says so too; under its own tag it is only skipped.
+  });
+
+  it('an old version run again as latest is stopped too; under its own tag it is only skipped', () => {
     const old = publish({ distTag: 'latest', latest: all('0.11.0'), published: same });
     expect(old.status).toBe(1);
     expect(old.out).toContain('If 0.11.0 is a newer release, leave it');
     const oldTag = publish({ distTag: 'legacy', latest: all('0.11.0'), published: same });
     expect(oldTag.status, oldTag.out).toBe(0);
     expect(oldTag.calls).toEqual([]);
-    // A new patch of an older line goes out under its own tag.
+  });
+
+  it('a new patch of an older line goes out under its own tag', () => {
     const patch = publish({ version: '0.10.1', distTag: 'legacy', latest: all('0.11.0') });
     expect(patch.status, patch.out).toBe(0);
     expect(patch.calls).toEqual(expected(order, '--provenance --access public --tag legacy', '0.10.1'));

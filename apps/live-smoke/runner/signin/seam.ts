@@ -2,17 +2,17 @@
 // the inbox secret's path and the issuer's sender come from the repo and the env manifest here. The core's result is
 // mapped onto the runner's verdicts, its line goes to the run's log, and a sign-in returns the EVM address the test
 // calls page shows in `[data-address]`.
-import { fileURLToPath } from 'node:url';
 import { loadEnv } from '@hana-id/env';
 import type { Page } from '@playwright/test';
+import { mainCheckoutRoot } from '../profiles.ts';
 import type { SignIn, SignInContext, SignInResult } from '../signin-seam.ts';
 import { AGENTMAIL_HOST } from './agentmail.ts';
 import { mailboxPath } from './mailbox.ts';
 import { signInCore } from './signin.ts';
 import type { CoreContext, CoreResult } from './types.ts';
 
-/** The repo's root, from this file (apps/live-smoke/runner/signin/). */
-export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+/** The inbox secret's path: in the main checkout, like the runner's profiles, whichever worktree the run is from. */
+export const defaultMailboxPath = (env: string, checkout?: string): string => mailboxPath(mainCheckoutRoot(checkout), env);
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/u;
 const ENV_NAME = /^[a-z0-9-]+$/u;
@@ -20,7 +20,7 @@ const ENV_NAME = /^[a-z0-9-]+$/u;
 export interface SeamDeps {
   /** The env's `emailIssuer.from` (default: from envs/<env>.json). */
   senderOf?: (env: string) => string | undefined;
-  /** The inbox secret's path (default: `.secrets/<env>/live-smoke/mailbox.json` under the repo). */
+  /** The inbox secret's path (default: `.secrets/<env>/live-smoke/mailbox.json` of the main checkout). */
   mailboxPathOf?: (env: string) => string;
   /** Core test seams. */
   core?: Pick<CoreContext, 'fetch' | 'now' | 'sleep' | 'env'>;
@@ -75,7 +75,7 @@ export function makeSignIn(deps: SeamDeps = {}): SignIn {
       }
       if (!from) return { ok: false, verdict: { kind: 'harness', reason: 'sign-in: the env manifest has no emailIssuer.from' } };
       const r = await signInCore(page, {
-        mailboxPath: (deps.mailboxPathOf ?? ((env) => mailboxPath(REPO_ROOT, env)))(ctx.env),
+        mailboxPath: (deps.mailboxPathOf ?? defaultMailboxPath)(ctx.env),
         expectedFrom: from,
         authOrigin: ctx.origins.authOrigin,
         pageOrigin: ctx.pageOrigin,

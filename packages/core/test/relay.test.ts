@@ -25,7 +25,11 @@ describe('relay payload', () => {
   it('round-trips a token and a Google error', async () => {
     const k = key();
     const ct = await encryptRelayPayload(k, relayId, { idToken: TOKEN });
-    expect(ct.ct).not.toContain('aaa');
+    // The token is not readable in the ciphertext: its bytes are nowhere in the decoded ciphertext. (The whole
+    // token, 11 bytes: a 3-letter piece such as "aaa" turns up in random base64url text about once in 5,000 runs.)
+    const ctText = Array.from(base64UrlDecode(ct.ct), (b) => String.fromCharCode(b)).join('');
+    expect(ctText).toHaveLength(JSON.stringify({ idToken: TOKEN }).length + 16);
+    expect(ctText).not.toContain(TOKEN);
     expect(base64UrlDecode(ct.iv)).toHaveLength(12);
     expect(await decryptRelayPayload(k, relayId, ct)).toEqual({ idToken: TOKEN });
     expect(await decryptRelayPayload(k, relayId, await encryptRelayPayload(k, relayId, { error: 'access_denied' }))).toEqual({ error: 'access_denied' });

@@ -94,7 +94,10 @@ describe('POST /api/orgs/:org/users/link', () => {
     expect(rows).toEqual([{ action: 'users.link_view', actor_kind: 'member', actor_id: m.userId, target: await refOf(n.person.userId), org_id: m.org, details_json: JSON.stringify({ by: 'panel', kind: 'userId', of: 'scope' }), outcome: 'ok' }]);
     // The reference isn't the ID, and the answer never carries it.
     expect(rows[0]!.target).toMatch(/^lr1_/u);
-    expect(JSON.stringify(r.body)).not.toContain('lr1_');
+    // (The whole reference, and any reference standing alone: a bare "lr1_" turns up by chance in the answer's
+    // base64url User IDs.)
+    expect(JSON.stringify(r.body)).not.toContain(rows[0]!.target);
+    expect(JSON.stringify(r.body)).not.toMatch(/(?<![\w-])lr1_[A-Za-z0-9_-]{22}(?![\w-])/u);
     // Staff find the owners' look-ups of this person by it (the audit's `target` filter), and by nothing else there.
     const q = await staffRpc().queryAudit({ ...hana(), filters: { target: rows[0]!.target! }, limit: 10 });
     expect(q.ok && q.rows.map((x) => [x.action, x.orgId])).toEqual([['users.link_view', m.org]]);
@@ -188,7 +191,8 @@ describe('POST /api/orgs/:org/users/link', () => {
       });
       const r = await linkAs(m, { query: n.person.userId, purpose: 'panel' }, e);
       expect(r).toEqual({ status: 403, body: { error: { code: 'forbidden', message: 'Only an owner of the organisation can do this' } } });
-      for (const s of [n.person.ownSub, n.person.userId, 'lr1_']) expect(JSON.stringify(r)).not.toContain(s);
+      for (const s of [n.person.ownSub, n.person.userId]) expect(JSON.stringify(r)).not.toContain(s);
+    expect(JSON.stringify(r)).not.toMatch(/(?<![\w-])lr1_[A-Za-z0-9_-]{22}(?![\w-])/u);
       expect((await linkRows(m.org)).map((x) => [x.target, x.details_json, x.outcome])).toEqual([[null, JSON.stringify({ by: 'panel', code }), 'failed']]);
     });
 

@@ -99,7 +99,10 @@ describe('ConsoleRpc.linkUser: one person across the org’s apps', () => {
     expect(new Set(v.apps.map((a) => a.userId)).size).toBe(4);
     // No internal id, sub, identity key, email or address anywhere in the answer.
     const text = JSON.stringify(r);
-    for (const s of [n.person.internalId, 'hu_', n.sub, 'identity', '@', 'address', 'wallet', n.elsewhere.userId, n.onPlain.userId]) expect(text, s).not.toContain(s);
+    for (const s of [n.person.internalId, n.sub, 'identity', '@', 'address', 'wallet', n.elsewhere.userId, n.onPlain.userId]) expect(text, s).not.toContain(s);
+    // Any internal id: "hu_" and 26 Crockford base32 digits, standing alone. Not a bare "hu_": the answer's five User
+    // IDs are base64url, which has "_", and one holds "hu_" by chance about once in 2,600 runs.
+    expect(text).not.toMatch(/(?<![\w-])hu_[0-9a-z]{26}(?![\w-])/u);
   });
 
   it('the search, by any code the person holds: each app’s own User ID and Support ID, and the scope’s; it says which kind matched', async () => {

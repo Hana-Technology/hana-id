@@ -254,16 +254,25 @@ jobs:
           rm foundry.tar.gz
           "$HOME/.foundry/bin/forge" --version | grep -F "Version: ${FOUNDRY_VERSION}-"
           echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
-      - run: pnpm install --frozen-lockfile
+      - id: install
+        run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm -r test
+      # Every package's tests, whatever fails (2026-12-22). `--no-bail`: pnpm runs the rest of the packages after one
+      # fails, lists every failed package at the end and still exits non-zero; without it the first failed package
+      # stopped the others part-way, so a run showed one failure and hid the rest. The steps from here on run after a
+      # failed step too (not after a failed install, nor in a cancelled run), for the same reason: the job fails if any
+      # of them failed.
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm -r --no-bail test
       # EVM gas sponsorship on a local anvil (D868): the real handlers, relayer object and delegate bytecode, as
       # `pnpm verify`'s anvil lane runs it. Required: the job installs anvil above.
-      - run: pnpm --filter @hana-id/api run test:anvil
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @hana-id/api run test:anvil
         env:
           HANA_ANVIL_REQUIRED: '1'
       # The EVM preview's engine on a local anvil (D976), as `pnpm verify`'s anvil-preview lane runs it. Required.
-      - run: pnpm --filter @hana-id/core run test:anvil
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @hana-id/core run test:anvil
         env:
           HANA_ANVIL_REQUIRED: '1'
 

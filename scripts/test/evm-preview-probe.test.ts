@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import { ARBITRUM_SEQUENCER, HARMLESS_NOTES, PERMIT2_PINS_AWAITING_TECH_LEAD, MAX_BLOCK_GAP, MAX_READER_GAS, MAX_TX_GAS, PERMIT2_ADDRESS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, maxReaderGas } from '@hana-id/core/evm-preview';
-import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeCadence, CADENCE_BLOCKS, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams } from '../lib/evm-preview-probe.ts';
+import { ARBGASINFO_ADDRESS, BURN_ADDRESS, EVM_PREVIEW_PROBE_USAGE, SONIC_REPLAY_BLOCKS, atPlainTransferGas, replayBlocks, testsUnusedGasCharge, wantedReplay, describeLargestGasLimit, describeSimulatedTime, REPLAY_HEAD_EVERY, REPLAY_MAX_LAG, GAP_SAMPLES, L1_PRICE_SELECTOR, PROBE_DATA_BYTES, PROBE_DATA_GAS, describeDataRun, describeGap, describeCadence, CADENCE_BLOCKS, describeL1Price, describeMiner, probeData, GAS_BURN_ADDRESS, GAS_BURN_CODE, GAS_CAP_STEP, GAS_LEFT_ADDRESS, GAS_LEFT_CODE, GAS_LEFT_EXECUTION, PERMIT2_CODE_HASHES, REPLAY_BLOCKS, type ReplayTx, corsCheck, describeFeeRun, describeGasCap, describeGasCapInfo, describeGasPool, describeHarmlessNote, describePermit2, describeReplay, describeRun, evmPreviewProbe, evmPreviewProbeCli, gasCapCalls, gasCapParams, gasPoolCalls, probeTx, replayParams, PROBE_RECIPIENT, PROBE_SEND_WEI, SLOT_ADDRESS, SLOT_CODE, describeSendRun, describeSlotNumber, probeSendTx, slotParams } from '../lib/evm-preview-probe.ts';
 import { CliError } from '../lib/cli.ts';
 import { KNOWN_EVM_MAINNETS } from '@hana-id/core';
 import { type Anvil, FOUNDRY_MISSING, startAnvil } from './anvil.ts';
@@ -123,6 +123,62 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeFeeRun(coin(100n, 100n, 0n)).ok).toBe(false); // the base fee override not applied
     // Less than counted (a chain that stops collecting tips): a fail, said as such.
     expect(describeFeeRun(coin(100n, 91n, 10n))).toEqual({ ok: false, line: expect.stringMatching(/fell by 9 wei where the engine counts a fee of 10 \(less than counted: a tip the chain doesn't collect/u) });
+  });
+
+  it('the coin send: 1 wei from the burn address to another, with no fee; a pass only when exactly that left and nothing else changed or was named', () => {
+    expect(probeSendTx(SEPOLIA)).toEqual({ ...probeTx(SEPOLIA), to: PROBE_RECIPIENT, value: 1n });
+    const coin = (after: bigint) => ({ asset: { kind: 'native' as const }, before: 100n, after });
+    const base = { kind: 'ok' as const, baseBlock: 1n, gasUsed: 21_000n, feePaidWei: 0n, deltas: [coin(99n)], permissions: [], items: [], counts: [] };
+    expect(describeSendRun(base)).toEqual({ ok: true, line: 'ok: block 1, gas 21000, exactly 1 wei left the account, nothing else changed' });
+    for (const after of [100n, 98n, 101n]) expect(describeSendRun({ ...base, deltas: [coin(after)] }).ok).toBe(false);
+    const token = { asset: { kind: 'erc20' as const, token: LISTED[0] as string }, before: 5n, after: 5n };
+    expect(describeSendRun({ ...base, deltas: [coin(99n), token] }).ok).toBe(true);
+    expect(describeSendRun({ ...base, deltas: [coin(99n), { ...token, after: 4n }] }).ok).toBe(false);
+    expect(describeSendRun({ ...base, deltas: [token] }).ok).toBe(false);
+    // The chain's own log taken for a token's: no result, or partial.
+    expect(describeSendRun({ kind: 'unavailable', why: 'unsupported', cause: 'transaction' })).toEqual({ ok: false, line: 'unavailable (unsupported)' });
+    expect(describeSendRun({ ...base, kind: 'partial' }).ok).toBe(false);
+  });
+
+  it('the slot number: SLOTNUM read in the engine’s block shape; the base block’s + 1 where the chain has it, no such opcode where it doesn’t; anything else fails', () => {
+    const base = { number: 100n, timestamp: 1_000n, gasLimit: 60_000_000n, miner: `0x${'22'.repeat(20)}` };
+    const [payload, at] = slotParams(base, 12) as [{ blockStateCalls: { blockOverrides: Record<string, string>; stateOverrides: Record<string, unknown>; calls: Record<string, string>[] }[] }, string];
+    const block = payload.blockStateCalls[0]!;
+    expect(at).toBe('0x64');
+    expect(block.blockOverrides).toMatchObject({ number: '0x65', time: '0x3f4', feeRecipient: base.miner });
+    // Nothing overrides the slot: the node's own is what is read.
+    expect(Object.keys(block.blockOverrides)).not.toContain('slotNumber');
+    expect(block.stateOverrides[SLOT_ADDRESS]).toEqual({ code: SLOT_CODE });
+    expect(block.calls).toHaveLength(1);
+    expect(block.calls[0]).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: SLOT_ADDRESS, value: '0x0' });
+    expect((slotParams(base, 12, 'sonic') as [typeof payload])[0].blockStateCalls[0]!.blockOverrides).not.toHaveProperty('time');
+
+    const reads = (n: bigint) => ({ result: [{ calls: [{ status: '0x1', returnData: `0x${n.toString(16).padStart(64, '0')}` }] }] });
+    const fails = { result: [{ calls: [{ status: '0x0', returnData: '0x', error: { code: -32015, message: 'invalid opcode: SLOTNUM' } }] }] };
+    expect(describeSlotNumber('0xb4ca45', reads(0xb4ca46n))).toEqual({ ok: true, has: true, line: "slot number: ok, SLOTNUM reads 11848262 in a simulated block, the base block's + 1" });
+    for (const none of [undefined, null]) expect(describeSlotNumber(none, fails)).toMatchObject({ ok: true, has: false, line: expect.stringContaining('ok, not on this chain') });
+    // The unknown opcode's texts the public endpoints gave; any other reason (out of gas, none) shows nothing about the chain.
+    const failed = (error?: object) => ({ result: [{ calls: [{ status: '0x0', returnData: '0x', ...(error ? { error } : {}) }] }] });
+    for (const message of ['EVM error: NotActivated', 'EVM error: OpcodeNotFound', 'invalid opcode: opcode 0x4b not defined']) expect(describeSlotNumber(undefined, failed({ code: -32015, message }))).toMatchObject({ ok: true, has: false });
+    for (const error of [{ code: -32015, message: 'out of gas' }, { code: -32015, message: 'out of gas: gas required exceeds: 21001' }, { code: 3, message: 'execution reverted' }, { code: -3200, message: 'execution failed' }, { code: 1 }, undefined]) {
+      expect(describeSlotNumber(undefined, failed(error))).toMatchObject({ ok: false, has: null, line: expect.stringContaining('another reason than an unknown opcode') });
+    }
+    // anvil has one text for every failed call: taken for it only from a node on the loopback, and only that text.
+    expect(describeSlotNumber(undefined, failed({ code: -3200, message: 'execution failed' }), { local: true })).toMatchObject({ ok: true, has: false });
+    expect(describeSlotNumber(undefined, failed({ code: -32015, message: 'out of gas' }), { local: true }).ok).toBe(false);
+    // Where the chain is known to have it (Sepolia), a block without one is never "not on this chain".
+    for (const answer of [fails, reads(5n)]) for (const none of [undefined, null]) expect(describeSlotNumber(none, answer, { expected: true, local: true })).toMatchObject({ ok: false, line: expect.stringContaining("this chain's blocks do") });
+    expect(describeSlotNumber('0xb4ca45', reads(0xb4ca46n), { expected: true }).ok).toBe(true);
+    // Zero, the base block's own, or two on.
+    for (const n of [0n, 0xb4ca45n, 0xb4ca47n]) expect(describeSlotNumber('0xb4ca45', reads(n))).toMatchObject({ ok: false, has: true, line: expect.stringContaining('a contract could tell this run from a real send') });
+    // The chain has it and the simulation doesn't, or the other way round.
+    expect(describeSlotNumber('0xb4ca45', fails)).toMatchObject({ ok: false, has: true, line: expect.stringContaining("doesn't simulate with the chain's current rules") });
+    for (const n of [0n, 5n]) expect(describeSlotNumber(undefined, reads(n))).toMatchObject({ ok: false, has: true, line: expect.stringContaining('run the probe again later') });
+    // A refusal or a broken answer is never "not on this chain".
+    for (const bad of [{ error: { code: -32005, message: 'rate limit' } }, {}, { result: [] }, { result: [{ calls: [] }] }, { result: [{ calls: [{ status: '0x1', returnData: '0x' }] }] }]) {
+      for (const slot of [undefined, '0xb4ca45']) expect(describeSlotNumber(slot, bad)).toMatchObject({ ok: false, has: null });
+    }
+    expect(describeSlotNumber(7, reads(8n))).toMatchObject({ ok: false, has: null });
   });
 
   it('the data run: the fee check, and on an Arbitrum chain the gas above 21,000 and 16 a byte, the L1 data fee charged as gas', () => {
@@ -536,6 +592,7 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => unfunded.push(l), permit2Hashes: {} })).toBe(0);
     expect(unfunded.join('\n')).toContain('base fee: not tried (the burn address holds too little coin on this chain to pay it)');
     expect(unfunded.join('\n')).toContain('Permit2: no code at its address on this chain');
+    expect(unfunded.join('\n')).toContain('a send of 1 wei: not tried (the burn address holds no coin on this chain)');
     // Funded (on these local nodes only), both checks run.
     for (const node of [a, b]) await node.rpc('anvil_setBalance', [BURN_ADDRESS, `0x${(10n ** 18n).toString(16)}`]);
     const code = await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, record: dir, log: (l) => lines.push(l), fetchImpl, permit2Hashes: {} });
@@ -544,6 +601,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     expect(lines.join('\n')).toMatch(/base fee [1-9][0-9]* wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
     // The tipped run: the coin falls by the base fee and the tip, as counted.
     expect(lines.join('\n')).toMatch(/base fee ([1-9][0-9]*) wei and a tip of \1 wei, both together: ok: block [0-9]+, gas 21000, fee [1-9][0-9]* wei, exactly what left the account/u);
+    // The coin send: each alone and both together (anvil adds its synthetic log of the coin moving).
+    expect(lines.filter((l) => /^a send of 1 wei, .+: ok: block [0-9]+, gas 21000, exactly 1 wei left the account, nothing else changed \([0-9]+ ms\)$/u.test(l))).toHaveLength(3);
     // The data run: the fee exactly what left (anvil charges Prague's calldata floor, 21,000 + 40 a byte here); no L1
     // line off Arbitrum.
     expect(lines.join('\n')).toMatch(new RegExp(`base fee [1-9][0-9]* wei and ${PROBE_DATA_BYTES} bytes of data, both together: ok: block [0-9]+, gas ${21_000 + 40 * PROBE_DATA_BYTES}, fee [1-9][0-9]* wei, exactly what left the account \\(`, 'u'));
@@ -559,6 +618,8 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       expect(lines).toContain(`${at}: gas pool: ok, a read after a full read and a call at the chain's limit got all of its ${MAX_READER_GAS}`);
       expect(lines.join('\n')).toContain(`${at}: gas cap, for information: a call asking for`);
       expect(lines).toContain(`${at}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+      // anvil has no slot numbers, as Base and Sonic have none.
+      expect(lines).toContain(`${at}: slot number: ok, not on this chain (its blocks have none, and SLOTNUM fails in a simulated block)`);
     }
     // What went out: only these methods, and no address but the burn address, the listed tokens and the engine's own.
     expect(new Set(sent.map((s) => (JSON.parse(s) as { method: string }).method))).toEqual(new Set(['eth_chainId', 'eth_getCode', 'eth_getBlockByNumber', 'eth_getBalance', 'eth_simulateV1', 'eth_blockNumber', 'eth_getTransactionReceipt']));
@@ -583,7 +644,9 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
       // D1102's gas requests and replays: their own calls (checked in their own tests).
       if (block?.calls.length !== 3 || block.calls[0]?.to === GAS_BURN_ADDRESS) continue;
       const user = block?.calls[1];
-      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: BURN_ADDRESS.toLowerCase(), value: '0x0' });
+      // To itself with no value, or the coin send.
+      const send = user?.to === PROBE_RECIPIENT;
+      expect(user).toMatchObject({ from: BURN_ADDRESS.toLowerCase(), to: send ? PROBE_RECIPIENT : BURN_ADDRESS.toLowerCase(), value: send ? `0x${PROBE_SEND_WEI.toString(16)}` : '0x0' });
       // No data, or the data run's; no tip, or the tipped run's (half its fee cap).
       expect(['0x', probeData()]).toContain(user?.input);
       expect(user?.maxPriorityFeePerGas === '0x0' || BigInt(user?.maxPriorityFeePerGas ?? 0) * 2n === BigInt(user?.maxFeePerGas ?? 0)).toBe(true);
@@ -954,6 +1017,76 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const once: string[] = [];
     expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
     expect(once).toContain(`${new URL(b.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+  });
+
+  it('the slot number check sends a refused answer again twice, an HTTP 429 or a failed request as an error answer; after a third it fails, named', async () => {
+    const tried = async (refusals: number, refuse: () => Response) => {
+      const lines: string[] = [];
+      const left = new Map([a.url, b.url].map((u) => [new URL(u).origin, refusals]));
+      const fetchImpl: typeof fetch = async (url, init) => {
+        const at = new URL(String(url)).origin;
+        if (typeof init?.body === 'string' && init.body.includes(SLOT_ADDRESS)) {
+          const n = left.get(at) as number;
+          left.set(at, n - 1);
+          if (n > 0) return refuse();
+        }
+        return fetch(url, init);
+      };
+      const exit = await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {}, fetchImpl });
+      return { exit, lines: lines.filter((l) => l.includes('slot number:')) };
+    };
+    const kinds: (() => Response)[] = [
+      () => new Response('{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"rate limit"}}'),
+      () => new Response('too many requests', { status: 429 }),
+      () => { throw new TypeError('fetch failed'); },
+    ];
+    for (const refuse of kinds) {
+      const twice = await tried(2, refuse);
+      expect(twice.exit, twice.lines.join('\n')).toBe(0);
+      expect(twice.lines.filter((l) => l.includes('slot number: ok, not on this chain'))).toHaveLength(2);
+      const thrice = await tried(3, refuse);
+      expect(thrice.exit).toBe(1);
+      expect(thrice.lines.filter((l) => l.includes('slot number: the simulation was refused ('))).toHaveLength(2);
+    }
+  });
+
+  it('a slot number on one endpoint only, a wrong one, and a coin send that loses more: each fails the probe, named', async () => {
+    const stand = async (change: (url: string, req: { method: string; params: [{ blockStateCalls?: { calls: { to: string; value: string }[] }[] }] }, answer: { result?: Record<string, unknown> & { calls?: unknown }[] }) => void) => {
+      const lines: string[] = [];
+      const fetchImpl: typeof fetch = async (url, init) => {
+        const res = await fetch(url, init);
+        if (typeof init?.body !== 'string') return res;
+        const answer = (await res.json()) as never;
+        change(String(url), JSON.parse(init.body) as never, answer);
+        return new Response(JSON.stringify(answer), { status: res.status, headers: res.headers });
+      };
+      const exit = await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {}, fetchImpl });
+      return { exit, lines };
+    };
+    /** A node whose blocks say slot 7 and whose SLOTNUM reads `reads`. */
+    const slot = (only: (url: string) => boolean, reads: number) => (url: string, req: { method: string; params: [{ blockStateCalls?: { calls: { to: string }[] }[] }] }, answer: { result?: Record<string, unknown> & { calls?: unknown }[] }) => {
+      if (!only(url) || !answer.result) return;
+      if (req.method === 'eth_getBlockByNumber') answer.result.slotNumber = '0x7';
+      if (req.method === 'eth_simulateV1' && req.params[0].blockStateCalls?.[0]?.calls[0]?.to === SLOT_ADDRESS) answer.result[0]!.calls = [{ status: '0x1', returnData: `0x${reads.toString(16).padStart(64, '0')}`, gasUsed: '0x5208', logs: [] }];
+    };
+    const both = await stand(slot(() => true, 8));
+    expect(both.exit, both.lines.join('\n')).toBe(0);
+    expect(both.lines.filter((l) => l.endsWith("slot number: ok, SLOTNUM reads 8 in a simulated block, the base block's + 1"))).toHaveLength(2);
+    const one = await stand(slot((u) => u.startsWith(b.url), 8));
+    expect(one.exit).toBe(1);
+    expect(one.lines).toContain('slot number: only one of the two endpoints has it: they run different rules');
+    const stale = await stand(slot(() => true, 7));
+    expect(stale.exit).toBe(1);
+    expect(stale.lines.at(-1)).toBe('result: 2 check(s) failed: see above');
+    // The coin send's own log from a token's address: the engine takes it for a token it can't read.
+    const odd = await stand((_url, req, answer) => {
+      const call = req.method === 'eth_simulateV1' ? req.params[0].blockStateCalls?.[0]?.calls[1] : undefined;
+      if (call?.value !== '0x1' || call.to !== PROBE_RECIPIENT) return;
+      const calls = answer.result?.[0]?.calls as { logs: { address: string }[] }[];
+      for (const l of calls[1]?.logs ?? []) l.address = `0x${'f'.repeat(40)}`;
+    });
+    expect(odd.exit).toBe(1);
+    expect(odd.lines.filter((l) => l.startsWith('a send of 1 wei, ') && l.includes(': unavailable (unsupported)'))).toHaveLength(3);
   });
 
   it('a node that isn\'t the chain asked for fails the probe', async () => {

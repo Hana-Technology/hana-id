@@ -4604,7 +4604,12 @@ none changed` (no fee) and `ok … fee … wei, exactly what left the account` (
 strict reader refuses, or an override not applied), `disagree`, a balance that changed, the coin falling by more than
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
 charges something the engine doesn't count, such as an OP Stack L1 data fee), and the coin falling by less than
-counted (`less than counted: a tip the chain doesn't collect …`). The tipped and data lines read `base fee <n> wei and
+counted (`less than counted: a tip the chain doesn't collect …`). Last, one call moves coin: 1 wei from the burn address
+to `0x1111111111111111111111111111111111111111`, with no fee, because a chain with EIP-7708 (Sepolia) writes a log of its
+own for every coin move and a call of no value never shows it. A pass, for each endpoint alone and both together, on every
+chain the probe takes, is `a send of 1 wei, …: ok: … exactly 1 wei left the account, nothing else changed`; anything else
+fails (a log the engine takes for a token's reads `unavailable (unsupported)` there); `not tried` only when the burn
+address holds no coin at all. The tipped and data lines read `base fee <n> wei and
 a tip of <n> wei, …` and `base fee <n> wei and 1000 bytes of data, …`; on an Arbitrum chain the data line ends `L1
 data gas in the run: <n> (the gas above 21,000 and 16 a byte)`. Each fee call is tried only when the
 burn address holds enough coin on the chain for it, twice over (the engine never overrides the sender's balance); otherwise the
@@ -4639,7 +4644,8 @@ code placed by a state override (one that uses up the gas it is given, one that 
 - **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
   million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
   fails here, named);
-- **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
+- **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
+  three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
   blocks past the block being read, the search starts again from the head, each block read once; since D1107, for
   providers that keep only recent state), found on the first endpoint and replayed on both as soon as each is found (`eth_blockNumber`,
@@ -4654,6 +4660,17 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way, in a simulated block like the
+  engine's. A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+  where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
+  fails), and `slot number: ok, not on this chain (its blocks have none,
+  and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic
+  mainnet included; the failure must be an unknown opcode's, `invalid opcode`, `NotActivated` or `OpcodeNotFound`, so a
+  call out of gas doesn't pass). Fails: another number (`a contract could tell this run from a real send`), a chain that has it with
+  a simulation that doesn't or the reverse (just as a chain upgrades: run it again later), one endpoint with it and one
+  without, and a refused answer (an error, an HTTP 429 or a timeout is sent again twice first). One reading is one node, and an endpoint may
+  have several: `rpc.sepolia.ethpandaops.io` answered from Nethermind, Erigon and reth within an hour on 2026-12-22, all
+  of them right;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia

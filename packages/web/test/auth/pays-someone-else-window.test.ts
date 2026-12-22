@@ -153,6 +153,11 @@ const bridgeFeeTaken = (c: Captured, from: Source, fee18: bigint, to: Hex = PART
     : (([token, user, whole, extra]) => encodeFunctionData({ abi: HUB_TRANSFER_ABI, functionName: 'transfer', args: [token, user, down(whole), extra] }))(decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: pay[2] }).args);
   return [...calls.slice(0, -2), sendVault(withdraw[0], to, fee18), [withdraw[0], 0n, encodeFunctionData({ abi: vault, functionName: 'withdraw', args: [asset, rest] })], [pay[0], 0n, paid]];
 };
+/** `spender` let take `token` on the hub, and called with `data`. */
+const letTake = (token: Hex, spender: Hex, data: Hex): HubCall[] => [
+  [token, 0n, encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [spender, 1_000_000n] })],
+  [spender, 0n, data],
+];
 /** All a bridge of these fixtures moves, in the vault's token. */
 const WHOLE = (from: Source): bigint => 10n ** 18n * (from === 'Sonic' ? 5n : 1n);
 const sendVault = (vault: Hex, to: Hex, amount: bigint): HubCall => [vault, 0n, encodeFunctionData({ abi: TOKEN, functionName: 'transfer', args: [to, amount] })];
@@ -221,7 +226,10 @@ for (const from of SOURCES) {
       add('two transfers of 24%, the rest unread', from, c, { calls: (calls) => [...calls.slice(0, -2), ...[0, 1].map(() => sendVault(calls.at(-2)![0], PARTNER_FEE, (WHOLE(from) * 24n) / 100n)), ...calls.slice(-2)] }, 'can’t check');
       add('60% back to the user’s own Sodax wallet', from, c, { calls: (calls, u) => [...calls.slice(0, -2), sendVault(calls.at(-2)![0], hubWallet(from, u) as Hex, (WHOLE(from) * 60n) / 100n), ...calls.slice(-2)] }, 'can’t check');
       add('a stranger let take the token on Sonic', from, c, { calls: (calls) => [...calls, [calls[0]![0], 0n, encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [OTHER, 1_000_000n] })]] }, { someoneElse: OTHER });
-      add('a contract let take the token, and called', from, c, { calls: (calls) => [...calls, [HOOK, 0n, '0x12345678'], [calls[0]![0], 0n, encodeFunctionData({ abi: APPROVE, functionName: 'approve', args: [HOOK, 1_000_000n] })]] }, 'can’t check');
+      // One that isn't called is named; a call to it, even an empty one, takes the name away but never the red line.
+      for (const [call, data] of [['with an empty call', '0x'], ['with a call', '0x12345678']] as const)
+        for (const [where, put] of Object.entries({ first: (calls: HubCall[], more: HubCall[]) => [...more, ...calls], 'before the payout': (calls: HubCall[], more: HubCall[]) => [...calls.slice(0, -1), ...more, calls.at(-1)!], last: (calls: HubCall[], more: HubCall[]) => [...calls, ...more] }))
+          add(`a contract let take the token, and called ${call}, ${where}`, from, c, { calls: (calls) => put(calls, letTake(calls[0]![0], HOOK, data)) }, 'can’t check');
       add('S sent to a stranger on Sonic', from, c, { calls: (calls) => [...calls, [OTHER, 1n, '0x']] }, { someoneElse: OTHER });
       add('a partner fee of 60%', from, c, { calls: bridgeFee(from, 60n) }, { someoneElse: PARTNER_FEE });
     }
@@ -245,6 +253,12 @@ for (const from of SPOKES) {
   add('a plain deposit into a stranger’s Sodax wallet', from, c, { to: () => their, data: '0x' }, { someoneElse: their });
   add('calls nobody can read, from a stranger’s Sodax wallet', from, c, { to: () => their, data: '0x1234' }, { someoneElse: their });
   add('a plain deposit into the user’s own', from, c, { data: '0x' }, 'can’t check');
+  // The same beside a swap, and in place of it (the list as long as an ordinary swap's).
+  add('a stranger let take the token beside a swap', from, c, { calls: (calls) => [...calls, letTake(calls[0]![0], OTHER, '0x')[0]!] }, { someoneElse: OTHER });
+  for (const data of ['0x', '0x12345678'] as const) {
+    add(`a contract let take the token beside a swap, and called with ${data}`, from, c, { calls: (calls) => [...calls, ...letTake(calls[0]![0], HOOK, data)] }, 'can’t check');
+    add(`a contract let take the token instead of a swap, and called with ${data}`, from, c, { calls: (calls) => letTake(calls[0]![0], HOOK, data) }, 'can’t check');
+  }
   add('calls nobody can read', from, c, { data: '0x1234' }, 'can’t check');
   for (const kind of KINDS) {
     const s = TO_SONIC[kind][from];

@@ -141,8 +141,11 @@ function callPayees(call: AbiValue, list: readonly AbiValue[], decimals: number)
   const allowed = args(ERC20_APPROVE);
   if (allowed) {
     const spender = addressOf(allowed[0]);
-    // A contract the same list calls takes the token to do its work (Sodax's other products): what that is, is
-    // unread, not a payment. Anyone else may simply take it.
+    // Only a spender the list doesn't also call is named. Sodax's SDK approves contracts of its own that aren't pinned
+    // here (some 200 vaults, one per asset) or can't be (pool tokens whose address it reads from the chain), always to
+    // call them in the same list: naming every other spender would call those someone else. A stranger's contract can
+    // hide the same way, behind a call to it that does nothing. That costs only the name: a list with any call beyond
+    // an ordinary swap's or bridge's is never read, so the window's red "can't check" line stays and no "You get" shows.
     const works = SODAX_SPENDERS.some((s) => eq(s, spender)) || list.some((c) => c.kind === 'tuple' && c.items[0]?.kind === 'address' && eq(c.items[0].value, spender));
     return works || uintOf(allowed[1]) === 0n ? [] : [onHub(spender)];
   }

@@ -4053,7 +4053,8 @@ upgrades since the date in the table below.
 the caps in a reviewed PR:
 
 - **The gas cost model:** `apps/api/src/evm/op-fee.ts` and `intrinsicGas` (`apps/api/src/evm-relayer.ts`): the
-  authorization, pre-loop and calldata floor figures. With the old numbers a first-time batch runs short of gas.
+  authorization, pre-loop and calldata floor figures. With the old numbers a first-time batch
+  could run short of gas (expected from the new prices, not measured).
 - **A cancelled transaction against the receipt check's 21,000 minimum** (`receiptCost` in `op-fee.ts`). A cancel is
   the relayer sending nothing to itself, which costs 12,000 after the upgrade. Today's check would call that receipt
   odd and bill the full reservation.

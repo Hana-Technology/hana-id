@@ -1801,14 +1801,15 @@ const oneWalletCheck: Playbook = {
   severity: 'critical',
   status: 'live',
   summary:
-    "A `one_wallet` security event. Before a Google or email sign-in opens its first wallet in a scope, the API asks the email service whether the person's other sign-in already has one there. Without an answer the wallet is not opened. People who have a wallet are never asked about and notice nothing.",
+    "A `one_wallet` security event. Before a Google or email sign-in opens its first wallet in a scope, the API asks the email service whether the person's other sign-in already has one there. Without an answer the wallet is not opened. People who have a wallet sign in as before; adding another sign-in to it needs the check too.",
   signals: [
-    "A `one_wallet` row in the admin's security events, emailed by the feed, with a `reason`: `unavailable` (10 or more new wallets in an hour got no answer), `no_answer` (20 or more, and over a tenth of those asked for, got no answer or had no address from Google), `off` (the check has been off for more than 2 hours; again every hour), `unmarked_wallet` (a wallet opened while the check was on, but not through it, with the `scopes`). Counts and scopes only.",
+    "A `one_wallet` row in the admin's security events, emailed by the feed, with a `reason`: `unavailable` (10 or more new wallets in an hour got no answer), `no_answer` (20 or more, and over a tenth of those asked for, got no answer or had no address from Google), `off` (the check has been off for more than 2 hours; again every hour), `closing` (new wallets have been refused for more than 10 minutes, or 2 hours after a reset; again every hour), `unmarked_wallet` (a wallet opened while the check was on, but not through it, with the `scopes`). Counts and scopes only.",
     'The API Worker’s log lines `wallet_check_failed` (with a `code`), `one_wallet_import` and `one_wallet_job` with `outcome: error`. `POST /v1/login` lines carry `walletCheck`.',
     '`one-wallet:status` prints the switch, its last changes, and the counts of today and of 7 days.',
   ],
   impact: [
     '`unavailable`, `no_answer`: new people can’t open a wallet and see "try again". Everybody else signs in as before. Urgent: now, if a partner is live.',
+    '`closing`: no new person gets in: a `one-wallet:on` stopped half-way, or nobody ran it after a reset. Urgent: now, if a partner is live. Turn it on again (below).',
     '`off`: a person can open a second wallet by signing in the other way. Two wallets opened meanwhile can’t be made one again. Urgent: today.',
     '`unmarked_wallet`: one person may have two wallets in the scope, or something opens wallets past the check. Urgent: today.',
   ],

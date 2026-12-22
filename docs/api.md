@@ -617,7 +617,7 @@ never relayed, not in the nonce or the CKD payload; from any other page `400 bad
 `"near"`, one before D1099 or with the env's Solana switch off `"solana"`, one before D1103 or with the env's Sui
 switch off `"sui"`, which is why the export window sends each only when `GET /v1/app` lists it in
 `walletChains`). Two more for the check before a new wallet (D1231, below), each `true` or absent and never relayed:
-`noGoogleHere` (an email sign-in only: its person answered that they never used Google here) and `ahead` (a Google
+`noGoogleHere` (only with an email token, as `jwt` or as `linkJwt`: its person answered that they never used Google here) and `ahead` (a Google
 sign-in only: the page didn't wait for `google-match`). `POST /v1/home/login` takes neither. Any other field:
 `400 bad_request`.
 Without `linkJwt` the relayed arguments are batch B's exactly; with it, `link_jwt` and `link_immediate` are added, the
@@ -648,7 +648,8 @@ the limiter can't be reached; nothing is relayed in either case.
 **The check before a new wallet (D1231; `src/one-wallet.ts`; off until staff switch it on, `operations.md` "One wallet per
 person").** A person who opened a wallet with Google and comes back by email, or the other way round, must not get a second
 one. It concerns a Google or email sign-in that NEAR doesn't confirm a wallet for, and every login that carries a link (a
-passkey sign-up's backup too). Anybody else is never asked about and never waits, in any state. It runs last, beside the
+passkey sign-up's backup too). A login without a link whose wallet NEAR shows is never asked about and never waits, in
+any state. When NEAR can't be read, a person who has a wallet is asked about too: the issuer lets in whom it knows. It runs last, beside the
 app's quota: both are waited for, and the relay starts only if both said yes. The switch (`one_wallet`, below) says how:
 
 | State | A new wallet |
@@ -672,14 +673,15 @@ for any other end it says nothing, and the mark keeps the person's other sign-in
 | 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` for an account made with a passkey | the other sign-in with this address has a wallet here |
 | 409 | `other_sign_in_in_use` | `method` | the other sign-in was used here a moment ago and its end isn't known |
 | 409 | `google_address_needed` | — | the issuer doesn't know this Google account's address yet |
-| 409 | `google_wallet_unknown` | — | an email sign-in where some Google wallet's address isn't known; `noGoogleHere` goes past it |
+| 409 | `google_wallet_unknown` | — | a login with an email token where some Google wallet's address isn't known: ask the person, and send the same body with `noGoogleHere: true` after a "No". Not asked when the login joins the wallet that email sign-in already has |
 | 409 | `link_pending` | — | the other sign-in waits to be linked |
 | 409 | `match_first` | — | `ahead` while the state isn't `on`, for an app with email on: wait for `google-match`, then send without it |
 | 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer |
 
 While the state is `on`, an app with email **off** also takes an email token as `linkJwt`, only beside a Google session
-token: the person was just told that their address has a wallet here and chose to link. An email token as `jwt`, or beside
-a passkey, is still `403 login_method_disabled`.
+token, and only when that sign-in joins the wallet the address already has: the person was just told about it and chose to
+link. A link that would add the email sign-in to the Google one's account, an email token as `jwt`, or one beside a
+passkey is still `403 login_method_disabled`.
 
 **A passkey proof as `jwt` (D972; `src/passkey/`; piece 5 of `passkey-spec.md`, first part; built, behind a
 switch, used by no page yet).** Here, and at no other endpoint, `jwt` may be a passkey proof's text: `passkey:`
@@ -4048,7 +4050,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `one_wallet_scopes` (0062) | `scope_id` PK, `at`, `how` `created` (written with the scope while the state is `on`) or `staff`: every wallet of the scope is known to the check. No row: older, so NEAR is read too |
 | `one_wallet_unchecked` (0062) | the sign-ins relayed without a check: `mark_id` PK, `scope_id`, `provider`, `sub`, `at`, `token_end_ms`, `copied_at`. Deleted if the attempt certainly sent nothing; 400 days after its copy otherwise |
 | `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new`, `refused:<reason>`, `would:<reason>`) or a scope (`unknown`). 400 days |
-| `one_wallet_import` (0062) | `id` = 1 PK, the last directory row sent (`scope_id`, `identity_key`) and its time (`pass_done_at`) |
+| `one_wallet_import` (0062) | `id` = 1 PK, the last directory row sent (`scope_id`, `identity_key`) and its time (`row_at`) |
 | `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `judge_next` (0/1: read, its judging waits for the next run's budget), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
 | `vault_consents` (H4) | `consent_id` BLOB(16) PK, `app_id` (cascade), `share_id` BLOB(16) or NULL in `'none'` mode (no foreign key: a consent whose share row is pruned reads `revoked`), `session_pk` BLOB(32), `path_hash` = sha256(path), `partner_origin`, `policy_id` BLOB(32), `label` (the policy's, ≤ 80 chars, text only), `granted_at`, `expires_at`, `revoked_at`, `revoked_by` `device`/`home`/`share`; partial UNIQUE (`session_pk`) where not revoked (one active consent per session key); indexes `path_hash`, `expires_at`, partial `revoked_at`. No `sub`, address, key or token | 0017 |
@@ -5396,8 +5398,9 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
   for good, and an account record with neither a wallet nor a mark until that sign-in is used again (D1230).
 - **A Google sign-in needs its address**, confirmed within the last 15 minutes; a late one is waited for about a second,
   then `no_address`. A Google wallet here with no known address makes a new email sign-in answer `google_unknown`; the
-  person is asked, and `noGoogleHere` is their "No". It never passes a real match, and the Google wallet being joined
-  doesn't count.
+  person is asked, and `noGoogleHere` is their "No". It never passes a real match, the Google wallet being joined
+  doesn't count, and nobody is asked when the login joins the wallet its own email sign-in has (`own` and `opened` on
+  both providers; not read in time: `unavailable`).
 - **`unread`** (the API couldn't read the sign-in on NEAR): only a mark that says "has a wallet" lets its owner in.
 - **After it:** `not_sent` removes that attempt's own mark, never one with a wallet; `has_wallet` keeps it for good; a login
   of unknown result reports nothing and its mark stays.

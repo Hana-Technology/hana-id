@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CallBudget } from '../src/call-limit.ts';
 import { cronJobsAt } from '../src/cron-schedule.ts';
 import worker from '../src/index.ts';
-import { IMPORT_LAG_MS, NO_ANSWER_ALERT, OFF_ALERT_MS, ONE_WALLET_IMPORT_CALLS, ONE_WALLET_KEEP_MS, UNAVAILABLE_ALERT, oneWalletJob } from '../src/one-wallet-job.ts';
+import { CLOSING_ALERT_MS, CLOSING_FIRST_ALERT_MS, IMPORT_LAG_MS, NO_ANSWER_ALERT, OFF_ALERT_MS, ONE_WALLET_IMPORT_CALLS, ONE_WALLET_KEEP_MS, UNAVAILABLE_ALERT, oneWalletJob } from '../src/one-wallet-job.ts';
 import { FakeIssuer, dbWith, emailSubOf, setSwitch } from './one-wallet-helpers.ts';
 
 const HOUR = 3_600_000;
@@ -243,6 +243,40 @@ describe('alerts', () => {
     expect((await events()).map((e) => e.detail)).toEqual([{ reason: 'off', hours: 2 }]);
   });
 
+  it('the database fails right after the email service marked the page: its strangers still raise the alert, once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await readyAt(5000);
+    await setSwitch('on');
+    // The list can't be read, the counts can't be written, the place can't be kept.
+    for (const [i, failing] of ['one_wallet_unchecked)', "'unknown'", 'INSERT INTO one_wallet_import'].entries()) {
+      await env.DB.prepare("DELETE FROM security_events WHERE kind = 'one_wallet'").run();
+      await row({ firstSeen: 5001 + i, scope: `s${i + 2}` });
+      issuer.onImport = (b) => ({ v: 1, unmarked: b.signIns.flatMap((s, k) => (s.scopeId === `s${i + 2}` ? [k] : [])), unknown: [{ scopeId: 's1', count: 1 }] });
+      await run(NOW, undefined, { ...issuer.bindings, DB: dbWith((s) => (s.includes(failing) ? new Error('D1') : undefined)) });
+      expect((await events()).map((e) => e.detail), failing).toEqual([{ reason: 'unmarked_wallet', wallets: 1, scopes: [`s${i + 2}`] }]);
+    }
+  });
+
+  it('new wallets kept closed: after ten minutes, or two hours before the first on and after a reset', async () => {
+    const since = async (ms: number): Promise<string[]> => {
+      await env.DB.prepare('UPDATE one_wallet SET changed_at = ?1').bind(NOW - ms).run();
+      await run();
+      return (await events()).map((e) => e.reason);
+    };
+    await setSwitch('closing');
+    expect(await since(CLOSING_FIRST_ALERT_MS)).toEqual([]);
+    await readyAt(5000);
+    expect(await since(CLOSING_ALERT_MS)).toEqual([]);
+    expect(await since(CLOSING_ALERT_MS + 1)).toEqual(['closing']);
+    expect((await events())[0]!.detail).toEqual({ reason: 'closing', minutes: 10 });
+    await env.DB.prepare("DELETE FROM security_events WHERE kind = 'one_wallet'").run();
+    await readyAt(null);
+    expect(await since(CLOSING_FIRST_ALERT_MS + 1)).toEqual(['closing']);
+    await env.DB.prepare("DELETE FROM security_events WHERE kind = 'one_wallet'").run();
+    await setSwitch('report');
+    expect(await since(CLOSING_FIRST_ALERT_MS * 9)).toEqual([]);
+  });
+
   it('nothing in a log line or an event names a sign-in, and the job never throws', async () => {
     const lines: string[] = [];
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
@@ -255,7 +289,7 @@ describe('alerts', () => {
     await run();
     await run(NOW, undefined, { ...issuer.bindings, DB: dbWith((s) => (s.includes('end_user_identities') ? new Error(`D1 ${sub}`) : undefined)) });
     const all = [...lines, JSON.stringify(await events())].join('\n');
-    expect(all).toContain('one_wallet_job');
+    expect(all).toContain('"event":"one_wallet_import","outcome":"error","code":"internal"');
     expect(all).toContain('unmarked_wallet');
     expect(all).not.toContain(sub);
     expect(all).not.toMatch(/a{20}/u);

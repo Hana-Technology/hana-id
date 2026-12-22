@@ -9,7 +9,8 @@
 --    the issuer later. `sub` is the pseudonym that is public on chain in the wallet's path (never an address).
 -- 5. `one_wallet_hours`: counts per hour, app (or scope, for `unknown`) and metric.
 -- 6. `one_wallet_import`: how far the hourly job has sent the wallet directory. The row it names was the last one sent;
---    `pass_done_at` is that row's time (first seen, or for a link that had to wait, when it took effect).
+--    `row_at` is that row's time (first seen, or for a link that had to wait, when it took effect), not the end of a
+--    pass: whether older rows are left is a count of the directory after it (src/one-wallet-page.ts).
 -- 7. `security_events` gains the kind `one_wallet`. Rebuilt as 0054 did, every row and both indexes kept; the copy checks
 --    itself before the DROP (a difference inserts 0, the CHECK refuses it, and the whole file rolls back with the old
 --    table untouched). No trigger or view names `security_events`.
@@ -72,7 +73,7 @@ CREATE TABLE one_wallet_import (
   id           INTEGER PRIMARY KEY CHECK (id = 1),
   scope_id     TEXT NOT NULL,
   identity_key TEXT NOT NULL,
-  pass_done_at INTEGER NOT NULL
+  row_at       INTEGER NOT NULL
 );
 
 CREATE INDEX end_user_identities_first_seen ON end_user_identities (first_seen_at);

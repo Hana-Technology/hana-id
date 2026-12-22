@@ -4,8 +4,8 @@
 //    before the check are known to it, and so an unknown result is settled once the directory lists the wallet. After
 //    the first full pass only what is new since; not while the switch is `off`. `one_wallet_import` holds the place.
 // 2. It writes how many attempts of the last hour still have no known end (`unknown`, per scope).
-// 3. It raises the `one_wallet` security event: a wallet the check never saw, no answers, too few addresses, or the
-//    check left off. One event per reason and hour, with counts and scope ids only.
+// 3. It raises the `one_wallet` security event: a wallet the check never saw, no answers, too few addresses, the check
+//    left off, or new wallets kept closed. One event per reason and hour, with counts and scope ids only.
 // 4. It drops counts and handed-over list entries after 400 days.
 //
 // SECURITY: a `sub` or an identity key never goes into a log line, an error or an event here.
@@ -15,7 +15,9 @@ import { eventId } from './changes/guard.ts';
 import type { Env } from './env.ts';
 import { log } from './log.ts';
 import { before } from './near/tx.ts';
+import { settle } from './settle.ts';
 import { type OneWalletState, askIssuer, hourOf } from './one-wallet.ts';
+import { dueSignIns } from './one-wallet-page.ts';
 
 /** `wallet-import` calls a run may make (cron-schedule.ts declares them). */
 export const ONE_WALLET_IMPORT_CALLS = 5;
@@ -23,6 +25,9 @@ export const ONE_WALLET_IMPORT_CALLS = 5;
 export const IMPORT_LAG_MS = 2 * 60_000;
 export const ONE_WALLET_KEEP_MS = 400 * 86_400_000;
 export const OFF_ALERT_MS = 2 * 3_600_000;
+/** `closing` turns every new person away. It takes a minute; before the first `on`, and after a reset, 70 minutes and the next run of this job. */
+export const CLOSING_ALERT_MS = 10 * 60_000;
+export const CLOSING_FIRST_ALERT_MS = 2 * 3_600_000;
 export const UNAVAILABLE_ALERT = 10;
 /** `no_address` and `unavailable` together: at least this many in the hour, and over this share of the new wallets asked for. */
 export const NO_ANSWER_ALERT = { atLeast: 20, share: 0.1 } as const;
@@ -44,15 +49,7 @@ interface DirectoryRow {
   at: number;
 }
 
-/**
- * A page of the directory's sign-ins after `place`, by the time each began to open a wallet: when it was first seen, or
- * for a link that had to wait, when it took effect. A waiting link's row says `pending` until somebody signs in again,
- * so its own time decides, not its status.
- */
-const PAGE = `SELECT scope_id, identity_key, provider, sub, first_seen_at, at FROM (
-  SELECT scope_id, identity_key, provider, sub, first_seen_at, MAX(first_seen_at, COALESCE(effective_at, 0)) AS at FROM end_user_identities
-   WHERE (first_seen_at >= ?1 OR effective_at >= ?1) AND provider IN ('google', 'email') AND sub IS NOT NULL AND (status = 'active' OR (status = 'pending' AND effective_at IS NOT NULL)))
- WHERE at < ?4 AND (at, scope_id, identity_key) > (?1, ?2, ?3) ORDER BY at, scope_id, identity_key LIMIT ${WALLET_IMPORT_MAX}`;
+const PAGE = `${dueSignIns({ at: '?1', scopeId: '?2', identityKey: '?3', before: '?4' })} ORDER BY at, scope_id, identity_key LIMIT ${WALLET_IMPORT_MAX}`;
 
 /** One run at `at` (the minute's scheduled time). Logs its own failures and never throws. */
 export async function oneWalletJob(env: Env, at: number, budget: CallBudget): Promise<void> {
@@ -70,11 +67,23 @@ export async function oneWalletJob(env: Env, at: number, budget: CallBudget): Pr
   }
 }
 
-/** Sends what is due; the wallets the check never saw though it had been on when they were first seen, by scope. */
+/**
+ * Sends what is due; the wallets the check never saw though it had been on when they were first seen, by scope. A
+ * failure ends the sending, not what was found: the email service has marked the page by then and names each wallet once.
+ */
 async function importDirectory(env: Env, at: number, readyAt: number | null, budget: CallBudget): Promise<Map<string, number>> {
   const unseen = new Map<string, number>();
-  const saved = await env.DB.prepare('SELECT scope_id, identity_key, pass_done_at FROM one_wallet_import WHERE id = 1').first<{ scope_id: string; identity_key: string; pass_done_at: number }>();
-  let place: Place = saved ? { at: saved.pass_done_at, scopeId: saved.scope_id, identityKey: saved.identity_key } : { at: 0, scopeId: '', identityKey: '' };
+  try {
+    await sendDirectory(env, at, readyAt, budget, unseen);
+  } catch {
+    log({ event: 'one_wallet_import', outcome: 'error', code: 'internal' }, 'error');
+  }
+  return unseen;
+}
+
+async function sendDirectory(env: Env, at: number, readyAt: number | null, budget: CallBudget, unseen: Map<string, number>): Promise<void> {
+  const saved = await env.DB.prepare('SELECT scope_id, identity_key, row_at FROM one_wallet_import WHERE id = 1').first<{ scope_id: string; identity_key: string; row_at: number }>();
+  let place: Place = saved ? { at: saved.row_at, scopeId: saved.scope_id, identityKey: saved.identity_key } : { at: 0, scopeId: '', identityKey: '' };
   const until = at - IMPORT_LAG_MS;
   let sent = 0;
   let unusable = 0;
@@ -91,7 +100,7 @@ async function importDirectory(env: Env, at: number, readyAt: number | null, bud
     const answer = await callImport(env, ask(usable.map((r) => ({ scopeId: r.scope_id, provider: r.provider, sub: r.sub })), call === 0), budget);
     if (typeof answer === 'string') {
       log({ event: 'one_wallet_import', outcome: 'error', code: answer, records: sent }, 'error');
-      return unseen;
+      return;
     }
     const strangers = answer.unmarked.map((i) => usable[i]).filter((r) => r !== undefined && readyAt !== null && r.first_seen_at > readyAt) as DirectoryRow[];
     for (const r of await notListed(env, strangers)) unseen.set(r.scope_id, (unseen.get(r.scope_id) ?? 0) + 1);
@@ -100,13 +109,12 @@ async function importDirectory(env: Env, at: number, readyAt: number | null, bud
     const last = rows.at(-1);
     if (last) {
       place = { at: last.at, scopeId: last.scope_id, identityKey: last.identity_key };
-      await env.DB.prepare('INSERT INTO one_wallet_import (id, scope_id, identity_key, pass_done_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET scope_id = excluded.scope_id, identity_key = excluded.identity_key, pass_done_at = excluded.pass_done_at')
+      await env.DB.prepare('INSERT INTO one_wallet_import (id, scope_id, identity_key, row_at) VALUES (1, ?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET scope_id = excluded.scope_id, identity_key = excluded.identity_key, row_at = excluded.row_at')
         .bind(place.scopeId, place.identityKey, place.at)
         .run();
     }
   }
   log({ event: 'one_wallet_import', outcome: 'ok', records: sent, ...(unusable ? { skipped: unusable } : {}), ...(more ? { code: 'more' } : {}) }, unusable ? 'warn' : 'info');
-  return unseen;
 }
 
 async function callImport(env: Env, body: WalletImportRequest, budget: CallBudget): Promise<NonNullable<ReturnType<typeof parseWalletImportAnswer>> | string> {
@@ -127,14 +135,17 @@ async function callImport(env: Env, body: WalletImportRequest, budget: CallBudge
 /**
  * The rows that aren't on the list of sign-ins sent without a check: those are known, just not handed over yet. One
  * statement however many rows (a run's statements are limited, and many strangers is when the alert matters most), and
- * one pass over the list.
+ * one pass over the list. A list that can't be read excuses nobody: an alert too many, never one lost.
  */
 async function notListed(env: Env, rows: DirectoryRow[]): Promise<DirectoryRow[]> {
   if (rows.length === 0) return [];
-  const { results } = await env.DB.prepare('SELECT j.key AS i FROM json_each(?1) AS j WHERE (j.value ->> 0, j.value ->> 1, j.value ->> 2) IN (SELECT scope_id, provider, sub FROM one_wallet_unchecked)')
-    .bind(JSON.stringify(rows.map((r) => [r.scope_id, r.provider, r.sub])))
-    .all<{ i: number }>();
-  const listed = new Set(results.map((r) => r.i));
+  const found = await settle(
+    env.DB.prepare('SELECT j.key AS i FROM json_each(?1) AS j WHERE (j.value ->> 0, j.value ->> 1, j.value ->> 2) IN (SELECT scope_id, provider, sub FROM one_wallet_unchecked)')
+      .bind(JSON.stringify(rows.map((r) => [r.scope_id, r.provider, r.sub])))
+      .all<{ i: number }>(),
+  );
+  if (!found.ok) return rows;
+  const listed = new Set(found.value.results.map((r) => r.i));
   return rows.filter((_, i) => !listed.has(i));
 }
 
@@ -160,6 +171,8 @@ async function alerts(env: Env, at: number, row: { state: OneWalletState; change
   }
   // Only once it had been on: before that, off is where every env starts.
   if (row.state === 'off' && row.ready_at !== null && at - row.changed_at > OFF_ALERT_MS) await raise('off', now, { hours: Math.floor((at - row.changed_at) / HOUR_MS) });
+  const closed = at - row.changed_at;
+  if (row.state === 'closing' && closed > (row.ready_at === null ? CLOSING_FIRST_ALERT_MS : CLOSING_ALERT_MS)) await raise('closing', now, { minutes: Math.floor(closed / 60_000) });
   // The hour that ended and the one that runs: what is over the line already isn't left for the next run.
   const { results } = await env.DB.prepare("SELECT hour_ms, metric, SUM(count) AS n FROM one_wallet_hours WHERE hour_ms IN (?1, ?2) AND (metric = 'new' OR metric LIKE 'refused:%') GROUP BY hour_ms, metric")
     .bind(now - HOUR_MS, now)

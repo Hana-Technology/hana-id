@@ -3,7 +3,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { DatabaseSync as Sqlite } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CLOSING_WAIT_MS, COPY_PAGE, type OneWalletDeps, READY_AFTER_MS, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from '../lib/admin-one-wallet.ts';
+import { CLOSING_WAIT_MS, COPY_PAGE, OLD_SERVER_MS, type OneWalletDeps, READY_AFTER_MS, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from '../lib/admin-one-wallet.ts';
 import { createAppWrite } from '../lib/admin-sql.ts';
 import { newHotDb, seedHotApp } from './hot-db.ts';
 
@@ -37,6 +37,7 @@ function run(db: DatabaseSync, statement: string): Record<string, unknown>[] {
 const deps = (o: Partial<OneWalletDeps> = {}): OneWalletDeps => ({
   api: async (s) => run(api, s),
   issuer: async (s) => run(issuer, s),
+  signerConfig: async () => ({ unrecorded_wallets: false }),
   now: () => clock,
   wait: async (ms) => {
     waits.push(ms);
@@ -117,6 +118,76 @@ describe('on', () => {
     expect(state()).toEqual({ state: 'on', ready_at: clock });
     expect(changes().slice(1)).toEqual(['on report>closing cli:tester because', 'on closing>on cli:tester because']);
     expect(await oneWalletOn(M, YES, deps())).toBe(false);
+  });
+
+  describe('the wallet directory', () => {
+    const person = (n: number, o: { at?: number; provider?: string; sub?: string | null; status?: string; effective?: number | null } = {}): void => {
+      const id = String(n).padStart(4, '0');
+      api.prepare('INSERT INTO end_users (user_id, token_sub, support_code, scope_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, 1, 1)').run(`hu_${id.padStart(26, '0')}`, `u1_${id.padStart(22, '0')}`, id.padStart(8, '0'), 's1');
+      api.prepare('INSERT INTO end_user_identities (scope_id, identity_key, user_id, provider, sub, role, status, effective_at, first_seen_at, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)').run('s1', id.padStart(64, '0'), `hu_${id.padStart(26, '0')}`, o.provider ?? 'google', o.sub === undefined ? `person${id}` : o.sub, 'root', o.status ?? 'active', o.effective ?? null, o.at ?? 1000 + n);
+    };
+    /** As the hourly job leaves its place after the row of person `n`. */
+    const sentUpTo = (n: number): void => {
+      const r = api.prepare('SELECT scope_id, identity_key, MAX(first_seen_at, COALESCE(effective_at, 0)) AS at FROM end_user_identities WHERE identity_key = ?').get(String(n).padStart(64, '0')) as { scope_id: string; identity_key: string; at: number };
+      api.prepare('INSERT INTO one_wallet_import (id, scope_id, identity_key, row_at) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET identity_key = excluded.identity_key, row_at = excluded.row_at').run(r.scope_id, r.identity_key, r.at);
+    };
+
+    it('while older sign-ins are not all sent, the first on is refused, however long it was on report', async () => {
+      for (let n = 0; n < 1500; n++) person(n);
+      await oneWalletReport(M, YES, deps());
+      clock += READY_AFTER_MS;
+      await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/Too early: 1500 older sign-in\(s\)/u);
+      sentUpTo(999);
+      await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/Too early: 500 older/u);
+      sentUpTo(1498);
+      await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/Too early: 1 older/u);
+      expect([state().state, changes()]).toEqual(['report', ['report off>report cli:tester because']]);
+      expect(out.join('\n')).not.toContain('person0');
+      sentUpTo(1499);
+      expect(await oneWalletOn(M, YES, deps())).toBe(true);
+    });
+
+    it('a sign-in an old server let through in the first minutes counts too; later ones, which are marked, and rows nobody can send don’t', async () => {
+      await oneWalletReport(M, YES, deps());
+      person(1, { at: START + OLD_SERVER_MS });
+      person(2, { sub: null });
+      person(3, { provider: 'passkey', sub: 'f'.repeat(64) });
+      person(4, { status: 'unlinked' });
+      clock += READY_AFTER_MS;
+      person(5, { at: START + OLD_SERVER_MS - 1 });
+      await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/Too early: 1 older/u);
+      await oneWalletStatus(M, 'local D1', deps());
+      expect(out.join('\n')).toContain('not yet sent to the email service: 2; 1 of them must go before one-wallet:on');
+      sentUpTo(5);
+      expect(await oneWalletOn(M, YES, deps())).toBe(true);
+    });
+
+    it('after a reset everything has to go again; after an outage on off, nothing does', async () => {
+      person(1);
+      sentUpTo(1);
+      await oneWalletReport(M, YES, deps());
+      clock += READY_AFTER_MS;
+      await oneWalletOn(M, YES, deps());
+      person(2, { at: clock });
+      await oneWalletOff(M, YES, deps());
+      expect(await oneWalletOn(M, YES, deps())).toBe(true);
+      await oneWalletReset(M, YES, deps());
+      clock += READY_AFTER_MS;
+      await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/Too early: 2 older/u);
+    });
+  });
+
+  it('the contract must have recorded every wallet: refused otherwise, and when NEAR can’t say, each time', async () => {
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    for (const config of [{ unrecorded_wallets: true }, {}, null, { unrecorded_wallets: 'false' }]) {
+      await expect(oneWalletOn(M, YES, deps({ signerConfig: async () => config }))).rejects.toThrow(/unrecorded wallets/u);
+    }
+    await expect(oneWalletOn(M, YES, deps({ signerConfig: () => Promise.reject(new Error('https://rpc.example/key')) }))).rejects.toThrow(/^The contract’s get_config can’t be read on NEAR/u);
+    expect(state().state).toBe('report');
+    await oneWalletOn(M, YES, deps());
+    await oneWalletOff(M, YES, deps());
+    await expect(oneWalletOn(M, YES, deps({ signerConfig: async () => ({ unrecorded_wallets: true }) }))).rejects.toThrow(/unrecorded wallets/u);
   });
 
   it('time spent on off in between starts the 70 minutes again', async () => {

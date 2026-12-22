@@ -231,6 +231,33 @@ describe('while the check decides (`on`)', () => {
     expect(s.issuer.checks[0]!.noGoogleHere).toBe(true);
     expect(s.near.sent[0]!.args).not.toHaveProperty('noGoogleHere');
   });
+
+  it('`noGoogleHere` goes with an email token in either place: a Google sign-in with its email link gets past `google_unknown` with it', async () => {
+    const s = await setup();
+    s.near.identities.set(`email#${s.email}`, { status: 'own', opened: true });
+    s.issuer.onCheck = (b) => (b.noGoogleHere ? { v: 1, result: 'open', marked: true, how: 'joined' } : { v: 1, result: 'refused', reason: 'google_unknown' });
+    const body = await linkedBody(s, 1);
+    expect(await answered(await login(s, body))).toEqual([409, 'google_wallet_unknown']);
+    expect((await login(s, { ...body, noGoogleHere: true })).status).toBe(200);
+    expect(s.near.sent).toHaveLength(1);
+    expect(s.near.sent[0]!.args).not.toHaveProperty('noGoogleHere');
+  });
+
+  it('the issuer is told each token’s own end, to the second: a mark that ended too early would let the other sign-in in', async () => {
+    const s = await setup();
+    s.near.identities.set(`email#${s.email}`, { status: 'own', opened: true });
+    const body = await linkedBody(s, 1);
+    const exp = (payload: string): number => (JSON.parse(atob(payload.replace(/-/gu, '+').replace(/_/gu, '/'))) as { exp: number }).exp;
+    const ends = [exp((body.jwt as string).split('.')[1]!) * 1000, exp((JSON.parse(body.linkJwt as string) as { payload: string }).payload) * 1000];
+    expect((await login(s, body)).status).toBe(200);
+    expect(s.issuer.checks[0]!.marks.map((m) => m.tokenEndMs)).toEqual(ends);
+    // The same at off, where the list says it.
+    await setSwitch('off');
+    const other = await setup();
+    const alone = await emailBody(other);
+    expect((await login(other, alone)).status).toBe(200);
+    expect((await listed(other.app.scope))[0]!.token_end_ms).toBe(exp((JSON.parse(alone.jwt as string) as { payload: string }).payload) * 1000);
+  });
 });
 
 describe('how an attempt ends (what the issuer is told)', () => {
@@ -378,10 +405,11 @@ describe('two copies of one request, and a switch that moves', () => {
   it('both sign-ins of a login are listed, or neither', async () => {
     const s = await setup();
     await setSwitch('off');
-    const both = { signIns: [{ provider: 'google', sub: s.google, tokenEndMs: 5 }, { provider: 'email', sub: s.email, tokenEndMs: 6 }] as NewWalletAsk['signIns'] };
+    const end = Date.now() + 3_600_000;
+    const both = { signIns: [{ provider: 'google', sub: s.google, tokenEndMs: end }, { provider: 'email', sub: s.email, tokenEndMs: end + 1 }] as NewWalletAsk['signIns'] };
     const a = attempt(s, { state: 'off' }, both);
     expect(await a.verdict).toEqual({ open: true, how: 'listed' });
-    expect(await listed(s.app.scope)).toEqual([{ provider: 'email', sub: s.email, token_end_ms: 6, copied_at: null }, { provider: 'google', sub: s.google, token_end_ms: 5, copied_at: null }]);
+    expect(await listed(s.app.scope)).toEqual([{ provider: 'email', sub: s.email, token_end_ms: end + 1, copied_at: null }, { provider: 'google', sub: s.google, token_end_ms: end, copied_at: null }]);
     a.abandon();
     await a.settled();
     expect(await listed(s.app.scope)).toEqual([]);
@@ -560,6 +588,18 @@ describe('a sign-in that carries a link', () => {
       expect(await answered(await login(s, await linkedBody(s, 1))), state).toEqual([403, 'login_method_disabled']);
     }
     expect(s.near.sent).toHaveLength(1);
+  });
+
+  it('… and only to join the wallet the address already has: never to add an email sign-in to a Google wallet', async () => {
+    const s = await setup('google');
+    // Neither has a wallet: the email sign-in would join the Google one's new wallet.
+    expect(await answered(await login(s, await linkedBody(s, 2)))).toEqual([403, 'login_method_disabled']);
+    s.near.identities.set(`google#${s.google}`, { status: 'own', opened: true });
+    for (const immediate of [true, false]) expect(await answered(await login(s, await linkedBody(s, 2, immediate)))).toEqual([403, 'login_method_disabled']);
+    expect([s.issuer.checks, s.near.sent]).toEqual([[], []]);
+    // With email on, the same link is an ordinary one.
+    await setLoginMethods(s.app.id, 'google,email');
+    expect((await login(s, await linkedBody(s, 2))).status).toBe(200);
   });
 });
 

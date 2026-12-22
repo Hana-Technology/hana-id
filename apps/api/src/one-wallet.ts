@@ -7,7 +7,7 @@
 //
 // The rules this file keeps:
 // - No certain "yes" means nothing is sent: no binding, no answer in time, an answer we can't read, a failed read of
-//   the switch. A person who already has a wallet here is never asked about and never waits for any of it.
+//   the switch. A login without a link whose wallet the chain shows is never asked about and never waits for any of it.
 // - A mark is taken back only by the attempt that wrote it, and only when that attempt certainly sent nothing. In any
 //   other case it stays until its sign-in can no longer open a wallet; the cost is that the person's OTHER sign-in waits.
 // - The clean-up runs after the check has answered, however late: taken back before the issuer had written it, the

@@ -589,6 +589,7 @@ async function main(): Promise<void> {
       const deps: OneWalletDeps = {
         api: (statement) => apiPrivateD1Execute(m, statement, { remote }),
         issuer: m.emailIssuer ? (statement) => issuerD1Execute(m, statement, { remote }) : null,
+        signerConfig: () => new NearRpc(m.rpc).view<unknown>(m.signer, 'get_config', {}),
         now: () => Date.now(),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         log: (line) => console.log(line),

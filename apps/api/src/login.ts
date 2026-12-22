@@ -17,7 +17,7 @@ import { GOOGLE_PROVIDER } from './issuer-keys.ts';
 import { inBackground, syncAfterLogin } from './directory/sync.ts';
 import { recordKeyExport } from './mainnet-demo.ts';
 import { getAccount, getIdentity } from './link-views.ts';
-import { type LoginToken, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
+import { type LoginToken, type LoginTokenResult, verifyLoginToken, warmGoogleKeys } from './login-token.ts';
 import { appLoginMethods } from './login-methods.ts';
 import { NewWalletAttempt, newWalletRefusal, opensWallet, readSwitch, signInToMark } from './one-wallet.ts';
 import { log } from './log.ts';
@@ -81,8 +81,8 @@ export interface LoginCall {
  * `link_immediate` with a passkey proof, and the session key signs no mode byte for one); it is relayed as `link_jwt`
  * alone. Without it (switch off, and Passport Home's route) a passkey login with `linkJwt` is refused as before.
  *
- * Two keys are for the check before a new wallet only (one-wallet.ts) and are never relayed: `noGoogleHere: true` (an
- * email sign-in whose person answered "No" to "Used Google here before?") and `ahead: true` (a Google sign-in the page
+ * Two keys are for the check before a new wallet only (one-wallet.ts) and are never relayed: `noGoogleHere: true` (its
+ * person answered "No" to "Used Google here before?"; only with an email token, as `jwt` or as `linkJwt`) and `ahead: true` (a Google sign-in the page
  * sent without waiting for `google-match`).
  */
 export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSessionMs?: number, signupBackups = false): Checked<LoginCall> {
@@ -114,7 +114,7 @@ export function toLogin(body: unknown, scopeId: string, now = Date.now(), maxSes
   // 'near' since D755, 'solana' since D1099, 'sui' since Sui phase 1 (an export page sends each only to an API whose
   // GET /v1/app lists it in `walletChains`).
   if (exportChain !== undefined && !(EXPORT_CHAINS as readonly unknown[]).includes(exportChain)) return { error: "exportChain must be 'stellar', 'evm', 'near', 'solana' or 'sui'" };
-  if (noGoogleHere !== undefined && !(noGoogleHere === true && isJsonForm(create.request.jwt))) return { error: 'noGoogleHere is true, with an email sign-in only' };
+  if (noGoogleHere !== undefined && !(noGoogleHere === true && (isJsonForm(create.request.jwt) || (typeof linkJwt === 'string' && isJsonForm(linkJwt))))) return { error: 'noGoogleHere is true, with an email token only' };
   if (ahead !== undefined && !(ahead === true && !isJsonForm(create.request.jwt) && !isPasskeyProofText(create.request.jwt))) return { error: 'ahead is true, with a Google sign-in only' };
   const link = linkJwt === undefined ? null : { link_jwt: linkJwt as string, link_immediate: linkImmediate === true };
   // A sign-up backup is relayed as `link_jwt` alone: the contract refuses a passkey proof with any `link_immediate`,
@@ -270,6 +270,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
   // wallet or a link needs it. A passkey without a link never does: it has no address to compare.
   const switchRead = !passkey || req.linkJwt !== null ? settle(readSwitch(env, app.scope_id)) : null;
   let link: LoginToken | null = null;
+  /** The refusal an app with email off would have given, while the check lets its email token through. */
+  let emailOff: Extract<LoginTokenResult, { ok: false }> | null = null;
   if (req.linkJwt !== null) {
     // An export window never links (it opens an existing path), and an automatic link comes only from the email
     // issuer. A passkey sign-up's backup (D1030) may be a Google token too: any issuer the scope lists, as the
@@ -282,7 +284,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // here. The scope's own email client, the link's rules and the contract still judge it below.
     if (!linked.ok && linked.code === 'login_method_disabled' && token.provider === GOOGLE_PROVIDER) {
       const read = await switchRead;
-      if (read?.ok && read.value.state === 'on') linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, anyLoginMethod: true, exec }));
+      if (read?.ok && read.value.state === 'on') {
+        emailOff = linked;
+        linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, anyLoginMethod: true, exec }));
+      }
     }
     if (!linked.ok) return loginTokenRefusal(ctx, linked);
     if (!passkey && !linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
@@ -383,6 +388,11 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
         return done(ctx, refusal.status, { error: refusal.error, code: refusal.code, ...(refusal.reason ? { reason: refusal.reason } : {}) });
       }
       linkedRoot = judged.root;
+      // The way in for an app with email off is for one case: a Google sign-in without a wallet joins the wallet its
+      // address already has. Any other link would add an email sign-in to a Google wallet, which such an app doesn't offer.
+      if (emailOff && linkedRoot.provider === token.provider && linkedRoot.sub === token.sub) {
+        return loginTokenRefusal(ctx, emailOff);
+      }
     }
     // 7–8. The app key: well-formed always; its pairing only behind BLS_PRECHECK (CPU-heavy, Workers Paid only).
     const keyProblem = appKeyProblem(req.pk1, req.pk2);

@@ -3266,24 +3266,28 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 
 | Command | What happens |
 |---|---|
-| `status` | the switch, its last changes, counts of today and 7 days, the list still to copy, how far the hourly job is. Reads only |
+| `status` | the switch, its last changes, counts of today and 7 days, the list still to copy, how many sign-ins the hourly job still has to send. Reads only |
 | `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused |
-| `on --reason "<why>"` | the check decides. Takes about a minute, in which new wallets are refused |
+| `on --reason "<why>"` | the check decides. Takes about a minute, in which new wallets are refused. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
 | `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
-| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again, and 70 minutes must pass before `on` |
+| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent |
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
 API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`.
 
-**Switching it on, the first time.**
+**Switching it on, the first time.** Not before the linking piece (1e of the plan: `/v1/link` checked too) is live: until
+then a sign-in added to a wallet leaves no mark, and the check could let that person open a second one. And only where the
+owner has accepted the contract's unrecorded wallets (`unrecorded_wallets` false, "Email login on sandbox-dev" step 7).
+Accepted isn't recorded: a wallet from before contract v3 that never signed in again stays invisible to the check.
 
 1. Deploy as usual (`deploy:all`): both migrations, the API, the pages, the issuer. The switch is `off`: everything as before,
    except that each new wallet's sign-in is written to a list.
 2. `one-wallet:report`. Marks are kept from now on, and the job at :31 sends the directory's older sign-ins.
-3. Wait at least **70 minutes** (`on` refuses earlier): the last sign-in sent by a server of the older build must have
-   ended. Read `status`: `would:no_address` should be near zero (it counts old pages that can't give Google's address),
+3. Wait until both are true (`on` refuses earlier): **70 minutes** have passed, so that the last sign-in sent by a server
+   of the older build has ended, and `status` says that **0** sign-ins "must go before one-wallet:on". The job sends up to
+   1,000 an hour. In `status`, `would:no_address` should be near zero (it counts old pages that can't give Google's address),
    and `would:has_wallet` says whom the check would have stopped.
 4. `one-wallet:on`. If it stops half-way, new wallets stay refused: run it again, it carries on.
 5. `one-wallet:complete` for scopes nobody has used. Scopes made from now on are complete by themselves.
@@ -3291,11 +3295,11 @@ API from before it runs on top unchanged. The email issuer needs its own 0007 (D
 A brand-new environment: steps 1 to 4 before its first app is made.
 
 **After a restore or a move of either database (the API's or the issuer's), or a new `EMAIL_SUB_KEY`:** `one-wallet:reset`
-before anybody signs in; when 70 minutes have passed and `status` shows the job has caught up, `one-wallet:on`. New wallets
-are refused meanwhile; people who have one notice nothing.
+before anybody signs in; when 70 minutes have passed and `status` says 0 "must go before one-wallet:on", `one-wallet:on`. New wallets
+and links are refused meanwhile; everybody else signs in as before.
 
 **Before an API rollback to a build without the check:** `one-wallet:reset`. That older API opens wallets nobody lists, so
-run `reset` **again** once the newer build is back, wait the 70 minutes, then `on`.
+run `reset` **again** once the newer build is back, then wait as after a restore, then `on`.
 
 **Alerts.** The job writes a `one_wallet` security event (emailed by the admin's feed; playbook `one-wallet-check`), one for
 each reason and hour, with counts and scopes only:
@@ -3305,6 +3309,7 @@ each reason and hour, with counts and scopes only:
 | `unavailable` | 10 or more new wallets in an hour got no answer from the check |
 | `no_answer` | no answer or no address from Google for 20 or more in an hour, and for over a tenth of those asked for |
 | `off` | the switch has been off for more than 2 hours, once it had ever been on; again each hour |
+| `closing` | new wallets have been refused for more than 10 minutes, or 2 hours before the first `on` and after a reset; again each hour |
 | `unmarked_wallet` | a wallet first seen while the check was on that it never saw |
 
 `unmarked_wallet` can also be a person whose wallet is older than the wallet directory, signing in for the first time since.

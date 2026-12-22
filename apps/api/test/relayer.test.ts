@@ -1217,6 +1217,30 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
     expect(res.ok === false && res.notSent).toBeFalsy();
   });
 
+  it('the second try fails before it is sent: never “nothing was sent”, the first one left', async () => {
+    const near = new NearMock();
+    near.install();
+    const stub = freshKeyStub();
+    let dropped = false;
+    near.onSendTx = (tx) => {
+      dropped = true;
+      // Used elsewhere, far past this object's reservation: the retry has to reserve again, and can't.
+      near.akNonce.set(tx.publicKey, tx.nonce + 10_000n);
+      return { error: { name: 'HANDLER_ERROR', cause: { name: 'TIMEOUT_ERROR' }, message: 'Timeout', data: 'TIMEOUT' } };
+    };
+    await runInDurableObject(stub, (_instance, state) => {
+      const sync = state.storage.sync.bind(state.storage);
+      vi.spyOn(state.storage, 'sync').mockImplementation(async () => {
+        if (dropped) throw new Error('storage failed');
+        await sync();
+      });
+    });
+    const res = (await stub.relay('session', 0, revokeCall(1))) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 502, code: 'near_unavailable' });
+    expect(near.rpcMethods.filter((m) => m === 'send_tx')).toHaveLength(1);
+    expect(res.ok === false && res.notSent).toBeFalsy();
+  });
+
   it('a failed write of the block after the send never turns the send into “nothing was sent”', async () => {
     const near = new NearMock();
     near.install();

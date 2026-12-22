@@ -5794,13 +5794,16 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   transaction out; a failed write in the relayer after its send, or giving up before a second try, never counts as that.
   The clean-up waits for the check's own answer and survives a caller that hangs up. `/v1/sessions`, an unused session
   at `/v1/derive` and Passport Home open no new wallet, in any state. An app with email off takes an email token only as
-  the link beside a Google session token, and only while the check decides; the scope's email client, the link's nonce
-  and the contract still judge it. No `sub`, address, mark id or token in a log, an alert or an error.
+  the link beside a Google session token, only while the check decides, and only when the Google sign-in joins the wallet
+  that address already has; the scope's email client, the link's nonce and the contract still judge it. `one-wallet:on`
+  is refused while a wallet could be invisible: the contract's `unrecorded_wallets` not false, or older sign-ins of the
+  directory not yet at the issuer. No `sub`, address, mark id or token in a log, an alert or an error.
   **Personal data:** `one_wallet_unchecked` holds sign-in pseudonyms (`sub`) of people who opened a wallet unchecked, 400
   days at most after they were handed over; the counts name apps and scopes only.
   **Limits accepted:** a wallet or a link made straight on the contract isn't checked (the hourly job raises
   `unmarked_wallet` for the first, once the directory has seen it); two wallets opened while the switch is off stay two;
-  a lost `wallet-result` or an unknown end keeps the person's other sign-in waiting until this one's token has ended.
+  a lost `wallet-result` or an unknown end keeps the person's other sign-in waiting until this one's token has ended; a
+  directory row whose `sub` was filled in after the job had passed it is never sent (D1231).
 - **Google's verified email stays off chain and off the partner page** (D25, D254, D270): the ID token that goes on
   chain is always from an openid-only request; the access token for the `email` scope rides in an encrypted
   follow-up slot to the vault, and goes only to the issuer's google-match (CORS `vaultOrigin`) or google-record,

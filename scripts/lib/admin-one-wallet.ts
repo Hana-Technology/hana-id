@@ -9,6 +9,11 @@
 //   one-wallet:complete --scope <id> --reason "<why>" [--yes]   every wallet ever opened in the scope is known
 //   one-wallet:reset    --reason "<why>" [--yes]         after a restore or move of either database
 //
+// What `on` asks for first. The contract's owner has accepted its unrecorded wallets (`unrecorded_wallets` is false):
+// until then NEAR may call an old wallet a new one. And, the first time and after a reset, the
+// hourly job has sent the wallet directory's older sign-ins to the email service: their wallets opened when nobody marked
+// them, so the check would not see them.
+//
 // How `on` leaves no gap: it first closes the door (`closing`: no new wallets), waits a minute so that every request
 // that still held the old state has ended, copies the sign-ins listed while nobody checked into the issuer's marks,
 // counts both sides, and only then turns the check on. Stopped anywhere, the door stays closed and the same command
@@ -17,6 +22,7 @@
 // The list and the marks name sign-ins by pseudonym (a Google account id, `e1.…`): both databases are read and written
 // through the private executor (lib/d1.ts), and no output or error here carries one.
 import type { Manifest } from '@hana-id/env';
+import { dueSignIns } from '../../apps/api/src/one-wallet-page.ts';
 import type { CliActor } from './admin-sql.ts';
 import { CliError } from './cli.ts';
 import { sql } from './sql.ts';
@@ -24,8 +30,10 @@ import { sql } from './sql.ts';
 export type OneWalletState = 'off' | 'report' | 'closing' | 'on';
 export type OneWalletCommand = 'status' | 'report' | 'on' | 'off' | 'complete' | 'reset';
 
-/** Before the first `on`, and after a reset: an hour from the last server of an older build, and ten minutes for that server to end. */
-export const READY_AFTER_MS = 70 * 60_000;
+/** How long a server of an older build may still run once the switch has left `off` or was reset. */
+export const OLD_SERVER_MS = 10 * 60_000;
+/** Before the first `on`, and after a reset: that, and the hour a sign-in token sent by such a server can still be used. */
+export const READY_AFTER_MS = OLD_SERVER_MS + 60 * 60_000;
 /** After closing the door: every request that read the old state has ended (the API reads a state older than 20 s again). */
 export const CLOSING_WAIT_MS = 60_000;
 /** List entries copied in one statement (well under D1's 100 KB). */
@@ -37,6 +45,8 @@ export interface OneWalletDeps {
   api: (statement: string) => Promise<Record<string, unknown>[]>;
   /** The same on the email issuer's D1; null in an env without an issuer. */
   issuer: ((statement: string) => Promise<Record<string, unknown>[]>) | null;
+  /** The contract's `get_config` from NEAR; throws when it can't be read. */
+  signerConfig: () => Promise<unknown>;
   now: () => number;
   wait: (ms: number) => Promise<void>;
   log: (line: string) => void;
@@ -55,7 +65,8 @@ export const ONE_WALLET_USAGE = `  one-wallet:status   the check before a new wa
   one-wallet:report --reason "<why>" [--yes]   new wallets are marked and what the check would refuse is counted;
                nobody is refused. Dry run without --yes (as every one-wallet command)
   one-wallet:on --reason "<why>" [--yes]   the check decides. Refused the first time, and after a reset, until the
-               switch has been on report or closing for 70 minutes. Takes about a minute: new wallets are refused
+               switch has been on report or closing for 70 minutes and the hourly job has sent the older sign-ins;
+               and always while the contract says unrecorded_wallets. Takes about a minute: new wallets are refused
                meanwhile. Stopped half-way: run it again
   one-wallet:off --reason "<why>" [--yes]   no check: for an outage only, with the Tech Lead's yes each time. Two
                wallets a person opens meanwhile can't be made one again
@@ -117,6 +128,13 @@ async function write(deps: OneWalletDeps, reason: string, c: Change): Promise<vo
   if (Number(rows.at(-1)?.written ?? 0) !== 1) throw new Error('The switch or what the command checked changed meanwhile: nothing was written. Look at one-wallet:status and run it again');
 }
 
+/** Sign-ins of the wallet directory older than `before` that the hourly job still has to send to the email service. */
+async function leftToSend(deps: OneWalletDeps, before: number): Promise<number> {
+  const place = (await deps.api('SELECT scope_id, identity_key, row_at FROM one_wallet_import WHERE id = 1'))[0];
+  const due = dueSignIns({ at: sql`${Number(place?.row_at ?? 0)}`, scopeId: sql`${String(place?.scope_id ?? '')}`, identityKey: sql`${String(place?.identity_key ?? '')}`, before: sql`${before}` });
+  return Number((await deps.api(`SELECT COUNT(*) AS n FROM (${due})`))[0]?.n ?? 0);
+}
+
 const waiting = async (deps: OneWalletDeps): Promise<number> => Number((await deps.api('SELECT COUNT(*) AS n FROM one_wallet_unchecked WHERE copied_at IS NULL'))[0]?.n ?? 0);
 
 export async function oneWalletStatus(m: Pick<Manifest, 'name'>, where: string, deps: OneWalletDeps): Promise<void> {
@@ -129,8 +147,8 @@ export async function oneWalletStatus(m: Pick<Manifest, 'name'>, where: string, 
   if (counts.length === 0) deps.log('    none');
   for (const c of counts) deps.log(`    ${c.metric}: ${c.today} / ${c.week}`);
   deps.log(`  sign-ins listed and not yet copied to the email service: ${await waiting(deps)}`);
-  const place = (await deps.api('SELECT pass_done_at FROM one_wallet_import WHERE id = 1'))[0];
-  deps.log(`  wallet directory sent to the email service up to: ${place ? at(Number(place.pass_done_at)) : 'nothing yet'}`);
+  const since = s.readyAt === null && s.state !== 'off' ? await markedSince(deps) : null;
+  deps.log(`  wallet directory sign-ins not yet sent to the email service: ${await leftToSend(deps, now)}${since === null ? '' : `; ${await leftToSend(deps, since + OLD_SERVER_MS)} of them must go before one-wallet:on`}`);
   deps.log(`  scopes with every wallet known: ${Number((await deps.api('SELECT COUNT(*) AS n FROM one_wallet_scopes'))[0]?.n ?? 0)}`);
   deps.log('  last changes:');
   const changes = await deps.api('SELECT at, action, from_state, to_state, scope_id, actor, reason FROM one_wallet_changes ORDER BY seq DESC LIMIT 5');
@@ -198,14 +216,24 @@ export async function oneWalletOn(m: Pick<Manifest, 'name'>, o: OneWalletOptions
   if (s.state === 'on') return (deps.log(`one wallet per person in ${m.name}: already on, nothing written`), false);
   if (!deps.issuer) throw new CliError(`envs/${m.name}.json has no emailIssuer: nobody could answer the check`);
   if (!(await has(deps.issuer, 'wallet_marks'))) throw new CliError('The email issuer’s database lacks migration 0007 (pnpm deploy:migrate <env>): its check has nowhere to write');
+  let config: unknown;
+  try {
+    config = await deps.signerConfig();
+  } catch {
+    throw new Error('The contract’s get_config can’t be read on NEAR: nothing was written. Try again');
+  }
+  if ((config as { unrecorded_wallets?: unknown } | null)?.unrecorded_wallets !== false) throw new CliError('The contract still has unrecorded wallets (get_config().unrecorded_wallets is not false): NEAR would call an old wallet a new one. Finish the migration first (docs/operations.md "One wallet per person")');
   if (s.readyAt === null) {
     if (s.state === 'off') throw new CliError('Before the first on, the switch must be on report for 70 minutes: run one-wallet:report first');
     const since = await markedSince(deps);
     const left = since === null ? READY_AFTER_MS : since + READY_AFTER_MS - deps.now();
     if (left > 0) throw new CliError(`Too early: the switch must have been on report or closing for 70 minutes, ${Math.ceil(left / 60_000)} more to go (sign-ins sent by a server of the build before it must have ended)`);
+    // What an old server let through until then is in the directory only. Later sign-ins are marked or listed.
+    const old = await leftToSend(deps, since! + OLD_SERVER_MS);
+    if (old > 0) throw new CliError(`Too early: ${old} older sign-in(s) of the wallet directory are not at the email service yet, and the check would not see their wallets. The hourly job sends up to 1000 at minute 31: follow it with one-wallet:status`);
   }
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → on, reason: ${o.reason}`;
-  deps.log(`${await waiting(deps)} listed sign-in(s) to copy to the email service. New wallets are refused for about a minute; people who have one notice nothing.`);
+  deps.log(`${await waiting(deps)} listed sign-in(s) to copy to the email service. New wallets and links are refused for about a minute; everybody else signs in as before.`);
   if (!mayWrite(line, o, deps)) return false;
   let closedAt = s.changedAt;
   if (s.state !== 'closing') {

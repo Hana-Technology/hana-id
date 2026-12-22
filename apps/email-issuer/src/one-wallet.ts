@@ -247,13 +247,15 @@ export async function walletCheck(deps: Deps, times: StepTimes | undefined, req:
 async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest, signal: AbortSignal): Promise<WalletCheckAnswer> {
   const db = deps.env.DB;
   const now = deps.now();
+  /** Nobody has to be asked "Used Google here before?": the person said "No", or no new wallet would open. */
+  let noQuestion = req.noGoogleHere;
   const batch = <T>(statements: D1PreparedStatement[], take: (r: D1Result[]) => T): Promise<T> => timed(times, 'marks', async () => take(await db.batch(statements)));
   const read = (): Promise<Snapshot> => batch(readStatements(db, req), (r) => snapshotOf(req, r, now));
   /** The write on the judged sets, with the marks that are over; passed only if every sign-in's own mark was written. */
   const write = async (sets: readonly string[], over: readonly string[]): Promise<{ passed: boolean; after: Snapshot }> => {
     const writes = req.marks.map((m, i) => {
       const base = [req.scopeId, m.sub, req.markId, now, sets[i]!, m.tokenEndMs] as const;
-      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, req.noGoogleHere ? 1 : 0, joinedGoogle(req));
+      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, noQuestion ? 1 : 0, joinedGoogle(req));
     });
     const drop = over.length > 0 ? [db.prepare(DROP_OVER).bind(req.scopeId, JSON.stringify(over), req.markId)] : [];
     const r = await batch([...writes, ...drop, ...readStatements(db, req)], (x) => x);
@@ -292,6 +294,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
     const others = state.seen.map((s) => othersOf(s, req.complete));
     let how: How = 'first';
     let over: string[] = [];
+    let intoOwn: boolean | null = null;
     if (others.some((o) => o.size > 0)) {
       if (judged++ >= 2) break;
       const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, calls, signal));
@@ -299,10 +302,19 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
       if (verdict.kind === 'refused') return verdict.waiting ? { ...verdict.answer, ...(await firstTimeBlocked(deps, times, req.scopeId, verdict.waiting)) } : verdict.answer;
       how = verdict.how;
       over = verdict.over;
+      intoOwn = verdict.intoOwn;
     }
-    // Nothing stands against the email sign-in itself, but a Google wallet here has no known address: ask the person.
-    const asks = (s: Snapshot): boolean => s.noAddress && !req.noGoogleHere && req.marks.some((m) => m.provider === 'email');
-    if (asks(state)) return refused('google_unknown');
+    // Nothing stands against the email sign-in itself, but a Google wallet here has no known address: ask the person,
+    // unless this login goes into the wallet that very email sign-in already has. No new one opens then, whatever the
+    // other Google wallet is.
+    if (state.noAddress && !noQuestion && req.marks.some((m) => m.provider === 'email')) {
+      if (joinsItsEmail(req)) {
+        intoOwn ??= await timed(times, 'identities', () => readIntoOwn(deps, req, calls, signal));
+        if (intoOwn === null) return refused('unavailable');
+      }
+      if (!intoOwn) return refused('google_unknown');
+      noQuestion = true;
+    }
     if (signal.aborted) break;
     const { passed, after } = await write(state.seen.map((s) => s.set), over);
     if (passed) {
@@ -349,7 +361,7 @@ async function firstTimeBlocked(deps: Deps, times: StepTimes | undefined, scopeI
 
 type Verdict =
   | { kind: 'refused'; answer: WalletCheckAnswer; waiting?: string[] }
-  | { kind: 'pass'; how: How; over: string[] }
+  | { kind: 'pass'; how: How; over: string[]; intoOwn: boolean }
   /** The sign-in itself has its wallet already: nothing new is opened. */
   | { kind: 'known' };
 
@@ -360,6 +372,30 @@ const splitSignIn = (s: string): SignIn => {
   const i = s.indexOf(':');
   return { provider: s.slice(0, i) as Provider, sub: s.slice(i + 1) };
 };
+
+/** The login joins the account of its own email sign-in. */
+const joinsItsEmail = (req: WalletCheckRequest): boolean => req.joins?.provider === 'email' && req.marks.some((m) => signInOf(m) === signInOf(req.joins!));
+
+/**
+ * NEAR shows that a sign-in has a wallet of its own, which it keeps for good. A mark is not enough: it also says "has a
+ * wallet" of a sign-in that only reached another one's and was removed from it since.
+ */
+const hasOwnWallet = (i: Side['identity']): boolean => i.status === 'own' && i.opened;
+
+/** Whether the login goes into the wallet its email sign-in has, read on both providers; null: no certain answer. */
+async function readIntoOwn(deps: Deps, req: WalletCheckRequest, calls: { left: number }, signal: AbortSignal): Promise<boolean | null> {
+  const { provider, sub } = req.joins!;
+  calls.left -= standingsCalls(1, false);
+  if (calls.left < 0) return null;
+  try {
+    const { standings } = await deps.chain.standingsOnBoth(req.scopeId, [{ provider, sub }], { atBlock: false, signal });
+    const identity = (standings[0] as Standing).identity;
+    return identity.key === toHex(identityKey(req.scopeId, provider, sub)) ? hasOwnWallet(identity) : null;
+  } catch (err) {
+    if (err instanceof ChainUnavailable) return null;
+    throw err;
+  }
+}
 
 async function judgeOthers(deps: Deps, req: WalletCheckRequest, others: readonly Map<string, Mark[]>[], calls: { left: number }, signal: AbortSignal): Promise<Verdict> {
   const now = deps.now();
@@ -430,7 +466,7 @@ async function judgeOnce(
   const how = (['joined', 'anyway', 'replaced'] as const).find((h) => having(h).length > 0) ?? 'first';
   // The marks of a sign-in with an account record stay, though they are over: where a wallet may have no mark, such a
   // record without one is never a certain answer, so dropping them would refuse this person's next attempt for good.
-  return { kind: 'pass', how, over: having('replaced').flatMap((f) => (f.record ? [] : f.marks.filter((x) => !x.hasWallet).map((x) => x.key))) };
+  return { kind: 'pass', how, over: having('replaced').flatMap((f) => (f.record ? [] : f.marks.filter((x) => !x.hasWallet).map((x) => x.key))), intoOwn: joinsItsEmail(req) && hasOwnWallet(sides.get(signInOf(req.joins!))!.identity) };
 }
 
 function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: string | null; inRequest: boolean; finalMs: number | null; now: number; scopeId: string; judged: () => Judgement }): One {

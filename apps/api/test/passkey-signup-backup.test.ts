@@ -497,6 +497,37 @@ describe('a sign-up with a backup and the check before a new wallet (src/one-wal
     expect((await first.hit([{ name: 'hour', windowMs: HOUR, max: 1 }], now)).ok).toBe(true);
   });
 
+  it('an email backup asked about Google passes with `noGoogleHere`; a Google backup never carries it', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    const issuer = new FakeIssuer();
+    issuer.onCheck = (b) => (b.noGoogleHere ? { v: 1, result: 'open', marked: true, how: 'first' } : { v: 1, result: 'refused', reason: 'google_unknown' });
+    const { body } = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('asked') });
+    const send = async (b: unknown): Promise<[number, unknown]> => {
+      const res = await login(app, b, { bindings: { ...ON, ...issuer.bindings } });
+      return [res.status, (await json(res)).code];
+    };
+    expect(await send(body)).toEqual([409, 'google_wallet_unknown']);
+    expect((await send({ ...body, noGoogleHere: true }))[0]).toBe(200);
+    expect(near.sent).toHaveLength(1);
+    const google = await signupBody(app, aud, es256Passkey());
+    expect(await send({ ...google.body, noGoogleHere: true })).toEqual([400, 'bad_request']);
+  });
+
+  it('an app with email off: no email backup beside a passkey, also while the check decides', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    await setLoginMethods(app.id, 'google,passkey');
+    const issuer = new FakeIssuer();
+    const { body } = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('emailoff') });
+    const res = await login(app, body, { bindings: { ...ON, ...issuer.bindings } });
+    expect([res.status, (await json(res)).code]).toEqual([403, 'login_method_disabled']);
+    // Refused as an email token, before anything of the link is judged.
+    const other = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('emailoff'), nonce: 'another' });
+    expect((await refusal(await login(app, other.body, { bindings: { ...ON, ...issuer.bindings } }))).slice(0, 2)).toEqual([403, 'login_method_disabled']);
+    expect([issuer.checks, near.sent]).toEqual([[], []]);
+  });
+
   it('off: listed before it is sent, under the backup’s name', async () => {
     const { app, aud, near } = await setup();
     const { body, sub } = await signupBody(app, aud, es256Passkey());

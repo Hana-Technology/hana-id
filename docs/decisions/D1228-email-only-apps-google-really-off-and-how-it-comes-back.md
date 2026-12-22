@@ -19,7 +19,8 @@
      a safety action (a misused client). The owner is warned and may go on: "People who use Google to sign in will be
      locked out. Turning it back on can take 24 hours." The sign-in settings keep refusing. Where nothing would be left
      to sign in with, the warning is "This stops all sign-in, email too." instead: the owner sees the one that is true,
-     never both.
+     never both. An app that lists Google and loses it doesn't open, with email on too, so this second one is what the
+     owner of a single app sees.
   8. Apps that share a wallet change their sign-in methods together, accepted for the pilot. The emergency stop for one
      of them is suspending it. The mail about email turned on says so, only for such an app: "Several of your apps share
      this wallet: to stop email sign-in, suspend the app or ask Journear."

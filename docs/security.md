@@ -8123,8 +8123,9 @@ each): the window shows no slot and calls nothing for it, `gen-envs` writes no `
 is not in `@hana-id/core`'s published build, and a test fails if anything but its tests, the probe script, the
 window's preview code, the build's env check and their tests imports it, or if the API's config generator and
 deploy:env's pre-flight take anything from it but the pinned Permit2 table. The only other way to send anything is a
-person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which sends zero-value
-calls from the burn address `0x…dEaD` to itself (one with no fee, one paying the base fee) and nothing else.
+person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which only
+simulates: calls from the burn address `0x…dEaD`, at most 1 wei moved in the simulation, and the public chain reads
+`operations.md` lists; nothing is signed or sent.
 
 What the engine guarantees (each a test in `packages/core/test/evm-preview/` or the anvil lane):
 - **An estimate is never exact, and never makes anything safer.** Its rows are their own type
@@ -8191,7 +8192,15 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   gas limit and a fresh random `prevRandao`; the reader checks each from inside the EVM before and after the call, so
   a provider that ignores an override is refused (a fixture per zero-value test on anvil shows the drain).
   `BLOBBASEFEE` can't be overridden (anvil refuses it): it is checked non-zero and the same in both reads, not
-  against the real next block's. The user as the base block's fee recipient is refused (their tip would come back as
+  against the real next block's. **SLOTNUM** (the slot number, EIP-7843; on Sepolia since the Glamsterdam upgrade of
+  2026-10-06, on no other chain the preview or its probe runs on) has no override every client takes either, and the reader
+  doesn't ask for it (the opcode fails on a chain without it): on Sepolia the engine requires the simulated block's `slotNumber`
+  to be the base block's + 1 wherever both blocks carry one (`measure.ts`), which refuses a node that left it at zero or
+  stale but is the provider's report, not proof of what a contract read; the probe reads the opcode itself, in a
+  simulated block, and fails on anything but the base block's + 1 (`operations.md`). + 1 is exact with missed slots too:
+  a block's time is its slot's, and the simulated block is 12 s on. Left open: a provider whose EVM reads
+  another slot than its block says, after its probe run; and, on the day a chain upgrades, a run on the last block
+  before it (that block has no slot number, so nothing is compared: about one slot long). The user as the base block's fee recipient is refused (their tip would come back as
   a false coin row). On an Arbitrum chain (D1107; Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
   constant 1 (checked to be 1), the fee recipient is always the sequencer (Nitro charges the L1 data fee only for it;
   checked by COINBASE), the base block's hash and number come from ArbSys (`arbBlockHash`, `arbBlockNumber()` = N + 1,

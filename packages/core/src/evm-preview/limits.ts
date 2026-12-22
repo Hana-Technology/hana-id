@@ -93,6 +93,12 @@ export function chargedGas(family: ChainFamily, used: bigint, gasLimit: bigint):
   return family === 'sonic' ? used + (gasLimit - used) / SONIC_UNUSED_GAS_DIVISOR : used;
 }
 
+/**
+ * Ethereum's slot, in seconds. Where the simulated block is one slot after the base block, its slot number (EIP-7843) is
+ * the base block's + 1, missed slots or not: each block's time is its slot's.
+ */
+export const ETHEREUM_SLOT_SECONDS = 12;
+
 /** A chain the engine may run on: its block time, the most gas one transaction may ask for there, its family. */
 export interface PreviewChain {
   /** The chain's block time: the simulated block's timestamp is the base block's plus this. */

@@ -19,7 +19,7 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
-import { chargedGas } from './limits.ts';
+import { chargedGas, ETHEREUM_SLOT_SECONDS } from './limits.ts';
 import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -178,6 +178,14 @@ export function readRound(
   const b = simulatedBlock(plan);
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
+  }
+  // SLOTNUM (EIP-7843) can't be overridden, and the shared reader can't ask for it (it would fail on a chain without it).
+  // Where both blocks carry a slot number, the simulated one must be the next slot's: a node that left it at zero or at
+  // the base block's is refused. This is the block the provider returned, not proof of what a contract read; the provider
+  // probe reads the opcode itself. Without the field on either block, nothing is checked.
+  const slot = plan.base.slotNumber;
+  if (plan.family === 'ethereum' && plan.blockSeconds === ETHEREUM_SLOT_SECONDS && slot !== undefined && sim.slotNumber !== undefined && sim.slotNumber !== slot + 1n) {
+    malformed('simulated slot number');
   }
   const [first, user, last] = sim.calls;
   if (!first || !user || !last) return malformed('calls');

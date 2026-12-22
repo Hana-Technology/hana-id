@@ -5480,7 +5480,13 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 - **Waiting for the same account** (D1234): Google and email of one address may be added to one wallet on the same day, and
   an account without a wallet opens it while its added sign-in still waits. It passes (`joined`) only when no login of the
   waiting sign-in can be under way. Its only mark is the link's own if both final blocks are later than that mark and
-  still show it waiting; with more marks, every token must have ended, as the blocks say. Otherwise `in_use`.
+  still show it waiting (later: by 5 seconds or more, for the clocks); with more marks, every token must have ended, as the blocks say. Otherwise `in_use`.
+- **Active members** (D1234): a sign-in removed a second ago still looks like one in the final block. So the other sign-in, an
+  active member of the account being joined or of one this sign-in was removed from, passes only if it has no mark or a block
+  5 seconds later than its newest one still shows it there; otherwise `in_use`. The asking sign-in itself: with a wallet of its
+  own, `known`. A member: `unavailable` when the API did read NEAR (the two blocks differ, for a second or two); with
+  `unread`, the usual judgement and a mark, `unavailable` for whatever stands against it, and never `google_unknown` from
+  that judgement.
 - **At most 42 NEAR calls** a check: two providers, two calls per sign-in, one more each for the block. A second
   judgement that wouldn't fit isn't started: `unavailable`.
 - **`complete`** is the API's word that every wallet of the scope has a mark. Without it, every sign-in known at the

@@ -35,6 +35,12 @@ export const MAX_OTHERS = 8;
  * before them, with no certain answer. Its NEAR calls are the only outside calls it makes, and none is made twice.
  */
 export const MAX_NEAR_CALLS = 42;
+/**
+ * A final block is taken as later than a mark only from this far on: the mark has this Worker's time, the block its
+ * producer's. A clock that is behind by less than this can't make a mark look older than it is; one that is ahead only
+ * makes a person wait longer.
+ */
+export const CLOCK_MARGIN_MS = 5000;
 /** A mark whose result is still unknown after this counts as "NEAR never told us". */
 const UNKNOWN_AFTER_MS = 2 * 60_000;
 
@@ -261,10 +267,10 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   const batch = <T>(statements: D1PreparedStatement[], take: (r: D1Result[]) => T): Promise<T> => timed(times, 'marks', async () => take(await db.batch(statements)));
   const read = (): Promise<Snapshot> => batch(readStatements(db, req), (r) => snapshotOf(req, r, now));
   /** The write on the judged sets, with the marks that are over; passed only if every sign-in's own mark was written. */
-  const write = async (sets: readonly string[], over: readonly string[]): Promise<{ passed: boolean; after: Snapshot }> => {
+  const write = async (sets: readonly string[], over: readonly string[], unasked: boolean): Promise<{ passed: boolean; after: Snapshot }> => {
     const writes = req.marks.map((m, i) => {
       const base = [req.scopeId, m.sub, req.markId, now, sets[i]!, m.tokenEndMs] as const;
-      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, noQuestion ? 1 : 0, joinedGoogle(req));
+      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, unasked ? 1 : 0, joinedGoogle(req));
     });
     const drop = over.length > 0 ? [db.prepare(DROP_OVER).bind(req.scopeId, JSON.stringify(over), req.markId)] : [];
     const r = await batch([...writes, ...drop, ...readStatements(db, req)], (x) => x);
@@ -285,7 +291,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   // The usual new person, in a scope where every wallet has a mark: one write, nothing read on NEAR.
   let state: Snapshot;
   if (req.complete && !req.joins) {
-    const first = await write(req.marks.map(() => ''), []);
+    const first = await write(req.marks.map(() => ''), [], noQuestion);
     if (first.passed) return open('first');
     state = first.after;
   } else {
@@ -305,6 +311,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
     let how: How = 'first';
     let over: string[] = [];
     let intoOwn: boolean | null = null;
+    let member = false;
     if (others.some((o) => o.size > 0)) {
       if (judged++ >= 2) break;
       const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, calls, signal));
@@ -313,11 +320,14 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
       how = verdict.how;
       over = verdict.over;
       intoOwn = verdict.intoOwn;
+      member = verdict.member;
     }
     // Nothing stands against the email sign-in itself, but a Google wallet here has no known address: ask the person,
     // unless this login goes into the wallet that very email sign-in already has. No new one opens then, whatever the
-    // other Google wallet is.
-    if (state.noAddress && !noQuestion && req.marks.some((m) => m.provider === 'email')) {
+    // other Google wallet is. Nor is an active member asked, whom the API couldn't read: that is a wallet's owner. One
+    // removed in the last second or two would open a new wallet unasked; WRITE_KNOWN accepts the same of a removed
+    // sign-in at any time. Only for this judgement: unlike a wallet of its own, a membership can end before the next.
+    if (state.noAddress && !noQuestion && !member && req.marks.some((m) => m.provider === 'email')) {
       if (joinsItsEmail(req)) {
         intoOwn ??= await timed(times, 'identities', () => readIntoOwn(deps, req, calls, signal));
         if (intoOwn === null) return refused('unavailable');
@@ -326,7 +336,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
       noQuestion = true;
     }
     if (signal.aborted) break;
-    const { passed, after } = await write(state.seen.map((s) => s.set), over);
+    const { passed, after } = await write(state.seen.map((s) => s.set), over, noQuestion || member);
     if (passed) {
       // A sign-in that appeared at the address since NEAR was read, in a scope where it may have a wallet without a mark.
       const missed = !req.complete && after.seen.some((s, i) => s.known.some((k) => !others[i]!.has(k)));
@@ -371,7 +381,7 @@ async function firstTimeBlocked(deps: Deps, times: StepTimes | undefined, scopeI
 
 type Verdict =
   | { kind: 'refused'; answer: WalletCheckAnswer; waiting?: string[] }
-  | { kind: 'pass'; how: How; over: string[]; intoOwn: boolean }
+  | { kind: 'pass'; how: How; over: string[]; intoOwn: boolean; member: boolean }
   /** The sign-in itself has its wallet already: nothing new is opened. */
   | { kind: 'known' };
 
@@ -450,7 +460,13 @@ async function judgeOnce(
     if (s.identity.status !== 'own' && !s.identity.root) throw new ChainUnavailable('get_identity: a member without a root');
     sides.set(name, { sub: who.sub, identity: s.identity, account: s.account });
   });
-  if (req.marks.length === 1 && !req.joins && reaches(sides.get(signInOf(req.marks[0]!))!.identity)) return { kind: 'known' };
+  // A wallet of its own is for good. A member of an account may have been removed from it a second ago, which the final
+  // block doesn't show yet, and then opens a new wallet. The API asks about a member only then, or when it couldn't read
+  // NEAR: so if it did read it, the two differ, and there is no certain answer for a second or two.
+  const alone = req.marks.length === 1 && !req.joins ? sides.get(signInOf(req.marks[0]!))!.identity : null;
+  if (alone && hasOwnWallet(alone)) return { kind: 'known' };
+  const member = alone?.status === 'member';
+  if (member && !req.unread) return { kind: 'refused', answer: refused('unavailable') };
 
   const joinsKey = req.joins ? toHex(identityKey(req.scopeId, req.joins.provider, req.joins.sub)) : null;
   const found: { one: One; name: string; marks: Mark[]; passkey: boolean; record: boolean }[] = [];
@@ -467,6 +483,8 @@ async function judgeOnce(
   const having = (one: One) => found.filter((f) => f.one === one);
   const methodOf = (name: string): Provider => splitSignIn(name).provider;
   if (having('unavailable').length > 0) return { kind: 'refused', answer: refused('unavailable') };
+  // Whatever stands against a member whom the API couldn't read is no reason to send its owner to another wallet.
+  if (member && having('link_pending').length + having('has_wallet').length + having('in_use').length > 0) return { kind: 'refused', answer: refused('unavailable') };
   if (having('link_pending').length > 0) return { kind: 'refused', answer: refused('link_pending') };
   const [wallet] = having('has_wallet');
   if (wallet) return { kind: 'refused', answer: refused('has_wallet', { method: methodOf(wallet.name), ...(wallet.passkey ? { root: 'passkey' } : {}) }) };
@@ -476,7 +494,13 @@ async function judgeOnce(
   const how = (['joined', 'anyway', 'replaced'] as const).find((h) => having(h).length > 0) ?? 'first';
   // The marks of a sign-in with an account record stay, though they are over: where a wallet may have no mark, such a
   // record without one is never a certain answer, so dropping them would refuse this person's next attempt for good.
-  return { kind: 'pass', how, over: having('replaced').flatMap((f) => (f.record ? [] : f.marks.filter((x) => !x.hasWallet).map((x) => x.key))), intoOwn: joinsItsEmail(req) && hasOwnWallet(sides.get(signInOf(req.joins!))!.identity) };
+  return {
+    kind: 'pass',
+    how,
+    over: having('replaced').flatMap((f) => (f.record ? [] : f.marks.filter((x) => !x.hasWallet).map((x) => x.key))),
+    intoOwn: joinsItsEmail(req) && hasOwnWallet(sides.get(signInOf(req.joins!))!.identity),
+    member,
+  };
 }
 
 function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: string | null; inRequest: boolean; finalMs: number | null; now: number; scopeId: string; judged: () => Judgement }): One {
@@ -485,14 +509,16 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
   // A link takes up to a day to become active: its login has ended long before, and there is no wallet to see yet.
   if (own.identity.status === 'pending') return 'link_pending';
   if (them.identity.status === 'pending') {
-    const sameAccount = root === c.joinsKey || root === rootIk(c.scopeId, own);
+    // A member's own account is no proof: removed a moment ago, it would open a wallet beside the one waited for.
+    const sameAccount = own.identity.status === 'own' && (root === c.joinsKey || root === rootIk(c.scopeId, own));
     return sameAccount && !c.inRequest ? waitsForSameAccount(c) : 'link_pending';
   }
   const rootWithMembers = them.identity.status === 'own' && them.account !== null && them.account.members.length > 0;
   if (reaches(them.identity) || rootWithMembers) {
     // The same account: the one this login joins, or the one both sign-ins are in.
-    if (root === c.joinsKey || root === rootIk(c.scopeId, own)) return 'joined';
-    return c.judged().decision === 'unlinked' ? 'anyway' : 'has_wallet';
+    const passes = root === c.joinsKey || root === rootIk(c.scopeId, own) ? 'joined' : c.judged().decision === 'unlinked' ? 'anyway' : null;
+    if (!passes) return 'has_wallet';
+    return them.identity.status === 'member' ? ifStillMember(c, passes) : passes;
   }
   // No wallet to see. This login's own two sign-ins never stand against each other: they end in one account or nowhere.
   if (c.inRequest) return 'joined';
@@ -519,10 +545,22 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
 function waitsForSameAccount(c: { marks: readonly Mark[]; finalMs: number | null; now: number }): One {
   if (c.marks.length === 0) return 'joined';
   const single = c.marks.length === 1;
-  const after = single ? c.marks[0]!.atMs : Math.max(...c.marks.map((m) => m.tokenEndMs));
+  const after = single ? c.marks[0]!.atMs + CLOCK_MARGIN_MS : Math.max(...c.marks.map((m) => m.tokenEndMs));
   if (!single && after > c.now) return 'in_use';
   if (c.finalMs === null) return 'unproved';
   return c.finalMs > after ? 'joined' : 'in_use';
+}
+
+/**
+ * The other sign-in doesn't stand in the way because it is an active member: of the very account, or of one this sign-in
+ * was removed from. If it was removed itself a moment ago, the final block doesn't show that yet, and a login of its own
+ * may be under way: that one left a mark, later than its removal and so later than the block. A member's usual logins
+ * leave none.
+ */
+function ifStillMember(c: { marks: readonly Mark[]; finalMs: number | null }, passes: 'joined' | 'anyway'): One {
+  if (c.marks.length === 0) return passes;
+  if (c.finalMs === null) return 'unproved';
+  return c.finalMs > Math.max(...c.marks.map((m) => m.atMs)) + CLOCK_MARGIN_MS ? passes : 'in_use';
 }
 
 // ---- report ----

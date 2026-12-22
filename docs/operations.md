@@ -10040,19 +10040,35 @@ pnpm --filter @hana-id/scripts run admin sandbox-dev app:resume --app <app id> -
 **If another scope is registered first.** The email client's name holds the new scope's id, which the command works out
 before the vote. If that id is taken meanwhile, the contract refuses and nothing is registered. The command says so: run it
 again. Where the members vote one by one (`scope:register` without `--approve-with`), `owner:vote` checks the id before
-each approval, casts no vote that could only fail, and prints the command that rejects the old proposal. Reject it, then
-run `scope:register --email-only` again.
+each approval, casts no vote that could only fail, and prints the commands that reject the old proposal: one per member
+needed, since rejecting takes as many votes as approving and nobody votes twice. If too few members are left to reject it,
+leave it: it can't register anything. Then run `scope:register --email-only` again.
 
-**An existing app can become email only** while nobody has signed in on its scope. First the scope needs our email client
-and no Google: the partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client,
-on the scope's **Wallet settings** page. Then:
+**An existing app can become email only** while nobody has signed in on its scope, and once the scope has our email client
+and takes no Google. An owner sets that on the scope's **Wallet settings** page.
 
-```sh
-pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote
-```
+1. Ask first, before the partner turns anything off. This writes nothing:
 
-The same with `--yes` writes it, for every app on that scope. **This can't be undone for now**: Google can't be added to
-an email-only app until the env's `addGoogleToEmailOnly` is on (`envs/README.md`), which waits for one wallet per person.
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote
+   ```
+
+   - "Turn Google off in your wallet settings first." or "Add email sign-in to your wallet settings first.": go on with
+     step 2.
+   - "People may have used Google to sign in here, so Google stays on.": **stop**. Leave the wallet settings as they are:
+     turning Google off there isn't refused, only warned about, and locks those people out.
+   - "Dry run: …": the wallet settings are ready. Go to step 4.
+2. The partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client, on the
+   scope's **Wallet settings** page.
+3. Run the command of step 1 again. It must now say "Dry run: …".
+4. Write it, for every app on that scope:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote --yes
+   ```
+
+**This can't be undone for now**: Google can't be added to an email-only app until the env's `addGoogleToEmailOnly` is on
+(`envs/README.md`), which waits for one wallet per person.
 
 ## Admin CLI (`scripts/admin.ts`)
 
@@ -12010,16 +12026,14 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    `origins:` lists `http://localhost:5176` and nothing else (the `pending` line may still show after that time). If
    `origins:` is still empty after 10 minutes, stop.
 
-3. **Turn email sign-in on.** No admin command sets sign-in methods, so on a dev env it is the direct D1 update, as
-   for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's own setting is
-   enough:
+3. **Turn email sign-in on.** `s2` already has the email client, so the app's own setting is enough. The command sets
+   every app on `s2` (they share wallets); run it without `--yes` first to see which:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings "$HANA_LIVE_SMOKE_PUBLISHABLE_KEY" --login-methods google,email --reason "live smoke signs in by email" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
    Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
    (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
@@ -12606,20 +12620,17 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    that is only for an env without an admin Worker), and they are in force 60 s later (`appChangeDelayMs`); `app:list
    --remote` shows them in force.
 5. **Turn email login on for the app.** An app's sign-in methods are its `login_methods`; the email client is the
-   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). The supported tool
-   is the partner console's **Email login** tab ("Partners turn email on themselves"), but Legacy apps has no console
-   members (the console refuses invites to `org_legacy`) and no admin CLI command sets it, so for a Legacy app on a dev
-   env the docs' own step is the direct D1 update ("Email login demo on sandbox-dev (batch 8a)" step 2, which did the
-   same for the hosted demo's app; "Partners turn email on themselves": direct D1 updates stay for dev envs):
+   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). A partner uses the
+   console's **Email login** tab ("Partners turn email on themselves"); Legacy apps has no console members (the console
+   refuses invites to `org_legacy`), so staff set it, for every app on `s2` together (without `--yes`: a dry run):
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <the Stamp Trail pk_test_ key> --login-methods google,email --reason "email sign-in for Stamp Trail" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
-   Undo: the same with `'google'`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
+   Undo: the same with `google`, for every app on `s2`; for this app alone, `app:suspend`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
    can sign in with Google, so judges and reviewers sign in **by email**.
 6. **Give the app its email share** (D793, "Judging week on sandbox-dev" under "Email issuer"): without it the app has
    its plan's 100 sign-in mails a day. Find its `app_…` id, add it to `emailIssuer` in `envs/sandbox-dev.json` (on a
@@ -13253,8 +13264,8 @@ On 2026-11-26 the NEAR relay's D793 values go back ("NEAR relay" above); the ema
 An owner of an app in the partner console opens **Email login**: step 1 turns it on for the app (fresh sign-in), step 2 proposes
 the scope's email client on chain (an on-chain owner of the scope; the console gets the proof from the issuer), it unlocks after
 the scope's timelock and anyone executes it. Off is one confirm on the same page. The issuer mints the partner proof without
-Access; a partner never needs the staff route `admin/client-proof`. The CLI's `scope:add-email-client` and direct D1 updates
-stay for dev envs.
+Access; a partner never needs the staff route `admin/client-proof`. Staff use the CLI:
+`scope:add-email-client` and `app:settings --login-methods`.
 
 Deploy order for batch 9, after merging (`pnpm verify --full` first): **API** migration `0015_link_usage.sql` then the API Worker;
 **issuer** migration `0004_email_daily.sql` (`wrangler d1 migrations apply` on the issuer's D1) then `gen` and deploy the issuer
@@ -13273,7 +13284,9 @@ kind (25 across the five kinds). Past that only the counters and logs record it:
 
 When an owner (or staff) changes an app's login methods, the alias and the org's security contacts get a mail of their own within the next
 5-minute run: "Email login turned on/off for <app>", what changed, and how to undo it. To undo: the app's Email login page in the console
-(any owner, at once, no fresh sign-in).
+(any owner, at once, no fresh sign-in). With several apps on one wallet, their sign-in methods change together: the partner
+suspends the app, or asks Journear (`app:settings --login-methods`), and the mail says so. One CLI change is one mail per
+app; its reason stays in the app's history.
 
 The issuer also counts per app in `email_daily`; `admin <env> retention:issuer` now deletes those past 24 months, and
 `email_webhook_events` (the webhook's dedupe keys) past 7 days.
@@ -13740,11 +13753,11 @@ Checklist, in order (each check before the next):
    Outside dev envs, and for the other staff calls: `emailIssuer.access` in the manifest (the Cloudflare Access
    application in front of `{url}/v1/email/admin/*` and the staff allowlist, D88), `email-issuer gen`, issuer deploy.
    Check: `POST {url}/v1/email/admin/client-proof` without Access is refused.
-2. **`login_methods` for the demo app** (D1; no CLI command yet). Find its id with `admin sandbox-dev app:list
-   --remote`, then
+2. **`login_methods` for the demo app**, and any other app on its scope. Find its id with `admin sandbox-dev app:list
+   --remote`, then (without `--yes`: a dry run)
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE id = '<demo app id>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <demo app id> --login-methods google,email --reason "email sign-in for the demo" --remote --yes
    ```
 
    Nothing changes for users yet: `GET /v1/app` lists email only once the scope holds its email client (step 3).
@@ -13783,7 +13796,7 @@ Checklist, in order (each check before the next):
    deploy:pages`, `run deploy`, then the demo (`apps/demo`, its own deploy). Check: `curl -sI {authOrigin}/login/email` shows `connect-src
    https://hana-id-email-issuer-sandbox-dev.tingtc.workers.dev https://hana-id-api-sandbox-dev.tingtc.workers.dev`;
    on the demo, "Sign in with email" → address → the mailed code → the wallet; "Sign in with Google" is unchanged.
-5. **Undo**: `UPDATE apps SET login_methods = 'google' …` turns email off at once (`GET /v1/app`, the issuer's
+5. **Undo**: step 2's command with `--login-methods google` turns email off at once, for every app on the scope (`GET /v1/app`, the issuer's
    `start` and the API all read it; an email token is then `403 login_method_disabled`). The scope's email client
    can stay (it serves nothing without `login_methods`) or go through `remove_client`.
 
@@ -13875,7 +13888,8 @@ Checklist, in order (each check before the next):
 6. **Watch**: the watchdog's link alarms (`link_threshold_reached`, `link_volume_high`, D200) count these links; a
    demo's handful is far under the thresholds. The issuer's request log for `google-match` carries the decision only (never an
    address).
-7. **Undo**: `UPDATE apps SET login_methods = 'google' …` stops email and every new link for the app at once. Links
+7. **Undo**: `app:settings <app id> --login-methods google` (step 2 of the batch 8a checklist) stops email and every new
+   link at once, for every app on the scope. Links
    already made stay (they are chain state); a pending one can be cancelled from the popup's banner at its owner's
    next sign-in. A wrong link is removed by the root's **Remove** banner (unlink), or by `POST /v1/link/unlink`.
 

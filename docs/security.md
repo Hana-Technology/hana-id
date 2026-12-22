@@ -1726,7 +1726,8 @@ actor only, its input can't even name a platform actor), and staff never confirm
   event redelivered after its key was purged (7 days, against SendGrid's 24-hour retry window) would count again.
 - Turning email login on or off is in force at once for a scope whose client already exists (D444, accepted). The out-of-band signal
   is a mail of its own (D444 as amended 2026-11-09) to the alias and the org's security contacts from the admin Worker's 5-minute feed:
-  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in). It rides the feed's cursor, so
+  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in; with several apps on
+  one wallet, whose methods change together, the partner suspends the app or asks Journear). It rides the feed's cursor, so
   it is at-least-once and within the run's call budget; it gives notice and adds no delay. It covers `settings.changed` rows with
   `loginMethods`, whoever wrote them (a console owner or Hana staff), since the row is written by the API.
 - **An email-only app has Google really off (D1228).** It can become one only on a scope the contract takes no Google
@@ -1734,7 +1735,11 @@ actor only, its input can't even name a platform actor), and staff never confirm
   contract and not only hidden. It is refused once anything shows that anyone signed in on the scope, since a sign-in isn't
   recorded with its method everywhere: a person who used Google would lose their way to that wallet. Adding Google back is
   refused by the API until the env's `addGoogleToEmailOnly` is on, in the settings and in the owner actions it relays,
-  because a person would get a second wallet. Residual: a scope's on-chain owner can call the contract directly and add a
+  because a person would get a second wallet. Those owner actions are refused as soon as one app on the scope is email only,
+  whatever the others offer, and no app goes email only beside one that offers Google. **"Google can't be turned off once
+  used" holds for the app's setting, not for the wallet settings**: an on-chain owner can still remove the last Google client
+  or turn shared login off at any time, the safety action for a misused client. The API doesn't refuse it; the console's
+  answer names the one warning that is true (docs/api.md, `googleRemovalWarning`). Residual: a scope's on-chain owner can call the contract directly and add a
   Google client or shared login after the timelock; the app still offers email only (`GET /v1/app`), and the change notices
   go out as for any scope change.
 - `ConsoleIssuerRpc` is bound only by the console Worker (a gen test checks every Worker's bindings) and has no route. Its

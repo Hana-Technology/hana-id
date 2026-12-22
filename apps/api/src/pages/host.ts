@@ -21,7 +21,6 @@
 // Nothing else is served: no other path reaches the API (so `{vaultOrigin}/v1/*` is not the API), HTML files are never
 // served under their own names (only on their page route, with its headers), a request on any other host (a preview
 // URL) gets 404, and only GET and HEAD are allowed.
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { BUILD_PATH, VAULT_POINTER_LIMIT, type VaultScriptRef, deployedBuild, parseVaultPointer } from '../build.ts';
 import { log } from '../log.ts';
 import { BASE_CSP, GOOGLE_CERTS_ORIGIN, PASSKEY_GET_POLICY, PASSKEY_PAGE_POLICY, VAULT_PAGE_PATH, VAULT_SCRIPT_PATH, VAULT_SCRIPT_TAG, nearSpareOrigins, originOf, pageHeaders } from '../vault/page.ts';
@@ -59,12 +58,6 @@ export interface AuthHostEnv {
    */
   FILES_ORIGIN?: string;
   /**
-   * The mainnet demo (D428, D429): '1' in a dev env on testnet only (scripts/pages-wrangler.ts), where `/approve` may
-   * read a demo wallet's balance from Hana's pinned public endpoints (core MAINNET_DEMO_BALANCE_ORIGINS: Base, Arbitrum,
-   * Stellar, and Sonic's pair, Sonic Labs and PublicNode), as the build's meta policy says. Unset: `/approve` fetches nothing.
-   */
-  MAINNET_DEMO_BALANCE?: string;
-  /**
    * The EVM transaction preview (D976 phase 2, manifest `evm.preview`) and the Solana and Sui test runs (their phase
    * 2, manifest `solana.preview` and `sui.preview`; M2b: and `solana.mainnet.preview`, `sui.mainnet.preview`): their providers' origins together, sorted, each once, separated by
    * one space (scripts/pages-wrangler.ts `previewOriginsVar`, packages/env `evmPreviewOrigins`, `solanaPreviewOrigins`
@@ -100,7 +93,7 @@ export const GOOGLE_TOKENINFO_ORIGIN = 'https://oauth2.googleapis.com';
 
 /** Each auth page's directives on top of the base policy (docs/batch-b-spec.md "Origins and pages"). */
 /** `origins.rpc` is the NEAR RPC origin, or the primary and fallback origins separated by a space. */
-export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; demoBalance?: boolean; preview?: readonly string[]; passkeys?: boolean }): string[] | null {
+export function authPageDirectives(pathname: string, origins: { api: string; rpc: string; emailIssuer?: string | null; preview?: readonly string[]; passkeys?: boolean }): string[] | null {
   switch (pathname) {
     case '/login/callback':
       // token_first (D270): the callback asks Google's tokeninfo for the access token's `sub`, in an env with an email
@@ -112,11 +105,10 @@ export function authPageDirectives(pathname: string, origins: { api: string; rpc
     // The login popup fetches nothing (D77); with passkeys on, the login relay at the API (piece 6-2).
     case '/login':
       return origins.passkeys ? ["frame-ancestors 'none'", `connect-src ${origins.api}`] : ["frame-ancestors 'none'"];
-    // The approval popup decodes and renders what the vault sent; in a dev testnet env it may also read a mainnet demo
-    // wallet's balance from Hana's pinned endpoints (Sonic's pair among them), and with the EVM transaction preview on
-    // ask its providers (packages/web src/auth/pages.ts lists the same, in the same order).
+    // The approval popup decodes and renders what the vault sent; with the transaction preview on it asks its
+    // providers (packages/web src/auth/pages.ts lists the same, in the same order).
     case '/approve': {
-      const connect = [...new Set([...(origins.demoBalance ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...(origins.preview ?? [])])];
+      const connect = [...new Set(origins.preview ?? [])];
       return connect.length > 0 ? ["frame-ancestors 'none'", `connect-src ${connect.join(' ')}`] : ["frame-ancestors 'none'"];
     }
     case '/export':
@@ -346,7 +338,7 @@ export async function handleAuthHost(request: Request, env: AuthHostEnv): Promis
   // other pages don't use it.
   const issuerBroken = url.pathname === '/login/email' && !!env.EMAIL_ISSUER_URL && !emailIssuer;
   const preview = url.pathname === '/approve' ? previewOrigins(env.EVM_PREVIEW_ORIGINS) : [];
-  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, demoBalance: env.MAINNET_DEMO_BALANCE === '1', preview, passkeys: env.PASSKEYS === 'on' }) : null;
+  const directives = api && rpc && !issuerBroken ? authPageDirectives(url.pathname, { api, rpc, emailIssuer, preview, passkeys: env.PASSKEYS === 'on' }) : null;
   if (!directives) {
     log({ event: 'auth_page', endpoint: url.pathname, outcome: 'error', status: 503, code: 'misconfigured' }, 'error');
     return unavailable(head);

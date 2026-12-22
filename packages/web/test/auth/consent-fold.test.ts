@@ -150,7 +150,7 @@ const imitations = (p: AutoApprovePolicyV1): boolean => {
   const sc: ContractChain[] = (p.stellar?.networkPassphrases ?? []).map((x) => ({ kind: 'stellar', networkPassphrase: x }));
   return (p.stellar?.contracts.some((c) => !verifiedContractOnAll(sc, c.id) && nameCollision(c.name, sc, c.id)) ?? false) || (p.evm?.chains.some((ch) => ch.contracts.some((c) => !verifiedContractOnAll([{ kind: 'evm', chainId: ch.chainId }], c.address) && nameCollision(c.name, [{ kind: 'evm', chainId: ch.chainId }], c.address))) ?? false);
 };
-const stellarName = (x: string) => (x === Networks.PUBLIC ? 'Stellar (real money)' : x === Networks.TESTNET ? 'Stellar (test network)' : 'A Stellar network Journear doesn’t know');
+const stellarName = (x: string) => (x === Networks.PUBLIC ? 'Stellar (mainnet)' : x === Networks.TESTNET ? 'Stellar (test network)' : 'A Stellar network Journear doesn’t know');
 const coin = (chainId: number, wei: string) => `${formatUnits(wei, evmNativeUnits(chainId).decimals)} ${evmChainInfo(chainId)?.nativeSymbol ?? UNKNOWN_NATIVE_COIN}`;
 
 beforeEach(() => document.body.replaceChildren());
@@ -351,7 +351,7 @@ describe('never hidden: every item of the design’s list is in the main view, o
       `${formatEndTime(EXPIRES)} (about 12 h from now)`,
       'Requests a day',
       'at most 50',
-      'Base (real money)',
+      'Base (mainnet)',
       'Most it can send each time',
       '0.001 ETH',
       'Most it can send a day',
@@ -402,7 +402,7 @@ describe('never hidden: every item of the design’s list is in the main view, o
 
   it('two Stellar networks name both in the heading (T5); the passphrases only in the fold', () => {
     const el = render(validated(CONSENT_POLICIES['stellar-red-and-evm'] as Record<string, unknown>));
-    expect([...mainView(el).querySelectorAll('h2')].map(text)).toContain('Stellar (test network); Stellar (real money)');
+    expect([...mainView(el).querySelectorAll('h2')].map(text)).toContain('Stellar (test network); Stellar (mainnet)');
     expect(text(mainView(el))).not.toContain(Networks.TESTNET);
     expect(text(el.querySelector('details'))).toContain(Networks.TESTNET);
   });

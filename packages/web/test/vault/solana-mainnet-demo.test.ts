@@ -1,6 +1,6 @@
 // M3d (the M3 plan, sections 1.6, 2 and 4): a Solana mainnet send in the staff mainnet demo, through the port. A
 // pk_test_ app with the staff switch on, in a dev testnet build whose env has `solana.mainnet` and its `demoSends`
-// flag and the test-send check (D1165) wired, gets the popup with the red banner and a signature valued under the cap;
+// flag and the test-send check (D1165) wired, gets the popup and a signature valued under the cap;
 // every other app and build is refused before any popup and before any provider is asked. One network value goes from
 // the request to the providers, the window and the signer. The event's proof is made with the signature.
 import { ed25519 } from '@noble/curves/ed25519';

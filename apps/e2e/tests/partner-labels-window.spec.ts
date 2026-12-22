@@ -146,7 +146,7 @@ test.describe('partner labels in the approval window (D896)', () => {
     // The account and network's block (first since 2026-12-09, D976), Journear's headline, facts and memo row, then the
     // box, then only the details (the test-app note is in the details since the test-app badge, 2026-12-08; the badge is
     // in Journear's header, above everything).
-    expect(await order(popup)).toEqual(['jp-kv', 'summary-headline', 'moves', 'summary-line', 'jp-kv', 'jp-kv', 'partner-label', 'request-details']);
+    expect(await order(popup)).toEqual(['jp-kv', 'summary-headline', 'moves', 'jp-kv', 'jp-kv', 'partner-label', 'request-details']);
     await expect(popup.locator('div.request > dl.account-facts:first-child dt')).toHaveText(['Your account', 'Network']);
     await expect(popup.locator('header .test-app-badge')).toBeVisible();
     await check(popup, 'with-label', browserName);

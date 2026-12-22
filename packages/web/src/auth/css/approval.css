@@ -494,32 +494,6 @@ strong.danger {
   font-size: var(--jp-text-md);
 }
 
-/* The mainnet demo's banner (D428): one danger alert holding its lines. */
-.jp-alert.mainnet-demo > .body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--jp-space-2);
-}
-
-.mainnet-demo > .body > p {
-  margin: 0;
-}
-
-.mainnet-demo p.takeover {
-  color: var(--jp-danger);
-  font-weight: var(--jp-weight-semibold);
-  font-size: var(--jp-text-md);
-}
-
-.mainnet-demo p.danger {
-  color: var(--jp-danger);
-  font-weight: var(--jp-weight-semibold);
-}
-
-.mainnet-demo code.mono {
-  font-size: var(--jp-text-xs);
-}
-
 /* ---- operations and actions: numbered by their own headings ("1. payment"), so no second list number ---- */
 ol.ops,
 ul.contracts {

@@ -182,7 +182,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
   for (const [chainId, name, coin] of six) {
     await injectTx(popup, me, chainId);
     await expect(headline).toHaveText(`Send 0.01 ${coin} to ${short(RECIPIENT)}`);
-    await expect(fact('Network')).toHaveText(`${name} (real money)`);
+    await expect(fact('Network')).toHaveText(`${name} (mainnet)`);
     await expect(fact('Network fee')).toHaveText(`Up to 0.0001 ${coin}`);
     // The folded details count the raw number in the chain's own unit, at the same scale (D922): weibars on Hedera.
     const unit = chainId === 295 ? 'weibars' : 'wei';
@@ -199,7 +199,7 @@ test('the six other EVM chains Sodax lists: the window names each with its own c
     await expect(risk).toBeVisible();
     await expect(risk).toContainText('Journear can’t check what this does');
     await expect(popup.locator('div.request')).toContainText(`1 ${coin}`);
-    await expect(fact('Network')).toHaveText(`${name} (real money)`);
+    await expect(fact('Network')).toHaveText(`${name} (mainnet)`);
   }
 });
 
@@ -547,14 +547,10 @@ test('screens for review', async ({ page, browserName }) => {
 
 test('screens for review: the mainnet demo', async ({ page, browserName }) => {
   test.skip(!SHOTS || browserName !== 'chromium', 'HANA_SHOTS_DIR, Chromium only');
-  await page.context().route('https://horizon.stellar.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ balances: [{ asset_type: 'native', balance: '25.0000000' }] }) }),
-  );
-  await page.context().route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
   await openPartner(page, await newApp({ mainnetDemo: true }));
   await login(page);
   const popup = await popupFor(page, 'pubnet', 'stellarSignPubnet', '2');
-  await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
   await shot(popup, 'mainnet-demo-stellar-payment', browserName);
   await done(page, popup, 'pubnet');
 });

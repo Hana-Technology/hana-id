@@ -301,7 +301,7 @@ checks that a test app's request window has the "Sandbox" badge at the header's 
 (the Tech Lead's answer of 2026-12-08), heard right after the app's name with its meaning for screen readers (an ARIA
 snapshot), and the test-app note in the closed fold; that a live app has none; that typed data naming
 no network keeps its amber line and test-app note in view; that with the real-money demo on a test-money request has
-the demo's line in the fold and a real-money one keeps the red banner and its why line; and, at 320 px in light and
+the demo's line in the fold and a real-money one has no banner and its why line in the fold; and, at 320 px in light and
 dark with reduced motion, beside a long name, a long website and "2 of 2", that the badge stays at the right edge with
 "2 of 2" under it, meets neither the name nor the website, overflows nothing, has a contrast of at least 4.5:1, doesn't
 move, that screen readers hear the name, the badge, the website, then "Request 2 of 2", and that Approve doesn't move (`tests/home.spec.ts` checks Passport Home's
@@ -340,8 +340,7 @@ Chromium that draws no new frame never ends a colour transition started by `emul
 (`dividerProblems`, `whoWhereOnFirstScreen`, `actionUnderSentence`). Not a check made at the start of every popup:
 the guard specs act in a window's first second on purpose.
 
-The mainnet demo (D428) and the export's guarded reveal (D430): `tests/mainnet-demo.spec.ts` (Horizon and Base's RPC
-routed, never the real network). With `HANA_SHOTS_DIR=<dir>` it also saves its screens there (Chromium only; a shown
+The mainnet demo (D428) and the export's guarded reveal (D430): `tests/mainnet-demo.spec.ts` (never the real network). With `HANA_SHOTS_DIR=<dir>` it also saves its screens there (Chromium only; a shown
 key is masked). The stack's CoinGecko answers live prices updated just now, each × 1.05 exactly the fixed table's
 (`coingeckoAnswer`, `src/server/google-backend.ts`), so the demo's specs value requests as before on any date (the fixed
 table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock`, `tests/fixtures.ts`), which takes
@@ -352,7 +351,7 @@ Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-sols
 Sodax deposit from Solana: `tests/mainnet-demo-solana-deposit.spec.ts`, refused as built and held in the real window
 when its test run would fail). Its env, `SOLSUI_ENV`
 (`src/stack.ts`), is E2E_ENV with the `solana` and `sui` blocks, their mainnet providers (Solana's one, Sui's pair), the
-window's mainnet test run and balance on the same providers, and both `demoSends` flags on: this test env only. Its
+window's mainnet test run on the same providers, and both `demoSends` flags on: this test env only. Its
 vault and auth pages, and an API Worker with the Solana and Sui wallets on (the API records a chain's mainnet signature
 only then; with the default Worker's identity, user-id, vault and salt keys, so one Google user is one directory row),
 run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, over the same D1 and chain;
@@ -361,7 +360,7 @@ run on base + 46, + 47 and + 48 as if at the e2e vault, auth and API origins, ov
 blockhash, accounts, a plain send's simulation) and Sui gRPC-web (service info, coins, balance; the test run's
 simulation answers UNAVAILABLE). The SDK's Solana and Sui clients send devnet and testnet only, so the partner page posts
 these requests on its port to the vault as raw requests (`portRequest`, `partner/app.ts`; only on a page opened with `rawPort=1`, `openPartner`'s `rawPort`). `test/no-stack-hooks.test.ts` fails if `apps/api/src` or `packages/web/src` names `/__e2e/` or `HANA_E2E` or imports apps/e2e. Covered: one send per chain
-approved through the popup ("Solana mainnet" / "Sui mainnet", the red banner, the balance line), signed once, one
+approved through the popup ("Solana mainnet" / "Sui mainnet"), signed once, one
 `mainnet_signature` row (`GET /__e2e/user-events`); over the $9.99 cap refused before any popup; the staff switch
 (`POST /__e2e/mainnet-demo`) turned off while the popup is open refused after Approve, nothing signed, no row. That case
 waits out the vault's 10 s freshness in real time (the vault's clock follows the API's answers).

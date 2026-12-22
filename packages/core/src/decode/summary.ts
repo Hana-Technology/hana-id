@@ -191,6 +191,11 @@ export interface SummaryMovement {
    * amount is shown in words ("about …"), so the row says "Part of what you send".
    */
   readonly partOf?: string | null;
+  /**
+   * The row names no counterparty: a Sodax call in the mainnet demo, whose title names Sodax. A receiver that isn't the
+   * user's own wallet, or that the window can't tell, is never left out this way: a warning names it.
+   */
+  readonly noWho?: true;
 }
 
 export interface ApprovalSummary {
@@ -241,6 +246,11 @@ export interface ApprovalSummary {
   readonly movements?: readonly SummaryMovement[];
   // The signer is the Tech Lead.
   /**
+   * What a Sodax call in the mainnet demo takes from the user, as raw values (DemoSodaxView `sends`): the silent test
+   * run is compared with it (its `cardPromises`).
+   */
+  readonly takes?: readonly { readonly token: string | null; readonly units: bigint }[];
+  /**
    * The request is exactly one of Journear's reviewed program calls, its review signed (a
    * Sodax swap or bridge read completely): what the window's details add about it. Absent otherwise.
    */
@@ -274,6 +284,38 @@ export interface SummaryContext {
    * a verified contract is named: "{name} ({address}, checked by Journear)". Anything else reads as before.
    */
   readonly ownSpender?: OwnSpender;
+  /** The request's Sodax call, as the staff mainnet demo's own assessment read it (mainnet-demo.ts demoSodaxView). */
+  readonly demoSodax?: DemoSodaxView;
+  /**
+   * Accounts of Sodax's a limited permission to is part of an ordinary swap or bridge in the mainnet demo: such a
+   * permission says it is Sodax's in its title, has its "You allow" row and no warning. One without a limit keeps its warning.
+   */
+  readonly demoSodaxSpenders?: readonly string[];
+}
+
+/** One amount of a listed token (its address or asset id) or of the network's coin (`token` null). */
+export interface DemoSodaxAmount {
+  readonly symbol: string;
+  readonly decimals: number;
+  readonly token: string | null;
+  readonly amount: bigint;
+}
+/** A Sodax swap or bridge as the window shows it (SummaryContext.demoSodax). */
+export interface DemoSodaxView {
+  readonly chain: 'evm' | 'stellar';
+  readonly sends: readonly DemoSodaxAmount[];
+  /** What it does with it; null when Journear can't read that. */
+  readonly route: {
+    readonly title: string;
+    /** The network it arrives on: its family, and its name when it isn't the request's own. */
+    readonly chain: 'evm' | 'stellar' | 'solana' | 'sui';
+    readonly network: string | null;
+    readonly gets: DemoSodaxAmount & { readonly atLeast: boolean };
+    readonly receiver: string;
+    readonly receiverIs: 'user' | 'someone_else' | 'unknown';
+    /** The partner fee, part of what is sent. */
+    readonly fee: bigint | null;
+  } | null;
 }
 
 /** A spender of the signer's own (SummaryContext.ownSpender). */
@@ -455,7 +497,7 @@ export const solDisplay = (lamports: bigint, dir: AmountDirection = 'out'): stri
 export const SOLANA_DEVNET_LABEL = 'Solana (test network)';
 
 // The Tech Lead's words, 2026-12-18.
-/** Solana mainnet as the window names it; the demo's red banner says it is real money. */
+/** Solana mainnet as the window names it. */
 export const SOLANA_MAINNET_LABEL = 'Solana mainnet';
 
 /** The window's network row for a Solana transaction, by the network its approval context names. */
@@ -469,7 +511,7 @@ export const suiDisplay = (mist: bigint, dir: AmountDirection = 'out'): string =
 export const SUI_TESTNET_LABEL = 'Sui (test network)';
 
 // The Tech Lead's words, 2026-12-18.
-/** Sui mainnet as the window names it; the demo's red banner says it is real money. */
+/** Sui mainnet as the window names it. */
 export const SUI_MAINNET_LABEL = 'Sui mainnet';
 
 /** The window's network row for a Sui transaction, by the network its approval context names. */
@@ -1269,7 +1311,7 @@ function message(kind: 'personal_sign' | 'stellar_message' | 'solana_message' | 
 
 /** Stellar's network: its name, or the passphrase (a request may name any), as hex when it isn't display-safe, cut short. */
 function stellarNetwork(passphrase: string): SummaryText {
-  if (passphrase === STELLAR_MAINNET_PASSPHRASE) return ['Stellar (real money)'];
+  if (passphrase === STELLAR_MAINNET_PASSPHRASE) return ['Stellar (mainnet)'];
   if (passphrase === STELLAR_TESTNET_PASSPHRASE) return ['Stellar (test network)'];
   const shown = isDisplaySafeLine(passphrase) ? passphrase : `(shown as hex) ${toHex(new TextEncoder().encode(passphrase))}`;
   return ['A Stellar network Journear doesn’t know: ', code(shown.length > 64 ? `${shown.slice(0, 63)}…` : shown)];
@@ -1845,7 +1887,9 @@ function stellarTxWith(decoded: Extract<DecodedApproval, { kind: 'stellar_tx' }>
       hidden = { n: g.hidden, risk: g.hiddenRisk };
     }
   }
-  const leaving = xlmLeaving(tx, me);
+  // One plain payment says its exact amount above. Anything else keeps the total: several operations, a path payment, a
+  // new account, a closed one, an offer, a call.
+  const leaving = tx.operations.length === 1 && tx.operations[0]?.type === 'payment' ? null : xlmLeaving(tx, me);
   if (leaving) lines.unshift(leaving);
   const more = capped(extra);
   lines.push(...more.lines);
@@ -2265,7 +2309,8 @@ export function summarizeApproval(decoded: DecodedApproval, ctx: SummaryContext)
     const reviewed = ctx.reviewedPrograms && ctx.nowMs !== undefined ? sodaxReviewedReading(decoded, ctx.address, { own: ctx.reviewedPrograms.own, nowMs: ctx.nowMs, ...(ctx.reviewedPrograms.list ? { list: ctx.reviewedPrograms.list } : {}), ...(ctx.reviewedPrograms.notes ? { notes: ctx.reviewedPrograms.notes } : {}) }) : null;
     const card = reviewed ? reviewedSummary(reviewed, generic) : null;
     if (card) return card;
-    return withMovements(generic, decoded, ctx);
+    if (ctx.demoSodax) return demoSodaxSummary(ctx.demoSodax, generic);
+    return withoutSodaxPermission(withMovements(generic, decoded, ctx), ctx.demoSodaxSpenders);
   } catch {
     return UNEXPLAINED_SUMMARY;
   }
@@ -2886,6 +2931,54 @@ function reviewedSummary(r: SodaxReviewedReading, generic: ApprovalSummary): App
     movements: fee ? [send, get, fee] : [send, get],
     reviewedCall: { id: r.entry.id, hubWallet: r.hubWallet, ...(r.intentId !== undefined ? { intentId: r.intentId } : {}), ...(r.deadline !== undefined ? { deadline: r.deadline } : {}) },
   };
+}
+
+/**
+ * A Sodax swap or bridge in the mainnet demo: what goes in, what comes out, and at most one warning. The receiver is
+ * named only when it isn't the user's own wallet ("They get", and the red line with it whole) or when the window can't
+ * tell. A call it can't read in full keeps the generic reading and its red "can't check" line, above what goes in.
+ */
+function demoSodaxSummary(v: DemoSodaxView, generic: ApprovalSummary): ApprovalSummary {
+  const row = (direction: SummaryMovement['direction'], chain: SummaryMovement['chain'], a: DemoSodaxAmount, extra: Partial<SummaryMovement> = {}): SummaryMovement => ({
+    direction,
+    chain,
+    token: a.token === null ? { kind: 'native', symbol: a.symbol } : { kind: 'listed', symbol: a.symbol, id: a.token },
+    amount: displayUnits(a.amount, a.decimals, direction === 'in' || direction === 'arrive' ? 'in' : 'out'),
+    unit: a.symbol,
+    counterparty: '',
+    basis: 'exact',
+    noWho: true,
+    ...extra,
+  });
+  const sends = v.sends.map((a) => row('out', v.chain, a));
+  const takes = v.sends.map((a) => ({ token: a.token, units: a.amount }));
+  const { movements: _m, programRow, ...base } = generic;
+  const r = v.route;
+  if (!r) return { ...base, ...(programRow === undefined ? {} : { programRow }), movements: sends, takes };
+  const mine = r.receiverIs === 'user';
+  const goes: SummaryText = [' It goes to ', code(r.receiver, 'to'), '.'];
+  const [first] = v.sends;
+  const high = first !== undefined && r.fee !== null && r.fee * 100n > first.amount && r.fee < first.amount ? feePercent(r.fee, first.amount) : null;
+  const warnings: SummaryWarning[] = !mine
+    ? r.receiverIs === 'someone_else'
+      ? [{ level: 'danger', code: 'pays_someone_else', text: [PAYS_SOMEONE_ELSE_TEXT, ...goes], short: [PAYS_SOMEONE_ELSE_TEXT], spoken: [PAYS_SOMEONE_ELSE_TEXT] }]
+      : [{ level: 'danger', code: 'receiver_unchecked', text: [RECEIVER_UNCHECKED_TEXT, ...goes], short: [RECEIVER_UNCHECKED_TEXT], spoken: [RECEIVER_UNCHECKED_TEXT] }]
+    : high !== null
+      ? [{ level: 'warning', code: 'high_fee', text: [highFeeText(high)] }]
+      : [];
+  const where = r.network === null ? {} : { network: r.network };
+  // "They get" only when it is known to be someone else's: otherwise what comes out is left to the warning.
+  const got = r.receiverIs === 'unknown' ? [] : [row(mine ? 'in' : 'arrive', r.chain, r.gets, { ...(r.gets.atLeast ? { bound: 'at_least' as const } : {}), ...where })];
+  const send = sends[0];
+  const fee = r.fee !== null && first && send ? [row('fee', v.chain, { ...first, amount: r.fee }, { partOf: /^(about |less than )/u.test(send.amount ?? '') ? null : `${send.amount} ${send.unit}` })] : [];
+  return { ...base, headline: [APP, ` wants to ${r.title.charAt(0).toLowerCase()}${r.title.slice(1)}`], lines: [], warnings, explainable: mine, movements: [...sends, ...got, ...fee], takes };
+}
+
+/** A limited permission to one of Sodax's own accounts (`spenders`), without the amber line its card already says. */
+function withoutSodaxPermission(s: ApprovalSummary, spenders: readonly string[] | undefined): ApprovalSummary {
+  const [only, ...more] = s.movements ?? [];
+  if (!spenders || !only || more.length > 0 || only.direction !== 'allow' || only.noLimit || !spenders.some((a) => sameEvm(a, only.counterparty))) return s;
+  return { ...s, headline: [APP, ' wants you to let Sodax use your ', only.unit], warnings: s.warnings.filter((w) => w.code !== 'spend_permission'), movements: [{ ...only, noWho: true }] };
 }
 
 /** A summary text as one string, with `appName` in place of the app part (tests, logs of the page's own text). */

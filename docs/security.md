@@ -5709,8 +5709,18 @@ into one). Off,
   pairing check against the pinned CKD key still guards the result.
 - **Email is accepted only where it was offered**: a JWS JSON token in a login whose auth-params didn't offer email
   (a Google-only app, an env without `emailIssuer`) is `token_invalid`; the `email_*` relay errors (D245) count only
-  in such a login, and are Google's answer otherwise. So are the follow-up fields of the relay payload
+  in such a login, and are Google's answer otherwise (or refused as `token_invalid` in an app without Google). So are the follow-up fields of the relay payload
   (`accessToken`, `access`, `caseB`, `as`): refused in a login that didn't offer email.
+- **Google is accepted only where the app has it**: an app without Google (`google: null`, `login_methods` email alone)
+  takes no Google token anywhere on our pages. The vault (`TokenCheck.google`) and the export window refuse one before
+  Google's keys are asked for; the sign-in window has no client, so it can't build a Google address; `login` and
+  `linkAccount` with Google are refused before the window is told anything. **A missing client is never read as "no
+  Google"**: the API answers `409 no_google_client` for an app that lists Google and lost its client, and `isAppConfig`
+  and `hana:auth-params` refuse every answer or message where the client and the list disagree. The person's email would
+  still open only their own wallet, but the app would have lost its Google sign-in without a word. This rests on the API being this build
+  or later (docs/operations.md, "Pages that open an app without Google"). Tests:
+  `packages/core/test/login-methods-google.test.ts`, `packages/web/test/vault/email-only.test.ts`,
+  `packages/web/test/auth/login-page-email-only.test.ts`, `apps/e2e/tests/email-only.spec.ts`.
 - **The path is the contract's, read on the vault's own RPC** (batch 7, D249 superseded): `get_identity` of the
   signed-in identity, its `key` checked against the identity key the vault computes (`packages/core/src/links.ts`
   `pathIdentity`); own → its own path, active member → its account root's, pending → refused (`link_pending`), a
@@ -5991,7 +6001,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   its outcome and whether the sign-in finished), so the outcome still shows after the Google proof's round trip;
   never the relay key, a typed address, a code or a token. Anyone with script on `authOrigin` could edit that marker,
   which only changes which words the window shows for the vault's next notice (the vault and the contract decide what
-  is changed). A step that can't go on tells the vault at once (`email_unavailable`), and the page stops at the
+  is changed). A step that can't go on tells the vault at once (`email_unavailable`, `email_other_wallet`), and the page stops at the
   vault's deadline, so no relay key outlives the login.
 - **Device tickets on `authOrigin`**: `localStorage` `hana.dt.<b64url(sha256(trimmed lowercased address))>`, at
   most 5, 30 days. A ticket only lets its owner's code mail past the shared limits (D198); it can't sign anyone in.
@@ -8214,19 +8224,20 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   a provider that ignores an override is refused (a fixture per zero-value test on anvil shows the drain).
   `BLOBBASEFEE` can't be overridden (anvil refuses it): it is checked non-zero and the same in both reads, not
   against the real next block's. **SLOTNUM** (the slot number, EIP-7843; on Sepolia since the Glamsterdam upgrade of
-  2026-10-06, on no other chain the preview or its probe runs on) has no override every client takes either, and the
-  reader doesn't read it yet (a nested call of capped gas could, and fail harmlessly on a chain without the opcode;
-  not built). On every chain a `slotNumber` a provider gives must be readable, and two different ones for one base
-  block are `stale`. On Sepolia only (`slotNumbers` in `limits.ts`, set by hand for each chain), where either
-  provider's base block has one, both simulated blocks must carry that + 1 (`measure.ts`). That refuses a node that
-  left it out of the simulated block, at zero or stale, but it is the provider's report, not proof of what a contract
-  read, and when both providers leave it out of the base block nothing is compared. Its cost: a Sepolia provider that
-  stops giving it in simulated blocks stops every Sepolia preview (no result: the quiet line, or nothing on an exact
-  card), and nothing alerts us (a probe run shows it). The probe reads the opcode itself, in a simulated block, and fails
-  on anything but the base block's + 1 (`operations.md`). + 1 is exact with missed slots too: a block's time is its
-  slot's, and the simulated block is 12 s on. Left open: a provider whose EVM reads another slot than its block says,
-  after its probe run; both providers leaving it out of the base block; and, on the day a chain upgrades, a run on the
-  last block before it (that block has no slot number, so nothing is compared: about one slot long). The user as the
+  2026-10-06, on no other chain the preview or its probe runs on) has no override every client takes either. On every chain a `slotNumber` a provider gives must be readable, and two different ones for one base
+  block are `stale`. On Sepolia only (`slotNumbers` in `limits.ts`, set by hand for each chain), at least one
+  provider's base block must have one (neither: no result, and nothing is run), both simulated blocks must carry that + 1
+  (`measure.ts`), and both readings of each provider, before and after the user's call, must read it too: the reader calls a 9-byte contract that answers SLOTNUM
+  (`SLOT_READER_CODE`), placed by the same state override at its own fresh random address, as one more query of at most
+  100,000 gas. Zero, a stale or any other number, and a failed read (no such opcode) are refused (`malformed`). So a node
+  whose returned block looks right while its EVM reads something else is caught, on every run. It isn't asked on a chain
+  without the mark: those requests are what they were. Its cost: a Sepolia provider that stops giving it in simulated
+  blocks, or whose simulation reads it wrong, or both leaving it out of the base block, stops every Sepolia preview (no
+  result: the quiet line, or nothing on an exact card; Approve is never blocked), and nothing alerts us (a probe run
+  shows it: `operations.md`). + 1 is exact with missed slots too: a block's time is its
+  slot's, and the simulated block is 12 s on. Left open: a provider that lies on purpose (it can write any reading into
+  its answer; the second provider's run is the check on that, as for every value here). A chain is
+  marked only after its upgrade: before it, its blocks have no slot number and there would be no previews. The user as the
   base block's fee recipient is refused (their tip would come back as a false coin row). On an Arbitrum chain (D1107;
   Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
   constant 1 (checked to be 1), the fee recipient is always the sequencer (Nitro charges the L1 data fee only for it;
@@ -8450,7 +8461,7 @@ partial); an `ownerOf` needing more than the reader's 100,000 gas (ERC721A scann
 is left out, partial; a change with no log at all, as in phases 1 and 3. A long item number in view is its first 6
 and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
 whole number is written out once under "More details", and the collection's address is whole in view). An app
-chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
+chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (13.62 million on Sepolia; the room the reads at every
 cap need), or since D1102 above the chain's per-transaction limit (below), there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
 own warnings stay); on a double-check window (phase 5) that line is amber, with "Approve only if you expected this
 from {App}.", since the card alone is then all the user has. The recipient of an item leaving isn't

@@ -9,7 +9,7 @@ import type { HanaAddresses, HanaConfig, HanaStatus } from '@hana-id/web';
 import { BALANCE_WAIT_MS, POLL_MS, type StampsClient, type StampsDeps, startStamps } from '../src/app.ts';
 import { STAGES } from '../src/collector.ts';
 import { type PassportHandlers, type PassportView, mountPassport } from '../src/ui/index.ts';
-import { CONTINUE, LOCKED, OWN_FARE_HELP, SENT_STAGE, UNVIEWABLE_NOTICE } from '../src/view.ts';
+import { CONTINUE, FAUCET_NOTICE, LOCKED, OWN_FARE_HELP, SENT_STAGE, UNVIEWABLE_NOTICE } from '../src/view.ts';
 import { ADDRESSES, CONFIG, NEAR_ACCOUNT, OTHER_ACCOUNT, STAMPS } from './fixtures.ts';
 import { FakeChain, TX_HASH, fakeNear, hanaError } from './fakes.ts';
 import { decodeNearDelegateAction, decodeNearTransaction } from '@hana-id/core';
@@ -463,9 +463,13 @@ describe('a step that needs the user’s click (D807)', () => {
     await flush();
     expect(h.stamp('signature')).toEqual({ id: 'signature', status: 'working', stage: STAGES.sendProof });
     // The window was gone by the second request: the SDK shows its launcher.
+    const before = h.last().notice;
     h.fake.emit('launcher', { visible: true, label: 'Review in Journear Passport', clickable: true });
     expect(h.stamp('signature')).toEqual({ id: 'signature', status: 'continue', stage: CONTINUE.signature, action: 'Continue' });
     expect(h.last().busy).toBe(true);
+    // The notice above the passport stays as it was: another one would move the slots as Continue appears.
+    expect(before?.text).toBe(FAUCET_NOTICE);
+    expect(h.last().notice).toEqual(before);
     h.handlers().collect('signature');
     // The click opens the window for the request already waiting: nothing new is asked or signed.
     expect(h.fake.prepareApproval).toHaveBeenCalledTimes(1);
@@ -514,6 +518,7 @@ describe('a step that needs the user’s click (D807)', () => {
     await flush();
     h.fake.emit('launcher', { visible: true, label: 'Review in Journear Passport', clickable: true });
     expect(h.stamp('arrival')).toEqual({ id: 'arrival', status: 'continue', stage: CONTINUE.waiting, action: 'Continue' });
+    expect(h.last().notice).toBeUndefined();
     h.fake.prepareApproval.mockClear();
     h.handlers().collect('arrival');
     expect(h.fake.prepareApproval).toHaveBeenCalledTimes(1);

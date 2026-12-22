@@ -26,7 +26,7 @@
 // and another in the real send. No override can hide it (Sonic ignores `time`); limits.ts `ChainFamily`.
 import type { DecodedEvmTx } from '../decode/evm.ts';
 import { ARBITRUM_SEQUENCER, type ChainFamily, READER_FUNDING_HEADROOM, SONIC_SIMULATED_BLOCK_SECONDS, readerGasOn } from './limits.ts';
-import { type ReadQuery, readerCode, readerInput } from './reader.ts';
+import { type ReadQuery, SLOT_READER_CODE, readerCode, readerInput } from './reader.ts';
 import type { BlockHeader } from './parse.ts';
 import type { HarmlessNote } from './harmless-notes.ts';
 
@@ -45,7 +45,7 @@ export interface RoundPlan {
   /** The base block N, as both providers reported it. */
   readonly base: BlockHeader;
   readonly blockSeconds: number;
-  /** Whether the simulated block must have the next slot's number (limits.ts `PreviewChain.slotNumbers`). */
+  /** Whether the base block must have a slot number and the simulated block the next (limits.ts `PreviewChain.slotNumbers`). */
   readonly slotNumbers?: boolean;
   /** `0x` + 64 hex, chosen at random once per run and sent to both providers (not sent on Arbitrum). */
   readonly prevRandao: string;
@@ -56,6 +56,11 @@ export interface RoundPlan {
    */
   readonly readers: readonly [string, string];
   readonly helper: string;
+  /**
+   * One more fresh random address, for the contract that reads SLOTNUM (reader.ts SLOT_READER_CODE): there exactly on a
+   * chain marked `slotNumbers`. Without it the request holds nothing about slots.
+   */
+  readonly slotReader?: string;
 }
 
 /** The most the transaction pays per gas: its max fee (EIP-1559) or its gas price (legacy). */
@@ -158,6 +163,7 @@ export function roundBody(id: number, plan: RoundPlan, queries: readonly ReadQue
           [before]: { balance: funding },
           [after]: { balance: funding },
           [plan.helper]: { code: readerCode(plan.family) },
+          ...(plan.slotReader === undefined ? {} : { [plan.slotReader]: { code: SLOT_READER_CODE } }),
         },
         calls: [read(before), userCall(plan), read(after)],
       },

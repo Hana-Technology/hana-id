@@ -1323,8 +1323,12 @@ export interface WindowMessageMap {
     parentOrigin: string;
     scopeId: string;
     signer: string;
-    clientId: string;
-    mode: GoogleClientMode;
+    /**
+     * The app's Google client, or null for an app that doesn't offer Google: null together with `mode`, and only with
+     * `methods` that have no Google (and never for a Google link task, or the email record of a Google sign-in).
+     */
+    clientId: string | null;
+    mode: GoogleClientMode | null;
     sessionPublicKey: Uint8Array;
     expiresAtMs: number;
     salt: Uint8Array;
@@ -1809,6 +1813,16 @@ function isApprovalSubject(m: Obj): boolean {
 /** A sign-in window's progress signal. `passkey`: the device's passkey sheet is up (a sign-in that offered a passkey). */
 const isAuthProgressStage = (v: unknown): boolean => v === 'email_code' || v === 'google' || v === 'passkey' || v === 'relayed' || v === 'back' || v === 'left';
 
+/**
+ * auth-params' Google client against what the message offers. Google is offered when `methods` names it, or when there
+ * is no `methods` at all (a Google-only app's message). Offered: a client and its mode. Not offered: both null, no
+ * passkey (offered only beside Google, as isAppConfig has it), and nothing that only a Google sign-in uses.
+ */
+function authGoogleFields(m: Obj): boolean {
+  if (!Array.isArray(m.methods) || m.methods.includes('google')) return isClientId(m.clientId) && (m.mode === 'own' || m.mode === 'shared');
+  return m.clientId === null && m.mode === null && !(m.methods as unknown[]).includes('passkey') && m.emailRecord === undefined && !(isPlainObject(m.task) && m.task.provider === 'google');
+}
+
 const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:hello': (m) => exactKeys(m, ['v', 't', 'sdk']) && typeof m.sdk === 'string' && /^[0-9A-Za-z.+-]{1,32}$/u.test(m.sdk),
   'hana:auth-hello': (m) => exactKeys(m, ['v', 't']),
@@ -1842,8 +1856,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     isOrigin(m.parentOrigin) &&
     isScopeId(m.scopeId) &&
     isNearAccountId(m.signer) &&
-    isClientId(m.clientId) &&
-    (m.mode === 'own' || m.mode === 'shared') &&
+    authGoogleFields(m) &&
     isBytes(m.sessionPublicKey, 32, 32) &&
     isMs(m.expiresAtMs) &&
     isBytes(m.salt, SALT_MIN_BYTES, SALT_MAX_BYTES) &&

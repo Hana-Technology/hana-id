@@ -450,11 +450,13 @@ vault/login.ts).
 `loginMethods` (L, D231) is what the app's D1 `login_methods` enables (migration 0010; `'google'` by default, read
 here, never in the gate; a database before 0010 reads as Google-only) and the scope can serve on chain, in the order
 google, email: Google as below; email only with the scope's client `("email", "email:<scopeId>")`, then `email:
-{aud}` is present. A Google-only app (every app until build plan batch 8) answers exactly as before with
-`loginMethods: ["google"]` added, and keeps its `409 no_google_client`. An app with email on gets `google: null` when
-only email is available and `409 no_login_method` when neither is. The vault (batch 8a) offers email in the popup
-only for `["google","email"]` with `email.aud = "email:<scopeId>"` in an env whose bundle pins an email issuer; it
-refuses an answer with `google: null` for now (D247).
+{aud}` is present. **`google: null` means one thing: the app's `login_methods` don't list Google** (`["email"]`). An app
+that lists Google and has no usable Google client is `409 no_google_client`, with email on too: the wallet page and the
+sign-in window open an app without Google by email alone, so a missing client must never look like one. An app without
+Google whose scope has no email client is `409 no_login_method`. The vault checks the pair (`isAppConfig`,
+`packages/core/src/api-types.ts`): `google: null` only with `["email"]`, a client exactly when the list has `google`,
+and refuses every other mix. It offers email in the popup only with `email.aud = "email:<scopeId>"` in an env whose
+bundle pins an email issuer.
 
 An **email-only app** (`login_methods` `'email'`, D1228) always gets `google: null`, `loginMethods: ["email"]` and
 `email: {aud}`, whatever Google sign-in its scope would still take on chain, and nothing else in the answer names Google.
@@ -484,8 +486,8 @@ when the scope has `allow_shared`.
 | Status | Code | When |
 |---|---|---|
 | 409 | `scope_not_registered` | `get_scope` is null |
-| 409 | `no_google_client` | a Google-only app: `google_web_client_id` no longer in the scope, or no own client and no usable shared client |
-| 409 | `no_login_method` (L) | an app with email on: neither Google nor the scope's email client is available |
+| 409 | `no_google_client` | an app that lists Google (with email on or not): `google_web_client_id` no longer in the scope, or no own client and no usable shared client |
+| 409 | `no_login_method` (L) | an app without Google: the scope's email client isn't there |
 | 502 | `near_unavailable` | registry read failed |
 | 503 | `config_unavailable` | the app's settings row or `login_methods` could not be read |
 
@@ -3177,7 +3179,7 @@ warnings. The console's server answers it:
 
 Only apps that are on count (not suspended or deleted; `scopeSignIn`'s `activeApps`). An app that lists Google loses it when
 its pinned client (`google_web_client_id`) goes, whatever else stays; an app without one, when the last Google client goes and
-shared login is off. It then doesn't open at all, with email on too (`GET /v1/app`, `google: null`), so what goes on is an app
+shared login is off. It then doesn't open at all, with email on too (`GET /v1/app`, `409 no_google_client`), so what goes on is an app
 with another Google client, or one that offers email alone. When the API doesn't answer, it is `"stops_all_sign_in"`, unless
 shared login is turned off beside a Google client of the scope's own, which takes nothing from any app. It never blocks: a
 misused client must be stoppable at once.
@@ -5604,7 +5606,7 @@ the add-on.
 `{"level", "ts", "service": "email-issuer", "event", …}` with typed fields only (`src/log.ts`): `requestId`,
 `endpoint`, `outcome` (`ok`, `rejected`, `error`, `suppressed`), `status`, `code`, `appId`, `scopeId`, `purpose`,
 `jti`, `kid`, `decision`, `limit` (its name, never its key), `subject` (12 characters of a mailbox key, an HMAC),
-`providerStatus`, `latencyMs`, `count`. Events: `request`, `token_minted` (jti, purpose, app, scope, kid), `code_mail`
+`providerStatus`, `count`, and on some `request` lines the step times below. Events: `request`, `token_minted` (jti, purpose, app, scope, kid), `code_mail`
 (`ok`; `suppressed`; `error` with the provider's reason and status), `link_notice`, `limit` (`mailbox:locked` /
 `mailbox:live` / `mailbox:codes` / `domain`, or the window's name), `email_budget` (warn: `code` `global_50`,
 `global_80`, `app_50`, `app_80`), `send_budget_exhausted` (error: `code` `global`, `app` or `reserve`),
@@ -5616,3 +5618,31 @@ staff), `suppression_removed` (warn, staff), `mailbox_guess_limit` (error: `code
 (warn: `appId`, `scopeId`; a user directory write failed, the login went on, D269). Never an address, a code, a
 `sub`, a token, a device or link ticket, an unlock or confirmation token, an access token, a key or a body: `test/privacy.test.ts` greps every line of
 every flow for them.
+
+**Step times.** The `request` line of `google-match`, `google-record` and `verify` also carries these, whatever the
+answer (`src/timing.ts`; no response carries them). `src/log.ts` writes only the step names below, whole milliseconds
+and true or false, and drops anything else (`test/step-times.test.ts`):
+
+| Field | Meaning |
+|---|---|
+| `latencyMs` | ms from the request reaching the Worker's code to the line |
+| `phases` | ms per finished step, below; absent when none finished |
+| `firstInInstance` | true for the first of these three requests a Worker instance serves, so it usually holds no cached reads or keys yet. Preflights and other routes don't count (a `start` before it may have cached `get_scope`). Absent when the router refused the request (`403 origin_not_allowed`, …) |
+| `scopeCached` | true when every `get_scope` of the request came from the instance's 60 s cache; absent when none was needed |
+| `rpcFailover` | true when a NEAR provider gave no answer and the next one was asked (not said for Passport Home's removal code, which asks two providers on purpose) |
+
+| Phase | `google-match` | `google-record` | `verify` | What it waits for |
+|---|---|---|---|---|
+| `limit` | yes | yes | yes | the per-IP limiter object |
+| `app` | yes | yes | yes | the app lookup through the API (`IssuerRpc`); not for a Passport Home code |
+| `scope` | yes | yes | Passport Home codes | `get_scope`; about 0 when cached |
+| `config` | yes | yes | links, Passport Home codes | `get_config`: the shared Google clients (cached 60 s), and a fresh read before a link |
+| `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them |
+| `tokeninfo`, `userinfo` | yes | yes | | Google's two calls, side by side |
+| `hint` | yes | | sign-in codes | the issuer's D1: the Google record's write, or (`verify`) its clean-up and read |
+| `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` makes one such round per Google record found (at most 4). For Passport Home's removal code, `get_account` on two providers |
+| `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
+
+A step made more than once is summed. A step that failed is timed up to its failure; one still on its way when the
+answer left is not in the line. The phases don't add up to `latencyMs`: some overlap, and some waits have no name
+(`docs/operations.md` "The email issuer's step times").

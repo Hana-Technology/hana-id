@@ -4510,7 +4510,8 @@ answer as the engine does.
 `pnpm deploy:env sandbox-dev` (or `deploy:all`) as usual: the pre-flight checks the pins; `gen api` writes
 `EVM_PREVIEW_ORIGINS` into `wrangler.auth.jsonc` (the four providers' origins, sorted); the `pages` step rebuilds the
 auth pages with `evmPreview` (`HanaEnv`) and deploys them. Only `/approve` changes: its CSP `connect-src` (the meta
-policy and the auth Worker's header) gains the four origins after the mainnet demo's three (Base, Arbitrum and Stellar). No API, vault, SDK,
+policy and the auth Worker's header) gains the four origins after the mainnet demo's balance line's (three at that deploy, Base, Arbitrum and Stellar; five
+since Sonic's two joined). No API, vault, SDK,
 contract, migration, secret or Worker var outside the auth page Worker. For users: an approval window for an EVM
 transaction on Sepolia or Base Sepolia that Journear can't read exactly (no exact card, or one that says "and maybe
 more") shows "Checking what this would do…" and then the "Test run" card, or a quiet line ("Journear couldn't try
@@ -4531,7 +4532,8 @@ send to WETH9 doesn't (D1101's harmless note). A press of Approve before the fir
 **Check after the deploy**: `curl -s -D - -o /dev/null https://hana-id-auth-sandbox-dev.tingtc.workers.dev/approve |
 grep -i content-security-policy` shows `connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com
 https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://base-sepolia-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://sepolia.base.org
-https://sepolia.drpc.org`, and `/login`'s policy is unchanged. Then, in Chrome (by hand in Chrome only until mainnet preparation; Firefox and
+https://sepolia.drpc.org` (from Sonic's switch-on also `https://base-rpc.publicnode.com`, the mainnet demo's preview on Base), and
+`/login`'s policy is unchanged. Then, in Chrome (by hand in Chrome only until mainnet preparation; Firefox and
 Safari/WebKit are paused, D1205, while the e2e suite still runs all three), an
 approval window for a known-good test transaction on each chain (an unknown call that moves a listed token, such as a
 small swap on a test-network pool) must show "Checking what this would do…", then the "Test run" card with its rows.
@@ -4543,13 +4545,17 @@ that browser; switch it off (below) and look (the browser's console names a CORS
 
 ### Switching it off again
 
-**The proper way** (a manifest change and a page deploy): remove the `evm` block from `envs/sandbox-dev.json` (it
-holds only `preview`), merge that through `next` and `develop`, then deploy sandbox-dev from that commit as usual
+**The proper way** (a manifest change and a page deploy): remove `evm.preview` from `envs/sandbox-dev.json`, and only
+that: `evm` also holds `mainnet`, the staff mainnet demo's preview on Base and Sonic, and its 146 entry is Sonic's one switch, so
+removing the whole `evm` block would switch Sonic off too (to do that on purpose: step 7 of "Sonic switch-on on
+sandbox-dev" below). Merge that through `next` and `develop`, then deploy sandbox-dev from that commit as usual
 (`pnpm verify --full`, then `pnpm deploy:env sandbox-dev --dry-run` and without; only the auth pages and the auth
 Worker's `EVM_PREVIEW_ORIGINS` change). The window and `/approve`'s CSP are then as before, byte for byte; check with
 the `curl` above that `connect-src` no longer names the four providers.
 
-**In a hurry, before that change is merged** (no code change): roll the auth page Worker back to its previous
+**In a hurry, before that change is merged** (no code change; not once Sonic is on there: a rollback past Sonic's switch-on takes
+Sonic out of the window while the vault still signs on it, and the two must stay on one commit, so make the manifest change
+and deploy; to stop the mainnet demo at once, switch it off for the app): roll the auth page Worker back to its previous
 version, on sandbox-dev's own Cloudflare account (pinned: the login sees two accounts):
 
 ```
@@ -4691,18 +4697,20 @@ Permit2 code there (`Permit2 missing: no code at its address on chain <id>: a ch
 fee check (base fee, tipped or data) not tried ("Adding a chain to the preview" below). Since D1101 it also checks each pinned harmless
 note's contract on the chain ("Harmless notes" below).
 
-### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in no env, D1212)
+### The preview in the staff mainnet demo's window (`evm.mainnet.preview`; built, on in sandbox-dev's manifest, off in every other env, D1212)
 
-The window can run the same preview on a staff mainnet demo request on Base mainnet (8453; Sonic mainnet once the
-engine runs there), from the manifest's `evm.mainnet.preview` block (`envs/README.md`). **No manifest has it, and
-no code gate remains in front of adding it:** Base and Sonic mainnet's Permit2 pins were re-derived by the Tech Lead on
-2026-12-22 and are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the page build (`packages/web/scripts/gen-envs.ts`
-`mainnetPreviewProblems`, `awaitingPinProblems`), `gen api` (`apps/api/scripts/pages-wrangler.ts`
-`evmMainnetPreviewGenProblem`) and deploy:env's pre-flight (`evmMainnetPreviewPinProblems`) all take a valid block for
-either chain (they still refuse one naming a chain whose pin awaits or has none, and outside a testnet
-`local*`/`sandbox*` env). Switching it on is a people's step, in order: a person's probe run on both providers of each
-chain ("Adding a chain to the preview"), then a reviewed manifest change adding the block, then a deploy. Nothing in
-the code stops that manifest edit, so the review of it is the gate. Without the block the
+The window can run the same preview on a staff mainnet demo request on Base mainnet (8453) and Sonic mainnet (146),
+from the manifest's `evm.mainnet.preview` block (`envs/README.md`). Sonic's switch-on puts it in `envs/sandbox-dev.json`
+for both chains (Base: `https://mainnet.base.org`, `https://base-rpc.publicnode.com`; Sonic: `https://rpc.soniclabs.com`,
+`https://sonic-rpc.publicnode.com`: the pairs measured for the engine on 2026-12-21, not yet from a person's probe
+run). **The 146 entry is more than a preview: it switches on signing on Sonic** ("Sonic switch-on on sandbox-dev"
+below). **No code gate remains in front of the block:** Base and Sonic mainnet's Permit2 pins were re-derived by the
+Tech Lead on 2026-12-22 and are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the page build
+(`packages/web/scripts/gen-envs.ts` `mainnetPreviewProblems`, `awaitingPinProblems`), `gen api`
+(`apps/api/scripts/pages-wrangler.ts` `evmMainnetPreviewGenProblem`) and deploy:env's pre-flight
+(`evmMainnetPreviewPinProblems`) all take it. They still refuse a block naming a chain whose pin awaits or has none,
+and any block outside a testnet `local*`/`sandbox*` env; none of them knows whether the probe was run. So the gate is
+people's: the switch-on PR stays a draft until a person has run the probe on both providers of each chain. Without the block the
 window previews no mainnet request, fetches nothing for one, and `/approve`'s CSP names no EVM mainnet provider.
 
 With the block, the window previews a request only when all three hold: the build has the block and is a testnet dev
@@ -4712,13 +4720,186 @@ ok). On Base it then runs on every such request (sends, token moves, Sodax depos
 test network. It never blocks Approve: a press may wait up to 2 to 3 s for a run, and is asked once more
 when the result got worse.
 
-Switching it on is the switch-on piece's, with the Tech Lead's gates, in this order: the Tech Lead re-derives the
-chain's Permit2 pin ("Permit2 code hash pins" below) and takes it off the awaiting list in a PR; a person runs the
-provider probe on the chain's pair with the env's real auth origin ("Adding a chain to the preview", "Base mainnet
-(8453)"); then the block goes into `envs/sandbox-dev.json` with that pair, and the env is deployed as usual
-(`pnpm deploy:all sandbox-dev`: `gen`, the page build and the page Workers). `/approve`'s `connect-src` then gains
-the pair's origins (on Base, `https://mainnet.base.org` is already there for the balance line; new is
-`https://base-rpc.publicnode.com`).
+With the block, `/approve`'s `connect-src` gains the pair's origins (on Base, `https://mainnet.base.org` is already
+there for the balance line, as are both of Sonic's; new is `https://base-rpc.publicnode.com`).
+
+### Sonic switch-on on sandbox-dev (the Tech Lead's steps, in order)
+
+The block in `envs/sandbox-dev.json` is Sonic's one switch. Once the switch-on PR is merged **and deployed**, on
+sandbox-dev only and only for a test app staff have switched the mainnet demo on for ("Which apps can have it" under
+"Mainnet demo and key export events"; the hosted demo's app today, and Sodax's own test app once it has the demo):
+- **Signing on Sonic (146)**, for a page on SDK 0.10.0 or later, every request through the approval popup and at most
+  $9.99: S sends, transfers of wS, USDC, USDT and WETH, swaps from and to Sonic, the USDC and USDT bridges to and from
+  Sonic, and the approvals they need ("Sonic mainnet (146)" there has the exact list). The API takes their events
+  (`MAINNET_DEMO_SONIC=on`).
+- **USDT on Base and Arbitrum**, for the same pages and under the same cap: the USDT bridge between the two, and sends and
+  approvals of it. Swaps and plain deposits of it stay refused. Without the switch it has no price there, so all are refused.
+- **The preview** in the window: on the demo's Base requests (any SDK version, so for every app that already has the
+  demo) and on Sonic requests to a pinned target.
+
+There is no switch per app for Sonic: an app that has the demo gets it. Every other app, and every other env, is
+unchanged.
+
+**Done before this PR** (2026-12-22): the Tech Lead's check of the six token rows (Sonic's wS, USDC, USDT and WETH,
+Base's and Arbitrum's USDT), all on `KNOWN_TOKENS`; the re-derive of both Permit2 pins; PR 674 (S swaps refused while S's
+price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch), both in `next`.
+
+1. The provider probe, by a person, on both pairs with sandbox-dev's real auth origin, from a checkout of `next` that has
+   the re-derived pins (PR 691): the command under
+   ["Base mainnet (8453)"](#base-mainnet-8453-the-staff-mainnet-demos), then the one under
+   ["Sonic mainnet (146)"](#sonic-mainnet-146-the-staff-mainnet-demos), each with
+   `--origin https://hana-id-auth-sandbox-dev.tingtc.workers.dev`. Each must show `CORS ok` for both providers and
+   `Permit2: the known code (…)`, and end `result: both endpoints support the preview on this chain` (exit 0). A failure stops
+   here: the block must not merge with that pair. Note Sonic's "block cadence" and "block gap" lines; when to raise
+   `MAX_BLOCK_GAPS[146]` is in "Before Sonic's switch-on" at the end of that section. Write the outcome in the switch-on PR.
+2. The watch: `corepack pnpm --filter @hana-id/scripts run check-reviewed-programs sandbox-dev` must end `OK:`, with no
+   note on `sodax-usdc-vault-settings` or `sodax-usdt-vault-settings` (that same block says why). Then read Sodax's USDC
+   vault on Sonic, from both providers (read-only; needs Foundry's `cast`):
+
+   ```sh
+   for u in https://rpc.soniclabs.com https://sonic-rpc.publicnode.com; do
+     echo "$u"
+     cast call 0xAbbb91c0617090F0028BDC27597Cd0D038F3A833 "tokenInfo(address)((uint8,uint256,uint256,uint256,bool))" 0x29219dd400f2Bf60E5a23d13Be72B486D4038894 --rpc-url $u
+     cast call 0xAbbb91c0617090F0028BDC27597Cd0D038F3A833 "rateLimits()(address)" --rpc-url $u
+     cast call 0xA1986e8B7FE5657822e593297cfA1A85354911CC "paused()(bool)" --rpc-url $u
+     cast call 0x29219dd400f2Bf60E5a23d13Be72B486D4038894 "balanceOf(address)(uint256)" 0xAbbb91c0617090F0028BDC27597Cd0D038F3A833 --rpc-url $u
+   done
+   ```
+
+   Both must print these four lines (`cast` adds the rounded form in brackets), the last one, the balance, well under
+   1000000000000. They did on 2026-12-22:
+
+   ```
+   (6, 0, 0, 1000000000000 [1e12], true)
+   0xA1986e8B7FE5657822e593297cfA1A85354911CC
+   false
+   25766439898 [2.576e10]
+   ```
+
+   That is: 6 decimals, no fees, at most 1,000,000 USDC held, supported; the rate-limit contract; not paused; 25,766 USDC
+   held.
+3. Mark the switch-on PR ready and merge it into `next`. **Not before steps 1 and 2:** nothing in the build or the deploy
+   refuses the block, so from this merge on the next deploy of sandbox-dev, whatever it is for, switches Sonic on. The merge
+   does not lift SDK 0.10.0's hold (`HELD_SDK_VERSIONS` in `scripts/lib/sdk-version.ts`): the console refuses to tag
+   0.10.0 until step 8, after the hand tests.
+4. Merge the PR that says 0.10.0 is released (the four `packages/*/README.md`, `RELEASED_SDK_VERSION` and
+   `docs/integration.md`: the bullets "If the bump was merged before its release" and "0.10.0 only: the READMEs name npm"
+   under "Releasing the SDK packages"). Its READMEs ship in the tarballs, so it must be in the commit that is deployed and
+   tagged.
+5. Release `next` into `develop`, then deploy from `~/Documents/hana-id`, on `develop`, pulled: the deploy record is
+   written in that folder, and the console's tag step (step 9) reads it there. The API, the vault and the auth pages go out
+   from the same commit (never one alone).
+
+   ```sh
+   cd ~/Documents/hana-id &&
+   git switch develop &&
+   git pull --ff-only &&
+   corepack pnpm install --frozen-lockfile &&
+   corepack pnpm deploy:all sandbox-dev
+   ```
+
+6. Hand tests, each under $9.99, before anything is tagged or published (a publish can't be undone). They run in **the
+   sample app** (`hana-id-sample-partner`), locally in Chrome: the hosted demo's page refuses every mainnet (`apps/demo/src/config.ts`).
+   The app whose key the sample uses must have the mainnet demo on ("Turning it on for an app" below).
+   - **The SDK.** They need 0.10.0 before its tag exists, so pack a private test copy from the deployed commit. The hold
+     doesn't stop this: `pack:check` and `pnpm pack` don't read it, only the console's tag and tarball steps do. Send the
+     copy to no one, and don't commit it:
+
+     ```sh
+     cd ~/Documents/hana-id &&
+     git fetch origin &&
+     git worktree add --detach ../hana-id-worktrees/handtest origin/develop &&
+     cd ../hana-id-worktrees/handtest &&
+     corepack pnpm install --frozen-lockfile &&
+     corepack pnpm run pack:check &&
+     mkdir -p /tmp/hana-sdk-handtest &&
+     (cd packages/core && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/web && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/react && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     (cd packages/sodax && corepack pnpm pack --pack-destination /tmp/hana-sdk-handtest) &&
+     cd ~/Documents/hana-id-sample-partner &&
+     git pull --ff-only &&
+     npm ci --no-audit --no-fund &&
+     npm install --no-save --no-audit --no-fund /tmp/hana-sdk-handtest/hana-id-{core,web,react,sodax}-0.10.0.tgz &&
+     rm -rf node_modules/.vite &&
+     npm start
+     ```
+
+     `origin/develop` there must still be the deployed commit. The sample keeps running until you stop it (Ctrl+C); the
+     last bullet of this step cleans up.
+   - **First** the checks in "Before each demo session on Sonic" ("Mainnet demo and key export events"), then the prices on
+     the sample's swap page. A swap that starts or ends on Sonic is signed only while **both** of its coins' prices are
+     live (D1216, D1223). The swaps below need ETH (for WETH), USDC, USDT, XLM and S. While one of them is `fixed`, a swap
+     that uses it must be refused ("The demo can’t value this, so it won’t sign it"): that is correct, not a failed test.
+     Run that swap again once both its prices are live.
+   - **Swaps:** USDC on Base → S; S → USDC on Base; USDC on Base → WETH on Sonic; USDC on Base → USDT on Sonic; S → XLM on
+     Stellar. Note whether an unfilled swap comes back.
+   - **Bridges:** USDC Base → Sonic, Sonic → Base and Stellar → Sonic; USDT Sonic → Base and Base → Arbitrum. A bridge from
+     Sonic has an approval first, which must name "your Sodax wallet on Sonic".
+   - **The preview:** the Base and Sonic windows above show it, or nothing where the card already says everything; the amber
+     "Journear couldn’t try this out first." every time is a failure.
+   - Not hand tests: S → USDC on Sonic (the sample offers no route within one network) and a plain send on Base (no screen sends on Base
+     mainnet). Only the unit and e2e tests cover those two.
+   - **When the hand tests are over**, stop the sample, put its own SDK back and remove the test checkout:
+
+     ```sh
+     cd ~/Documents/hana-id-sample-partner &&
+     npm run sdk:release &&
+     cd ~/Documents/hana-id &&
+     git worktree remove ../hana-id-worktrees/handtest &&
+     rm -rf /tmp/hana-sdk-handtest
+     ```
+
+7. If a hand test goes wrong, switch Sonic off, **in this order**: a page that is already open keeps the build it loaded, so
+   after a deploy alone its wallet would go on signing on Sonic. While Sonic is off the demo can't send what is left on
+   Sonic (test funds included), so **move it out first if it is safe to**.
+   1. Switch the mainnet demo off for every app that has it. Open wallets read the switch again before each demo request
+      once their copy is 10 s old, so this reaches them in about 10 s. It also stops Base, Arbitrum and Stellar for that
+      app. List the apps, look at each test app's `mainnet demo:` line, and switch off each one that says `on`:
+
+      ```sh
+      corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
+      corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
+      corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --mainnet-demo off --remote
+      ```
+
+   2. Remove the `"146"` line from `evm.mainnet.preview.chains` in `envs/sandbox-dev.json` in a PR (Base's entry stays:
+      Base alone is the other state the tests allow), merge it, release `next` into `develop`, and deploy:
+      `corepack pnpm deploy:all sandbox-dev`. The vault and the auth pages go out together from that commit.
+   3. Reload or close every open page of those apps (staff's, and Sodax's if their app has the demo). A page nobody
+      reloaded would sign on Sonic again once its app's demo is back on.
+   4. Switch the demo back on for each app from the first point, then check that a Sonic request is refused
+      (`mainnet_not_allowed`):
+
+      ```sh
+      corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --mainnet-demo on --remote
+      ```
+
+   Tag nothing until Sonic is back on and tested.
+8. Only once the hand tests pass, lift the hold, in a small PR of its own into `next`: remove the `0.10.0` line from
+   `HELD_SDK_VERSIONS` (`scripts/lib/sdk-version.ts`), update `apps/deploy-console/test/release.test.ts`, and correct the
+   sentence on the hold under "Releasing the SDK packages". Its PR says that the tagged commit still lists 0.10.0 as held,
+   so nobody can pack that version by hand from the tag, while the console (it reads its own checkout's list) and the npm
+   workflow (it doesn't read the list) are not affected. Merge it into `next` only: **don't release `next` into
+   `develop` before the tag is pushed**, because the tag must sit on the deployed commit, and the console refuses it once
+   `develop` has moved past that commit.
+9. SDK 0.10.0: tag `sdk-v0.10.0` on the deployed commit ("Releasing the SDK packages"). The console reads the hold from its
+   own checkout when it starts, and its COOP result counts only if it was taken with the deployed commit checked out, so:
+   1. with `~/Documents/hana-id` still at the deployed commit, run the console's COOP check (it counts for 24 hours), then
+      stop the console;
+   2. in the same folder, which holds the deploy records, move to the commit with the hold lifted and start it again:
+
+      ```sh
+      cd ~/Documents/hana-id && git fetch origin && git switch --detach origin/next &&
+      corepack pnpm install --frozen-lockfile && corepack pnpm deploy:console
+      ```
+
+   3. press **Tag**. It still tags `develop`'s commit, the deployed one, not the one the console runs from. npm publishing runs only
+      from that tag ([Publish a version to npm](#publish-a-version-to-npm)).
+10. The sample partner app: build the 0.10.0 tarballs in the same console, from the tag, and vendor them into
+    `hana-id-sample-partner` (these, not step 6's test copy). Then `git switch develop` in `~/Documents/hana-id`.
+
+Sonic to or from Solana and Sui stays held back in this switch-on, so the `hub_signers` reading is not needed for it.
 
 ### Permit2 code hash pins (the Tech Lead re-derives them)
 
@@ -4833,9 +5014,9 @@ Sepolia's pin `0xdcde65555316946c298e4c60c6213eb5c3aeab4354d1f3fac5427236bcbb9eb
 the probe can check the providers' code (Base and Sonic mainnet); neither chain is in `PREVIEW_CHAINS` (the test
 networks' table), and both are off `PERMIT2_PINS_AWAITING_TECH_LEAD`, so the probe's Permit2 line reads `Permit2: the
 known code (…)` and the build, `gen api` and deploy:env no longer refuse an `evm.mainnet.preview` block for its pin.
-That switches nothing on: no manifest has such a block; adding one (after a person's probe run on both providers) is
-the switch-on step. A test checks that their committed code (`permit2-code.json`) is the test networks'
-Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
+The re-derive switches nothing on by itself: the manifest's block does, and only sandbox-dev's has one
+("Sonic switch-on on sandbox-dev" above; a person's probe run on both providers comes before its merge). A test checks
+that their committed code (`permit2-code.json`) is the test networks' Permit2 but for the chain id and domain separator. On their own machine, with `P`, `code`, `codehash` and `chain` as
 above (read-only mainnet calls, no key), every Base line must print `8453` and its pin, every Sonic line `146` and its:
 
 ```
@@ -5007,7 +5188,7 @@ probe (steps 2 and 4).
 
 Not a candidate and not a preview chain: core's `PREVIEW_MAINNET_DEMO_CHAINS` (`limits.ts`), a table of its own, so
 `PREVIEW_CHAINS`, `isPreviewChain` and the manifest's list stay test networks only. The engine runs on it only when asked
-with `mainnetDemo: true` (the probe today; the demo's window in a later piece). Profile: Ethereum's family,
+with `mainnetDemo: true` (the probe, and the demo's window where the manifest has `evm.mainnet.preview`). Profile: Ethereum's family,
 `maxTxGas` 16,777,216, as Base Sepolia (measured 2026-12-21: the `time` override honoured, a plain call 21,000 gas,
 40,000,000 block gas limit refusing a larger simulated call with an error rather than capping it). Blocks come about
 0.2 s apart (4,000 in 800 s on both providers; whole-second timestamps, 3 to 5 blocks to one), so the simulated block
@@ -5023,11 +5204,12 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 8453 --ori
 ```
 
 For information it prints `block cadence, for information: 1000 blocks in … s (about 0.20 s a block); the engine's
-simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`
-(the pin is re-derived), and the no-fee, base-fee, tip and data runs ok each
+simulated block is the base block's + 1 s` and the block gap against 25. A pass shows `CORS ok`, `gas cap: ok`, `gas pool: ok`, `intrinsic gas: ok` for both, `Permit2: the known code (…)`,
+and the no-fee, base-fee, tip and data runs ok each
 alone and together; as on a candidate, the fee runs are required (`base fee: required on a mainnet demo chain`). The
 burn address holds ETH on Base, so they run. Any other mainnet is refused before any call.
-Nothing in any env switches the preview on for 8453 or 146: no manifest has `evm.mainnet.preview`, and the `evm.preview` list refuses both.
+The test networks' `evm.preview` never takes 8453 or 146 (the manifest's list, the build and the window refuse them); only
+`evm.mainnet.preview` names them, in sandbox-dev's manifest alone ("The preview in the staff mainnet demo's window" above).
 
 #### Sonic mainnet (146), the staff mainnet demo's
 
@@ -5051,7 +5233,8 @@ corepack pnpm --filter @hana-id/scripts run evm-preview-probe --chain 146 --orig
 
 A pass shows, for both, `CORS ok` (not yet checked for these two with a real origin), `gas cap: ok` (the call at
 16,777,216 charged its use plus a tenth of the gas left, Sonic's rule), `gas pool: ok`, and `intrinsic gas: ok` with
-at least one real transfer charged for its unused gas; `Permit2: the known code (…)` (the pin is re-derived); and the no-fee, base-fee, tip and data runs ok each alone and together (the
+at least one real transfer charged for its unused gas; `Permit2: the known code
+(…)`; and the no-fee, base-fee, tip and data runs ok each alone and together (the
 fee runs are required; they need S at the burn address on Sonic, which the probe says when missing). For information:
 the simulated block's time against its base block's (+ 12 s), the block cadence beside the engine's + 12 s, and the
 block gap against 3. A local run on anvil as chain 146 fails the gas-cap check (anvil has no unused-gas charge): only
@@ -6457,10 +6640,12 @@ ignores the columns).
 Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev, migration 0013 applied. Spec: `docs/mainnet-demo-and-key-export-spec.md`.
 
 **What it is.** The mainnet demo is an exception to D39 for the Sodax demo: a `pk_test_` app that Hana staff switch on
-may sign on **Base (8453)** and **Stellar's public network**, nothing else, **at most $9.99 per transaction** (its
+may sign on **Base (8453)**, **Arbitrum (42161; the page's SDK at 0.9.0 or later)** and **Stellar's public network**, on
+**Sonic (146)** where the env's switch is on ("Sonic mainnet (146)" below; SDK 0.10.0 or later), and nothing else (Solana and
+Sui only where their own switches are on: none today), **at most $9.99 per transaction** (its
 maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
 value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a Sonic swap with S or wS on either side while S's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216). It exists only in a
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a swap that starts or ends on Sonic while either side's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216, D1223). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -6487,25 +6672,27 @@ two are read at one block: each must answer chain id 146 and its latest block, b
 "Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
 only. The popup reads Sonic's pair only on a 146 request in the demo, so only under the Sonic switch below.
 
-**Sonic mainnet (146): built, on in no env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
+**Sonic mainnet (146): built, on in sandbox-dev's manifest, live there from the switch-on's deploy, off in every other env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
 block AND the page's SDK at 0.10.0 or later, on top of the demo's own rules. With it, the vault signs on 146 through
 the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers of a listed Sonic token; a swap from
-Sonic through Intents' `createIntent`; payouts on Sonic from Base, Arbitrum and Stellar), tells the SDK 146 in
+Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; payouts on Sonic from Base, Arbitrum
+and Stellar: Stellar ↔ Sonic both ways, under the same rules as the other chains), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
 chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
 keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
-146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. No manifest has it: Sonic is
-still on in no env until someone adds the block (after a person's probe run on both providers). Swaps from Sonic that pay out on
+146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. `envs/sandbox-dev.json` has
+it, alone; the order (a person's probe run on both providers first) is "Sonic switch-on on sandbox-dev". Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
-comes later together. While S's price is on the fixed table (a `mainnet_demo_price_unusable` warning for S, or no live
-book), every swap with S or wS on either side is refused ("The demo can’t value this, so it won’t sign it", D1216): with
-S fixed there is no 80% floor. It signs again once the API reads S live; plain S sends, the USDC bridges and swaps with S
-on neither side carry on as before.
+comes later together. While the price of either side of a swap that starts or ends on Sonic is on the fixed table (a
+`mainnet_demo_price_unusable` warning for that asset, or no live book), the swap is refused ("The demo can’t value this,
+so it won’t sign it", D1216, D1223): with a price fixed there is no 80% floor. It signs again once the API reads both
+live; plain S sends and the bridges carry on. Swaps between Base, Arbitrum and Stellar keep the older rule (signed
+without a floor while a price is fixed).
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
-Base or Arbitrum to the user's own EVM address on Sonic (a deposit on Base or Arbitrum, as every bridge today) and a
+Base, Arbitrum or Stellar to the user's own EVM address on Sonic (a deposit on that network, as every bridge today) and a
 USDC bridge from Sonic to Base, Arbitrum or Stellar: one `route` on Sodax's wallet router, valued as the USDC amount plus
 the fee at its most, under the same $9.99 cap. Before it, the user approves the exact USDC amount to their own Sodax
 wallet on Sonic (the router wallet, derived from their address); the window names that spender "your Sodax wallet on
@@ -6526,7 +6713,7 @@ swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: 
 (Bridged)"), Base's and Arbitrum's from Sodax's published package `@sodax/types` 2.4.0, by the Tech Lead's exception for
 tokens used only in Sodax routes (neither Tether nor Base publishes Base's address; Tether's page doesn't list
 Arbitrum's, and USDT0's page that does now redirects to a domain that couldn't be explained). So with the switch
-on, USDT requests are read; without it (today, in every env), refused.
+on, USDT requests are read; without it, refused.
 
 Before each demo session on Sonic:
 1. Run the upgrade watch (`check-reviewed-programs`): its `sodax-intents` and `sodax-sonic-wallet-router` records are
@@ -6596,14 +6783,16 @@ sandbox-dev it is on for the hosted demo's app; for the pilot it is also to be o
 that app, "Onboarding a partner on testnet", then switch it on here; not done yet). What an app with it on gets is the same everywhere: Base,
 Arbitrum (the page's SDK at 0.9.0 or later) and Stellar's public network, $9.99 per transaction, always through the
 approval popup (never auto-approved), at most 120 reported signatures an app an hour, and Sonic, Solana and Sui only
-where the env's own switches are on (none on sandbox-dev today). The per-app usage roll-up's pilot counts
+where the env's own switches are on (Sonic's is in sandbox-dev's manifest, for every app with the demo on whose page has
+SDK 0.10.0 or later, live from the switch-on's deploy; Solana's and Sui's are off). The per-app usage roll-up's pilot counts
 (`pilot_json`, above) cover platform-made apps only, so a staff-made partner app's demo signatures are in
 `user_events` and the admin console's Users pages, not in a platform usage report.
 
-**Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it):
+**Turning it on for an app** (staff only; partners can't set it, and their console doesn't show it). The first command
+only shows the setting (`mainnet demo: off` or `on`):
 
 ```sh
-corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --remote               # shows "mainnet demo: off"
+corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --remote
 corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --mainnet-demo on --remote
 corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id | pk_test_…> --mainnet-demo off --remote
 ```
@@ -15268,11 +15457,13 @@ looked for with long base64, base58, hex and UUID text blanked, since random tex
 matches the exact version only, as read from the checkout you pack from):
 
 ```sh
-corepack pnpm run pack:check                         # must pass
+corepack pnpm run pack:check &&
 mkdir -p /tmp/hana-sdk && for p in core web react sodax; do
   (cd packages/$p && corepack pnpm pack --pack-destination /tmp/hana-sdk)
-done                                                  # hana-id-{core,web,react,sodax}-<version>.tgz
+done
 ```
+
+`pack:check` must pass. The four files are `hana-id-{core,web,react,sodax}-<version>.tgz`.
 
 Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
 with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
@@ -15287,12 +15478,15 @@ as above (so `pack:check` has passed), the files go on a GitHub pre-release of t
 one** before the command runs (nothing here runs it unasked). From the folder with the four tarballs:
 
 ```sh
-cd /tmp/hana-sdk            # or ~/Documents/hana-id-releases/sdk-<x>/ from the console; exactly the four .tgz
-shasum -a 256 *.tgz > SHA256SUMS      # skip if the console already wrote it; the sums must be of these files
+cd /tmp/hana-sdk
+shasum -a 256 *.tgz > SHA256SUMS
 gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prerelease \
   --title "SDK <x> (testnet)" --notes-file notes.md
 ```
 
+- The folder must hold exactly the four `.tgz`. For tarballs built by the console, `cd` to
+  `~/Documents/hana-id-releases/sdk-<x>/` instead, and skip the `shasum` line: the console already wrote `SHA256SUMS`, and
+  the sums must be of these files.
 - `--verify-tag` makes `gh` refuse to create the tag itself: the tag is the one pushed in "A release" step 2, on the
   commit that was deployed. The notes (`notes.md`, outside the repository) say what changed for partners, that this is
   a testnet SDK, the install lines (below), and the four sums, pasted from `SHA256SUMS`.
@@ -15337,16 +15531,16 @@ gh release create sdk-v<x> hana-id-*-<x>.tgz SHA256SUMS --verify-tag --prereleas
    tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
    rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
    lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
-   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202): no `sdk-v0.10.0` tag and no 0.10.0 tarball for any partner or
-   the sample app until the Tech Lead releases it with Sonic.** The hold is enforced: `HELD_SDK_VERSIONS`
-   (`scripts/lib/sdk-version.ts`) lists 0.10.0, and the deploy console's SDK tag step and tarball step both refuse a
-   listed version, naming why ("SDK 0.10.0 is held: …"; tested in `apps/deploy-console/test/release.test.ts`). The PR
-   that finishes Sonic removes its line; a hand-made tag is still refused by the tarball step. A tarball built from a commit before the Sonic price
+   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202, `HELD_SDK_VERSIONS` in `scripts/lib/sdk-version.ts`) until Sonic is deployed
+   and its hand tests pass; a small PR of its own then lifts the hold, before the tag ("Sonic switch-on on
+   sandbox-dev", step 8).** The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
+   <version> is held: …"; tested in `apps/deploy-console/test/release.test.ts`), checked against the list as the
+   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step. A tarball built from a commit before the Sonic price
    and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
    naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
-   - **If the bump was merged before its release** (0.10.0 is held until the Sonic-start swaps are built), the PR that
+   - **If the bump was merged before its release** (0.10.0 is held until Sonic is switched on and its hand tests pass), the PR that
      releases it, before the deploy the tag is cut on (the READMEs ship in the tarballs), removes the "isn't released
      yet" note above the install block in the four `packages/*/README.md`, and sets `RELEASED_SDK_VERSION`
      (`scripts/lib/docs-records.mjs`), the install lines and the "coming" line under "Current release" in

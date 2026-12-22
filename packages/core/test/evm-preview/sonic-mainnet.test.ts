@@ -4,9 +4,9 @@
 // simulated block must be exactly the base block's + 12 s; a call is charged its real use plus a tenth of the gas it
 // left unused, so the fee is that charge at the price; the blocks' miner is the zero address; 2^24 gas a transaction,
 // and a whole round under Sonic Labs' 40,000,000 a simulated call. A scripted Sonic node (fake-node.ts `sonicWorld`, as
-// chain 146, with mainnet's 50 gwei base fee) lies about one thing at a time, and each lie fails closed. Nothing
-// switches it on: the test-network paths, the probe-candidate path and every checked-in manifest still refuse 146
-// (its Permit2 pin is re-derived by the Tech Lead). Nothing here touches a network.
+// chain 146, with mainnet's 50 gwei base fee) lies about one thing at a time, and each lie fails closed. Only
+// the staff mainnet demo's own path takes it: the test-network paths and the probe-candidate path refuse 146 (its
+// Permit2 pin is re-derived by the Tech Lead). Nothing here touches a network.
 import { describe, expect, it } from 'vitest';
 import { KNOWN_EVM_MAINNETS, TEST_EVM_CHAINS } from '../../src/networks.ts';
 import {
@@ -100,7 +100,7 @@ describe('Sonic mainnet in the mainnet demo’s table', () => {
     expect(() => previewSource({ chainId: SONIC, endpoints: eps, mainnetDemo: true })).not.toThrow();
   });
 
-  it('its Permit2 pin is set and re-derived by the Tech Lead (off the awaiting list); no manifest names 146, so nothing switches on', () => {
+  it('its Permit2 pin is set and re-derived by the Tech Lead (off the awaiting list)', () => {
     expect(PERMIT2_CODE_HASHES[SONIC]).toBe('0x74b76c112eda0d9e10fa57d9d57f0fc726fab1819c778f10bc2253ed69b89a0c');
     expect(PERMIT2_PINS_AWAITING_TECH_LEAD).not.toContain(SONIC);
   });

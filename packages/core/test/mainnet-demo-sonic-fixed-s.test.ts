@@ -3,8 +3,8 @@
 // several times its market. Covered, with the Sonic config on:
 // - from Sonic through the intents contract (S and wS in), and paid out on Sonic from Base, Arbitrum and Stellar (S and
 //   wS out): passed with S live, as before; refused with the whole table fixed, and with only S fixed;
-// - left as they were: a plain S send, the USDC bridges both ways, a Sonic swap with S on neither side, every
-//   non-Sonic swap fixture.
+// - left as they were: a plain S send, the USDC bridges both ways, every non-Sonic swap fixture.
+// And a Sonic swap with any other price it needs on the fixed table: refused too, as nothing would hold its minimum.
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi, serializeTransaction } from 'viem';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ import {
 import { KNOWN_TOKENS } from '../src/known-tokens.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
-import { type Captured, NOW as PAYOUT_NOW, NO_FEE_SWAPS, WALLETS as BASE_WALLETS, evmSubject, subjectOf } from './sodax-subjects.ts';
+import { type Captured, NOW as PAYOUT_NOW, NO_FEE_SWAPS, WALLETS as BASE_WALLETS, evmSubject, fairSubjectOf, subjectOf } from './sodax-subjects.ts';
 
 type Tx = { to: Hex; value: bigint; data: Hex };
 interface Built {
@@ -54,7 +54,7 @@ const live = (): MainnetDemoPriceBook => {
 /** `base` with S's entry from the fixed table (`fixed`) or marked live. */
 const withS = (base: MainnetDemoPriceBook, source: 'live' | 'fixed'): MainnetDemoPriceBook =>
   ({ ...base, assets: { ...base.assets, S: source === 'fixed' ? fixedMainnetDemoPrices().assets.S : { ...base.assets.S, source: 'live' } } }) as MainnetDemoPriceBook;
-/** S live, every other asset on the fixed table: so no floor applies, and the request reads as before this rule. */
+/** S live, every other asset on the fixed table. */
 const S_LIVE = withS(fixedMainnetDemoPrices(), 'live');
 /** The two ways S is on the fixed table: the whole table in use, or S alone (its live price unreadable). */
 const S_FIXED: readonly (readonly [string, MainnetDemoPriceBook])[] = [
@@ -76,6 +76,8 @@ const built = (list: readonly Built[], name: string): Built => {
   if (!b) throw new Error(`no fixture ${name}`);
   return b;
 };
+/** A minimum far above any floor. */
+const FAIR = 10n ** 30n;
 /** A swap from Sonic (the intents contract), its input cut to a hundredth (well under the cap), its minimum `min`. */
 const fromSonic = (name: string, min = 1n): Tx => {
   const b = built(SWAPS.swaps, name);
@@ -91,7 +93,8 @@ const payout = (name: string): Captured => {
   if (!c) throw new Error(`no fixture ${name}`);
   return c;
 };
-const toSonic = (name: string, prices: MainnetDemoPriceBook): DemoAssessment => assessMainnetDemo(subjectOf(payout(name)), PAYOUT_NOW, prices, { wallets: BASE_WALLETS }, undefined, undefined, FULL);
+/** A swap paid out on Sonic, its minimum far above any floor. */
+const toSonic = (name: string, prices: MainnetDemoPriceBook): DemoAssessment => assessMainnetDemo(fairSubjectOf(payout(name)), PAYOUT_NOW, prices, { wallets: BASE_WALLETS }, undefined, undefined, FULL);
 
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
 const CANT_VALUE = ['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS];
@@ -102,7 +105,7 @@ const FROM_SONIC = ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM'] as cons
  * Plain S into Stellar XLM: the S → Base USDC swap (S in, its value the input) with the wS → Stellar XLM swap's payout
  * (Stellar, XLM, the user's Stellar address), its input cut to a hundredth and its minimum `min`.
  */
-const sToStellar = (min = 1n): Tx => {
+const sToStellar = (min: bigint): Tx => {
   const s = built(SWAPS.swaps, 'Sonic S → Base USDC');
   const i = decodeFunctionData({ abi: ABI, data: s.tx.data }).args[0] as unknown as Intent;
   const x = decodeFunctionData({ abi: ABI, data: built(SWAPS.swaps, 'Sonic wS → Stellar XLM').tx.data }).args[0] as unknown as Intent;
@@ -113,18 +116,18 @@ const TO_SONIC = ['Base ETH → Sonic S', 'Base USDC → Sonic wS', 'Arbitrum ET
 
 describe('a Sonic swap valued at S’s price, while S is on the fixed table', () => {
   it.each(FROM_SONIC)('from Sonic, %s: passes with S live; refused with S fixed', (name) => {
-    expect(refusal(onSonic(fromSonic(name), S_LIVE)), name).toEqual(['ok']);
+    expect(refusal(onSonic(fromSonic(name, FAIR), live())), name).toEqual(['ok']);
     for (const [why, book] of S_FIXED) {
-      const r = onSonic(fromSonic(name), book);
+      const r = onSonic(fromSonic(name, FAIR), book);
       expect(refusal(r), `${name}, ${why}`).toEqual(CANT_VALUE);
       expect(r, `${name}, ${why}`).toMatchObject({ detail: DETAIL });
     }
   });
 
   it('from Sonic, plain S → Stellar XLM: passes with S live, read as S in and paid out to the user on Stellar; refused with S fixed', () => {
-    const tx = sToStellar();
+    const tx = sToStellar(FAIR);
     expect(tx.value).toBeGreaterThan(0n);
-    const r = onSonic(tx, S_LIVE);
+    const r = onSonic(tx, live());
     expect(r).toMatchObject({ ok: true, swap: { toChain: 'Stellar', recipient: WALLETS.stellar } });
     if (r.ok) expect(r.movements.find((m) => m.what === 'deposit')).toMatchObject({ symbol: 'S', amount: tx.value });
     for (const [why, book] of S_FIXED) {
@@ -135,7 +138,7 @@ describe('a Sonic swap valued at S’s price, while S is on the fixed table', ()
   });
 
   it.each(TO_SONIC)('paid out on Sonic, %s: passes with S live; refused with S fixed', (name) => {
-    const r = toSonic(name, S_LIVE);
+    const r = toSonic(name, live());
     expect(r.ok ? r.swap?.toChain : refusal(r), name).toBe('Sonic');
     for (const [why, book] of S_FIXED) {
       const fixed = toSonic(name, book);
@@ -146,7 +149,7 @@ describe('a Sonic swap valued at S’s price, while S is on the fixed table', ()
 
   it('with every price live the 80% floor still decides, both ways (the rule only replaces the missing floor)', () => {
     for (const name of FROM_SONIC) {
-      expect(onSonic(fromSonic(name, 10n ** 30n), live()).ok, name).toBe(true);
+      expect(onSonic(fromSonic(name, FAIR), live()).ok, name).toBe(true);
       expect(onSonic(fromSonic(name, 1n), live()), name).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
     }
   });
@@ -157,6 +160,52 @@ describe('a Sonic swap valued at S’s price, while S is on the fixed table', ()
     const big = { ...i, inputAmount: 10n ** 24n, minOutputAmount: 1n };
     const tx = { to: b.tx.to, value: big.inputAmount, data: encodeFunctionData({ abi: ABI, functionName: 'createIntent', args: [big as never] }) };
     expect(onSonic(tx, fixedMainnetDemoPrices())).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
+  });
+});
+
+describe('a Sonic swap whose floor can’t be computed: either side’s price on the fixed table', () => {
+  /** Every asset live but `assets`, on the fixed table. */
+  const fixedOnly = (...assets: readonly (keyof MainnetDemoPriceBook['assets'])[]): MainnetDemoPriceBook => {
+    const table = fixedMainnetDemoPrices().assets;
+    const b = live();
+    return { ...b, assets: { ...b.assets, ...Object.fromEntries(assets.map((a) => [a, table[a]])) } } as MainnetDemoPriceBook;
+  };
+  const NO_FLOOR: readonly (readonly [string, MainnetDemoPriceBook])[] = [
+    ['ETH alone fixed', fixedOnly('ETH')],
+    ['USDC alone fixed', fixedOnly('USDC')],
+    ['both sides fixed', fixedOnly('ETH', 'USDC')],
+    ['all but S fixed', S_LIVE],
+  ];
+  const NO_FLOOR_DETAIL = 'a swap that starts or ends on Sonic while a price it needs is on the fixed price table';
+
+  it('from Sonic, USDC → Arbitrum ETH: refused whatever its minimum (1 wei included), in the “can’t value” words', () => {
+    for (const [why, book] of NO_FLOOR) {
+      for (const min of [1n, FAIR]) {
+        const r = onSonic(fromSonic('Sonic USDC → Arbitrum ETH', min), book);
+        expect(refusal(r), `${why}, minimum ${min}`).toEqual(CANT_VALUE);
+        expect(r, why).toMatchObject({ detail: NO_FLOOR_DETAIL });
+      }
+    }
+    expect(refusal(onSonic(fromSonic('Sonic USDC → Arbitrum ETH'), fixedMainnetDemoPrices()))).toEqual(CANT_VALUE);
+  });
+
+  it('paid out on Sonic, Arbitrum USDC → WETH: refused the same way; with both live the floor decides', () => {
+    for (const [why, book] of NO_FLOOR) {
+      const r = toSonic('Arbitrum USDC → Sonic WETH', book);
+      expect(refusal(r), why).toEqual(CANT_VALUE);
+      expect(r, why).toMatchObject({ detail: NO_FLOOR_DETAIL });
+    }
+    expect(refusal(toSonic('Arbitrum USDC → Sonic WETH', fixedMainnetDemoPrices()))).toEqual(CANT_VALUE);
+    expect(toSonic('Arbitrum USDC → Sonic WETH', live()).ok).toBe(true);
+  });
+
+  it('S live but the other side fixed: refused too, both ways', () => {
+    expect(refusal(onSonic(fromSonic('Sonic S → Base USDC', FAIR), fixedOnly('USDC')))).toEqual(CANT_VALUE);
+    expect(refusal(toSonic('Base ETH → Sonic S', fixedOnly('ETH')))).toEqual(CANT_VALUE);
+  });
+
+  it('a price neither side uses, on the fixed table: nothing refused', () => {
+    expect(onSonic(fromSonic('Sonic USDC → Arbitrum ETH', FAIR), fixedOnly('S', 'XLM', 'EURC', 'SOL', 'SUI', 'USDT')).ok).toBe(true);
   });
 });
 
@@ -181,11 +230,15 @@ describe('left as they were, with S on the fixed table', () => {
     }
   });
 
-  it('a Sonic swap with S on neither side (USDC → Arbitrum ETH) keeps the old rule: no floor on the table, the floor when live', () => {
-    expect(onSonic(fromSonic('Sonic USDC → Arbitrum ETH'), fixedMainnetDemoPrices()).ok).toBe(true);
+  it('a Sonic swap with S on neither side (USDC → Arbitrum ETH): S fixed alone changes nothing, the 80% floor decides', () => {
+    expect(onSonic(fromSonic('Sonic USDC → Arbitrum ETH', FAIR), withS(live(), 'fixed')).ok).toBe(true);
     expect(onSonic(fromSonic('Sonic USDC → Arbitrum ETH'), withS(live(), 'fixed'))).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
-    // A payout on Sonic into WETH (ETH's price): the same.
-    expect(toSonic('Arbitrum USDC → Sonic WETH', fixedMainnetDemoPrices()).ok).toBe(true);
+  });
+
+  it('the older rule for swaps between Base, Arbitrum and Stellar: signed with no floor while a price is fixed', () => {
+    const table = NO_FEE_SWAPS.map((c) => assessMainnetDemo(subjectOf(c), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, FULL));
+    expect(table.filter((r) => r.ok && r.swap).length).toBeGreaterThan(0);
+    for (const r of table) if (!r.ok) expect(r.message).not.toBe(DEMO_CANT_VALUE_WORDS);
   });
 
   it('every non-Sonic swap fixture reads the same with S fixed or live, with or without the Sonic config', () => {

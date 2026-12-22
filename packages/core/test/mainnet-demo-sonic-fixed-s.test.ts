@@ -19,6 +19,8 @@ import {
   mainnetDemoSonicListing,
   mainnetDemoWithSonic,
 } from '../src/mainnet-demo.ts';
+import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
+import { asListed } from './reviewed-rows.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
 import { type Captured, NOW as PAYOUT_NOW, NO_FEE_SWAPS, WALLETS as BASE_WALLETS, evmSubject, subjectOf } from './sodax-subjects.ts';
@@ -35,7 +37,7 @@ const OTHER = '0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB';
 const WALLETS = { evm: USER, stellar: 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57', solana: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', sui: '0x6c889013fb165a3a991a62d706af2435d3145a2655347074db6fc94b0eb97ad3' } as const;
 const SWAP_NOW = Number(SWAPS.nowSeconds) * 1000;
 const BRIDGE_NOW = Date.UTC(2026, 11, 21, 12);
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 const ABI = parseAbi([
@@ -97,6 +99,17 @@ const CANT_VALUE = ['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS];
 const DETAIL = 'a swap valued at S’s price while S is on the fixed price table';
 
 const FROM_SONIC = ['Sonic S → Base USDC', 'Sonic wS → Stellar XLM'] as const;
+/**
+ * Plain S into Stellar XLM: the S → Base USDC swap (S in, its value the input) with the wS → Stellar XLM swap's payout
+ * (Stellar, XLM, the user's Stellar address), its input cut to a hundredth and its minimum `min`.
+ */
+const sToStellar = (min = 1n): Tx => {
+  const s = built(SWAPS.swaps, 'Sonic S → Base USDC');
+  const i = decodeFunctionData({ abi: ABI, data: s.tx.data }).args[0] as unknown as Intent;
+  const x = decodeFunctionData({ abi: ABI, data: built(SWAPS.swaps, 'Sonic wS → Stellar XLM').tx.data }).args[0] as unknown as Intent;
+  const intent = { ...i, dstChain: x.dstChain, outputToken: x.outputToken, dstAddress: x.dstAddress, inputAmount: i.inputAmount / 100n, minOutputAmount: min };
+  return { to: s.tx.to, data: encodeFunctionData({ abi: ABI, functionName: 'createIntent', args: [intent as never] }), value: intent.inputAmount };
+};
 const TO_SONIC = ['Base ETH → Sonic S', 'Base USDC → Sonic wS', 'Arbitrum ETH → Sonic S', 'Arbitrum USDC → Sonic wS', 'Stellar XLM → Sonic S', 'Stellar USDC → Sonic wS'] as const;
 
 describe('a Sonic swap valued at S’s price, while S is on the fixed table', () => {
@@ -106,6 +119,19 @@ describe('a Sonic swap valued at S’s price, while S is on the fixed table', ()
       const r = onSonic(fromSonic(name), book);
       expect(refusal(r), `${name}, ${why}`).toEqual(CANT_VALUE);
       expect(r, `${name}, ${why}`).toMatchObject({ detail: DETAIL });
+    }
+  });
+
+  it('from Sonic, plain S → Stellar XLM: passes with S live, read as S in and paid out to the user on Stellar; refused with S fixed', () => {
+    const tx = sToStellar();
+    expect(tx.value).toBeGreaterThan(0n);
+    const r = onSonic(tx, S_LIVE);
+    expect(r).toMatchObject({ ok: true, swap: { toChain: 'Stellar', recipient: WALLETS.stellar } });
+    if (r.ok) expect(r.movements.find((m) => m.what === 'deposit')).toMatchObject({ symbol: 'S', amount: tx.value });
+    for (const [why, book] of S_FIXED) {
+      const fixed = onSonic(tx, book);
+      expect(refusal(fixed), why).toEqual(CANT_VALUE);
+      expect(fixed, why).toMatchObject({ detail: DETAIL });
     }
   });
 

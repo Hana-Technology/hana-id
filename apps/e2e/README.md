@@ -177,7 +177,9 @@ storage; after the sign-in ends Back and Forward still move between what is on s
 signed-out page only. `tests/home-export.spec.ts` "D893: the browser’s Back out of an open wallet" shows a derived key,
 goes Back (the key is erased from the page), then Forward (the page with the move flow collapsed, no key, no new derive).
 `tests/home-devices.spec.ts` opens Devices from its row under "Your account" (one read) and at `/home?view=devices`
-(one read, then Back to the list and Forward without a read). The rows' locator is `homeRow(page, appName)`
+(one read, then Back to the list and Forward without a read). The front page is drawn whole again when the wallets
+arrive, so a test waits for the list (`#home-mine-list`'s rows) before it holds on to anything in the page: the
+"Your account" rows are there from the loading draw. The rows' locator is `homeRow(page, appName)`
 (`tests/home-steps.ts`) or `.home-row[data-scope="…"]`. With reduced motion (D905 as amended by D906) its rows test
 also checks the brand's own rule as Home ships it, in all three browsers: the loading spinners (`.jp-btn .spin`,
 `.jp-provider .spin`, `.jp-iconfield .spin`) run `jp-spin-pulse` for ever (2 s, ease-in-out, keyframes of opacity
@@ -389,6 +391,13 @@ wait with `closeOf(popup)`, never a bare `popup.waitForEvent('close')` (`tests/f
 while Playwright still performs the click makes the click reject with "Target page, context or browser has been
 closed"; the helpers drop that error only when the window is in fact closed. `waitForEvent('close')` on a window that
 has already closed waits for its whole timeout.
+
+A window the test closes itself (`popup.close()`) is closed only once it shows the screen the test expects of it. After
+a sign-in that stops, the partner page has its error while the window is still moving from the callback to the page
+that shows "Sign-in stopped"; a close sent to Chromium in the instant the new page takes over is lost, `close()` never
+returns, and the test runs into its time limit at whatever it does next (CI run 50864059661,
+`signin-first.spec.ts`). So such a test first expects the window's last screen (`h1` "Sign-in stopped" and its code
+line), then closes it; never `if (!popup.isClosed()) await popup.close()` straight after the partner page's result.
 
 The machine's own network changing during a run (a Wi-Fi drop, a new DHCP address, a VPN) reaches the stack though it
 is all loopback: Chromium fails every request still waiting for a connection with `net::ERR_NETWORK_CHANGED`, the
@@ -942,7 +951,10 @@ the sponsorship's events with their playbooks on Feed and notices and Security &
 status; the
 staff unlock and unsuppress (the issuer's routes, no admin page) in the audit log. Every page is watched: a console
 error, an uncaught error, a CSP violation or a cookie set by the Worker fails it, except WebKit's own `<select>` CSP
-report (D873 item 8). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
+report (D873 item 8) and, in Firefox, the line it logs when it cancels a font download itself because the partner
+console page was left for the next one while the font was arriving (`downloadable font: download failed`, with
+`status=2152398850`, `NS_BINDING_ABORTED`, for the console lane's own IBM Plex files only: any other status still
+fails; `tests/admin-fixtures.ts`). With `HANA_SHOTS_DIR=<dir>` (Chromium) it saves the Tech Lead's screens (desktop, light).
 
 ## Live mode: `pk_live_` apps
 
@@ -969,6 +981,13 @@ front would). The vault and auth bundles are built for `LIVE_ENV` by the same pe
 accepts each env's callback, and live apps get their own scope (`e2elive`: a test app on a live app's scope is
 refused, D51). No origin rule is relaxed and no production env or manifest changes: a live app goes through the rules
 production applies. Mainnet chains are still not browser-tested.
+
+**Idle connections** (2026-12-22). The stack's servers (`serve` in `src/server/http.ts`) never close an idle
+connection themselves (`keepAliveTimeout = 0`); the client closes it. Node's default closes one after 5 s idle, and
+a Worker's `fetch` reuses an idle connection, so when the process was busy past those 5 s (a test's setup holding the
+event loop) the next request could go out on a connection the server closed the moment it ran again: the fetch
+failed with ECONNRESET and apps/api answered 502 `near_unavailable` (CI run 50935261778, `test/stack.test.ts` "serves
+live mode from a second Worker…").
 
 One thing routing changes: Playwright answers the CORS preflight of a routed request itself (allowing it), so in live
 mode the API's preflight answer isn't what the browser checks; the actual response's CORS headers, which are the

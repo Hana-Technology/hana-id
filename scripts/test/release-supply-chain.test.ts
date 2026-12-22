@@ -19,12 +19,15 @@ interface DepAudit {
 }
 interface PublishGate {
   PUBLISH_ENVIRONMENT: string;
-  publishGate(o: { repoToken?: string; ref?: string; environment: unknown; branchPolicies: unknown }): { ready: boolean; error?: string; notice?: string };
+  RELEASE_TAG_RULE: string;
+  REQUIRED_TAG_RULES: string[];
+  publishGate(o: { repoToken?: string; ref?: string; environment: unknown; branchPolicies: unknown; rulesets?: unknown }): { ready: boolean; version?: string; error?: string; notice?: string };
+  tagRulesetProblems(rulesets: unknown): string[];
 }
 const script = (name: string) => pathToFileURL(join(repoRoot, 'scripts', name)).href;
 const { allowListProblems, CARGO_LOCKS, NPM, parseCargo, parsePnpm, triage } = (await import(script('dep-audit.mjs'))) as DepAudit;
 const { NEAR_SANDBOX } = (await import(script('verify.mjs'))) as { NEAR_SANDBOX: { crate: string; version: string } };
-const { PUBLISH_ENVIRONMENT, publishGate } = (await import(script('publish-gate.mjs'))) as PublishGate;
+const { PUBLISH_ENVIRONMENT, RELEASE_TAG_RULE, REQUIRED_TAG_RULES, publishGate, tagRulesetProblems } = (await import(script('publish-gate.mjs'))) as PublishGate;
 
 const workflow = (name: string) => readFileSync(join(repoRoot, '.github', 'workflows', name), 'utf8');
 
@@ -41,10 +44,10 @@ describe('publish-sdk.yml (OPER-4)', () => {
   const build = jobOf(yml, 'build');
   const gate = jobOf(yml, 'gate');
 
-  it('takes the token only in a job on the protected environment, gated to main at the job level', () => {
+  it('publishes only in a job on the protected environment, gated to sdk-v tags at the job level, with no token', () => {
     expect(publish).toContain(`environment: ${PUBLISH_ENVIRONMENT}`);
-    expect(publish).toContain("if: needs.gate.outputs.ready == 'true' && github.ref == 'refs/heads/main'");
-    expect(publish).toContain('secrets.NPM_TOKEN');
+    expect(publish).toContain("if: needs.gate.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/sdk-v')");
+    expect(publish).not.toContain('secrets.');
     expect(build).not.toContain('secrets.');
   });
 
@@ -70,42 +73,103 @@ describe('publish-sdk.yml (OPER-4)', () => {
 });
 
 describe('publishGate', () => {
-  const main = 'refs/heads/main';
-  const environment = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true } };
-  const mainOnly = { branch_policies: [{ name: 'main', type: 'branch' }] };
+  const tag = 'refs/tags/sdk-v0.10.0';
+  const reviewers = [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'lead' } }] }];
+  const environment = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }, protection_rules: reviewers };
+  const tagsOnly = { branch_policies: [{ name: RELEASE_TAG_RULE, type: 'tag' }] };
+  const ruleset = {
+    name: 'SDK release tags',
+    target: 'tag',
+    enforcement: 'active',
+    conditions: { ref_name: { include: ['refs/tags/sdk-v*'], exclude: [] } },
+    rules: [{ type: 'creation' }, { type: 'update' }, { type: 'deletion' }],
+    current_user_can_bypass: 'never',
+  };
+  const rulesets = [ruleset];
+  const gate = (o: Partial<Parameters<typeof publishGate>[0]>) => publishGate({ ref: tag, environment, branchPolicies: tagsOnly, rulesets, ...o });
 
-  it('is ready on main with the environment limited to main and no repository token', () => {
-    expect(publishGate({ ref: main, environment, branchPolicies: mainOnly })).toEqual({ ready: true });
+  it('is ready on an sdk-v tag with the environment limited to the sdk-v* tags, a required reviewer, the tag ruleset and no repository token, with the tag\'s version', () => {
+    expect(RELEASE_TAG_RULE).toBe('sdk-v*');
+    expect(REQUIRED_TAG_RULES).toEqual(['creation', 'update', 'deletion']);
+    expect(gate({})).toEqual({ ready: true, version: '0.10.0' });
+    expect(gate({ ref: 'refs/tags/sdk-v1.0.0-rc.2' })).toEqual({ ready: true, version: '1.0.0-rc.2' });
+    // A bypass list, when the token can see it, may hold only the admin role or organisation admins.
+    expect(gate({ rulesets: [{ ...ruleset, bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }, { actor_id: 1, actor_type: 'OrganizationAdmin' }] }] })).toEqual({ ready: true, version: '0.10.0' });
+    // The rules may be split across rulesets, and ~ALL covers the release tags.
+    const split = [
+      { ...ruleset, rules: [{ type: 'creation' }] },
+      { ...ruleset, name: 'all tags', conditions: { ref_name: { include: ['~ALL'], exclude: [] } }, rules: [{ type: 'update' }, { type: 'deletion' }] },
+    ];
+    expect(gate({ rulesets: split })).toEqual({ ready: true, version: '0.10.0' });
+  });
+
+  it('fails without a required reviewer on the environment', () => {
+    for (const protection_rules of [undefined, [], [{ type: 'wait_timer', wait_timer: 5 }], [{ type: 'required_reviewers', reviewers: [] }]]) {
+      const out = gate({ environment: { ...environment, protection_rules } });
+      expect(out.ready, JSON.stringify(protection_rules)).toBe(false);
+      expect(out.error, JSON.stringify(protection_rules)).toContain('must have a required reviewer');
+    }
+  });
+
+  it('fails unless an active tag ruleset covering sdk-v* restricts creation, update and deletion to admins', () => {
+    const bad: [unknown, string][] = [
+      [null, 'could not be read'],
+      [[], 'no active tag ruleset covers refs/tags/sdk-v*'],
+      [[{ ...ruleset, enforcement: 'evaluate' }], 'no active tag ruleset'],
+      [[{ ...ruleset, enforcement: 'disabled' }], 'no active tag ruleset'],
+      [[{ ...ruleset, target: 'branch' }], 'no active tag ruleset'],
+      [[{ ...ruleset, conditions: { ref_name: { include: ['refs/tags/v*'], exclude: [] } } }], 'no active tag ruleset'],
+      [[{ ...ruleset, conditions: { ref_name: { include: ['~ALL'], exclude: ['refs/tags/sdk-v*'] } } }], 'no active tag ruleset'],
+      [[{ ...ruleset, conditions: undefined }], 'no active tag ruleset'],
+      [[{ ...ruleset, rules: [{ type: 'creation' }, { type: 'deletion' }] }], 'lacks the rule(s) update'],
+      [[{ ...ruleset, rules: [] }], 'lacks the rule(s) creation, update, deletion'],
+      [[{ ...ruleset, bypass_actors: [{ actor_id: 2, actor_type: 'RepositoryRole' }] }], 'lets someone other than admins bypass it'],
+      [[{ ...ruleset, bypass_actors: [{ actor_id: 99, actor_type: 'Integration' }] }], 'lets someone other than admins bypass it'],
+      [[{ ...ruleset, current_user_can_bypass: 'always' }], "lets this workflow's token bypass it"],
+    ];
+    for (const [r, why] of bad) {
+      const out = gate({ rulesets: r });
+      expect(out.ready, JSON.stringify(r)).toBe(false);
+      expect(out.error, JSON.stringify(r)).toContain('Release tags must be protected by a tag ruleset');
+      expect(out.error, JSON.stringify(r)).toContain(why);
+      expect(tagRulesetProblems(r).join('; '), JSON.stringify(r)).toContain(why);
+    }
   });
 
   it('skips with a notice while the environment is not set up (or unreadable): nothing is published', () => {
-    const out = publishGate({ ref: main, environment: null, branchPolicies: null });
+    const out = publishGate({ ref: tag, environment: null, branchPolicies: null });
     expect(out.ready).toBe(false);
     expect(out.error).toBeUndefined();
     expect(out.notice).toContain('not set up');
   });
 
   it('fails the run on a repository or organisation NPM_TOKEN, whatever else holds', () => {
-    const out = publishGate({ repoToken: 'set', ref: main, environment, branchPolicies: mainOnly });
+    const out = gate({ repoToken: 'set' });
     expect(out.ready).toBe(false);
     expect(out.error).toContain('repository or organisation secret');
   });
 
-  it('fails off main', () => {
-    for (const ref of ['refs/heads/develop', 'refs/tags/sdk-v1.0.0']) expect(publishGate({ ref, environment, branchPolicies: mainOnly }).error, ref).toContain('main only');
+  it('fails on anything but an sdk-v<x.y.z> tag', () => {
+    for (const ref of ['refs/heads/main', 'refs/heads/develop', 'refs/heads/sdk-v1.0.0', 'refs/tags/v1.0.0', 'refs/tags/sdk-v1.0', 'refs/tags/sdk-vlatest', undefined]) {
+      const out = gate({ ref });
+      expect(out.ready, String(ref)).toBe(false);
+      expect(out.error, String(ref)).toContain('Publish from an SDK tag only');
+    }
   });
 
-  it('fails unless the environment allows exactly the branch main', () => {
+  it('fails unless the environment allows exactly the tag rule sdk-v*', () => {
     const bad: [unknown, unknown][] = [
-      [{ deployment_branch_policy: null }, mainOnly],
-      [{ deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }, mainOnly],
+      [{ ...environment, deployment_branch_policy: null }, tagsOnly],
+      [{ ...environment, deployment_branch_policy: { protected_branches: true, custom_branch_policies: false } }, tagsOnly],
       [environment, { branch_policies: [] }],
-      [environment, { branch_policies: [{ name: 'main' }, { name: 'develop' }] }],
-      [environment, { branch_policies: [{ name: '*' }] }],
-      [environment, { branch_policies: [{ name: 'main', type: 'tag' }] }],
+      [environment, { branch_policies: [{ name: 'main', type: 'branch' }] }],
+      [environment, { branch_policies: [{ name: 'sdk-v*', type: 'branch' }] }],
+      [environment, { branch_policies: [{ name: 'sdk-v*' }] }],
+      [environment, { branch_policies: [{ name: 'sdk-v*', type: 'tag' }, { name: 'develop', type: 'branch' }] }],
+      [environment, { branch_policies: [{ name: '*', type: 'tag' }] }],
       [environment, null],
     ];
-    for (const [env, branchPolicies] of bad) expect(publishGate({ ref: main, environment: env, branchPolicies }).error, JSON.stringify([env, branchPolicies])).toContain('main only');
+    for (const [env, branchPolicies] of bad) expect(gate({ environment: env, branchPolicies }).error, JSON.stringify([env, branchPolicies])).toContain('the tag rule sdk-v* only');
   });
 });
 

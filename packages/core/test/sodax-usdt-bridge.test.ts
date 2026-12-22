@@ -22,6 +22,8 @@ import type { ApprovalSubject } from '../src/approval.ts';
 import type { DecodedEvmTx } from '../src/decode/evm.ts';
 import { type DecodedApproval, decodeApprovalRequest } from '../src/decode/request.ts';
 import { MAINNET_DEMO, MAINNET_DEMO_WITH_SONIC, assessMainnetDemo, mainnetDemoSonicListing, mainnetDemoWithSonic } from '../src/mainnet-demo.ts';
+import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
+import { asListed } from './reviewed-rows.ts';
 import { SODAX_USDT_BRIDGE_READING } from '../src/reviewed-programs.ts';
 import { SODAX, type SodaxAssetListing, type SodaxHubListing, type SodaxReceivers, checkSodaxBridgeVaults, readSodaxDeposit, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { REVIEWED_SODAX_LISTING } from '../src/sodax-hub-assets.ts';
@@ -537,22 +539,23 @@ describe('every single-byte change of the calls', () => {
   // Each byte of the hub calls (a spoke bridge) or of the route's calldata (from Sonic), XORed with 0x01 and 0x80: with
   // the user's wallets none is read as a bridge; with 'shown', one that is read differs only in a recipient that isn't
   // the user's.
-  const flips = (data: Uint8Array, each: (changed: Uint8Array, what: string) => void) => {
-    for (let i = 0; i < data.length; i++)
-      for (const mask of [0x01, 0x80]) {
-        const changed = Uint8Array.from(data);
-        changed[i]! ^= mask;
-        each(changed, `byte ${i} ^ ${mask}`);
-      }
+  // One test per bridge and mask: both masks over every byte in one test ran for about 3 s on a CI runner.
+  const MASKS = [0x01, 0x80] as const;
+  const flips = (data: Uint8Array, mask: number, each: (changed: Uint8Array, what: string) => void) => {
+    for (let i = 0; i < data.length; i++) {
+      const changed = Uint8Array.from(data);
+      changed[i]! ^= mask;
+      each(changed, `byte ${i} ^ ${mask}`);
+    }
   };
   const hex = (b: Uint8Array): Hex => `0x${Buffer.from(b).toString('hex')}`;
 
-  it.each([BASE_TO_SONIC, BASE_TO_ARB].map((b) => [b.name, b] as const))('%s', (_n, b) => {
+  it.each([BASE_TO_SONIC, BASE_TO_ARB].flatMap((b) => MASKS.map((mask) => [b.name, mask, b] as const)))('%s: each byte ^ %i', (_n, mask, b) => {
     const built = read(b);
     expect(built.kind).toBe('bridge');
     const data = Buffer.from(decodeFunctionData({ abi: HUB_TRANSFER_ABI, data: b.tx.data }).args[3].slice(2), 'hex');
     let shownRead = 0;
-    flips(data, (changed, what) => {
+    flips(data, mask, (changed, what) => {
       const s = evmSubject(baseOuterWith(asCaptured(b), (o) => ({ ...o, data: hex(changed) })), 8453);
       expect(readSubject(s).kind, what).not.toBe('bridge');
       const shown = readSubject(s, { receivers: 'shown' });
@@ -562,15 +565,15 @@ describe('every single-byte change of the calls', () => {
         expect({ ...shown, bridge: { ...shown.bridge, recipient: EVM_USER } }, what).toStrictEqual(built);
       }
     });
-    // The recipient's 20 bytes, two masks each: exactly the flips 'shown' reads.
-    expect(shownRead).toBe(40);
+    // The recipient's 20 bytes: exactly the flips 'shown' reads.
+    expect(shownRead).toBe(20);
   });
 
-  it(SONIC_TO_BASE.name, () => {
+  it.each(MASKS)(`${SONIC_TO_BASE.name}: each byte ^ %i`, (mask) => {
     const built = readRoute(SONIC_TO_BASE);
     expect(built.kind).toBe('bridge');
     let shownRead = 0;
-    flips(Buffer.from(SONIC_TO_BASE.tx.data.slice(2), 'hex'), (changed, what) => {
+    flips(Buffer.from(SONIC_TO_BASE.tx.data.slice(2), 'hex'), mask, (changed, what) => {
       expect(readRouteData(hex(changed)).kind, what).not.toBe('bridge');
       const shown = readRouteData(hex(changed), { receivers: 'shown' });
       if (shown.kind === 'bridge' && built.kind === 'bridge') {
@@ -578,7 +581,7 @@ describe('every single-byte change of the calls', () => {
         expect({ ...shown, bridge: { ...shown.bridge, recipient: EVM_USER } }, what).toStrictEqual(built);
       }
     });
-    expect(shownRead).toBe(40);
+    expect(shownRead).toBe(20);
   });
 });
 
@@ -628,12 +631,12 @@ describe('nothing switches on: without Sonic’s USDT in the listing’s `hub` m
   });
 
   it('the demo with Sonic, today’s and with all four Sonic tokens: no USDT bridge reads (it lists no USDT on Base or Arbitrum)', () => {
-    for (const listing of [MAINNET_DEMO_WITH_SONIC, mainnetDemoWithSonic(mainnetDemoSonicListing({}))]) {
+    for (const listing of [MAINNET_DEMO_WITH_SONIC, mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])))]) {
       for (const b of [...ALL_SPOKE, ...F.crossings.filter((c) => c.chain === 'base')]) expect(readSubject(subjectOf(asCaptured(b)), { listing }), b.name).toMatchObject({ kind: 'unread' });
       for (const b of [...F.sonic, ...F.crossings.filter((c) => c.chain === 'sonic')]) expect(readRouteData(b.tx!.data, { listing }), b.name).toMatchObject({ kind: 'unread' });
     }
     // With all four, Sonic's USDT is listed, so only the missing USDT on Base and Arbitrum stops a route.
-    expect(readRoute(SONIC_TO_BASE, { listing: mainnetDemoWithSonic(mainnetDemoSonicListing({})) })).toEqual(OTHER_WITHDRAWAL);
+    expect(readRoute(SONIC_TO_BASE, { listing: mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]))) })).toEqual(OTHER_WITHDRAWAL);
   });
 
   it('a `hub` member that lists neither Sonic token is refused first, whatever the call, as before', () => {

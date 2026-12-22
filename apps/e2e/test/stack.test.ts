@@ -909,6 +909,21 @@ describe('the Hana API: apps/api’s Worker, /v1/login and /v1/derive mocked', (
   });
 });
 
+describe('serve: idle connections', () => {
+  it('never closes an idle connection itself (the client does), and says so by naming no idle limit', async () => {
+    const [server] = await serve(0, ['127.0.0.1'], async () => new Response('ok'));
+    try {
+      expect(server!.keepAliveTimeout).toBe(0);
+      const res = await fetch(`http://127.0.0.1:${(server!.address() as AddressInfo).port}/`, { method: 'POST', body: '{}' });
+      expect(await res.text()).toBe('ok');
+      // Node names its idle limit in `Keep-Alive: timeout=5` when it has one; a client then keeps the connection that long.
+      expect(res.headers.get('keep-alive')).toBeNull();
+    } finally {
+      await new Promise((resolve) => server!.close(() => resolve(undefined)));
+    }
+  });
+});
+
 describe('servedAt (live mode’s TLS-terminating front)', () => {
   it('hands the handler the request at the https origin, with its method, headers, query and body', async () => {
     let seen: { url: string; method: string; origin: string | null; body: string } | null = null;

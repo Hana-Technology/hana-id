@@ -705,7 +705,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
     expect(cmds('secrets')).toContain('gitleaks git --no-banner --redact --config .gitleaks.toml --exit-code 1 .');
     expect(yml).toContain('node scripts/secret-scan-selftest.mjs ./gitleaks');
     expect(cmds('secrets')).toContain('node scripts/secret-scan-selftest.mjs gitleaks');
-    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r test', 'pnpm install --frozen-lockfile']) {
+    for (const c of ['cargo test --locked', 'cargo near build non-reproducible-wasm', `cargo test --locked -- --test-threads=${V.SANDBOX_TEST_THREADS}`, 'pnpm run pack:check', 'pnpm -r typecheck', 'pnpm -r --no-bail test', 'pnpm install --frozen-lockfile']) {
       expect(yml, c).toContain(`run: ${c}`);
     }
     expect(cmds('contract')).toEqual(['cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm', 'cargo test --locked', 'cargo near build non-reproducible-wasm']);

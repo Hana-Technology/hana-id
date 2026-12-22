@@ -4,7 +4,7 @@
 // fails the test (unless the test expects that one response's error), and no response but the Access stand-in's
 // sign-in sets a cookie (the admin Worker never does).
 import { type BrowserContext, type Locator, type Page, type TestInfo, test as base, expect } from '@playwright/test';
-import { ADMIN_LANES, type AdminLaneName } from '../src/stack.ts';
+import { ADMIN_LANES, type AdminLaneName, CONSOLE_LANES } from '../src/stack.ts';
 
 export { expect };
 
@@ -74,6 +74,14 @@ export class PageWatch {
     if (browserName === 'webkit') {
       this.allowed.push(/^console: CSP violation: style-src-attr inline (SELECT|#document)$/u);
       this.allowed.push(/^console: Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy\.$/u);
+    }
+    // Firefox logs a font download it cancelled itself as a console error: a partner console page (the lane's own
+    // origin, its own IBM Plex files) left for the next page while a font was still arriving, as a slow machine does.
+    // Status 2152398850 is NS_BINDING_ABORTED, the cancel and nothing else: a font that is missing, refused by the CSP
+    // or broken has another status (or a CSP violation) and still fails the test. Only that line, in Firefox only.
+    if (browserName === 'firefox') {
+      const origin = CONSOLE_LANES.firefox.origin.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&');
+      this.allowed.push(new RegExp(`^console: \\[JavaScript Error: "downloadable font: download failed \\(font-family: "IBM Plex (Sans|Mono)" style:normal weight:\\d+ width:100 src index:0\\): status=2152398850 source: ${origin}/assets/ibm-plex-(sans|mono)-\\d+-[A-Za-z0-9_-]{8}\\.woff2"\\]$`, 'u'));
     }
     const watch = (page: Page) => {
       page.on('console', (m) => {

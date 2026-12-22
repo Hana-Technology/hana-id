@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_EVM_CHAINS_WITH_SONIC, MAINNET_DEMO_SONIC_CHAIN_ID, mainnetDemoEvmChains } from '../src/demo-config.ts';
 import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
+import { asListed, withListed } from './reviewed-rows.ts';
 import {
   DEMO_CANT_VALUE_WORDS,
   type DemoAssessment,
@@ -55,22 +56,29 @@ const WETH = '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b';
 // The list awaiting the Tech Lead as it is, but for the describes below that take the three USDT rows (Sonic's,
 // Base's, Arbitrum's) off it for their tests (`usdtRowsCleared`): every USDT call waits for all three, at request time.
 const awaitingList = vi.hoisted(() => ({ evm: {} as Record<number, Record<string, unknown>>, original: {} as Record<number, Record<string, unknown>> }));
+// KNOWN_TOKENS as it is, but for the same describes, which list the three USDT rows (the reviewed change moves them).
+const listedList = vi.hoisted(() => ({ tokens: { evm: {} } as { evm: Record<number, Record<string, unknown>> }, original: {} as Record<number, Record<string, unknown>> }));
 vi.mock('../src/known-tokens.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
   awaitingList.original = original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm as Record<number, Record<string, unknown>>;
   awaitingList.evm = awaitingList.original;
-  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: awaitingList };
+  listedList.original = original.KNOWN_TOKENS.evm as Record<number, Record<string, unknown>>;
+  listedList.tokens = { ...original.KNOWN_TOKENS, evm: listedList.original };
+  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: awaitingList, KNOWN_TOKENS: listedList.tokens };
 });
 const USDT_ROWS: Readonly<Record<number, string>> = { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
-/** Takes the three USDT rows off the awaiting list until the test ends (each describe below restores it after). */
+/** Moves the three USDT rows from the awaiting list onto KNOWN_TOKENS until the test ends (each describe below restores both after). */
 function usdtRowsCleared(): void {
   awaitingList.evm = Object.fromEntries(Object.entries(awaitingList.original).map(([id, rows]) => [id, Object.fromEntries(Object.entries(rows).filter(([a]) => a !== USDT_ROWS[Number(id)]))]));
+  const moved = Object.fromEntries(Object.entries(USDT_ROWS).map(([id, a]) => [Number(id), { [a]: awaitingList.original[Number(id)]?.[a] }]));
+  listedList.tokens.evm = withListed(listedList.original as never, moved);
 }
 const usdtRowsBack = (): void => {
   awaitingList.evm = awaitingList.original;
+  listedList.tokens.evm = listedList.original;
 };
 
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(awaitingList.original[146])));
 /** Every gas unit at its most: the fee each request here can pay, in wei of S. */
 const GAS = 300_000n;
 const MAX_FEE = 1_000_000n;
@@ -156,6 +164,32 @@ describe('the one Sonic switch', () => {
     expect(Object.isFrozen(MAINNET_DEMO_WITH_SONIC) && Object.isFrozen(MAINNET_DEMO_WITH_SONIC.evm) && Object.isFrozen(sonic)).toBe(true);
   });
 
+  it('a Sonic token is listed only once cleared: off the awaiting list AND on KNOWN_TOKENS at its exact address, as a token with its symbol and decimals', () => {
+    const reviewed = asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]);
+    const all = Object.keys(SODAX_SONIC_TOKENS.tokens);
+    // Moved onto KNOWN_TOKENS: all four. Deleted from the awaiting list without being listed: none.
+    expect(Object.keys(mainnetDemoSonicListing({}, reviewed).tokens).sort()).toEqual([...all].sort());
+    expect(mainnetDemoSonicListing({}, {}).tokens).toEqual({});
+    for (const address of all) {
+      const row = reviewed[address]!;
+      const { [address]: _row, ...others } = reviewed;
+      const other = `${address.slice(0, -1)}${address.endsWith('0') ? '1' : '0'}`;
+      for (const [why, rows] of [
+        ['listed and still awaiting', reviewed],
+        ['deleted without being listed', others],
+        ['listed with other decimals', { ...others, [address]: { ...row, decimals: row.decimals + 1 } }],
+        ['listed with another symbol', { ...others, [address]: { ...row, symbol: `${row.symbol}x` } }],
+        ['listed as a collectible', { ...others, [address]: { ...row, kind: 'collectible' as const } }],
+        ['listed at another address', { ...others, [other]: row }],
+        ['listed in lower case, not as Sodax names it', { ...others, [address.toLowerCase()]: row }],
+      ] as const) {
+        const listing = mainnetDemoSonicListing(why === 'listed and still awaiting' ? { [address.toLowerCase()]: {} } : {}, rows);
+        expect(Object.keys(listing.tokens).sort(), `${address}: ${why}`).toEqual(all.filter((a) => a !== address).sort());
+        expect(Object.keys(mainnetDemoWithSonic(listing).evm[146]!.tokens), `${address}: ${why}`).not.toContain(address);
+      }
+    }
+  });
+
   it('the `hub` member (and the 146 chain’s tokens) hold only reviewed tokens: today all four await the Tech Lead, so S alone', () => {
     const awaiting = Object.keys(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] ?? {});
     expect(awaiting.sort()).toEqual(Object.keys(SODAX_SONIC_TOKENS.tokens).sort());
@@ -163,7 +197,7 @@ describe('the one Sonic switch', () => {
     expect(MAINNET_DEMO_WITH_SONIC.evm[146]!.tokens).toEqual({});
     expect(MAINNET_DEMO_WITH_SONIC.hub?.native.symbol).toBe('S');
     // A row off the list (any letter case) joins both; the others stay out.
-    const one = mainnetDemoSonicListing(Object.fromEntries(awaiting.filter((a) => a !== USDC).map((a) => [a.toLowerCase(), {}])));
+    const one = mainnetDemoSonicListing(Object.fromEntries(awaiting.filter((a) => a !== USDC).map((a) => [a.toLowerCase(), {}])), asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146]));
     expect(Object.keys(one.tokens)).toEqual([USDC]);
     // Each priced by its price asset (wS as S, WETH as ETH), at the band's ceiling: never by symbol.
     expect(Object.fromEntries(Object.entries(FULL.hub!.tokens).map(([a, t]) => [a, [t.symbol, t.priceAsset, t.decimals, t.priceUsdMicros]]))).toEqual({
@@ -413,6 +447,17 @@ describe('a payout on Sonic, from another network', () => {
     // Today's Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
     expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, sLive(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
+  });
+
+  it('from Stellar: refused with today’s Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
+    const xlmToS = fixture(STELLAR, 'Stellar XLM → Sonic S');
+    const xlmToUsdc = fixture(STELLAR, 'Stellar XLM → Sonic USDC');
+    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(subjectOf(c), PAYOUT_NOW, sLive(), { wallets }, undefined, undefined, demo);
+    expect(at(xlmToUsdc, FULL)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
+    expect(at(xlmToUsdc, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
+    expect(at(xlmToS, MAINNET_DEMO_WITH_SONIC)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
+    expect(refusal(at(xlmToS, mainnetDemoConfig(mainnetDemoSonicOn({ 146: {} }, '0.9.0'))))).toEqual(wrongDestination('a swap to a chain the demo doesn’t list'));
+    expect(refusal(at(xlmToS, FULL, { ...BASE_WALLETS, evm: OTHER }))[0]).toBe('mainnet_demo_wrong_destination');
   });
 
   it('L1 of B2’s review: a payout on Sonic whose minimum is worth under 80% is mainnet_demo_low_minimum (live prices)', async () => {

@@ -501,27 +501,26 @@ describe('every token limit is recorded (security review of PR 562)', () => {
     for (const f of r.failures) expect(f).toMatch(new RegExp(`^reviewed-programs ${RL_CAP.id}: object version .* it was used since the record`, 'u'));
   });
 
-  it('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered', async () => {
-    const strict = swap((p) => (p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
-    const head = (f: (h: ReturnType<typeof parseSuiHead>) => ReturnType<typeof parseSuiHead>): SuiTweak => (o, m, _r, a) => (m === SUI_SERVICE_INFO && o === SUISCAN ? encodeHead(f(parseSuiHead(a))) : undefined);
-    const cases: [string, Parameters<typeof run>, RegExp][] = [
-      ['wrong chain', [head((h) => ({ ...h, chainId: '4c78adac' }))], /is on chain "4c78adac", the record says Sui/u],
-      ['checkpoint gap', [head((h) => ({ ...h, checkpoint: h.checkpoint - 10_000n }))], /the providers' latest checkpoints are \d+ apart .*one is behind$/u],
-      ['object version below the record', [objectTweak(CAP.cap, (o) => ({ ...o, version: 1_140_839_721n }), [SUISCAN])], /is below the record's .*a stale or replayed answer$/u],
-      ['moveFails: a use of the cap', [objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n }), [SUISCAN]), strict], /it was used since the record/u],
-      ['another SuiReadError (thrown)', [objectTweak(CAP.cap, () => new SuiReadError('GetObject: out of shape'), [SUISCAN])], /: GetObject: out of shape$/u],
-      ['another SuiReadError (a head out of shape)', [(o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? lenField(1, R.networks.sui.chainIdentifier) : undefined)], new RegExp(`^reviewed-programs Sui: ${HOST(SUISCAN)}: `, 'u')],
-      ['a gRPC status 5 (NOT_FOUND)', [objectTweak(CAP.cap, () => new GrpcStatusError(5, 'not found'), [SUISCAN])], /: gRPC status 5: not found$/u],
-      ['a gRPC status 13 (INTERNAL)', [objectTweak(CAP.cap, () => new GrpcStatusError(13, 'internal'), [SUISCAN])], /: gRPC status 13: internal$/u],
-      ['an Error that only says "gRPC status 14"', [objectTweak(CAP.cap, () => new Error('gRPC status 14: unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
-      ['a SuiReadError that only says "gRPC status 8"', [objectTweak(CAP.cap, () => new SuiReadError('gRPC status 8: slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
-    ];
-    for (const [what, args, want] of cases) {
-      const r = await run(...args);
-      expect(r.failures.some((f) => want.test(f)), `${what}\n${r.failures.join('\n')}`).toBe(true);
-      expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
-      expect(r.down, what).toEqual([]);
-    }
+  // One test per case: each runs the whole check.
+  const strict = swap((p) => (p.id === RL_CAP.id ? { ...RL_CAP, moveFails: true } : p));
+  const head = (f: (h: ReturnType<typeof parseSuiHead>) => ReturnType<typeof parseSuiHead>): SuiTweak => (o, m, _r, a) => (m === SUI_SERVICE_INFO && o === SUISCAN ? encodeHead(f(parseSuiHead(a))) : undefined);
+  const FAIL_CLOSED: [string, Parameters<typeof run>, RegExp][] = [
+    ['wrong chain', [head((h) => ({ ...h, chainId: '4c78adac' }))], /is on chain "4c78adac", the record says Sui/u],
+    ['checkpoint gap', [head((h) => ({ ...h, checkpoint: h.checkpoint - 10_000n }))], /the providers' latest checkpoints are \d+ apart .*one is behind$/u],
+    ['object version below the record', [objectTweak(CAP.cap, (o) => ({ ...o, version: 1_140_839_721n }), [SUISCAN])], /is below the record's .*a stale or replayed answer$/u],
+    ['moveFails: a use of the cap', [objectTweak(RL_CAP.object, (o) => ({ ...o, version: o.version + 1n }), [SUISCAN]), strict], /it was used since the record/u],
+    ['another SuiReadError (thrown)', [objectTweak(CAP.cap, () => new SuiReadError('GetObject: out of shape'), [SUISCAN])], /: GetObject: out of shape$/u],
+    ['another SuiReadError (a head out of shape)', [(o, m) => (m === SUI_SERVICE_INFO && o === SUISCAN ? lenField(1, R.networks.sui.chainIdentifier) : undefined)], new RegExp(`^reviewed-programs Sui: ${HOST(SUISCAN)}: `, 'u')],
+    ['a gRPC status 5 (NOT_FOUND)', [objectTweak(CAP.cap, () => new GrpcStatusError(5, 'not found'), [SUISCAN])], /: gRPC status 5: not found$/u],
+    ['a gRPC status 13 (INTERNAL)', [objectTweak(CAP.cap, () => new GrpcStatusError(13, 'internal'), [SUISCAN])], /: gRPC status 13: internal$/u],
+    ['an Error that only says "gRPC status 14"', [objectTweak(CAP.cap, () => new Error('gRPC status 14: unavailable'), [SUISCAN])], /: gRPC status 14: unavailable$/u],
+    ['a SuiReadError that only says "gRPC status 8"', [objectTweak(CAP.cap, () => new SuiReadError('gRPC status 8: slow down'), [SUISCAN])], /: gRPC status 8: slow down$/u],
+  ];
+  it.each(FAIL_CLOSED)('fail-closed: each of these on its own is "failed" (exit 1), never "unavailable", even with a provider left unanswered: %s', async (what, args, want) => {
+    const r = await run(...args);
+    expect(r.failures.some((f) => want.test(f)), `${what}\n${r.failures.join('\n')}`).toBe(true);
+    expect(r.verdict, `${what}\n${r.failures.join('\n')}`).toBe('failed');
+    expect(r.down, what).toEqual([]);
   });
 });
 

@@ -196,7 +196,7 @@ registry (checked 2026-11-24). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre
 0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
 eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes later, with provenance; `@hana-id/core` stays BUSL-1.1 (D747).
 The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204; the registry shows the scope with no
-packages), to stop a look-alike package (`operations.md`, "Publishing: what is left to enable it").
+packages), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
 

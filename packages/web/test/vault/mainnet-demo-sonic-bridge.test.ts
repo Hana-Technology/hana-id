@@ -13,9 +13,14 @@ import { evmTx, evmTxSigner } from './chains.ts';
 
 vi.mock('../../../core/src/known-tokens.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../../core/src/known-tokens.ts')>();
+  // Sonic's USDC off the awaiting list and onto Journear's list, as the Tech Lead's check of its row will move it (off
+  // the awaiting list alone is a deletion, which keeps it refused).
+  const address = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
   const sonic = { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] };
-  delete sonic['0x29219dd400f2Bf60E5a23d13Be72B486D4038894'];
-  return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: { evm: { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm, 146: sonic } } };
+  const { owed: _owed, ...row } = sonic[address]!;
+  delete sonic[address];
+  const listed = { ...original.KNOWN_TOKENS, evm: { ...original.KNOWN_TOKENS.evm, 146: { ...(original.KNOWN_TOKENS.evm[146] ?? {}), [address]: row } } };
+  return { ...original, KNOWN_TOKENS: listed, KNOWN_TOKENS_AWAITING_TECH_LEAD: { evm: { ...original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm, 146: sonic } } };
 });
 
 let g: Google;

@@ -865,7 +865,8 @@ notice for it).
 
 **Sodax has no testnet.** Its hub is Sonic mainnet and every Sodax chain is a mainnet, while a test app signs for test
 networks only. So with a test key you can integrate everything around the swap, but no Sodax swap, deposit or bridge
-completes until Journear Passport's mainnet launch (live keys). What works today:
+completes until Journear Passport's mainnet launch (live keys), unless Journear switches the sandbox **mainnet demo**
+on for your test app (below the table). What works today, with the demo off:
 
 | | With a test key (`pk_test_…`) |
 |---|---|
@@ -873,8 +874,12 @@ completes until Journear Passport's mainnet launch (live keys). What works today
 | The adapters' signing, sending and receipts | yes, with ordinary testnet transactions (Base Sepolia, Stellar testnet, …) |
 | Signing a Sodax transaction (any mainnet chain) | no: `4100` `mainnet_not_allowed` ([section 12](#12-test-and-live-keys)) |
 
-(Journear runs a mainnet demo of its own on sandbox under an internal exception; it is Journear-internal demo only, not
-available to partner apps.)
+**The mainnet demo, for a named test app.** On sandbox, Journear staff can switch a capped real-money exception on
+for one test app at a time: it then signs on Base, Arbitrum and Stellar's public network, at most $9.99 per
+transaction, each request through Journear Passport's window ([section 12](#12-test-and-live-keys), "Journear's sandbox
+mainnet demo"). It is off by default, you can't set it in the portal, and it doesn't exist in production: ask
+Journear. Journear's hosted demo has it on, and Journear switches it on for the Sodax pilot's app. With it on, a Sodax swap, deposit or
+USDC bridge from those three networks completes with your test key.
 
 1. Get a **test app** on `sandbox-dev` ([section 1](#1-your-app-and-the-partner-portal)), with the **shared Google
    client** (nothing to set up in Google Cloud), and add your origins in the portal: each exact origin your app runs on
@@ -3227,7 +3232,7 @@ const evmProvider = createSodaxEvmProvider(hana, { chainId: 8453, rpcUrl });    
   popup opens in the click and closes again at once when the refusal comes (the adapter opens it before switching
   chains). You can test Sodax quotes and intent building (`createIntent({ raw: true })`, read-only against mainnet), and
   the adapters with ordinary testnet transactions. Real Sodax swaps through Journear Passport wait for Journear Passport's mainnet launch (live
-  keys); Journear's own sandbox mainnet demo runs under a Journear-internal exception that partner apps can't use. The adapter
+  keys), or run under the sandbox mainnet demo once Journear has switched it on for your test app ([section 12](#12-test-and-live-keys)). The adapter
   is tested against mocks of `@sodax/sdk`'s call patterns, not end to end.
 - **Build before the click.** `sodax.swaps.swap()` awaits allowance checks and a simulation before it signs, which
   costs the click its popup. Build the intent's transaction when the user enters the amount (`createIntent({ raw: true
@@ -3342,14 +3347,14 @@ testnet), so don't
 pad the gas limit: leave `gas` out and the SDK fills it from `eth_estimateGas` as is. Sodax has no contracts on
 Sonic testnet: it tests signing, sending and receipts, not Sodax swaps.
 
-**Journear's sandbox mainnet demo (not for partner apps).** Journear runs its own Sodax demo on sandbox under an internal
-exception: one Journear Passport test app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
+**Journear's sandbox mainnet demo (off unless Journear switches it on for your app).** Journear runs its Sodax demo on sandbox under an
+exception that its staff switch on per test app: off by default, on for Journear's hosted demo and, by arrangement, for a named partner test app (the Sodax pilot's; ask Journear, the portal has no setting for it). Such an app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
 included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
 where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
-the wallet's balance. Partner apps can't get it, and in production it doesn't exist. What the SDK shows of it (SDK
+the wallet's balance. You can't switch it on yourself, and in production it doesn't exist. What the SDK shows of it (SDK
 0.2.1; the `prices` field and `mainnetDemoKnown` need a current vault), so a page built on it knows where it stands:
 
-- `hana.mainnetDemo`: `null` when off or not known yet; for the demo app `{evmChains,
+- `hana.mainnetDemo`: `null` when off or not known yet; for an app with the demo on `{evmChains,
   stellarNetworkPassphrase, txCapUsd: '9.99', txCapUsdMicros, pricesReviewedAt, pricesValidUntilMs, prices}`, from the
   vault (`mainnetDemoChanged` when it changes, the prices included), `evmChains` being `[8453, 42161]` for SDK 0.9.0 or later and `[8453]` for an older SDK (it takes only Base, so there the demo stays on Base). Arbitrum in the demo needs SDK 0.9.0 or later. Only then does `hana.ethereum` let those chains through.
 - **Off or not known yet:** `hana.mainnetDemoKnown` is false until `hana.ready` resolves, then true: from then a null

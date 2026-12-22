@@ -38,7 +38,7 @@ import { type DecodedApproval, UnreadSolanaDeposit, UnreadSuiDeposit, decodeAppr
 import { liveSolanaRoute } from './solana/sodax-entry.ts';
 import { sodaxRouteTo } from './sodax-route.ts';
 import { SOLANA_SODAX_NEEDS_DATA } from './solana/sodax-transaction.ts';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from './known-tokens.ts';
+import { KNOWN_TOKENS, KNOWN_TOKENS_AWAITING_TECH_LEAD, type KnownTokenEntry } from './known-tokens.ts';
 import { SODAX_HUB_DESTINATION, SODAX_NETWORKS, SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
@@ -294,7 +294,8 @@ const spokeUsdt = (network: 'base' | 'arbitrum'): DemoAsset =>
  * chain id and EIP-55 address. Bridge-only (`bridgeOnly`): no swap spends or pays out either. Priced by USDT's price
  * asset ($0.95 to $1.05), never by symbol; the hub assets are the USDT vault's spoke members (sodax-networks.ts). Arbitrum's
  * token calls itself "USD₮0"; the window says "USDT", as Sodax's SDK does. Listed only in the Sonic config
- * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are off the list awaiting the Tech Lead.
+ * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are cleared: off the list awaiting the Tech
+ * Lead and on KNOWN_TOKENS as USDT with 6 decimals at that exact address (allUsdtCleared).
  */
 export const MAINNET_DEMO_SPOKE_USDT: Readonly<Record<number, Readonly<Record<string, DemoAsset>>>> = Object.freeze({
   8453: Object.freeze({ '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2': spokeUsdt('base') }),
@@ -321,26 +322,47 @@ const BRIDGE_USDT: Readonly<Record<number, string>> = Object.freeze({
   ...Object.fromEntries(Object.entries(MAINNET_DEMO_SPOKE_USDT).flatMap(([id, t]) => Object.keys(t).map((a) => [Number(id), a] as const))),
 });
 
+type EvmRows = Readonly<Record<number, Readonly<Record<string, unknown>> | undefined>>;
+type EvmListed = Readonly<Record<number, Readonly<Record<string, KnownTokenEntry>> | undefined>>;
+const ownRows = <T>(table: Readonly<Record<number, T | undefined>>, chainId: number): T | undefined => (Object.hasOwn(table, chainId) ? table[chainId] : undefined);
+
 /**
- * Whether none of the three USDT rows (BRIDGE_USDT) is in `awaiting` (by chain id, compared without letter case): by
- * default the list awaiting the Tech Lead as it is at the time of the call.
+ * Whether the row for `address` on `chainId` is cleared: off `awaiting` (any letter case) AND on the reviewed list
+ * (`listed`, KNOWN_TOKENS' EVM rows) under exactly that address, as kind `token` with `want`'s symbol and decimals. A
+ * row the Tech Lead deletes instead of listing (its check failed) is in neither, so it stays held: absence from the
+ * awaiting list alone never clears a token.
  */
-function allUsdtCleared(awaiting: Readonly<Record<number, Readonly<Record<string, unknown>> | undefined>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm): boolean {
-  return Object.entries(BRIDGE_USDT).every(([id, address]) => {
-    const rows = Object.hasOwn(awaiting, Number(id)) ? (awaiting[Number(id)] ?? {}) : {};
-    return !Object.keys(rows).some((a) => a.toLowerCase() === address.toLowerCase());
-  });
+function rowCleared(chainId: number, address: string, want: { readonly symbol: string; readonly decimals: number }, awaiting: EvmRows, listed: EvmListed): boolean {
+  const held = ownRows(awaiting, chainId) ?? {};
+  if (Object.keys(held).some((a) => a.toLowerCase() === address.toLowerCase())) return false;
+  const rows = ownRows(listed, chainId);
+  const row = rows !== undefined && Object.hasOwn(rows, address) ? rows[address] : undefined;
+  return row !== undefined && row.kind === 'token' && row.symbol === want.symbol && row.decimals === want.decimals;
+}
+
+const USDT_ROW = Object.freeze({ symbol: 'USDT', decimals: 6 });
+
+/**
+ * Whether all three USDT rows (BRIDGE_USDT) are cleared (rowCleared: off `awaiting` and listed as USDT with 6 decimals
+ * at that exact address): by default the two lists as they are at the time of the call.
+ */
+function allUsdtCleared(awaiting: EvmRows = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm, listed: EvmListed = KNOWN_TOKENS.evm): boolean {
+  return Object.entries(BRIDGE_USDT).every(([id, address]) => rowCleared(Number(id), address, USDT_ROW, awaiting, listed));
 }
 
 /**
- * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row on Journear's token list is no
- * longer awaiting the Tech Lead (`awaiting`: KNOWN_TOKENS_AWAITING_TECH_LEAD's rows for 146, compared without letter
- * case). Today all four await, so only S. Each is priced by its price asset (wS at S's, WETH at ETH's), never by symbol.
+ * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row is cleared (rowCleared: off
+ * `awaiting`, KNOWN_TOKENS_AWAITING_TECH_LEAD's rows for 146, and on `listed`, KNOWN_TOKENS' rows for 146, at that
+ * exact address as a token with its symbol and decimals). Today all four await, so only S. Each is priced by its price
+ * asset (wS at S's, WETH at ETH's), never by symbol.
  */
-export function mainnetDemoSonicListing(awaiting: Readonly<Record<string, unknown>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[MAINNET_DEMO_SONIC_CHAIN_ID] ?? {}): SodaxHubListing<DemoAsset> {
-  const waiting = Object.keys(awaiting).map((a) => a.toLowerCase());
+export function mainnetDemoSonicListing(
+  awaiting: Readonly<Record<string, unknown>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[MAINNET_DEMO_SONIC_CHAIN_ID] ?? {},
+  listed: Readonly<Record<string, KnownTokenEntry>> = KNOWN_TOKENS.evm[MAINNET_DEMO_SONIC_CHAIN_ID] ?? {},
+): SodaxHubListing<DemoAsset> {
+  const id = MAINNET_DEMO_SONIC_CHAIN_ID;
   const tokens = Object.entries(SODAX_SONIC_TOKENS.tokens)
-    .filter(([address]) => !waiting.includes(address.toLowerCase()))
+    .filter(([address, t]) => rowCleared(id, address, t, { [id]: awaiting }, { [id]: listed }))
     .map(([address, t]) => {
       // Its price asset, by address (MAINNET_DEMO_SONIC_PRICE_ASSETS, own keys, any letter case); none, no entry.
       const key = Object.keys(MAINNET_DEMO_SONIC_PRICE_ASSETS.tokens).find((k) => k.toLowerCase() === address.toLowerCase());
@@ -353,14 +375,19 @@ export function mainnetDemoSonicListing(awaiting: Readonly<Record<string, unknow
 /**
  * MAINNET_DEMO with Sonic: the 146 chain (S and `hub`'s tokens, the intents contract, the wallet router, the balance pair) and the
  * listing's `hub` member, the same assets, so the readers read a swap from Sonic and a payout on Sonic, from every
- * source; and Base's and Arbitrum's USDT (MAINNET_DEMO_SPOKE_USDT) on their chains, only when `awaiting` (the rows
- * awaiting the Tech Lead by chain id, compared without letter case) has none of the three USDT rows (Sonic's, Base's,
- * Arbitrum's). Nothing else differs: a chain that gains no USDT is MAINNET_DEMO's own.
+ * source; and Base's and Arbitrum's USDT (MAINNET_DEMO_SPOKE_USDT) on their chains, only when all three USDT rows
+ * (Sonic's, Base's, Arbitrum's) are cleared: off `awaiting` (the rows awaiting the Tech Lead by chain id) and listed in
+ * `listed` (KNOWN_TOKENS' EVM rows) as USDT with 6 decimals at the exact address (allUsdtCleared). Nothing else
+ * differs: a chain that gains no USDT is MAINNET_DEMO's own.
  */
-export function mainnetDemoWithSonic(hub: SodaxHubListing<DemoAsset> = mainnetDemoSonicListing(), awaiting: Readonly<Record<number, Readonly<Record<string, unknown>>>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm): MainnetDemoConfig {
+export function mainnetDemoWithSonic(
+  hub: SodaxHubListing<DemoAsset> = mainnetDemoSonicListing(),
+  awaiting: Readonly<Record<number, Readonly<Record<string, unknown>>>> = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm,
+  listed: EvmListed = KNOWN_TOKENS.evm,
+): MainnetDemoConfig {
   const evm: Record<number, DemoEvmChain> = { ...MAINNET_DEMO.evm };
-  // All three USDT rows at once (Sonic's, Base's, Arbitrum's): with any of them awaiting, no spoke USDT is listed.
-  if (allUsdtCleared(awaiting)) {
+  // All three USDT rows at once (Sonic's, Base's, Arbitrum's): with any of them awaiting or unlisted, no spoke USDT is listed.
+  if (allUsdtCleared(awaiting, listed)) {
     for (const [id, usdt] of Object.entries(MAINNET_DEMO_SPOKE_USDT)) {
       const chainId = Number(id);
       const chain = Object.hasOwn(evm, chainId) ? evm[chainId] : undefined;
@@ -387,8 +414,8 @@ export const SODAX_SONIC_OWN_WALLET_NAME = 'your Sodax wallet on Sonic';
 
 /**
  * The tokens the demo lets the signer approve to their own router wallet on Sonic (the approval before a bridge from
- * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so off the list awaiting the Tech Lead): Sonic's USDC,
- * and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
+ * Sonic, assessEvm's rule), as `demo` lists them on 146 (priced, so cleared: off the list awaiting the Tech Lead and on
+ * KNOWN_TOKENS, rowCleared): Sonic's USDC, and its USDT once cleared (usdtCleared, read now). None on a config without Sonic's router.
  */
 export function sonicRouterWalletTokens(demo: MainnetDemoConfig): readonly string[] {
   const chain = Object.hasOwn(demo.evm, MAINNET_DEMO_SONIC_CHAIN_ID) ? (demo.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as DemoEvmChain) : undefined;
@@ -726,7 +753,8 @@ const unpriced = (what: string): never => {
 const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 /**
  * Whether `chainId`'s USDT is both listed in `demo` (its chain's own `tokens`; on Sonic those are the `hub` member's) and
- * cleared: all three USDT rows off the list awaiting the Tech Lead, read at the time of the request. The listed half
+ * cleared: all three USDT rows off the list awaiting the Tech Lead and on KNOWN_TOKENS (allUsdtCleared), read at the
+ * time of the request. The listed half
  * repeats what the shared reader already requires of each end (a token the listing lacks is never read), and stays as
  * a second check.
  */
@@ -739,7 +767,7 @@ function usdtCleared(demo: MainnetDemoConfig, chainId: number): boolean {
 
 /**
  * Refuses one of the three USDTs (by its chain and address) as a token without a price while any USDT row awaits the
- * Tech Lead, read at the time of the request, whatever the config lists: a send, an approval, a swap's input or a
+ * Tech Lead or is missing from KNOWN_TOKENS (allUsdtCleared), read at the time of the request, whatever the config lists: a send, an approval, a swap's input or a
  * payout of it.
  */
 function refuseHeldUsdt(chainId: number, address: string): void {

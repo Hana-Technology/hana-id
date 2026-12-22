@@ -138,7 +138,13 @@ describe('pending invites to new organisations (D696)', () => {
     expect(before.truncated).toBe(false);
     expect(before.invites.find((i) => i.id === invite.id)).toMatchObject({ email, newOrgName: 'Newco Labs', newOrgKind: 'internal', role: 'owner', createdByKind: 'hana', createdBy: STAFF_SUB });
     expect(before.invites.every((i) => i.orgId === undefined)).toBe(true);
-    expect(JSON.stringify(before)).not.toMatch(/token|hash/iu);
+    // The field names, and the values with the random ids taken out (runs of letters and digits with a digit in
+    // them): a base58 id spells "hash" in some case about once in 55,000 ids.
+    {
+      const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+      expect(names(before).filter((k) => /token|hash/iu.test(k))).toEqual([]);
+      expect(JSON.stringify(before).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/token|hash/iu);
+    }
     expect((await adminRequest(`/api/invites/${invite.id}/revoke`, { body: {} })).status).toBe(200);
     expect((await list()).invites.find((i) => i.id === invite.id)?.revokedAt).toEqual(expect.any(Number));
     // An invite to an existing org is the org page's, never this list's.

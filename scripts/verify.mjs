@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `pnpm verify`: the local gate before a merge (D413; docs/operations.md "CI and git"), with CI on or off (D387,
 // D857). Runs what CI runs for the change, picked from the diff against origin/develop with CI's own rules
-// (scripts/ci-changes.mjs, D383), cheapest first, failing fast:
+// (scripts/ci-changes.mjs, D383), cheapest first; a failure starts nothing new, and what is already running finishes:
 //
 //   pnpm verify --quick   lockfile, gitleaks, no conflict markers, typecheck and unit tests of the affected packages,
 //                           the docs checks
@@ -28,8 +28,9 @@
 //
 // One retry for a failing test (D985): vitest suites (HANA_TEST_RETRY=1, scripts/vitest-retry.mjs), Playwright
 // (--retries=1) and the sandbox lanes' cargo tests (each failed test rerun once by its exact name). Never for the
-// race tests (vitest `{ retry: 0 }`, scripts/test/no-retry-races.test.ts) or the timing-dependent security checks
-// (Playwright files and describes with retries 0, apps/e2e/test/no-retry.test.ts). A test that fails twice fails the
+// race tests (vitest `{ retry: 0 }`; one that looks like a race test without it gets a try whose pass doesn't count,
+// scripts/race-tests.mjs) or the timing-dependent security checks (Playwright files and describes with retries 0,
+// apps/e2e/test/no-retry.test.ts). A test that fails twice fails the
 // run; one that passed only on its retry is named in a loud `!!! PASSED ONLY ON A RETRY` block at the end, with where
 // its failed attempt's traces were kept (`<step>.log.evidence/`). Never retried: the lockfile, gitleaks, the
 // typecheck, the contract crates, the reviewed NEAR rebuild, the EVM delegate, the advisories, the docs checks, the
@@ -81,8 +82,10 @@
 // lock (--no-lock: another run of this checkout may be going): those stop at once, as before. Runs side by side: bases
 // 200 apart when any of them is --full, 100 otherwise.
 //
-// Each step's output goes to a log in the system temp dir; a failing step's tail is printed, its running siblings are
-// stopped and nothing after it starts. Unit tests run 4 packages at a time in all and never beside another heavy step:
+// Each step's output goes to a log in the system temp dir. When a step fails, nothing new starts, but the steps already
+// running go on to their end and report (each may fail too, and a pass among them counts as ever), and pnpm's runs over
+// many packages go through all of them (`--no-bail`), so one failure doesn't hide the next. The failing logs' ends are
+// printed, and last one short list of every failed step and failing test (failureList). Unit tests run 4 packages at a time in all and never beside another heavy step:
 // the PGlite suites start a WASM Postgres per test file (30 s / 60 s timeouts, D140) and time out on a loaded machine.
 // A --full pass on a clean tree is recorded for `pnpm deploy:env` (scripts/verify-stamp.mjs, D958): a file in git's
 // own folder, keyed by the commit's tree. No dependencies beyond Node's standard library.
@@ -93,8 +96,10 @@ import { createConnection } from 'node:net';
 import { availableParallelism, cpus as cpuTimes, homedir, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { closure, e2eReach, fileGraph, isTestFile, pathsNamed, resolveFile, scansRepo, withoutComments } from './change-reach.mjs';
 import { CI_FILES, EVM_DIR, checkoutReach, classify, evmChanged, isDocOnly } from './ci-changes.mjs';
+import { raceThatRan } from './race-tests.mjs';
 import { SKIP_ENV, STALE_ENV, WAIT_ENV, WAIT_EXIT_CODE, acquireLock, lockDir, lockLimits, skipRequested } from './verify-lock.mjs';
 import { NEVER_CARRIED, PASS_MODES, assembled, carryOver, checkoutState, failureLines, failuresRefusal, gitIn, newParts, passProblem, readParts, readPass, stampRefusal, writeParts, writePass, writeStamp } from './verify-stamp.mjs';
 import { RETRY_ENV, TEST_LOG_ENV, TEST_WORKERS_ENV, parseTestWorkers } from './vitest-retry.mjs';
@@ -104,7 +109,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** A change to these runs everything, as CI_FILES do in CI: they decide what runs (and, for vitest-retry.mjs, how every
  * vitest suite retries under verify, D985). No package counts as reading them: every vitest config names
  * vitest-retry.mjs, and a change elsewhere in scripts/ must not run every package for that. */
-export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
+export const VERIFY_FILES = ['scripts/verify.mjs', 'scripts/verify-hook.mjs', '.githooks/pre-push', 'scripts/vitest-retry.mjs', 'scripts/vitest-retry.d.mts', 'scripts/race-tests.mjs', 'scripts/race-tests.d.mts', 'scripts/vitest-slow.mjs', 'scripts/vitest-slow.d.mts', 'scripts/vitest-network.mjs', 'scripts/vitest-network.d.mts', 'scripts/vitest-network-setup.mjs', 'scripts/vitest-network-teardown.mjs', 'scripts/playwright-tests.mjs'];
 /** Playwright's reporters under verify: the list for the log, its JSON report (the tests that passed only on their
  * retry, the failed ones), and scripts/playwright-tests.mjs, which writes each attempt as it ends, so a run that is
  * stopped still says what failed (D985). The path is from apps/e2e, where `pnpm run e2e` runs Playwright. */
@@ -1033,8 +1038,9 @@ export function plan({
   const vitest = (c) => ({ ...c, env: { ...c.env, [RETRY_ENV]: '1' }, retry: 'vitest' });
   // The sandbox suite's tests: verify reruns the failed ones once (cargoRetry); every target runs to its end first.
   const cargoTest = (args) => cmd('cargo', ['test', '--locked', '--no-fail-fast', ...args], SANDBOX_CRATE, { TMPDIR: sandboxTmp() }, 'cargo');
+  // `--no-bail`: the packages after a failed one still run; pnpm then exits 1 if any failed.
   const recursive = (script, s, concurrency, env = {}) =>
-    cmd('pnpm', ['-r', ...(s.all ? [] : s.names.flatMap((n) => ['--filter', n])), `--workspace-concurrency=${concurrency}`, '--reporter=append-only', script], '.', env);
+    cmd('pnpm', ['-r', '--no-bail', ...(s.all ? [] : s.names.flatMap((n) => ['--filter', n])), `--workspace-concurrency=${concurrency}`, '--reporter=append-only', script], '.', env);
   const count = (s) => (s.all ? 'all packages' : `${s.names.length} package${s.names.length === 1 ? '' : 's'}`);
   const empty = (s) => (!s.all && s.names.length === 0 ? 'no package affected' : null);
 
@@ -1090,10 +1096,10 @@ export function plan({
       ? [step('unit-api', `unit tests (${UNIT_LEAD})`, 2, [vitest(cmd('pnpm', ['--filter', UNIT_LEAD, '--reporter=append-only', 'test'], '.', unitEnv))])]
       : []),
     step('unit', `unit tests (${unitLead ? `${unitRest.all ? 'all packages' : `${unitRest.names.length} package${unitRest.names.length === 1 ? '' : 's'}`} but ${UNIT_LEAD}` : count(unit)})`, 2,
-      [vitest(unitLead && unitRest.all ? cmd('pnpm', ['-r', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', unitEnv) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), unitEnv))],
+      [vitest(unitLead && unitRest.all ? cmd('pnpm', ['-r', '--no-bail', '--filter', `!${UNIT_LEAD}`, `--workspace-concurrency=${UNIT_CONCURRENCY - 1}`, '--reporter=append-only', 'test'], '.', unitEnv) : recursive('test', unitRest, UNIT_CONCURRENCY - (unitLead ? 1 : 0), unitEnv))],
       empty(unitRest)),
     step('docs', 'docs checks (playbooks, integration guide, docs records)', 2, [
-      cmd('pnpm', [...DOCS_PACKAGES.flatMap((n) => ['--filter', n]), '--reporter=append-only', 'test'], '.', { CI: 'true' }),
+      cmd('pnpm', ['--no-bail', ...DOCS_PACKAGES.flatMap((n) => ['--filter', n]), '--reporter=append-only', 'test'], '.', { CI: 'true' }),
       ...DOCS_FILES.map((d) => cmd('pnpm', ['--filter', d.pkg, 'exec', 'vitest', 'run', d.file], '.', { CI: 'true' })),
     ]),
     // The sandbox nodes take ephemeral ports (near-sandbox asks the OS for free ones); the Playwright stacks their fixed
@@ -1166,11 +1172,13 @@ export function retryEnv(c, logPath, k) {
 
 /**
  * What scripts/vitest-retry.mjs recorded (one JSON line each): the tests that passed only on a retry, the failed ones
- * ("<file> > <test>"), and among those the ones never retried (`{ retry: 0 }`: a race test). An unreadable line counts
- * as a never-retried failure: what it was is not known.
+ * ("<file> > <test>"), and among those the ones never retried (`{ retry: 0 }`: a race test). A test that looks like a race
+ * test (`isRace`, scripts/race-tests.mjs) but didn't set that counts as one that did: its pass on the retry is a failure
+ * (`races` names it), and its failure a never-retried one. An unreadable line counts as a never-retried failure: what it
+ * was is not known.
  */
-export function vitestResults(text) {
-  const out = { flaky: [], failed: [], neverRetried: [] };
+export function vitestResults(text, isRace = (file, test) => raceThatRan(file, test, { root: ROOT })) {
+  const out = { flaky: [], failed: [], neverRetried: [], races: [] };
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     let v;
@@ -1187,11 +1195,28 @@ export function vitestResults(text) {
     const name = `${v.file} > ${v.test}`;
     if (v.kind === 'failed') {
       out.failed.push(name);
-      if (v.retried === false) out.neverRetried.push(name);
+      // `retried` null: a file that failed outside its tests, no test of its own.
+      if (v.retried === false || (v.retried !== null && isRace(v.file, v.test))) out.neverRetried.push(name);
+    } else if (isRace(v.file, v.test)) {
+      out.failed.push(`${name} (passed only on its retry, which doesn't count: it looks like a race test)`);
+      out.neverRetried.push(name);
+      out.races.push(name);
     } else out.flaky.push(name);
   }
   return out;
 }
+
+const plainText = (text) => stripVTControlCharacters(text);
+
+/** The folders of the packages pnpm says failed in a run over several (`packages/web test: Failed`, a line of pnpm's own:
+ * a package's output has its folder and script in front). None for a run of one package. */
+export function failedPackages(output) {
+  return [...new Set([...plainText(output).matchAll(/^(\S+) [\w:-]+: Failed\r?$/gmu)].map((m) => m[1]))];
+}
+
+/** The failed packages none of whose tests is among `failed` ("<file from the repo root> > <test>"): one that crashed, or
+ * failed before its tests. What failed in them is not known. */
+export const unnamedPackages = (packages, failed) => packages.filter((p) => !failed.some((f) => f.startsWith(`${p}/`)));
 
 /** The tests of a Playwright JSON report that passed only on a retry (status "flaky"): "<file>:<line> › <titles>". */
 export function playwrightFlaky(report) {
@@ -1427,7 +1452,15 @@ export function runStep(s, logPath, { grace = STOP_GRACE_MS, after } = {}) {
         if (c.retry === 'vitest') {
           const r = vitestResults(readText(extra[TEST_LOG_ENV]) ?? '');
           flaky.push(...r.flaky);
-          [failures, neverRetried, named] = [r.failed, r.neverRetried, r.failed.length > 0];
+          if (r.races.length) {
+            appendFileSync(fd, `verify: passed only on the retry, which doesn't count for a test that looks like a race test (a lost race is a regression), so the step fails: ${r.races.join('; ')}. Find why its first try failed\n`);
+            code = code || 1;
+          }
+          // Since every package runs whatever fails, one may name its failed tests while another crashed: then not all
+          // are named. Nor when it ended otherwise than with failed tests' 1: a kill ends the other packages too.
+          const unnamed = code === 0 ? [] : unnamedPackages(failedPackages(readFrom(logPath, from)), r.failed);
+          failures = [...r.failed, ...unnamed.map((p) => `${p}: failed with no failing test named`)];
+          [neverRetried, named] = [r.neverRetried, code === 1 && r.failed.length > 0 && unnamed.length === 0];
         }
         if (c.retry === 'playwright') {
           // Its JSON report says what it did; the attempts' file (scripts/playwright-tests.mjs) says it too, as each
@@ -1597,10 +1630,16 @@ export function summaryRows(steps, results, failed, wallMs) {
 /** A step's result in the table: `pass`, or how many of its tests passed only on their retry (D985). */
 export const passResult = (flaky) => (flaky.length ? `pass (${flaky.length} passed only on a retry)` : 'pass');
 
+/** How long the steps still running after the first failure have to end before they are stopped: far past what any of
+ * them takes beside a failure, so only a step that hangs meets it. */
+export const LATE_LIMIT_MS = 15 * 60_000;
+
 /**
- * Runs the plan: phases in order; a phase's lanes side by side, a lane's steps one after another. At the first
- * failure the running steps are stopped (result "stopped") and nothing else starts ("not run" in the table). A step in
- * `carried` (--resume, D985) doesn't run: its earlier pass counts, and the steps after it go on at once.
+ * Runs the plan: phases in order; a phase's lanes side by side, a lane's steps one after another. From the first
+ * failure on nothing else starts ("not run" in the table); the steps already running go on to their end, each with its
+ * own result, so `failures` may hold more than one. One still running LATE_LIMIT_MS after the first failure is stopped
+ * (stopTree): `stopped`, never a pass. A step in `carried` (--resume, D985) doesn't run: its earlier pass counts, and
+ * the steps after it go on at once.
  *
  * @param {{ steps: object[] }} p
  * @param {{ run?: (s: object, logPath: string) => { done: Promise<object>, stop: () => void },
@@ -1611,13 +1650,23 @@ export const passResult = (flaky) => (flaky.length ? `pass (${flaky.length} pass
  *   called as each step passes (the parts record); run, log, logDir: stand-ins for the tests
  * @returns {Promise<{ results: Map<string, { result: string, ms: number, start: number, flaky: string[],
  *   carried?: boolean, startedAt?: string, finishedAt?: string, evidence?: string | null, out?: object }>,
- *   failed: object | null, ms: number, logDir: string }>} out: a failed or stopped step's runStep result
+ *   failed: object | null, failures: object[], stopped: object[], ms: number, logDir: string }>} out: a failed step's
+ *   runStep result; failures: every failed step ({ s, log, out }) as it ended, `failed` the first of them; stopped: the
+ *   steps stopped at LATE_LIMIT_MS, the same way
  */
 export async function schedule(p, { run = runStep, log = console.log, logDir, carried = new Map(), onPass = () => {}, beforeStart = null } = {}) {
   const dir = logDir ?? mkdtempSync(join(tmpdir(), 'hana-verify-'));
   const results = new Map();
   const running = new Map();
-  let failed = null;
+  const failures = [];
+  const stopped = [];
+  /** The steps told to stop at the limit. */
+  const late = new Set();
+  let limit = null;
+  const stopLate = () => {
+    if (running.size) log(`  …      ${fmt(LATE_LIMIT_MS)} after the first failure: stopping ${[...running.keys()].join(', ')}`);
+    for (const [id, r] of running) (late.add(id), r.stop());
+  };
   const t0 = Date.now();
   const onSignal = () => {
     for (const r of running.values()) r.stop({ now: true });
@@ -1638,7 +1687,7 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
   }));
   const runLane = async (steps) => {
     for (const s of steps) {
-      if (failed) return;
+      if (failures.length) return;
       const earlier = carried.get(s.id);
       if (earlier) {
         const flaky = earlier.flaky ?? [];
@@ -1648,9 +1697,9 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
         continue;
       }
       if (s.after?.length) await Promise.all(s.after.map((id) => ended.get(id)?.promise));
-      if (failed) return;
+      if (failures.length) return;
       const ready = beforeStart ? await beforeStart(s, running) : s;
-      if (failed) return;
+      if (failures.length) return;
       const logPath = join(dir, `${s.id}.log`);
       const start = Date.now() - t0;
       const startedAt = new Date().toISOString();
@@ -1660,36 +1709,43 @@ export async function schedule(p, { run = runStep, log = console.log, logDir, ca
       const out = await r.done;
       running.delete(s.id);
       const flaky = out.flaky ?? [];
-      if (out.ok) {
+      if (late.has(s.id)) {
+        stopped.push({ s, log: logPath, out });
+        results.set(s.id, { result: 'stopped', ms: out.ms, start, out });
+        log(`  stop   ${s.title} (${fmt(out.ms)})`);
+      } else if (out.ok) {
         const finishedAt = new Date().toISOString();
         results.set(s.id, { result: passResult(flaky), ms: out.ms, start, flaky, startedAt, finishedAt, evidence: out.evidence ?? null });
         log(`  pass   ${s.title} (${fmt(out.ms)})${flaky.length ? ` !!! ${flaky.length} test(s) passed only on a retry` : ''}`);
         onPass(s, { startedAt, finishedAt, flaky });
-      } else if (failed) {
-        results.set(s.id, { result: 'stopped', ms: out.ms, start, out });
-        log(`  stop   ${s.title} (${fmt(out.ms)}: ${failed.s.title} failed)`);
       } else {
-        failed = { s, log: logPath, out };
+        failures.push({ s, log: logPath, out });
         results.set(s.id, { result: 'FAIL', ms: out.ms, start, out });
         log(`  FAIL   ${s.title} (${fmt(out.ms)})`);
-        for (const [id, other] of running) if (id !== s.id) other.stop();
-        // Nothing else starts: a step waiting on another lane's step stops waiting.
-        for (const e of ended.values()) e.resolve();
+        // Said at once: the steps still running may take minutes.
+        for (const line of whatFailed(failures.at(-1), (path) => readText(path) ?? '')) log(line);
+        if (failures.length === 1) {
+          log(`  …      nothing new starts${running.size ? `; still running, to their end (${fmt(LATE_LIMIT_MS)} at most): ${[...running.keys()].join(', ')}` : ''}`);
+          limit = setTimeout(stopLate, LATE_LIMIT_MS);
+          // A step waiting on another lane's step stops waiting (it never starts).
+          for (const e of ended.values()) e.resolve();
+        }
       }
       ended.get(s.id).resolve();
     }
   };
   try {
     for (const ph of [...new Set(p.steps.map((s) => s.phase))].sort((a, b) => a - b)) {
-      if (failed) break;
+      if (failures.length) break;
       await Promise.all(lanes(p.steps, ph).map(([, steps]) => runLane(steps)));
     }
   } finally {
     clearInterval(heartbeat);
+    clearTimeout(limit);
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
   }
-  return { results, failed, ms: Date.now() - t0, logDir: dir };
+  return { results, failed: failures[0] ?? null, failures, stopped, ms: Date.now() - t0, logDir: dir };
 }
 
 /**
@@ -1702,6 +1758,57 @@ export function failureHint(stepId, log) {
     return 'hint: the near-sandbox binary did not download; put the checked one at ~/.cache/hana-id/near-sandbox/<version>/near-sandbox, or set NEAR_SANDBOX_BIN_PATH to one another checkout has, and run again (docs/operations.md "CI and git", the sandbox e2e).';
   }
   return null;
+}
+
+/** How many failing tests (or lines) the list at the end names per step; the rest are counted. */
+export const FAILURES_LISTED = 25;
+
+/**
+ * What a failed step's log says failed, for a step whose failing tests nothing recorded (the typecheck, the docs checks):
+ * vitest's `FAIL  <file> > <test>` lines and TypeScript's errors, each once, with the package's folder where pnpm put it
+ * in front. For reading only: what refuses a resume never rests on it.
+ */
+export function failingLines(output) {
+  const out = new Set();
+  for (const line of plainText(output).split('\n')) {
+    const m = /^(?:(\S+) [\w:-]+: )?\s*(?:FAIL\s+(\S.*\S)|(\S+\(\d+,\d+\): error TS\d+: .*\S))\s*$/u.exec(line);
+    if (m) out.add(`${m[1] ? `${m[1]}: ` : ''}${m[2] ?? m[3]}`);
+  }
+  return [...out];
+}
+
+/** What failed in a failed step, a line each: its failing tests, else what its log names (failingLines, the packages),
+ * else its command; then its log. */
+function whatFailed({ log, out }, read) {
+  let what = out.failures ?? [];
+  if (!what.length) what = failingLines(read(log));
+  if (!what.length) what = failedPackages(read(log)).map((p) => `${p}: failed`);
+  if (!what.length && !out.ok) what = [`\`${out.failed ?? 'its command'}\``];
+  const more = what.length - FAILURES_LISTED;
+  return [...what.slice(0, FAILURES_LISTED).map((t) => (t.length > 300 ? `${t.slice(0, 300)}…` : t)), ...(more > 0 ? [`… and ${more} more`] : []), `log: ${log}`].map((l) => `           ${l}`);
+}
+
+/**
+ * The run's last lines when it failed: one short list of every failed step and, under each, what failed in it
+ * (whatFailed), then the steps stopped at LATE_LIMIT_MS; null when nothing failed.
+ *
+ * @param {{ s: object, log: string, out: object }[]} failures schedule's
+ * @param {(path: string) => string} [read] a log's text
+ * @param {{ s: object, log: string, out: object }[]} [stopped] schedule's
+ */
+export function failureList(failures, read = (path) => readText(path) ?? '', stopped = []) {
+  if (!failures.length) return null;
+  return [`FAILED: ${failures.length} step${failures.length === 1 ? '' : 's'}`, ...failures.flatMap((f) => [`  FAIL   ${f.s.title}`, ...whatFailed(f, read)]), ...stopped.flatMap((f) => [`  STOP   ${f.s.title}: still running ${fmt(LATE_LIMIT_MS)} after the first failure`, ...whatFailed(f, read)])].join('\n');
+}
+
+/** The end of a failed step's log: its last `lines` lines or, when pnpm ran several packages, that of each failed one's
+ * own lines (the log's end is then often a package that passed), `lines` in all, at least 20 each. */
+export function failedTail(text, lines = 60) {
+  const all = plainText(text).split('\n');
+  const packages = failedPackages(text);
+  if (!packages.length) return all.slice(-lines).join('\n');
+  const each = Math.max(20, Math.floor(lines / packages.length));
+  return packages.map((p) => all.filter((l) => l.startsWith(`${p} `)).slice(-each).join('\n')).join('\n\n');
 }
 
 /**
@@ -2085,7 +2192,12 @@ export function routineCarry({ p, before, rerun, plan, read = readPass, now, che
   };
 }
 
-async function execute(p, before = null, o = { resume: false, rerun: false, locked: false }) {
+/**
+ * Runs a plan and records what it earned: the exit code, 1 when any step failed. A run with any failed step records no
+ * full pass (deploy:env's) and no routine pass, whatever passed beside it. `state` (the checkout now) and `tools` (their
+ * versions' hash) are stand-ins for the tests.
+ */
+export async function execute(p, before = null, o = { resume: false, rerun: false, locked: false }, { state = () => checkoutState(gitIn(ROOT), ROOT), tools = () => toolFingerprint() } = {}) {
   const stacks = p.steps.filter((s) => s.stack && !s.skip).map((s) => s.stack);
   if (stacks.length) {
     const taken = await checkLanePorts(stacks);
@@ -2111,19 +2223,19 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
     }
   }
   const runId = `${new Date().toISOString()} pid ${process.pid}`;
-  const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools: () => toolFingerprint(), settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });
+  const prep = prepareParts({ mode: p.mode, resume: o.resume, before, checkout: realpathSync(ROOT), tools, settings: () => settingsFingerprint(), steps: p.steps, now: Date.now() });
   for (const n of prep.notes) console.log(`verify: ${n}`);
   const earlierFailures = prep.parts ? [...prep.parts.failures] : [];
-  const keeper = passKeeper({ before, parts: prep.parts, fingerprints: prep.fingerprints, runId });
+  const keeper = passKeeper({ before, parts: prep.parts, fingerprints: prep.fingerprints, runId, state });
   let planHash = null;
-  const routinePlanHash = () => (planHash ??= routinePlan(p, { tools: toolFingerprint(), settings: settingsFingerprint().hash }));
+  const routinePlanHash = () => (planHash ??= routinePlan(p, { tools: tools(), settings: settingsFingerprint().hash }));
   const routine = routineCarry({ p, before, rerun: Boolean(o.rerun), plan: routinePlanHash, now: Date.now() });
   if (routine.note) console.log(`verify: ${routine.note}`);
   const carried = p.mode === 'full' ? prep.carried : routine.carried;
   const beforeStart = workersAtStart({ override: parseWorkers(process.env[WORKERS_ENV]), locked: Boolean(o.locked) });
-  const { results, failed, ms, logDir } = await schedule(p, { carried, onPass: keeper.onPass, beforeStart });
+  const { results, failed, failures, stopped, ms, logDir } = await schedule(p, { carried, onPass: keeper.onPass, beforeStart });
   if (routine.keep && !failed) {
-    const after = checkoutState(gitIn(ROOT), ROOT);
+    const after = state();
     if (after?.clean && after.head === before.head && after.tree === before.tree) {
       const ran = p.steps.filter((s) => !s.skip).map((s) => s.id);
       const flaky = Object.fromEntries(ran.map((id) => [id, results.get(id)?.flaky ?? []]).filter(([, f]) => f.length));
@@ -2135,12 +2247,12 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
       }
     } else console.log('verify: the checkout changed during the run: its pass is not kept');
   }
-  if (failed) {
-    console.log(`\n--- ${failed.s.title}: \`${failed.out.failed}\`${failed.out.cwd === '.' ? '' : ` (in ${failed.out.cwd})`} failed. Last lines of ${failed.log}:\n`);
-    console.log(tail(failed.log, 60));
+  for (const f of failures) {
+    console.log(`\n--- ${f.s.title}: \`${f.out.failed}\`${f.out.cwd === '.' ? '' : ` (in ${f.out.cwd})`} failed. Last lines of ${f.log}:\n`);
+    console.log(failedTail(readText(f.log) ?? ''));
     console.log('---');
-    if (failed.out.evidence) console.log(`The failed attempts' traces and screenshots: ${failed.out.evidence}`);
-    const hint = failureHint(failed.s.id, tail(failed.log, 400));
+    if (f.out.evidence) console.log(`The failed attempts' traces and screenshots: ${f.out.evidence}`);
+    const hint = failureHint(f.s.id, tail(f.log, 400));
     if (hint) console.log(hint);
   }
   console.log(`\n${summaryTable(summaryRows(p.steps, results, failed, ms))}\n\nLogs: ${logDir}`);
@@ -2151,7 +2263,7 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
     mode: p.mode,
     ok: !failed,
     before,
-    after: p.mode === 'full' ? checkoutState(gitIn(ROOT), ROOT) : null,
+    after: p.mode === 'full' ? state() : null,
     ms,
     skipped: p.steps.filter((s) => s.skip).map((s) => `${s.title}: ${s.skip}`),
     parts: partsOf(p.steps, results, prep.carried, runId),
@@ -2169,9 +2281,11 @@ async function execute(p, before = null, o = { resume: false, rerun: false, lock
     console.log(
       refusal
         ? `verify: \`--resume\` will run every step: ${refusal}.`
-        : 'verify: this run\'s passes are kept: on this same commit, `corepack pnpm verify --full --resume` runs only the failed and stopped steps (and the lockfile, the secrets scan and the advisories).',
+        : 'verify: this run\'s passes are kept: on this same commit, `corepack pnpm verify --full --resume` runs only the failed steps and those that never ran (and the lockfile, the secrets scan and the advisories).',
     );
   }
+  const list = failureList(failures, undefined, stopped);
+  if (list) console.log(`\n${list}`);
   return failed ? 1 : 0;
 }
 

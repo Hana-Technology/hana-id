@@ -202,6 +202,28 @@ describe('POST /v1/platform/apps (A4.4)', () => {
     expect(await rows('SELECT route, app_id, status FROM platform_calls WHERE key_id = ?1 AND route = ?2', net.k.id, '/v1/platform/apps')).toEqual([{ route: '/v1/platform/apps', app_id: app.id, status: 201 }]);
   });
 
+  it('offers the same ways to sign in as the scope’s other apps, or as the last ones there; one changed inside the write creates nothing', async () => {
+    const net = await network();
+    const set = (m: string) => env.DB.prepare('UPDATE apps SET login_methods = ?1 WHERE scope_id = ?2').bind(m, net.s1).run();
+    const methods = async (r: { body: Record<string, unknown> }) => (await one<{ login_methods: string }>('SELECT login_methods FROM apps WHERE id = ?1', (r.body.app as { id: string }).id)).login_methods;
+    await createdApp(net);
+    const first = await create(net.k, { scopeId: net.s1, name: 'Plain Finch' });
+    expect(await methods(first)).toBe('google');
+    await set('email');
+    const second = await create(net.k, { scopeId: net.s1, name: 'Mail Heron' });
+    expect(await methods(second)).toBe('email');
+    const led = (await ledgerOf(net.org)).filter((l) => l.kind === 'app.created').map((l) => (JSON.parse(l.detail_json) as { loginMethods?: string }).loginMethods);
+    expect(led.slice(-2)).toEqual([undefined, 'email']);
+    // Every app there deleted: still email only.
+    await env.DB.prepare('UPDATE apps SET deleted_at = 5 WHERE scope_id = ?1').bind(net.s1).run();
+    expect(await methods(await create(net.k, { scopeId: net.s1, name: 'Late Osprey' }))).toBe('email');
+    const count = () => one<{ n: number }>('SELECT COUNT(*) AS n FROM apps WHERE scope_id = ?1', net.s1);
+    const before = await count();
+    const raced = await create(net.k, { scopeId: net.s1, name: 'Raced Swift' }, { bindings: { DB: beforeFirstBatch(() => set('google,email')) } });
+    expect(raced.status).toBe(409);
+    expect(await count()).toEqual(before);
+  });
+
   it('only on a shared test scope the key names: another scope of the org, an unmarked one, a live one and another org’s are all `forbidden`, the same answer', async () => {
     const net = await network();
     const unmarked = await orgApp({ org: net.org });
@@ -1396,10 +1418,13 @@ const OPS_IMPORTS: Record<string, string[]> = {
     'NO_ANYWHERE_ORIGIN',
     'PLATFORM_OPS_LIMITS',
     'SUSPENSION_BITS',
+    // The new app offers the same ways to sign in as the scope's other apps.
+    'SignInMethods',
     'appIdInput',
     'b64url',
     'hex',
     'namesLookAlike',
+    'newAppSignIn',
     'newId',
     'newPublishableKey',
     'originDisplay',
@@ -1408,6 +1433,7 @@ const OPS_IMPORTS: Record<string, string[]> = {
     'platformRemoveOriginsBody',
     'scopeIdInput',
     'sha256',
+    'signInMethodsOf',
     // D934: the per-address `frameOnly` entries, split into the web addresses and those marked.
     'splitOriginEntries',
     'utf8',

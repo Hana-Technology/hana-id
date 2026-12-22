@@ -235,7 +235,7 @@ import {
   wireCalls,
   withSessionProof,
 } from './evm-sponsor.ts';
-import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, demoSodaxView, fixedMainnetDemoPrices, keepLiveMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
+import { type MainnetDemoPriceBook, REVIEWED_SODAX_LISTING, assessMainnetDemo, fixedMainnetDemoPrices, keepLiveMainnetDemoPrices, mainnetDemoConfig, mainnetDemoPricesForSdk, mainnetDemoSonicOn, mainnetDemoState, parseMainnetDemoPrices, sodaxOwnAddresses } from '@hana-id/core/mainnet-demo';
 
 /** performance.now where there is one (browsers, workers), else Date.now. */
 /** The card's marks (signin-card.ts CARD_MARKS) and the sign-in's, on the frame's own User Timing, as the early part's marks. */
@@ -4880,7 +4880,7 @@ export class Vault {
       s.emailState = st.state === 'unavailable' ? null : st.state;
       if (st.setting !== 'at_login' || st.state !== 'not_asked' || this.session !== s) return sheet.dismiss();
       const app = await this.appConfig().catch(() => null);
-      await sheet.run(this.shareRequest(blob, 'not_asked', signer, app?.google.mode === 'own'));
+      await sheet.run(this.shareRequest(blob, 'not_asked', signer, app?.google?.mode === 'own'));
     } catch {
       sheet.dismiss();
     } finally {
@@ -4926,7 +4926,7 @@ export class Vault {
         });
       }
       const app = await this.appConfig().catch(() => null);
-      const outcome: SheetOutcome = await sheet.run(this.shareRequest(blob, st.state, t.signer, app?.google.mode === 'own'), popupBlocked ? SHARE_LAUNCHER_HELLO_MS : undefined);
+      const outcome: SheetOutcome = await sheet.run(this.shareRequest(blob, st.state, t.signer, app?.google?.mode === 'own'), popupBlocked ? SHARE_LAUNCHER_HELLO_MS : undefined);
       if (outcome === 'failed') throw new VaultError('email_sharing_unavailable', 'Journear could not record the answer, try again', { reason: 'unavailable' });
       return { state: outcome === 'kept' ? 'granted' : outcome };
     } catch (e) {
@@ -5269,8 +5269,8 @@ export class Vault {
     // The mainnet demo signs a Sodax swap or bridge whoever it pays, so its window gets them for every one: it says
     // when the receiver isn't the user's own wallet.
     const demoRead = demo && mainnetDemo && (subject.chain === 'evm' || subject.chain === 'stellar') ? assessMainnetDemo(subject, mainnetDemo.nowMs, mainnetDemo.prices, { wallets: signingAddresses }, undefined, undefined, mainnetDemoConfig(mainnetDemo.sonic)) : null;
-    const demoRoute = demoRead && demoSodaxView(demoRead, subject.address, null)?.route;
-    const ownAddresses = demoRoute ? demoOwnAddresses(signingAddresses, demoRoute.chain) : this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
+    const demoSodax = demoRead?.ok ? demoRead.sodax : undefined;
+    const ownAddresses = demoSodax ? demoOwnAddresses(signingAddresses, demoSodax.pays.some((p) => p.at === 'solana' || p.at === 'sui')) : this.windowOwnAddresses(subject, signingAddresses, suiSodax !== null, suiSodax?.wholeCoin, solanaDeposit ? request : null);
     // M6g: a Solana deposit is shown only with the wide form and its details: without the wide form (the window's own
     // reading couldn't bind the receivers) it is refused here, before any popup.
     if (solanaDeposit && (ownAddresses.wide === null || ownAddresses.sodaxData === undefined)) throw solanaReload();

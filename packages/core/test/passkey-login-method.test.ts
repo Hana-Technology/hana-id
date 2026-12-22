@@ -63,7 +63,9 @@ describe('GET /v1/app as the vault checks it (isAppConfig)', () => {
       expect(isAppConfig({ ...g, loginMethods, email: { aud: 'email:s1' } }), JSON.stringify(loginMethods)).toBe(false);
       expect(isAppConfig({ ...g, loginMethods }), JSON.stringify(loginMethods)).toBe(false);
     }
+    // Not without Google either: the passkey screens count on Google beside them, and the API answers none without it.
     expect(isAppConfig({ ...g, google: null, loginMethods: ['email', 'passkey'], email: { aud: 'email:s1' } })).toBe(false);
+    expect(isAppConfig({ ...g, google: null, loginMethods: ['passkey'] })).toBe(false);
     expect(isAppConfig({ ...g, loginMethods: ['google', 'email', 'passkey'] })).toBe(false);
     expect(isAppConfig({ ...g, loginMethods: ['google', 'passkey'], email: { aud: 'email:s1' } })).toBe(false);
   });
@@ -73,7 +75,6 @@ describe('GET /v1/app as the vault checks it (isAppConfig)', () => {
     expect(isAppConfig({ ...g, loginMethods: ['google'] })).toBe(true);
     expect(isAppConfig({ ...g, loginMethods: ['google', 'email'], email: { aud: 'email:s1' } })).toBe(true);
     expect(isAppConfig({ ...g, loginMethods: ['google', 'email'] })).toBe(false);
-    expect(isAppConfig({ ...g, google: null, loginMethods: ['email'], email: { aud: 'email:s1' } })).toBe(false);
   });
 });
 

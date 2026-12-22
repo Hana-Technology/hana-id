@@ -156,7 +156,7 @@ describe('/login method chooser', () => {
     s.win.message(params, ENV.vaultOrigin, s.vault);
     await s.page.done;
     click('continue-email');
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
     const raw = s.win.sessionStorage.getItem(EMAIL_ENTRY_PREFIX + params.relayId) as string;
     expect(raw).not.toContain('relayKey');
     const ctx = readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context;
@@ -221,7 +221,7 @@ describe('/login method chooser', () => {
     const pe = authParams({ methods: ['google', 'email'], method: 'email' });
     e.win.message(pe, ENV.vaultOrigin, e.vault);
     await e.page.done;
-    expect(e.win.location.assigned).toEqual([`${EMAIL_PATH}#${pe.relayId}`]);
+    expect(e.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${pe.relayId}`]);
     resetDom();
     const g = loginSetup();
     g.win.message(authParams({ methods: ['google', 'email'], method: 'google' }), ENV.vaultOrigin, g.vault);
@@ -289,7 +289,7 @@ interface EmailSetup {
 }
 
 function emailSetup(
-  opts: { hint?: string | null; clientId?: string | null; env?: HanaEnv; storeEntry?: boolean; framed?: boolean; f?: Fakes; now?: number; timings?: Record<string, number>; perfNow?: () => number; logoUrl?: string; appName?: string } = {},
+  opts: { hint?: string | null; clientId?: string | null; methods?: string[]; exportMode?: boolean; env?: HanaEnv; storeEntry?: boolean; framed?: boolean; f?: Fakes; now?: number; timings?: Record<string, number>; perfNow?: () => number; logoUrl?: string; appName?: string } = {},
 ): EmailSetup {
   const p = authParams();
   const relayId = p.relayId;
@@ -321,7 +321,8 @@ function emailSetup(
           maxUses: 1,
           nonce: p.nonce,
           clientId: opts.clientId === undefined ? CLIENT_ID : opts.clientId,
-          methods: ['google', 'email'],
+          methods: opts.methods ?? ['google', 'email'],
+          ...(opts.exportMode ? { exportMode: true } : {}),
           emailHint: opts.hint ?? null,
           opener: 'partner',
           vaultFrame: VAULT_FRAME,
@@ -882,6 +883,38 @@ describe('review fixes (L4, L5, L8)', () => {
     typeInto('email-code', '123456');
     submit('email-verify');
     expect(await relayed(b)).toEqual({ error: 'email_unavailable' });
+  });
+
+  it('an app without Google: its own words, never Google; an address whose wallet Google opened has its own code (email_other_wallet)', async () => {
+    const only = { clientId: null, methods: ['email'] };
+    const off = emailSetup(only);
+    off.f.issuer.start.mockRejectedValueOnce(new ApiError(403, 'email_not_enabled', 'x', null, null));
+    typeInto('email-address', 'ada@example.com');
+    submit('email-send');
+    expect(await relayed(off)).toEqual({ error: 'email_unavailable' });
+    expect(pageText()).toContain('Email sign-in isn’t available right now. Close this window and try again later.');
+    expect(pageText()).not.toMatch(/google/iu);
+    for (const exportMode of [false, true]) {
+      resetDom();
+      const s = emailSetup({ ...only, exportMode });
+      s.f.issuer.verify.mockResolvedValueOnce({ kind: 'google_wallet', deviceTicket: null });
+      await toCode(s);
+      typeInto('email-code', '123456');
+      submit('email-verify');
+      expect(await relayed(s)).toEqual({ error: 'email_other_wallet' });
+      expect(pageText()).toContain('You can’t sign in to this app with this email yet.');
+      expect(pageText()).not.toMatch(/google/iu);
+      expect(s.page.stage).toBe('error');
+    }
+  });
+
+  it('an app with Google keeps its words where email isn’t available', async () => {
+    const s = emailSetup();
+    s.f.issuer.start.mockRejectedValueOnce(new ApiError(403, 'email_not_enabled', 'x', null, null));
+    typeInto('email-address', 'ada@example.com');
+    submit('email-send');
+    expect(await relayed(s)).toEqual({ error: 'email_unavailable' });
+    expect(pageText()).toContain('Email sign-in isn’t available for this app right now. Close this window and try another way to sign in.');
   });
 
   it('stops at the vault’s deadline: nothing is sent to the issuer after it', async () => {

@@ -45,6 +45,9 @@ export function MadeByBackend({ title }: { title?: string | undefined }) {
   );
 }
 
+/** The app offers email and nothing else: its pages say nothing about Google for its users. */
+export const isEmailOnly = (a: AppDetail): boolean => a.settings.loginMethods === 'email';
+
 export const envLabel = (e: 'test' | 'live'): string => (e === 'live' ? 'Live' : 'Test');
 
 /** The app's square: its logo, or its initial. */
@@ -79,7 +82,7 @@ function FirstApp() {
           <strong>Who owns it and who hears about changes</strong>: the Google account of each person who will own the organisation (up to 5; invite them under Members first), and a security contact’s email address for Journear’s security notices.
         </li>
       </ol>
-      <p>Your testers should sign in with email for now: Journear’s Google sign-in only lets in the accounts Journear adds. Your own Google client can come later (partner guide, section 6).</p>
+      <p>Your testers should sign in with email for now.</p>
       <p className="muted">Then you install the SDK, create the client with your key and add a sign-in button. The app’s page walks you through it.</p>
     </Empty>
   );

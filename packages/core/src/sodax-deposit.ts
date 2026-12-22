@@ -345,16 +345,32 @@ export interface SodaxSpokeDeposit {
   readonly nowMs: number;
 }
 
-/** A read Sodax bridge (always 1:1). */
+/** A read Sodax bridge: always 1:1, less a partner fee where one is read (`fee`). */
 export interface SodaxBridge {
   /** The token bridged: its vault's (sodax-networks.ts SODAX_BRIDGE_VAULTS), the same on both ends. */
   readonly symbol: SodaxBridgeVault['symbol'];
-  /** The amount as a decimal number ("1", "0.25"): what leaves the source chain and arrives on the destination. */
+  /** The amount as a decimal number ("1", "0.25"): what leaves the source chain and, without a `fee`, arrives on the destination. */
   readonly amount: string;
   readonly fromChain: SodaxBridgeAsset['chainName'];
   readonly toChain: SodaxDestinationName;
   /** On the destination network: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
+  /** The partner fee taken out of it on the way, only when the caller passed `bridgeFee: 'read'` and the bridge has one. */
+  readonly fee?: SodaxBridgeFee;
+}
+
+/**
+ * A bridge's partner fee, as `buildBridgeData` encodes one: a transfer of the vault's own token between the deposit and
+ * the withdrawal. The withdrawal is exactly the rest, delivered in whole units of the destination's decimals (what
+ * doesn't make one, less than the smallest unit, stays in the user's Sodax wallet).
+ */
+export interface SodaxBridgeFee {
+  /** In the bridged token's smallest unit where the bridge starts, rounded up. */
+  readonly amount: bigint;
+  /** An account on Sodax's hub (Sonic), EIP-55; never the zero address. */
+  readonly receiver: string;
+  /** What arrives after the fee, in the token's smallest unit on the destination network; never 0. */
+  readonly delivered: bigint;
 }
 
 /**
@@ -469,6 +485,8 @@ export interface SodaxReadOptions<A extends SodaxListedAsset = SodaxListedAsset>
    * (the mainnet demo, which refuses every fee): any intent data is `unknown_call`, as before.
    */
   readonly fees?: 'read';
+  /** `'read'`: a bridge may carry exactly one partner fee (SodaxBridgeFee). Omitted: one with a fee is `unknown_call`. */
+  readonly bridgeFee?: 'read';
 }
 
 // ---- not read: thrown inside, returned outside ----
@@ -539,7 +557,7 @@ function decodeOr(fnAbi: ReturnType<typeof fn>, data: Uint8Array, what: string):
  * readSodaxEvmDeposit, readSodaxStellarDeposit) reach it, so no caller can read hub calls without those checks (the
  * export that checked neither was removed after the reader's review).
  */
-function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit, fees?: 'read'): SodaxRoute | null {
+function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint, listing: SodaxAssetListing, receivers?: SodaxReceivers, spoke?: SodaxSpokeDeposit, fees?: 'read', bridgeFee?: 'read'): SodaxRoute | null {
   if (!spoke) return unknownCall('a Sodax deposit whose hub wallet can’t be checked');
   checkSpokeHubWallet(spoke);
   const data = from0xHex(dataHex.startsWith('0x') ? dataHex : `0x${dataHex}`);
@@ -553,7 +571,7 @@ function hubCalls(dataHex: string, hubAsset: string | undefined, amount: bigint,
   }
   const list = calls[0];
   if (!list || list.kind !== 'array') return unknownCall('Sodax hub calls of an unexpected shape');
-  if (list.items.length === 4) return { bridge: checkBridgeCalls(list.items, hubAsset, amount, receivers, listing, spoke.network) };
+  if (list.items.length === 4 || (bridgeFee === 'read' && list.items.length === 5)) return { bridge: checkBridgeCalls(list.items, hubAsset, amount, receivers, listing, spoke.network, bridgeFee) };
   if (list.items.length !== 2) return unknownCall('Sodax hub calls of an unexpected shape');
   const [approveCall, intentCall] = list.items.map((c) => (c.kind === 'tuple' ? c.items : unknownCall('a malformed hub call')));
   if (!eq(addressOf(approveCall![0]), hubAsset) || uintOf(approveCall![1]) !== 0n) unknownCall('a hub call on another contract');
@@ -815,13 +833,29 @@ const otherAsset = (vaults: readonly SodaxBridgeVault[]): string => `a bridge of
  * function, value, amount or recipient is not read, with the spoke bridge's words. Nothing on Sonic is signed by the
  * user: the hub wallet runs these calls.
  */
-function sonicBridgeDelivery(withdraw: readonly AbiValue[], transferCall: AbiValue, withdrawn: bigint, src: BridgeSource, amount: bigint, receivers: SodaxReceivers): Omit<SodaxBridge, 'fromChain'> {
+function sonicBridgeDelivery(withdraw: readonly AbiValue[], transferCall: AbiValue, withdrawn: bigint, src: BridgeSource, amount: bigint, receivers: SodaxReceivers, afterFee: boolean): { readonly bridge: Omit<SodaxBridge, 'fromChain'>; readonly delivered: bigint } {
   const member = src.vault.hubMember;
   if (uintOf(withdraw[1]) !== withdrawn) unknownCall('a bridge withdrawal that differs from the deposit');
-  const [to, delivered] = bridgeCall(transferCall, member.hubAsset, ERC20_TRANSFER, 'transfer');
-  if (uintOf(delivered) * 10n ** BigInt(18 - member.decimals) !== withdrawn) unknownCall('a bridge delivering a different amount');
+  const [to, sent] = bridgeCall(transferCall, member.hubAsset, ERC20_TRANSFER, 'transfer');
+  const delivered = uintOf(sent);
+  if (!deliversAll(delivered, member.decimals, withdrawn, afterFee)) unknownCall('a bridge delivering a different amount');
   const recipient = ownRecipient(addressOf(to), 'evm', receivers);
-  return { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: SODAX_HUB_DESTINATION.name, recipient };
+  return { bridge: { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: SODAX_HUB_DESTINATION.name, recipient }, delivered };
+}
+
+/** Whether `delivered` is all of `withdrawn`: exactly or, after a fee, in whole units as Sodax's SDK rounds it down. */
+function deliversAll(delivered: bigint, decimals: number, withdrawn: bigint, afterFee: boolean): boolean {
+  const unit = 10n ** BigInt(18 - decimals);
+  return afterFee ? delivered > 0n && delivered === withdrawn / unit : delivered * unit === withdrawn;
+}
+
+/** A bridge's partner fee: exactly `transfer(partner, fee)` of the vault's own token, above 0 and below `deposited`. */
+function bridgeFeeEntry(item: AbiValue, vault: string, deposited: bigint): { readonly amount: bigint; readonly receiver: string } {
+  const [to, sent] = bridgeCall(item, vault, ERC20_TRANSFER, 'transfer');
+  const receiver = addressOf(to);
+  const amount = uintOf(sent);
+  if (amount === 0n || amount >= deposited || eq(receiver, ZERO_ADDRESS)) unknownCall('a partner fee of nothing, of everything, or to no one');
+  return { amount, receiver };
 }
 
 /** One hub call of the bridge: on exactly `target`, with no value, its calldata decoded as exactly `what`. */
@@ -842,7 +876,7 @@ function bridgeCall(item: AbiValue, target: string, what: ReturnType<typeof fn>,
  * network the caller lists. Every target, spender and amount is exact, so the calls spend exactly the deposit. The
  * deposit's spoke `to` has already been checked (hubCalls).
  */
-function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: bigint, receivers: SodaxReceivers | undefined, listing: SodaxAssetListing, source: SodaxNetwork): SodaxBridge {
+function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: bigint, receivers: SodaxReceivers | undefined, listing: SodaxAssetListing, source: SodaxNetwork, bridgeFee?: 'read'): SodaxBridge {
   // The source is the deposit's own network's member (a spoke member: the entry points have already required the
   // listing to have that network, so for EVM and Stellar this is the listed member it always was; Sui as a source
   // or Solana as a source doesn't need the receivers to name it), in a vault the caller reads (bridgeVaultsOf). That
@@ -853,8 +887,8 @@ function checkBridgeCalls(items: readonly AbiValue[], hubAsset: string, amount: 
   if (!vault || !member) return unknownCall(otherAsset(vaults));
   if (!receivers) return unknownCall('a bridge whose recipient can’t be checked');
   if (amount <= 0n) return unknownCall('a bridge of nothing');
-  const read = checkBridgeVaultCalls(items, { hubAsset: member.hubAsset, decimals: member.decimals, network: member.network, vault }, amount, receivers, listing);
-  return { symbol: read.symbol, amount: read.amount, fromChain: source.name, toChain: read.toChain, recipient: read.recipient };
+  const read = checkBridgeVaultCalls(items, { hubAsset: member.hubAsset, decimals: member.decimals, network: member.network, vault }, amount, receivers, listing, bridgeFee);
+  return { symbol: read.symbol, amount: read.amount, fromChain: source.name, toChain: read.toChain, recipient: read.recipient, ...(read.fee ? { fee: read.fee } : {}) };
 }
 
 /**
@@ -876,11 +910,13 @@ interface BridgeSource {
  * caller lists (listedNetworks) other than the source's, delivered to the user's own wallet there (ownRecipient). Any
  * spoke member of the vault may be the destination (Base to Arbitrum directly, as Sonic to Base). Throws Unread for
  * anything else, a call naming the other vault or the other vault's members included. The caller has already pinned
- * the source and the amount (above 0) and required the receivers.
+ * the source and the amount (above 0) and required the receivers. With `bridgeFee: 'read'`, also exactly one partner fee
+ * between the deposit and the withdrawal (SodaxBridgeFee), which every later amount is then exactly the rest of.
  */
-function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing): Omit<SodaxBridge, 'fromChain'> {
-  // Exactly the four calls, whatever the caller has counted.
-  if (items.length !== 4) unknownCall('Sodax hub calls of an unexpected shape');
+function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, amount: bigint, receivers: SodaxReceivers, listing: SodaxAssetListing, bridgeFee?: 'read'): Omit<SodaxBridge, 'fromChain'> {
+  // Exactly the four calls (five with a fee), whatever the caller has counted.
+  const feeCall = bridgeFee === 'read' && items.length === 5 ? items[2] : undefined;
+  if (items.length !== 4 && !feeCall) unknownCall('Sodax hub calls of an unexpected shape');
   const b = { vault: src.vault.vault, hubAssetManager: SODAX.bridge.hubAssetManager };
   const listed = listedNetworks(listing, receivers);
   // The destination is a member of the source's own vault on a listed network whose token there the listing lists (by
@@ -890,7 +926,7 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
     return to !== undefined && outputAsset(listing, to, m.hubAsset) !== undefined;
   });
 
-  const [approveCall, depositCall, withdrawCall, transferCall] = items as [AbiValue, AbiValue, AbiValue, AbiValue];
+  const [approveCall, depositCall, withdrawCall, transferCall] = items.filter((c) => c !== feeCall) as [AbiValue, AbiValue, AbiValue, AbiValue];
   const approve = bridgeCall(approveCall, src.hubAsset, ERC20_APPROVE, 'approve');
   if (!eq(addressOf(approve[0]), b.vault) || uintOf(approve[1]) !== amount) unknownCall('a bridge approval that differs from the deposit');
 
@@ -898,11 +934,17 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   if (!eq(addressOf(deposit[0]), src.hubAsset) || uintOf(deposit[1]) !== amount) unknownCall('a bridge deposit that differs from the deposit');
 
   const withdraw = bridgeCall(withdrawCall, b.vault, VAULT_WITHDRAW, 'withdraw');
-  const withdrawn = amount * 10n ** BigInt(18 - src.decimals);
+  const srcUnit = 10n ** BigInt(18 - src.decimals);
+  const fee = feeCall ? bridgeFeeEntry(feeCall, b.vault, amount * srcUnit) : undefined;
+  const withdrawn = amount * srcUnit - (fee?.amount ?? 0n);
+  const feeRead = (delivered: bigint) => (fee ? { fee: { amount: (fee.amount + srcUnit - 1n) / srcUnit, receiver: fee.receiver, delivered } } : {});
   const withdrawAsset = addressOf(withdraw[0]);
   // Sonic itself: only for a listing whose `hub` member lists the vault's member there (sonicBridgeDelivery);
   // otherwise a withdrawal of it matches no member below, as before.
-  if (deliversOnSonic(listing, src, withdrawAsset)) return sonicBridgeDelivery(withdraw, transferCall, withdrawn, src, amount, receivers);
+  if (deliversOnSonic(listing, src, withdrawAsset)) {
+    const read = sonicBridgeDelivery(withdraw, transferCall, withdrawn, src, amount, receivers, fee !== undefined);
+    return { ...read.bridge, ...feeRead(read.delivered) };
+  }
   // Another listed member, on another network: a bridge back to the source's own network is not read.
   const dst = destinations.find((m) => m.network !== src.network && eq(m.hubAsset, withdrawAsset));
   if (!dst || uintOf(withdraw[1]) !== withdrawn) return unknownCall('a bridge withdrawal that differs from the deposit');
@@ -911,11 +953,11 @@ function checkBridgeVaultCalls(items: readonly AbiValue[], src: BridgeSource, am
   if (!eq(addressOf(transfer[0]), dst.hubAsset)) unknownCall('a bridge delivering another asset');
   const delivered = uintOf(transfer[2]);
   // Exact in both directions: no rounding either way, so a 7-decimal Stellar amount with dust is not read.
-  if (delivered * 10n ** BigInt(18 - dst.decimals) !== withdrawn) unknownCall('a bridge delivering a different amount');
+  if (!deliversAll(delivered, dst.decimals, withdrawn, fee !== undefined)) unknownCall('a bridge delivering a different amount');
   if (from0xHex(bytesOf(transfer[3])).length !== 0) unknownCall('a bridge transfer carrying data');
 
   const to = networkOf(dst);
-  return { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers) };
+  return { symbol: src.vault.symbol, amount: decimalAmount(amount, src.decimals), toChain: to.name, recipient: ownRecipient(bytesOf(transfer[1]), to.kind, receivers), ...feeRead(delivered) };
 }
 
 // ---- shared with the reader of a bridge that starts on Sonic (sodax-sonic-bridge.ts) ----
@@ -1058,7 +1100,7 @@ export function readSodaxEvmDeposit<A extends SodaxListedAsset>(tx: DecodedEvmTx
   if (!network || tx.to === null || !eq(tx.to, network.assetManager)) return { kind: 'not_sodax' };
   return reading(() => {
     const { asset, native, amount, extraNativeValue, to, data } = evmDepositSpend(tx, chainId, options.listing);
-    const route = hubCalls(data, asset.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
+    const route = hubCalls(data, asset.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees, options.bridgeFee);
     return depositReading({ chain: 'evm', asset, native, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue, maxFee: tx.maxFeeWei }, route);
   });
 }
@@ -1122,7 +1164,7 @@ export function readSodaxStellarDeposit<A extends SodaxListedAsset>(tx: StellarT
   const auth = op.auth;
   return reading(() => {
     const { asset: token, contract: tokenContract, amount, to, data } = stellarDepositSpend(call, signer, options.listing);
-    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees);
+    const route = hubCalls(data, token.sodaxHubAsset, amount, options.listing, options.receivers, { network, to, signer, nowMs: options.nowMs }, options.fees, options.bridgeFee);
     checkDepositAuth(auth, call, tokenContract, signer, assetManager, amount);
     if (!/^\d{1,20}$/u.test(tx.fee)) unknownCall('a malformed amount');
     return depositReading({ chain: 'stellar', asset: token, native: tokenContract === options.listing.stellar.native.assetContract, amount, hubWallet: sodaxHubWalletOf(network.id, signer), extraNativeValue: 0n, maxFee: BigInt(tx.fee) }, route);
@@ -1622,3 +1664,5 @@ export { SODAX_CREATE_INTENT, addressOf, bytesOf, checkSwapDestination, checkSwa
 
 // Core-internal, as above. checkDepositAuth stays part of what a Stellar deposit takes.
 export { checkDepositAuth, evmDepositSpend, stellarDepositSpend };
+// And with the reader of whom one names (sodax-payees.ts).
+export { ERC20_APPROVE, ERC20_TRANSFER, HUB_CALLS, SODAX_SPOKE_TRANSFER, ownRecipient };

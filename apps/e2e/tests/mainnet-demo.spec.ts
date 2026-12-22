@@ -117,7 +117,7 @@ test('key export: plain warnings, a fresh sign-in, a guarded reveal that hides a
   await shot(exportWindow, 'export-1-warnings', browserName);
 
   const childP = exportWindow.waitForEvent('popup');
-  await exportWindow.getByRole('button', { name: 'Sign in with Google to continue' }).click();
+  await exportWindow.getByRole('button', { name: 'Sign in again to continue' }).click();
   const child = await childP;
   await shot(child, 'export-2-reauth', browserName);
   await chooseAccount(child);

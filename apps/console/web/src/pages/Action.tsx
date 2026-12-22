@@ -11,6 +11,7 @@ import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
 import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHeader, Panel, WriteNote } from '../ui.tsx';
 import { identityEmailLabel } from './app/Sessions.tsx';
+import { clientName, googleRemovalText } from './app/ChainOwner.tsx';
 import { ConsentPreview } from './Consent.tsx';
 import { type DiffLine, DiffList, afterEmail, AccountLines } from '../labels/Diff.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -52,7 +53,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(
 
 function OwnerChange({ change }: { change: Record<string, unknown> }) {
   if (change.kind === 'AddClient' && change.provider === 'email') return <p>Add Journear’s email client <span className="mono">{str(change.aud)}</span> to these wallet settings: users of the apps sharing them can then sign in with email.</p>;
-  if (change.kind === 'AddClient') return <p>Add the Google client <span className="mono">{str(change.aud)}</span> to these wallet settings.</p>;
+  if (change.kind === 'AddClient') return <p>Add {clientName(change.provider)} <span className="mono">{str(change.aud)}</span> to these wallet settings.</p>;
   if (change.kind === 'SetAllowShared') return <p>Turn on shared login: users may sign in through Journear’s shared Google clients.</p>;
   if (change.kind === 'SetOwners') {
     const owners = (change.owners as Record<string, unknown>[]) ?? [];
@@ -76,7 +77,7 @@ function settingText(k: string, v: unknown): string {
   if (k === 'sessionTtlMs' || k === 'idleTtlMs') return sessionSpan(Number(v), { exact: true });
   if (k === 'googleWebClientId') return v === null || v === undefined ? 'Journear’s shared client' : str(v);
   if (k === 'identityEmail') return identityEmailLabel(v).toLowerCase();
-  if (k === 'loginMethods') return v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';
+  if (k === 'loginMethods') return v === 'email' ? 'Email only' : v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';
   return str(v);
 }
 const SETTING_LABEL: Record<string, string> = { loginMethods: 'Email login', persistence: 'Session persistence', sessionTtlMs: 'Session length', idleTtlMs: 'Idle timeout', googleWebClientId: 'Google web client', identityEmail: 'Email sharing' };
@@ -274,6 +275,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
           )}
           {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}</Callout>}
           {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.</Callout>}
+          {googleRemovalText(d.googleRemovalWarning) && <Callout tone="warn">{googleRemovalText(d.googleRemovalWarning)}</Callout>}
         </>
       );
     case 'member.invite':

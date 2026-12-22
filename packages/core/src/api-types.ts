@@ -11,7 +11,12 @@ export type GoogleMode = 'own' | 'shared';
 export interface AppConfig {
   scopeId: string;
   signer: string;
-  google: { clientId: string; mode: GoogleMode };
+  /**
+   * The Google client the app signs in with, or null for an app that doesn't offer Google at all. Null comes only with
+   * a `loginMethods` that names the app's methods and has no Google in it (isAppConfig): an app that offers Google and
+   * has no usable client is refused by the API (`no_google_client`), never answered as an app without Google.
+   */
+  google: { clientId: string; mode: GoogleMode } | null;
   name?: string;
   serverTimeMs?: number;
   /**
@@ -56,8 +61,7 @@ export interface AppConfig {
   share?: unknown;
   /**
    * Email login: the sign-in methods the app offers and its scope can serve, in the order google, email, passkey. Older
-   * APIs omit it (Google only). An app with email but no Google (`google: null`) is refused by isAppConfig until the
-   * vault supports it. `passkey` only where the API's `PASSKEYS` switch is on, the app lists it and its scope's
+   * APIs omit it (Google only). Google is among them exactly when `google` isn't null. `passkey` only where the API's `PASSKEYS` switch is on, the app lists it and its scope's
    * passkey client (`passkey:<scopeId>`) is in force; nothing in the pages offers it yet, so a vault reads it and
    * passes nothing about it on.
    */
@@ -369,9 +373,7 @@ export function isAppConfig(v: unknown): v is AppConfig {
     isObj(v) &&
     typeof v.scopeId === 'string' &&
     typeof v.signer === 'string' &&
-    isObj(v.google) &&
-    typeof v.google.clientId === 'string' &&
-    (v.google.mode === 'own' || v.google.mode === 'shared') &&
+    isAppGoogle(v.google, v.loginMethods) &&
     // A name with a control, bidi or invisible character is refused (sweep AUTH-2): the export page shows it.
     (v.name === undefined || (typeof v.name === 'string' && isDisplaySafeLine(v.name))) &&
     (v.serverTimeMs === undefined || isMs(v.serverTimeMs)) &&
@@ -388,10 +390,22 @@ export function isAppConfig(v: unknown): v is AppConfig {
 }
 
 /**
- * `loginMethods`: distinct, known, in the order google, email, passkey, and Google among them (isAppConfig needs
- * `google`; an app with a passkey and no Google is not offered yet).
+ * `google` against `loginMethods`: a client exactly when Google is offered (a missing list is an older API's Google-only
+ * app), null exactly when the list is there and has no Google. Every other mix is refused, so a lost or half-written
+ * client can't turn an app that has Google into one without it.
  */
-const LOGIN_METHOD_LISTS = new Set(['["google"]', '["google","email"]', '["google","passkey"]', '["google","email","passkey"]']);
+function isAppGoogle(google: unknown, loginMethods: unknown): boolean {
+  const offered = loginMethods === undefined || (Array.isArray(loginMethods) && loginMethods.includes('google'));
+  if (google === null) return !offered;
+  return offered && isObj(google) && typeof google.clientId === 'string' && google.clientId.length > 0 && (google.mode === 'own' || google.mode === 'shared');
+}
+
+/**
+ * `loginMethods`: distinct, known, in the order google, email, passkey. A passkey only beside Google: the API answers
+ * none without it, and the pages' passkey screens (its backup, "use another way") count on Google being there. So
+ * `["passkey"]` and `["email","passkey"]` are refused, not half supported.
+ */
+const LOGIN_METHOD_LISTS = new Set(['["google"]', '["email"]', '["google","email"]', '["google","passkey"]', '["google","email","passkey"]']);
 const isLoginMethodList = (v: unknown): v is ('google' | 'email' | 'passkey')[] => Array.isArray(v) && LOGIN_METHOD_LISTS.has(JSON.stringify(v));
 
 export function isSessionView(v: unknown): v is SessionView {

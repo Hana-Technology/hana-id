@@ -2,10 +2,14 @@
 // /share-email (D411, D438–D442; auth/share-page.ts) and the login popup's hand-off to it (auth/share-handoff.ts), and
 // the approval popup's "Stop sharing" (D442): the sender checks, the address read from the API with the vault's proof,
 // the guarded "Share email", "Not now", the already-shared sheet, the D42 caveat, and closing on the vault's word.
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest, parseWindowMessage } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { EMAIL_SHARED_TEXT, startApprovePage } from '../../src/auth/approve-page.ts';
+import { ownPage } from '../../src/auth/page-window.ts';
 import { SHARE_MARK_PREFIX, closeOrShare, markEmailShare, takeEmailShare } from '../../src/auth/share-handoff.ts';
 import { DONE_CLOSE_MS, HELLO_EVERY_MS, LOGIN_WAIT_MS, OPENED_WAIT_MS, SHARE_TEXT, shareOpenerMode, startSharePage } from '../../src/auth/share-page.ts';
 import { ENV, EVIL, FakeWindow, PARTNER, PK, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom } from './helpers.ts';
@@ -228,13 +232,25 @@ describe('the sheet', () => {
 });
 
 describe('the login popup’s hand-off (share-handoff.ts)', () => {
+  // WebKit can resolve a bare path against the vault's page (page-window.ts `ownPage`): seen as "Not found" at the end of a
+  // sign-in. FakeWindow refuses one, so every test of a page that moves on covers this too.
+  it('moves on by the full address of its own origin, never by a bare path', () => {
+    expect(ownPage({ location: { origin: 'https://auth.example' } }, '/login/email#x')).toBe('https://auth.example/login/email#x');
+    expect(() => new FakeWindow('/login').location.assign('/share-email?from=login')).toThrow(/bare path/u);
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'auth');
+    const bare = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts'))
+      .flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(/location\.(?:assign|replace)\(\s*(?:[`'"]\/|`\$\{[A-Z_]*PATH\})[^\n]*/gu)].map((m) => `${f}: ${m[0]}`));
+    expect(bare).toEqual([]);
+  });
+
   it('a marked login goes to /share-email?from=login instead of closing, once; others close', () => {
     const now = 1_800_000_000_000;
     markEmailShare(window.sessionStorage, RELAY, now);
     expect(window.sessionStorage.getItem(`${SHARE_MARK_PREFIX}${RELAY}`)).toBe(String(now));
     const w = new FakeWindow('/login/callback');
     closeOrShare(w, RELAY, now + 1000);
-    expect(w.location.assigned).toEqual(['/share-email?from=login']);
+    expect(w.location.assigned).toEqual([`${ENV.authOrigin}/share-email?from=login`]);
     expect(w.closed).toBe(false);
     const again = new FakeWindow('/login/callback');
     closeOrShare(again, RELAY, now + 2000);

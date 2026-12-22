@@ -131,8 +131,8 @@ describe('API responses', () => {
     expect(isAppConfig({ ...g, loginMethods: ['google'], email: { aud: 'email:s1' } })).toBe(false);
     expect(isAppConfig({ ...g, loginMethods: ['email', 'google'], email: { aud: 'email:s1' } })).toBe(false);
     expect(isAppConfig({ ...g, loginMethods: ['google', 'apple'] })).toBe(false);
-    // An email-only app (google: null) is not supported by this vault yet (D247).
-    expect(isAppConfig({ ...g, google: null, loginMethods: ['email'], email: { aud: 'email:s1' } })).toBe(false);
+    // An app without Google: `google` null exactly with a list that has no Google (login-methods-google.test.ts has every mix).
+    expect(isAppConfig({ ...g, google: null, loginMethods: ['email'], email: { aud: 'email:s1' } })).toBe(true);
     expect(isLoginResponse({ result: { big_y: 'y', big_c: 'c' }, session: { scope_id: 's1', expires_at_ms: 1, max_uses: 1, used: 1 }, nearTx: 'tx', requestId: 'r' })).toBe(true);
     expect(isLoginResponse({ result: { big_y: 'y', big_c: 'c' }, session: { scope_id: 's1', expires_at_ms: 1, max_uses: 1, used: 2 }, nearTx: 'tx' })).toBe(false);
     expect(isRelayReadResponse({ iv: 'a', ct: 'b', serverTimeMs: 1 })).toBe(true);

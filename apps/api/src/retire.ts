@@ -383,7 +383,7 @@ async function removal(request: Request, env: Env, ctx: Ctx, exec: ExecutionCont
     actor = proved.token;
   } else {
     // A backup's token, whatever the app's login methods say (as every removal: links.ts, review L6).
-    const verified = await verifyLoginToken(env, body.jwt, now, { ...(app ? { appId: app.id } : {}), exec, anyLoginMethod: true });
+    const verified = await verifyLoginToken(env, body.jwt, now, { exec, anyLoginMethod: true });
     // On a Home route a refused proof is 403 with its code: 401 there means Home's own sign-in ended (D902).
     if (!verified.ok) return loginTokenRefusal(ctx, r.home && verified.status === 401 ? { ...verified, status: 403 } : verified);
     if (verified.token.nonce === null) return reject(ctx, 400, 'nonce_mismatch', 'The ID token has no nonce');

@@ -278,7 +278,28 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-18; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-22; the pieces since M4, 2026-11-06)
+
+**2026-12-22 (the day's second deploy): `develop` @ `ff406b4f8ef4`** (`ff406b4f8ef4b49b914c9cabcae5e5a4bc2578e7`, the
+merge of release PR 732). Tagged `sandbox-dev-2026-12-22b` and `sdk-v0.10.0`.
+
+- **What it adds:** simpler approval windows and Sodax swaps (PR 728, D1232), SDK 0.10.0 called released (PR 703) and
+  two SDK texts (PR 719).
+- **Databases:** no migration. **Contract:** unchanged. No address change.
+- **COOP check:** passed 2026-12-22 09:02:05 UTC.
+- **Hand tests** (the Tech Lead, after this deploy): four Sonic swaps and bridges, all received in full
+  (`sodax-sdk-integration.md`, "Sonic, live on sandbox-dev"). The other tests in "Sonic switch-on" step 6 have no
+  recorded result.
+- **SDK:** 0.10.0 tagged. Its npm publish failed and nothing went out; 0.10.1 is the first version on npm (D1237).
+
+**2026-12-22 (first deploy): `develop` @ `3568552da043`** (`3568552da043c9e5af5bb30b23b4baba6ad56cac`, the merge of
+release PR 718). Tagged `sandbox-dev-2026-12-22`.
+
+- **What it adds** to `3ab7bedae124` (below): 151 pull requests (the tag's message). **Sonic is switched on** in the
+  staff mainnet demo, with real money, at most $9.99 per request.
+- **Databases:** one migration, the API's D1 `0061_solana_sui_mainnet_signatures.sql`. **Contract:** no upgrade. No new
+  secret.
+- **Before it:** `verify --full` passed, and the COOP check passed in all three browsers.
 
 **2026-12-18: `develop` @ `3ab7bedae124`** (the merge of release PR 563). Every Worker and site runs it. Tagged
 `sandbox-dev-2026-12-18` on this commit (message: "sandbox-dev deploy 2026-12-18: 69 pull requests merged since
@@ -891,6 +912,19 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
 
    Rebuild and redeploy them whenever the manifest's `signer`, `relayer`, `rpc`, `rpcFallback`, `rpcFallbackSpares`,
    `apiUrl`, `ckdNetworkKey` or origins change: the bundles inline them.
+
+   **Pages that open an app without Google: the API and both page Workers before the first such app.** The usual order
+   (the API, then `deploy:pages`: the vault, then the sign-in pages) is safe for every app with Google, whose messages
+   are unchanged. For an app without Google each piece must be this build:
+   - *A sign-in window older than the vault* ignores a message without a Google client and stops after 15 s ("didn't
+     answer"). `deploy:pages` puts the vault out first, so this holds between its two deploys. Don't create an app
+     without Google, or switch one to email alone, before `deploy-check <env>` shows both page Workers on the build.
+   - *An older vault* refuses such an app (`api_unavailable`), as before.
+   - *An API older than the pages* answers an app that lists Google and lost its client as if it had none, and the
+     pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
+     these pages are out.
+   - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
+     together with the sign-in pages.
 
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
@@ -4435,7 +4469,7 @@ loopback port with `--base-fee 10000000 --slots-in-an-epoch 4`, so `safe` is hea
 also on failure). Without `anvil` and `cast` on the PATH every test skips and says why; `HANA_ANVIL_REQUIRED=1` makes
 that a failure. `pnpm verify` runs it (required) when the change touches sponsorship code (`EVM_SPONSOR_INPUTS` in
 `scripts/verify.mjs`: the handlers, the relayer, core's `evm-sponsor`, the delegate, the migrations, the lane itself)
-and anvil is installed, and always under `--full`; CI's TypeScript job (which installs Foundry) runs it too.
+and anvil is installed, and always under `--full`; CI's `TypeScript (typecheck, anvil lanes)` job (which installs Foundry) runs it too.
 
 What it checks, each on chain (receipts, logs, account code, both nonces, balances) and in the service's records
 (audit row, billing record, budgets, the relayer's verdict at confirmed depth, the reconciler):
@@ -4711,9 +4745,10 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
-  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
-  fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (6.81
+  million on Sepolia, whose reads also ask for the slot number; 8.8 million on an Arbitrum chain; the engine's whole
+  round in one request: a cap between about 23.5 and 30.2 million, on Sepolia
+  23.6 and 30.4, fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
   three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
@@ -4730,8 +4765,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
-- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way, in a simulated block like the
-  engine's. A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way (the engine's own,
+  `SLOT_READER_CODE`), in a simulated block like the engine's. On Sepolia the engine reads it in every run too, so a
+  provider that fails here gives no preview at all (`unavailable (malformed)` in the lines below). A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
   where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
   fails), and `slot number: ok, not on this chain (its blocks have none,
   and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic
@@ -4810,6 +4846,10 @@ when the result got worse.
 With the block, `/approve`'s `connect-src` gains the pair's origins.
 
 ### Sonic switch-on on sandbox-dev (the Tech Lead's steps, in order)
+
+**Done on 2026-12-22**: Sonic is live on sandbox-dev. The Tech Lead changed the order: a second deploy carried the
+simpler windows (D1232) and the release texts together, the hand tests followed it, then the tag
+("What sandbox-dev runs"). The npm publish of 0.10.0 failed; 0.10.1 is the first version on npm (D1237). The steps below are the plan as written; step 7 is still how to switch Sonic off.
 
 The block in `envs/sandbox-dev.json` is Sonic's one switch. Once the switch-on PR is merged **and deployed**, on
 sandbox-dev only and only for a test app staff have switched the mainnet demo on for ("Which apps can have it" under
@@ -5036,9 +5076,9 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
     READMEs on `develop` install by name, while npm still has only the empty `0.0.0`. There is no GitHub pre-release and
     no tarball step (D1225).
 12. **After the publish.**
-    - The sample partner app installs 0.10.0 from npm: in `hana-id-sample-partner`, the "Release day" steps of
+    - The sample partner app installs 0.10.1 from npm (D1237): in `hana-id-sample-partner`, the "Release day" steps of
       `docs/sdk-0.10.0-upgrade.md` (on its branch `chore/sdk-0.10.0-dryrun`), then its `main`.
-    - In a PR into `next`: the docs say 0.10.0 is on npm (the lines listed in "npm set-up, once", step 9), the two 0.10.0
+    - In a PR into `next`: the docs say 0.10.1 is on npm (the lines listed in "npm set-up, once", step 9), the two 0.10.0
       entries leave `UNRELEASED_SDK_MINIMUMS` (and their tests in `scripts/test/sdk-pack.test.ts`), and both deploys are
       recorded in "What sandbox-dev runs".
 
@@ -5195,7 +5235,9 @@ is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; 
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
-limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+limit and its source in a comment, before it can be a candidate; it gets the `slotNumbers` mark only once its upgrade
+with slot numbers (EIP-7843) is live and the probe's `slot number` line shows one on both endpoints, because a marked
+chain whose blocks have none gives no previews at all): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
 or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
 altogether. In order, each step a person's:
 
@@ -5427,7 +5469,7 @@ dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) run
 id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
 which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
-TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
+`TypeScript (typecheck, anvil lanes)` job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
@@ -6195,7 +6237,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written, or not within 1 s (blocked storage, a stuck IndexedDB, a very busy device), or another tab signed in at the same moment | the sign-in only waits for the email check, about 1 s later than one that waits from the start. Once on a busy device or with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
@@ -6813,7 +6855,7 @@ Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; 
 and Stellar: Stellar ↔ Sonic both ways), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
 demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`), and a swap or bridge from another
-network to Sonic is signed with the window's red "Journear can’t check what this does." Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
+network to Sonic is signed with the window's red "Journear can’t check what this does." ("This pays someone else, not you." when it goes to anyone else). Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
 keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
 146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. `envs/sandbox-dev.json` has
@@ -6886,7 +6928,7 @@ In the window, a preview check that can't run shows the amber "Journear couldn�
 - **Logs**: `mainnet_demo_prices_refreshed`, `mainnet_demo_prices_attempt` (a refused or failed attempt, with
   `priceSource` and CoinGecko's status and code), `mainnet_demo_price_clamped` (`what`: the asset, `code`: floor or
   ceiling), `mainnet_demo_price_unusable`, `mainnet_demo_prices_unavailable`. Never a key, a URL or a price.
-- **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK tarballs. Any order
+- **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK. Any order
   degrades safely: an older vault ignores the API's field, and when the asset list changes (six to eight assets) a
   vault and an API on either side of it refuse each other's book whole and use the fixed table, the strictest values.
 
@@ -9889,8 +9931,7 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 6. **Create an app** with that scope id: **Test**, the app name, the partner's origins.
 7. The partner sees the app in their console: App ID, publishable key, **Getting started**.
 8. The partner turns on **Email login** for their testers (two steps; an on-chain owner for the second).
-9. Send `docs/partner-start-here.md`, `docs/integration.md` and the sample app. The partner installs the SDK from npm
-   once 0.10.0 is published; until then also send the SDK tarballs with `SHA256SUMS`.
+9. Send `docs/partner-start-here.md`, `docs/integration.md` and the sample app. The partner installs the SDK from npm.
    For a partner who is to run real Sodax swaps on sandbox (the Sodax pilot), also switch the **mainnet demo** on for
    their test app ("Mainnet demo and key export events", "Turning it on for an app") and send the sample's settings
    file filled in with their publishable key and app id.
@@ -9902,7 +9943,8 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 users (step 0), so partners give their testers **email sign-in** (step 8) and call `hana.login({ method: 'email' })`,
 which skips the chooser and so Google's "Access blocked" page. Add a partner's Google accounts as test users only for
 the people who sign in to the partner console and the few testers who must try Google. A partner's own Google client
-(guide section 6) is for later. `docs/partner-start-here.md` says this in the partner's words.
+(guide section 6) is for later. Section 6 of `docs/integration.md` says this in the partner's words;
+`docs/partner-start-here.md` is for email-only partners.
 
 | # | Who | Where | Do | They should see |
 |---|---|---|---|---|
@@ -9910,12 +9952,12 @@ the people who sign in to the partner console and the few testers who must try G
 | 1 | Staff | Admin console → Organisations → **Invite a new partner** | the organisation's name, the partner's first owner's Google address and its type (**Partner**; on testnet any number, on mainnet only one until passkeys ship, see below the table) | "Invite sent to … The email goes out within 5 minutes; follow it under Pending invites…", and the invite at once under **Pending invites** on the same page (D696): **Waiting for the email to go out**, then within 5 minutes **Email sent, waiting for them to accept** with the time under **Sent** (the link works from then; it expires 7 days after the invite was created in step 1, so the wait for the email counts against those 7 days). The organisation appears in the list when they accept, and the row says **Accepted**. A wrong address or name: **Revoke** on the row (confirmed in the page) and invite again. Ended invites stay listed 30 days |
 | 2 | Partner | the invite email ("You're invited to {org} on Journear Passport") → **Sign in with Google to accept** | sign in with that Google account (a test user, step 0) | the partner console with their organisation and "No apps yet" (during the pilot Hana creates their apps) |
 | 3 | Staff | Admin console → the organisation → **Security contacts**, **Members** | **Replace with** at least one security contact (the partner's choice; the owner's own address is fine), confirmed in the page; invite any further owners (up to 5 on chain in all) and wait for them to accept | the contacts listed and the "No security contact" warning gone: until then the Apps panel says "Add a security contact before creating an app" instead of offering **Create an app**, and the scope panel warns the same. Each owner in Members as **Owner** (an owner invited into an organisation that has one already is a viewer for `ownerGrantDelayMs` first: the panel below lists them under "Not included" until then). An owner who isn't a contact is named under "Owners who aren't security contacts": add them if they should hear about changes |
-| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope always gets Hana's shared login; never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
+| 4 | Staff | Admin console → the organisation → **Register a scope for this organisation** | tick the owners who should be on-chain owners (nobody is ticked at first). **An on-chain owner stays one after leaving the organisation or being disabled in it: removing them takes an on-chain owner's SetOwners proposal and the scope's timelock**, so tick only people who should hold that. On a council env without keys on disk, choose yourself as the member who runs it. The scope gets Hana's shared login, or with **Email only** our email client alone ("An email-only app" below); never enter a client id the partner sends (D656) | two commands for this env with each owner's Google account filled in: the dry run and the one that sends; any problem in words ("Not ready yet"); "Waiting for the partner" while nobody has accepted |
 | 5 | Staff | a terminal at the repo root, on the machine with `.secrets/<env>/council/` (dev envs) | **Copy the dry run** (each Copy re-reads the members and refuses if a ticked owner left meanwhile) and run it: `pnpm --filter @hana-id/scripts run admin <env> scope:register --allow-shared --owner-google <sub> … --member <a> --approve-with <b>`; check the call it prints; then **Copy the command that sends** (the same with `--yes`) and run it | the dry run: the `admin_register_scope` call and "Dry run". The second: the call, `proposed #N`, both approvals, then **`Registered scope: sN`** (the contract's next id, such as `s5`) and the next step. On an env whose council votes with Ledgers the command (with `--member <you>`) prints each member's vote; the member whose vote passes it sees `Registered scope: s…` (`owner:vote` prints it), else read the `scope_registered` event of that vote on the explorer |
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
-| 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/partner-start-here.md` open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
-| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | Once 0.10.0 is on npm there is nothing to pack: the partner installs by name. Until then: `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them directly ([Tarballs for a partner](#releasing-the-sdk-packages)), with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). Send the sums again by a second channel (email or chat). The partner checks the files with `shasum -a 256 -c SHA256SUMS` and compares the sums with that copy |
+| 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/integration.md` section 6 ("Setting up with Google sign-in") open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
+| 9 | Staff | email | Send `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). There is nothing to pack: the partner installs the SDK from npm | the partner has both pages and the sample |
 | 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
 | 12 | Partner (and staff) | partner console → **Users**, **Usage**, **Audit**; admin console → the organisation's **Recent app changes**, Support → **Users** | look for the tester and the changes | the tester under **Users** with a User ID and a Support ID (sandbox-dev has the screen on, `console.usersScreen`, D702); their logins under **Usage**; each change above under **Audit**, with a request ID to quote; the same app changes on the admin's organisation page |
@@ -9958,10 +10000,102 @@ for both (D955).
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand
 from the members' `sub`s (`GET /api/orgs/:org` `members[].sub`).
 
+### An email-only app (D1228)
+
+For a partner whose users sign in by email and nothing else: no Google client, no shared login, nothing about Google for
+the partner to set up. Email works from the first minute, with no waiting change.
+
+**The first app without Google waits** until `deploy-check <env>` shows both page Workers (the vault and the sign-in
+pages) on the build that opens such an app (PR 726); from then on, never roll back the API alone. Why, and the order:
+"Pages that open an app without Google" under "Create an environment from scratch" above.
+
+Steps 0 to 3 of the checklist above come first. The partner's owners sign in to our console with Google; their users
+don't, so only the owners are added as test users. Then, for sandbox-dev, with the owner's Google account id from the
+panel:
+
+1. See what will be sent. Nothing is sent. The admin console's **Register a scope** panel writes this command and the
+   next with **Email only** chosen:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b>
+   ```
+
+2. Register it:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev scope:register --email-only --owner-google <sub> --member <council member a> --approve-with <council member b> --yes
+   ```
+
+   It prints `Registered scope: sN`.
+
+3. Admin console → the organisation → **Create an app**, with that scope id. The app is email only by itself.
+4. Check: `sign-in methods: email`.
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
+   ```
+
+**To undo**
+
+| Step | Undo |
+|---|---|
+| 1 | Nothing to undo |
+| 2 | A registered scope can't be removed. With no app on it nobody can sign in there: leave it, and register another |
+| 3 | Stop the app at once with the first command below; bring it back with the second. To close it for good, delete it in the admin console |
+
+Suspending is also the emergency stop for one app: apps that share a wallet change their sign-in methods together, so
+email can't be turned off for one of them alone.
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:suspend --app <app id> --remote
+```
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:resume --app <app id> --remote
+```
+
+**If another scope is registered first.** The email client's name holds the new scope's id, which the command works out
+before the vote. If that id is taken meanwhile, the contract refuses and nothing is registered. The command says so: run it
+again. Where the members vote one by one (`scope:register` without `--approve-with`), `owner:vote` checks the id before
+each approval, casts no vote that could only fail, and prints the commands that reject the old proposal: one per member
+needed, since rejecting takes as many votes as approving and nobody votes twice. If too few members are left to reject it,
+leave it: it can't register anything. Then run `scope:register --email-only` again.
+
+**An existing app can become email only** while nobody has signed in on its scope, and once the scope has our email client
+and takes no Google. An owner sets that on the scope's **Wallet settings** page.
+
+1. Ask first, before the partner turns anything off. This writes nothing:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote
+   ```
+
+   - "Turn Google off in your wallet settings first." or "Add email sign-in to your wallet settings first.": go on with
+     step 2.
+   - "People may have used Google to sign in here, so Google stays on.": **stop**. Leave the wallet settings as they are:
+     turning Google off there isn't refused, only warned about, and locks those people out.
+   - "This app has passkeys, which need Google. …": **stop** until passkeys are off for the app
+     (`app:settings <app id> --passkey off`), then ask again.
+   - "Dry run: …": the wallet settings are ready. Go to step 4.
+2. The partner's on-chain owner adds email sign-in, then turns shared login off and removes any Google client, on the
+   scope's **Wallet settings** page. The page warns "This stops all sign-in, email too.": true until step 4 is done.
+3. Run the command of step 1 again. It must now say "Dry run: …". If it says "People may have used Google to sign in here,
+   so Google stays on.", someone signed in since step 1: **stop**. The owner turns Google back on in **Wallet settings**
+   (shared login, or the same Google client), which waits out the wallet settings' delay; until then nobody can sign in to
+   the app.
+4. Write it, for every app on that scope:
+
+   ```sh
+   pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --login-methods email --reason "<why>" --remote --yes
+   ```
+
+**This can't be undone for now**: Google can't be added to an email-only app until the env's `addGoogleToEmailOnly` is on
+(`envs/README.md`), which waits for one wallet per person.
+
 ## Admin CLI (`scripts/admin.ts`)
 
 ```text
-admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--remote]
+admin <env> app:create --org org_legacy --name <name> --scope <scope_id> [--environment test|live] --origin <origin> [--origin …] [--plan free] [--shared-wallet] [--login-methods google|email|google,email] [--remote]
 admin <env> app:origins:add    --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:suspend        --app <app id | publishable key> [--remote]
@@ -9976,7 +10110,8 @@ admin <env> app:settings <app id | publishable key> [--persistence session|none]
              [--raw-sign off|approval] [--google-web-client <client id>|default] [--auto-approve <policy.json>|off]
              [--identity-email off|on_request|at_login] [--remote]
 admin <env> app:settings <app id | publishable key> --passkey on|off --reason "<why>" [--yes] [--remote]   # alone, D1069
-admin <env> scope:register [--client <google client id> …] [--allow-shared] (--owner-near <account> | --owner-google <sub>) […]
+admin <env> app:settings <app id | publishable key> --login-methods google|email|google,email --reason "<why>" [--yes] [--remote]
+admin <env> scope:register [--client <google client id> …] [--allow-shared | --email-only] (--owner-near <account> | --owner-google <sub>) […]
              [--member <council member>] [--approve-with <council member>] [--yes]
 admin <env> scope:add-email-client --scope <scope id> [--yes]      # dev envs only (local*, sandbox*), D253
 admin <env> scope:add-passkey-client --scope <scope id> [--allow-demo-scope --reason "<why>"] [--yes] [--remote]    # dev envs with the passkey block, D1069
@@ -10011,7 +10146,8 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   for an account owner, and on the council path from the `scope_registered` event the passing vote logged (with
   `--approve-with`, in the same run; otherwise `owner:vote` prints it for the member whose vote passes it). The admin
   console's "Register a scope for this organisation" panel writes this command for an organisation ("Onboarding a
-  partner on testnet").
+  partner on testnet"). `--email-only` (D1228; without `--client` and `--allow-shared`, in an env with an email issuer on
+  chain): the scope has our email client and nothing else. "An email-only app" below has the steps.
 - `scope:add-email-client --scope <id>` (dev envs only, D253): adds the scope's email client `("email",
   "email:<id>")` with a locally minted client proof, signed by the scope's NEAR owner; prints the plan without
   `--yes`. Steps and checks: "Email login demo on sandbox-dev (batch 8a)" step 3.
@@ -10051,6 +10187,12 @@ Run as `corepack pnpm --filter @hana-id/scripts run admin <env> <command> …`. 
   an `app_changes` row `passkey.login_on` / `passkey.login_off` with `{ loginMethods, reason }`, which **the partner
   reads** in the app's history ("Passkey sign-in turned on by Journear"): write the reason for them. Needs migration
   0048.
+- `app:settings <app> --login-methods google|email|google,email --reason "<why>" [--yes]` (D1228): the sign-in methods of
+  every app on the app's scope, in one write (all or none); a passkey stays. Alone, a dry run without `--yes`, refused
+  without a one-line reason. The rules are the API's (docs/api.md "Sign-in methods"); `email` and `google` alone need the
+  scope read on chain, and are refused when it can't be. Each app gets a `settings.changed`
+  row with `{ loginMethods, reason }`, and its contacts the email about sign-in changes. `app:create --login-methods` only
+  states what the new app gets anyway, and is refused when it doesn't fit the scope.
 
   ```sh
   corepack pnpm --filter @hana-id/scripts run admin <env> scope:register --client <id>.apps.googleusercontent.com --allow-shared --owner-near <account> --yes
@@ -11906,19 +12048,17 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    `origins:` lists `http://localhost:5176` and nothing else (the `pending` line may still show after that time). If
    `origins:` is still empty after 10 minutes, stop.
 
-3. **Turn email sign-in on.** No admin command sets sign-in methods, so on a dev env it is the direct D1 update, as
-   for Stamp Trail ("Turn email login on for the app"). `s2` already has the email client, so the app's own setting is
-   enough:
+3. **Turn email sign-in on.** `s2` already has the email client, so the app's own setting is enough. The command sets
+   every app on `s2` (they share wallets); run it without `--yes` first to see which:
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings "$HANA_LIVE_SMOKE_PUBLISHABLE_KEY" --login-methods google,email --reason "live smoke signs in by email" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
-   Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
-   (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
+   Both, although the test signs in by email only: the scope is shared with apps that have Google, and a wallet page from
+   before "Pages that open an app without Google" (above) refuses the settings of an app without it. Trouble there: the sign-in window closes after about a second with
    "Sign-in failed (api_unavailable)" when `login_methods` is `email` alone; set `google,email`.
 
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
@@ -12502,20 +12642,17 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    that is only for an env without an admin Worker), and they are in force 60 s later (`appChangeDelayMs`); `app:list
    --remote` shows them in force.
 5. **Turn email login on for the app.** An app's sign-in methods are its `login_methods`; the email client is the
-   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). The supported tool
-   is the partner console's **Email login** tab ("Partners turn email on themselves"), but Legacy apps has no console
-   members (the console refuses invites to `org_legacy`) and no admin CLI command sets it, so for a Legacy app on a dev
-   env the docs' own step is the direct D1 update ("Email login demo on sandbox-dev (batch 8a)" step 2, which did the
-   same for the hosted demo's app; "Partners turn email on themselves": direct D1 updates stay for dev envs):
+   scope's, so an app of `s2` needs only its own setting (`GET /v1/app` lists email once both hold). A partner uses the
+   console's **Email login** tab ("Partners turn email on themselves"); Legacy apps has no console members (the console
+   refuses invites to `org_legacy`), so staff set it, for every app on `s2` together (without `--yes`: a dry run):
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <the Stamp Trail pk_test_ key> --login-methods google,email --reason "email sign-in for Stamp Trail" --remote --yes
    ```
 
-   The second prints `google,email`.
+   It prints `google,email` for the app.
 
-   Undo: the same with `'google'`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
+   Undo: the same with `google`, for every app on `s2`; for this app alone, `app:suspend`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
    can sign in with Google, so judges and reviewers sign in **by email**.
 6. **Give the app its email share** (D793, "Judging week on sandbox-dev" under "Email issuer"): without it the app has
    its plan's 100 sign-in mails a day. Find its `app_…` id, add it to `emailIssuer` in `envs/sandbox-dev.json` (on a
@@ -13149,8 +13286,8 @@ On 2026-11-26 the NEAR relay's D793 values go back ("NEAR relay" above); the ema
 An owner of an app in the partner console opens **Email login**: step 1 turns it on for the app (fresh sign-in), step 2 proposes
 the scope's email client on chain (an on-chain owner of the scope; the console gets the proof from the issuer), it unlocks after
 the scope's timelock and anyone executes it. Off is one confirm on the same page. The issuer mints the partner proof without
-Access; a partner never needs the staff route `admin/client-proof`. The CLI's `scope:add-email-client` and direct D1 updates
-stay for dev envs.
+Access; a partner never needs the staff route `admin/client-proof`. Staff use the CLI:
+`scope:add-email-client` and `app:settings --login-methods`.
 
 Deploy order for batch 9, after merging (`pnpm verify --full` first): **API** migration `0015_link_usage.sql` then the API Worker;
 **issuer** migration `0004_email_daily.sql` (`wrangler d1 migrations apply` on the issuer's D1) then `gen` and deploy the issuer
@@ -13169,7 +13306,9 @@ kind (25 across the five kinds). Past that only the counters and logs record it:
 
 When an owner (or staff) changes an app's login methods, the alias and the org's security contacts get a mail of their own within the next
 5-minute run: "Email login turned on/off for <app>", what changed, and how to undo it. To undo: the app's Email login page in the console
-(any owner, at once, no fresh sign-in).
+(any owner, at once, no fresh sign-in). With several apps on one wallet, their sign-in methods change together: the partner
+suspends the app, or asks Journear (`app:settings --login-methods`), and the mail says so. One CLI change is one mail per
+app; its reason stays in the app's history.
 
 The issuer also counts per app in `email_daily`; `admin <env> retention:issuer` now deletes those past 24 months, and
 `email_webhook_events` (the webhook's dedupe keys) past 7 days.
@@ -13636,11 +13775,11 @@ Checklist, in order (each check before the next):
    Outside dev envs, and for the other staff calls: `emailIssuer.access` in the manifest (the Cloudflare Access
    application in front of `{url}/v1/email/admin/*` and the staff allowlist, D88), `email-issuer gen`, issuer deploy.
    Check: `POST {url}/v1/email/admin/client-proof` without Access is refused.
-2. **`login_methods` for the demo app** (D1; no CLI command yet). Find its id with `admin sandbox-dev app:list
-   --remote`, then
+2. **`login_methods` for the demo app**, and any other app on its scope. Find its id with `admin sandbox-dev app:list
+   --remote`, then (without `--yes`: a dry run)
 
    ```sh
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE id = '<demo app id>'"
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <demo app id> --login-methods google,email --reason "email sign-in for the demo" --remote --yes
    ```
 
    Nothing changes for users yet: `GET /v1/app` lists email only once the scope holds its email client (step 3).
@@ -13679,7 +13818,7 @@ Checklist, in order (each check before the next):
    deploy:pages`, `run deploy`, then the demo (`apps/demo`, its own deploy). Check: `curl -sI {authOrigin}/login/email` shows `connect-src
    https://hana-id-email-issuer-sandbox-dev.tingtc.workers.dev https://hana-id-api-sandbox-dev.tingtc.workers.dev`;
    on the demo, "Sign in with email" → address → the mailed code → the wallet; "Sign in with Google" is unchanged.
-5. **Undo**: `UPDATE apps SET login_methods = 'google' …` turns email off at once (`GET /v1/app`, the issuer's
+5. **Undo**: step 2's command with `--login-methods google` turns email off at once, for every app on the scope (`GET /v1/app`, the issuer's
    `start` and the API all read it; an email token is then `403 login_method_disabled`). The scope's email client
    can stay (it serves nothing without `login_methods`) or go through `remove_client`.
 
@@ -13771,7 +13910,8 @@ Checklist, in order (each check before the next):
 6. **Watch**: the watchdog's link alarms (`link_threshold_reached`, `link_volume_high`, D200) count these links; a
    demo's handful is far under the thresholds. The issuer's request log for `google-match` carries the decision only (never an
    address).
-7. **Undo**: `UPDATE apps SET login_methods = 'google' …` stops email and every new link for the app at once. Links
+7. **Undo**: `app:settings <app id> --login-methods google` (step 2 of the batch 8a checklist) stops email and every new
+   link at once, for every app on the scope. Links
    already made stay (they are chain state); a pending one can be cancelled from the popup's banner at its owner's
    next sign-in. A wrong link is removed by the root's **Remove** banner (unlink), or by `POST /v1/link/unlink`.
 
@@ -15396,6 +15536,54 @@ Warm stage split: create = checks 0.2 s + relay 2.2 s (chain ~0.6 s); derive = r
 sandbox with the mock MPC, not yet on testnet: ≈ 20.5 Tgas in the signer's receipt and 22–23 Tgas in all with a
 Google token (`docs/contract-interface.md` "Gas of the email login calls" and "Upgrades"; 100 Tgas attached).
 
+### The email issuer's step times
+
+Where a slow Google sign-in's email check spends its time. Run this, then sign in:
+
+```sh
+corepack pnpm --dir apps/email-issuer exec wrangler tail <emailIssuer.cloudflare.workerName> --format json --search google-match
+```
+
+**A tail event can carry the user's IP address: read it on the screen, don't save or share the output.** The line
+itself holds no address, person or token, so it is what to copy. `--search google-record` and
+`--search /v1/email/verify` show the other two requests that carry times. The `request` line, with made-up numbers:
+
+```json
+{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":1057,"phases":{"limit":44,"app":45,"scope":238,"keys":60,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
+```
+
+| Look at | Means |
+|---|---|
+| `latencyMs` against the browser's `matchRtt` | the difference is what the issuer never sees: the network, a preflight, and the Worker starting |
+| `limit` | the per-IP limiter object: tens of ms awake, more when it was asleep or new |
+| `app` | the lookup in the API (a service binding and one D1 read), the API Worker's start included |
+| `scope`, `config` | NEAR `get_scope` and `get_config`; about 0 when the instance read them in the last 60 s. `config` adds up two reads when a link is possible: the second is always fresh |
+| `keys` | Google's public keys; about 0 when the instance holds them (1 hour) |
+| `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
+| `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
+| `sign` | only when a token was made: in practice its D1 write |
+| `firstInInstance` true | the first timed request of this Worker instance: usually nothing was cached yet |
+| `scopeCached` false | `get_scope` was read from NEAR |
+| `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
+
+**What overlaps in `google-match`.** The order is `limit`, `app`, `scope`, `config`, `keys`, then the larger of
+`tokeninfo` and `userinfo`, then the larger of `hint` and `identities`, then a second `config` and `sign` for a link.
+Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
+when the app allows Journear's shared Google clients (otherwise it runs beside what follows, and is missing from the
+line if it had not finished). In `google-record`, `config` always runs beside `scope`.
+
+**What the numbers can't show.** Inside a Worker the clock stands still while code runs and moves only when an answer
+from outside arrives. So:
+
+- Our own computing (checking a signature, signing, hashing) reads 0 where it happens. It is counted in the next step
+  that waits for something, and is lost when nothing waits after it.
+- A step that needed nothing from outside reads 0: "held", not "not done".
+- The Worker's own start is before the clock begins. `firstInInstance` hints at it but doesn't measure it.
+- Waits with no name are only in `latencyMs`: reading the request's body, a link ticket, preparing a code for an
+  address Google doesn't host and, in `verify`, the challenge and mailbox objects (most of its trips).
+
+Nothing is switched on: the fields are there from the first issuer deploy that carries them.
+
 ## Common failures
 
 | Symptom | Cause | Fix |
@@ -15436,7 +15624,7 @@ Google token (`docs/contract-interface.md` "Gas of the email login calls" and "U
 | `derive_failed` with `data.reason` `webcrypto_unsupported` / `webcrypto_failed` at the start of a login, a link or an export sign-in (the popup closes at once) | the browser couldn't make the Ed25519 session key: no Ed25519 in WebCrypto (Chrome and Edge before 137, Firefox before 129, Safari before 17), or it refused (`data.error`; WebKit Linux's `OperationError` four times in a row is about 4 in 10^9, D381). No `/v1/login` was sent (D385) | `webcrypto_unsupported`: the user updates the browser or uses another; `webcrypto_failed`: try again, report it with the browser and `data.error` if it repeats |
 | `vault_unavailable` on a partner page (`data.reason`) | `csp_frame_src`: the page's CSP; `no_answer` (after one retry, about 3 s; `data.origin` is the page's origin: compare it with the app's origins in force, D427): the vault page refused the frame (origin not in force, key unknown or suspended, wrong env build) or its script didn't run; `frame_timeout` / `ready_timeout`: network or cold Workers, often right after a deploy (D262) | fix the origin or CSP; for timeouts, reload, and check the `vault_page` and `/v1/vault/unlock` latencies in the request log |
 | A login's `app` stage takes seconds (`pk_test_` timings) | the `GET /v1/app` the vault asked after `ready` was still out: `appServer*` say whether the API (D1, the registry views) or the network took the time (D261) | look at the `/v1/app` request log line's `phases` and `colo`; a stalled RPC view now fails after 8 s (every view, logins included) and `/v1/app` is asked once more |
-| `409 no_google_client` on `/v1/app` | scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
+| `409 no_google_client` on `/v1/app` | the app lists Google (with email on or not), and its scope has no Google client and no usable shared client (or shared client still in its timelock) | add a client, or `--allow-shared` + wait `changeDelayMs` |
 | `admin`: "No wrangler config in apps/api" | `wrangler.jsonc` missing | `corepack pnpm --filter @hana-id/api run gen <env>` |
 | `admin user:*`: "No wrangler config in apps/email-issuer" | the issuer's `wrangler.jsonc` missing (local D1 only) | `corepack pnpm --filter @hana-id/email-issuer gen <env> --d1-id <issuer uuid>` |
 | `admin user:* --remote`: "No Cloudflare credentials" | not logged in to wrangler, and no `CLOUDFLARE_API_TOKEN` | `corepack pnpm --dir apps/email-issuer exec wrangler login` |
@@ -15517,11 +15705,9 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71). **Only an empty `0.0.0` is on npm**: the Tech Lead's [npm set-up](#npm-set-up-once) created the four
-names (2026-12-22), and no code goes there before 0.10.0's [publish from its tag](#publish-a-version-to-npm) (D1221;
-they have no `"private": true`, and `publishConfig.access` is `public`, D1219). Until then a partner gets tarballs, sent
-directly; from 0.10.0 partners install from public npm under `@hana-id` ("Publishing to npm", below), with no GitHub
-pre-release (D1225). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
+repository (D71). **0.10.1 is on npm** (PUBLISH-DATE, [published from its tag](#publish-a-version-to-npm), D1221, D1237): partners
+install it from public npm under `@hana-id` ("Publishing to npm", below), with no tarballs and no GitHub pre-release
+(D1225). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
 
@@ -15568,7 +15754,7 @@ When it refuses internal wording, move the note out of the JSDoc into a `//` com
 signed review carries; the Tech Lead decided on 2026-12-22 that these exports stay as they are). Decision numbers and milestones are
 looked for with long base64, base58, hex and UUID text blanked, since random text can hold one.
 
-**Tarballs for a partner (until 0.10.0 is on npm).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
+**Tarballs (partners install from npm).** Only for a private copy, such as a test before a release. From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
 `~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag (never for a version listed in
 `HELD_SDK_VERSIONS`, `scripts/lib/sdk-version.ts`: the console refuses those, and these commands don't check; the hold
@@ -15583,12 +15769,12 @@ done
 
 `pack:check` must pass. The four files are `hana-id-{core,web,react,sodax}-<version>.tgz`.
 
-Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
+If you send them to someone, send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
 with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
-**No GitHub pre-release (D1225, the Tech Lead 2026-12-22).** SDK 0.10.0 goes out on npm only: no release on the GitHub
+**No GitHub pre-release (D1225, the Tech Lead 2026-12-22).** SDK 0.10.0 and later go out on npm only (0.10.0's publish failed; 0.10.1 is the first there, D1237): no release on the GitHub
 repository with tarballs attached, and the sample partner app installs from npm too. This replaces the pre-release of
 D1195 point 1 and D1202.
 
@@ -15618,13 +15804,12 @@ D1195 point 1 and D1202.
    without those checks, as an older SDK drops the whole book, or the whole demo event once it names 146.
    `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS` (`scripts/lib/sdk-version.ts`,
    tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
-   rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
-   lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
-   `sdk-v0.10.0`. The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
+   rule (`sdkAtLeast`: a pre-release such as `0.11.0-rc.1` is below 0.11.0). Add a constant there when its SDK side
+   lands before its release, and take it out once that release is on npm; it is empty since 0.10.0. A version in
+   `HELD_SDK_VERSIONS` (same file) is refused by the deploy console's SDK tag and tarball steps, naming why ("SDK
    <version> is held: …"; tested in `apps/deploy-console/test/release.test.ts`), checked against the list as the
-   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step. A tarball built from a commit before the Sonic price
-   and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
-   naming 146. Say what changed for partners in the PR. Merge it into `next`, and
+   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step.
+   Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
    - **If the bump was merged before its release**, the PR that
@@ -15632,20 +15817,22 @@ D1195 point 1 and D1202.
      install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
      of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
      (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
-2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+2. First the two checks of [Publish a version to npm](#publish-a-version-to-npm) step 1, on the commit to be tagged. Then
+   tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
 3. npm: from the workflow, against the tag (D1219): [Publish a version to npm](#publish-a-version-to-npm). The same
-   steps for every version, 0.10.0 included, once the [npm set-up](#npm-set-up-once) is done. From 0.10.0 this is how a
+   steps for every version. The [npm set-up](#npm-set-up-once) is done. From 0.10.1 this is how a
    partner gets the SDK: no tarballs to build and no GitHub pre-release (D1225).
 
 **Publishing to npm (D1195, D1219, D1221).** Public npm under `@hana-id`; the Tech Lead holds the scope (claimed 2026-12-21,
 D1204, own account, 2FA). **The release point is the SDK tag**: the workflow publishes only when run against a tag
-`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Only an empty `0.0.0` is on npm: each package's was published by
-hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package that exists (npm
-also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every version with code,
-from 0.10.0, with provenance (D1221).
+`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). 0.10.1 is the first version with code on npm; 0.10.0 is tagged but was never
+published (D1237). Each package also has an empty, deprecated
+`0.0.0`, published by hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package
+that exists (npm also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every
+version with code, from 0.10.1, with provenance (D1221).
 
 **The controls are three GitHub settings**, because a tag carries its own copy of the workflow (and of the gate
 script), so anything written in those files can be changed by whoever pushes the tag:
@@ -15700,7 +15887,7 @@ byte-identical (`.pnpmfile.mjs` sorts the dependency keys at pack time; `pack:ch
 compares), so they match what is on npm. If it fails with "already on npm with other contents", the tarballs built
 this time differ from the ones published (the tag moved, or the build changed): never unpublish. Cut the next patch version
 (`sdk-version`, a new tag) and publish all four at it; `@hana-id/*` dependencies are `^` ranges, so the new version
-installs together. If 0.10.0 stops half-way, finish it within the 2 days npm gives a new trusted publisher
+installs together. If the first publish (0.10.1) stops half-way, finish it within the 2 days npm gives a new trusted publisher
 ([Publish a version to npm](#publish-a-version-to-npm) step 4): a package that is still at `0.0.0` after that needs a new link.
 
 The packages. The four have no `"private": true` and `"access": "public"` in `publishConfig`; `@hana-id/env`,
@@ -15710,7 +15897,8 @@ package folder would skip pnpm's rewrite and ship `workspace:^` and the `src/` e
 script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts` checks all of this, the four
 versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
 for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
-manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
+manual trigger only, no expression inside a `run` block, the sums, the skip), and runs its Publish step as a dry run with
+the real npm. `pnpm pack` rewrites `workspace:^` to
 `^<version>`; `pack:check` refuses a tarball that still has one, or whose dependency keys aren't sorted, or that a second
 pack doesn't reproduce byte for byte, and a bare import in a packed `.js` or `.d.ts` that
 its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
@@ -15723,7 +15911,7 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
   `LICENSE`.
 - **Provenance**: npm accepts it only from a public source repository (`Hana-Technology/hana-id`, public since
   2026-11-13) whose address matches the package's `repository` (each names it, with its directory; `pack:check`
-  checks). npm signs provenance only in CI, so every version the workflow publishes has it, 0.10.0 included; the empty
+  checks). npm signs provenance only in CI, so every version the workflow publishes has it, 0.10.1 included; the empty
   `0.0.0`, published by hand, has none.
 
 ### npm set-up, once
@@ -15731,8 +15919,8 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
 **Done on 2026-12-22: all nine steps.** The publishing-access setting of step 6 can't be read from outside; the Tech
 Lead reports it on for all four packages.
 
-The Tech Lead, by hand, once, on any day before 0.10.0 is released (D1221). It creates the four names on npm with an
-empty `0.0.0`, so 0.10.0 itself is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
+The Tech Lead, by hand, once, on any day before the first release with code (D1221). It creates the four names on npm with an
+empty `0.0.0`, so the first version with code (0.10.1) is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
 link that hasn't published within 2 days, so that is step 4 of [Publish a version to npm](#publish-a-version-to-npm), on
 the release day.
 
@@ -15823,7 +16011,7 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    npm deprecate @hana-id/sodax@0.0.0 "Empty placeholder. Install a later version."
    ```
 
-   Always with `@0.0.0`. The message stays on that version only, so 0.10.0 is not deprecated and becomes `latest` as
+   Always with `@0.0.0`. The message stays on that version only, so 0.10.1 is not deprecated and becomes `latest` as
    usual. Until then npm's search may leave the packages out.
 6. **Disallow tokens.** On npmjs.com, for each of `@hana-id/core`, `web`, `react` and `sodax`: the package → Settings →
    Publishing access → **Require two-factor authentication and disallow tokens** → **Update Package Settings**. Trusted
@@ -15850,7 +16038,7 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    git worktree remove ../hana-id-npm-setup
    ```
 
-9. **Docs** (done 2026-12-22). These lines say that only an empty `0.0.0` is on npm:
+9. **Docs** (done 2026-12-22, and again for 0.10.1's publish). These lines say what is on npm:
    - this file, "Releasing the SDK packages": its first paragraph and "Publishing to npm";
    - `docs/system-overview.md`, what would bite a partner pilot;
    - `docs/roadmap.md`, the "SDK publishing" row;
@@ -15861,20 +16049,36 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 
 ### Publish a version to npm
 
-Every version, 0.10.0 included; steps 4 and 7 are for 0.10.0 only. `<x>` is the version, for example `0.10.0`. No npm
+Every version; steps 4 and 7 are for the first version on npm (0.10.1) only. `<x>` is the version, for example `0.10.1`. No npm
 login on your machine and no token.
 
-1. **The tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
-2. **Dry run.** GitHub → Actions → **Publish SDK packages** → Run workflow:
+**0.10.0 is not on npm.** Its publish on 2026-12-22 failed at the Publish step, before any package went out: the workflow
+ran `npm publish "packs/…"`, and npm reads a bare `packs/<name>` as the GitHub repository of that name. The line now says
+`./packs/…`, but the tag `sdk-v0.10.0` holds the old one: a run uses the workflow file of its tag, and a pushed tag
+can't change. So running it again on that tag fails the same way.
+
+1. **Before tagging, on the commit to be tagged**, both must pass:
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts exec vitest run test/npm-publish.test.ts
+   corepack pnpm run pack:check
+   ```
+
+   The first runs the workflow's own Publish step as a dry run with the real npm and made-up tarballs. The dry run in
+   step 2 finds the same kind of mistake, but only once the tag is pushed, and then it takes a new version to fix.
+
+   **Then the tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
+2. **Dry run.** Never skip it. GitHub → Actions → **Publish SDK packages** → Run workflow:
    - **Use workflow from** → Tags → `sdk-v<x>` (a branch is refused);
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-3. **Approve it and read it.** When the build is done (up to 30 minutes), open the run → **Review deployments** → tick
-   `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
-   four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
-   whether the trusted publishers are linked.
-4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
+3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
+   **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
+   made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
+   published. A dry run doesn't show whether the trusted publishers are linked.
+4. **0.10.1 only: link the trusted publishers, on the day you do step 5** (linked on 2026-12-22 for 0.10.0: if that was
+   more than 2 days ago, delete the four links and make them again). npm drops a new link that hasn't published
    within 2 days. First check that nothing else was published:
 
    ```sh
@@ -15904,7 +16108,7 @@ login on your machine and no token.
    published: wait and run the checks again before concluding that it failed.
 
    ```sh
-   X=0.10.0
+   X=0.10.1
    for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done
    for p in core web react sodax; do npm view @hana-id/$p@$X dist.attestations.provenance.predicateType; done
    ```
@@ -15913,9 +16117,9 @@ login on your machine and no token.
 
    Each package page on npmjs.com shows `<x>`, not deprecated, with a green check mark by the version: it links to this
    run and the tag's commit.
-7. **0.10.0 only: docs, in the next PR.** `docs/partner-start-here.md` and `docs/integration.md` install by name from npm
+7. **0.10.1 only (done): docs, in the next PR.** `docs/partner-start-here.md` and `docs/integration.md` install by name from npm
    (`npm install @hana-id/core @hana-id/web`; no pnpm `overrides` needed), and the lines the set-up's step 9 lists say
-   that 0.10.0 is on npm.
+   that 0.10.1 is on npm.
 
 ## CI and git
 
@@ -15933,10 +16137,10 @@ login on your machine and no token.
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
   near build non-reproducible-wasm` for `hana-signer`, `hana-guestbook` and `hana-stamps`; the EVM delegate (`forge
   fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, Foundry 1.5.1 from its
-  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r --no-bail test`
-  (every package's tests whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
+  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, every package's tests
+  in four jobs side by side (whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
-  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
+  beside the typecheck, required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser and quarter of the suite, side by side, D1203, D1224); sandbox e2e in two jobs
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
   usual duration are in the table under "What runs when" below. A newer push to the same PR cancels the run it
@@ -16000,23 +16204,52 @@ login on your machine and no token.
   `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
   usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
   holds a file, so the package selection its tests ask for takes less than half the time it did.
+- **CI names the tests close to their time limit** (2026-12-22, `scripts/vitest-slow.mjs`): a test that uses most of
+  its limit passes until a runner is slow, then fails as "Test timed out". On GitHub Actions (`GITHUB_ACTIONS=true`,
+  set by GitHub; nothing in `ci.yml`), every vitest config's `verifyRetry()` adds a reporter that compares each finished
+  test's time with its own limit. At 60% or more the test gets a warning on the run's page (the 5 nearest to their
+  limit of each vitest run; GitHub shows ten a step) and a line in its job's summary ("Slow tests: <package>", at most
+  50 a vitest run, the nearest to its limit first). It never fails a run, and local runs and `pnpm verify` print
+  nothing new. What to do with a named test: split it, move its set-up into a hook, or, when its time is one real wait
+  or process start, give it a longer limit with the reason beside it (the bullet above).
+  - vitest counts a test's `beforeEach` and `afterEach` in its time, though each hook has its own limit, so a test
+    with a long hook can be named while its own part is short. Hooks themselves are not checked: vitest gives a
+    reporter no hook times.
+  - A test that waits on purpose for 60% or more of its limit goes in `WAITS_ON_PURPOSE` in that file, with why; the
+    list is empty today. `scripts/test/vitest-slow.test.ts` fails when an entry names no test, and when a vitest
+    upgrade no longer gives a reporter each test's limit (it reads vitest's internal `task.timeout`).
+  - The warning is written `##[warning …]`, not `::warning …::`: GitHub's runner reads `::` only at the start of a
+    line, and `pnpm -r` puts the package's name before each line when packages run side by side. For the same reason
+    vitest's own `::error` lines from such a step are in the log only, not on the run's page.
 - **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
   that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
   render already shows the change in force (the clock has passed it) one step before its effect sends the request, so
   a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
   first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
   (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
-- **The TypeScript job runs every package's tests, whatever fails** (2026-12-22): `pnpm -r --no-bail test`. Without
+- **CI's long jobs run in parallel parts** (D1224, 2026-12-22), so a run takes about 10 min when runners are free
+  (a run on `next` took 32 to 50 before). A plain `strategy.matrix`, `fail-fast` off, in `ci.yml`:
+  - `TypeScript (…)`: the typecheck with the two anvil lanes, and four groups of packages: `api`; `core`; `web` and
+    `scripts`; all the others. The last group is written as "every package but those four" (`--filter=!…`), so a new
+    package is tested without a change to CI. `scripts/test/workflows.test.ts` fails unless every workspace package
+    with a `test` script is in exactly one group. To move a package out of the last group, name it in another group
+    and exclude it in the last. Two packages run at a time (`--workspace-concurrency=2`), each with vitest's 3 workers
+    on the runner's 4 cores; four at a time was 12 workers and made tests wait past their time limits.
+  - `Playwright (<browser> <n>/4)`: Playwright's `--shard`.
+  - `Sandbox e2e (…)`: `e2e` and `governance`; then the other test files and the API's `test:sandbox`. They no longer
+    wait for the contract job. A new file in `contracts/integration-tests/tests/` must be added to one of the two
+    (`targets`); the same test fails until it is.
+  - **The limit is 20 jobs at once** for the whole organisation (GitHub's free plan). A run with everything is 25 jobs
+    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer (2026-12-22, with four other runs: a PR's run took 14
+    min, some of its jobs waiting up to 7). The Rust cache of the two sandbox jobs is one, saved by the second.
+- **Every package's tests run, whatever fails** (2026-12-22): `pnpm -r … --no-bail test` in each group. Without
   `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
-  the rest (run 50926539523: one chance failure in `packages/email`, and most packages' tests never finished). With
-  it pnpm runs every package, lists each failed one under "Summary: N fails, M passes" at the end of the step's log,
-  and exits non-zero (checked with pnpm 11.3.0 on a four-package workspace with two failing packages: exit 1, all four
-  ran; exit 0 when all pass). The tests and the two anvil lanes also run after a failed step before them (`if: ${{
-  !cancelled() && steps.install.outcome == 'success' }}`: not after a failed install, not in a cancelled run), and a
-  failed step still fails the job: no `continue-on-error`. So a failed run now takes as long as a green one (the test
-  step 22 to 27 min, the job 26 to 32 min on 2026-12-21, under its 45-minute limit). Locally `pnpm -r test` still
-  stops at the first failed package; add `--no-bail` to see them all. `scripts/test/workflows.test.ts` holds the
-  step's shape.
+  the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
+  passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
+  after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
+  `pnpm verify` runs its packages the same way. A plain local `pnpm -r test` still stops at the first failed package;
+  add `--no-bail` to see them all.
+  `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
   short: three letters turn up in 55 characters of base64url about once in 5,000 runs (`packages/email`'s sealed
@@ -16100,8 +16333,8 @@ login on your machine and no token.
        `disabled_manually`).
     4. A first run, everything on `next`: `gh workflow run CI -R Hana-Technology/hana-id --ref next` (a manual run runs
        every job and all three browsers). `gh run list -R Hana-Technology/hana-id --workflow ci.yml --limit 1` gives
-       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 35-60 min wall clock: the
-       sandbox e2e waits for the contract job, each browser's Playwright job about 20-35 min. If every job fails within
+       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 10 min when runners
+       are free (D1224), longer when other runs share the 20 jobs. If every job fails within
        seconds with no steps run and a note about billing or a spending limit, it is the $0 stop budget (above): untick
        "stop usage", keep the alerts, re-run, and tell the assistant.
     5. Then tell the assistant the run id. It reads the results without changing anything:
@@ -16109,10 +16342,10 @@ login on your machine and no token.
        `gh run view <id> -R Hana-Technology/hana-id --log-failed` (the failed steps' logs only),
        `gh run view <id> -R Hana-Technology/hana-id --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`
        (each job's duration, to set the timeouts from), and for a Playwright failure the report artifact:
-       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<attempt>` (kept 3 days). It
+       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<quarter>-<attempt>` (kept 3 days). It
        fixes what failed in a PR into `next`; that PR's own run then checks the fix (Chromium only on a PR, so a
        WebKit or Firefox fix is confirmed by the push after the merge, or by another manual run). A job that ran out
-       of time is split further (Playwright: `--shard`), not given more than the 60-minute cap.
+       of time is split further (D1224), not given more than the 60-minute cap.
     The first runs' known risks (none of them could be checked without a runner, 2026-12-21): the jobs' durations on
     a 4-vCPU runner (only the 2026-11-04 runs, with far fewer tests, were measured: Playwright 13 min for all three
     browsers, TypeScript 10 min, sandbox e2e 21 min); Linux-only and timing failures in the Playwright suite (it has
@@ -16163,6 +16396,13 @@ login on your machine and no token.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
     more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
     browsers on every runner.
+    The Signature stamp's Continue that opened no window, on Linux WebKit only (`stamps.spec.ts`, runs 50826122783 and
+    50966119484; fixed in `fix/ci-webkit-stamps`), was a click on a moving page. A notice came in above the passport in
+    the same render as Continue and pushed it down 66 px; the browser scrolls a scrolled page back for that (scroll
+    anchoring), at once on macOS, but in both traces only during the click, so the button (44 px high) was no longer
+    under the pointer. No window opened and nothing was signed. The site no longer sends that notice, and the test
+    checks that the passport stays where it is. When a click "is done" in a trace and nothing happened, compare the
+    page's scroll position in the snapshots before and after it.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the
@@ -16202,6 +16442,20 @@ login on your machine and no token.
     the repository's is enough here. Not checked: the exact label of the read-only token option in today's UI.
   - `actionlint` 1.7.12 with shellcheck 0.11.0 passes `ci.yml` (one info-level note on `publish-sdk.yml`'s
     intentional word splitting of the npm flags).
+- **A long check starts only on a green GitHub run (D1236).** The long checks are the merge check (`pnpm verify` on a
+  batch of PRs) and the release check (`pnpm verify --full`).
+  - **Before one starts**, GitHub's CI must be green on the exact commit: each PR's last commit for a merge check, the
+    release branch's for a release check. The coordinator's scripts (kept outside this repository) ask GitHub and refuse
+    otherwise. Going on without it (GitHub down) takes a written reason, which is kept with the result. `pnpm verify`
+    itself doesn't ask GitHub.
+  - **Builders use GitHub for full runs**: locally the typecheck and the tests they are working on, then push, wait for
+    green on that commit, and hand in the PR.
+  - **Every long check's result and cause is kept**, one line each; a failed check's cause is written down before the
+    next long check starts.
+  - **A failing check finishes what is running** and starts nothing new (the order below), so one run shows more.
+  - **Turned down**: a short check first (a failure gets cheaper, not rarer; it adds minutes to every pass, and it has to
+    guess which browser tests a change needs), and skipping steps whose files didn't change (it saves 2 to 4 minutes, and
+    one file missing from a hand-kept list would let an old pass cover a changed contract).
 - **The local gate: `pnpm verify`** (D413, `scripts/verify.mjs`), from the root of the checkout being checked:
 
   | Command | Runs | When |
@@ -16343,9 +16597,16 @@ login on your machine and no token.
     when the pack check ends (the pack check's `build:lib` rewrites `@hana-id/web`'s generated envs and `dist/` while a
     stack's build bundles them). Playwright beside the sandbox nodes is safe since D942 because nothing builds there
     any more: in 2026-11 Firefox's linking spec timed out beside the sandbox step while it compiled on every core
-    (D423's amendment); the nodes themselves use under a core. The run stops at the first failure: running steps are
-    stopped, nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp
-    dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    (D423's amendment); the nodes themselves use under a core. **When a step fails** (since 2026-12-22, D1236), what
+    failed in it is printed at once and nothing new starts, but the steps already running go on to their end and report:
+    each may fail too, and one that passes is a pass as ever (`--resume` can carry it). Before, they were stopped, and one
+    failure hid the next. pnpm's runs over several packages (the typecheck, the unit tests, the docs packages) go through
+    every package (`--no-bail`). At the end come the last lines of each failed log (of each failed package, when there
+    were several) and, last, one list headed `FAILED: N steps`: every failed step with its failing tests and its log. The
+    exit code is 1 and no pass is recorded, whatever passed beside the failure. A run that passes is unchanged. A failed
+    run can take minutes longer (a failure beside the browsers waits for them): Ctrl-C ends it, and then `--resume` is
+    refused, as after any interrupted run. A step still running **15 minutes after the first failure** (one that hangs)
+    is stopped: `stopped` in the table, `STOP` in the list, never a pass. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
     steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
     with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
     from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
@@ -16410,6 +16671,13 @@ login on your machine and no token.
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,
     `window-leaves.test.ts`).
+    An e2e test that says a Google sign-in goes ahead of google-match loads its page with a patient vault
+    (`patientVault` in `instant-signin-steps.ts`): there the vault's 1 s limit on this browser's store and its 300 ms
+    grace for the two NEAR providers are 60 s, because running out of either makes the sign-in wait, which is right for
+    a user and says nothing about the order the test checks. A test whose next sign-in needs the linked sign-in's
+    remembered word waits until the store has it (`waitWordRemembered`): it is written after login() resolved and after
+    the wallet's record (2026-12-22, `signin-no-email-wait.spec.ts`: a store write over 1 s at a load of 97). The
+    limits themselves are tested on the vault's own suite (`member-ahead.test.ts`, `match-not-awaited.test.ts`).
   - **One retry for a failing test (D985).** A test that fails gets one more try. A test that passes on it doesn't fail
     the run, but the step's result says `pass (N passed only on a retry)` and the run ends with a block every line of
     which starts with `!!!`, headed `PASSED ONLY ON A RETRY`, naming each such test and its step. Each one is a flaky
@@ -16426,18 +16694,22 @@ login on your machine and no token.
       racing can't pass, a token relayed once, a lock that lets one through, two settlements of one row) sets
       `{ retry: 0 }` on itself or its describe, about 90 of them across the API, the email issuer, the console, the
       admin app, the watchdog, the web SDK and the scripts, and `apps/api/test-anvil/halts.test.ts` 9c. A pass on the
-      second try there is the race lost once, a regression. `scripts/test/no-retry-races.test.ts` fails when a test that
-      looks like one (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
+      second try there is the race lost once, a regression. A test that only looks like one needs no list and no label
+      (since 2026-12-22, D1236): it just has no retry to lean on. When a test without `{ retry: 0 }` passes only on its retry, verify reads its source (`scripts/race-tests.mjs`). If it looks
+      like a race test (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
       waits on calls at once through `Promise.all`, `allSettled` or `race`: copies of one call, or two or more promises
-      it had already started) neither sets it nor is on its list of the ones that aren't, each named by its whole title
-      with why (setup made side by side, read sharing, pure functions).
+      it had already started), the pass doesn't count: the step fails, and `--resume` is refused, as for a race test. A
+      name no title in the file fits (built at run time), or only a title with a placeholder in a file with tests verify can't read, is judged by the
+      whole file, and a file that can't be read
+      counts as a race. `scripts/test/no-retry-races.test.ts` holds known race tests to their `{ retry: 0 }`. A race test
+      the look misses still needs its `{ retry: 0 }` by hand.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as
       that attempt ends, so a run that verify had to stop, or that died, still says which tests had failed by then
-      (Playwright writes its JSON report only at the end). verify stops a step with SIGINT first, on which Playwright
-      ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s later, or
-      as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
+      (Playwright writes its JSON report only at the end). verify stops a step at that limit with SIGINT first, on which
+      Playwright ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s
+      later, or as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
       passed on its retry or failed twice) are copied beside the step's log (`<step>.log.evidence/`) as soon as the
       run ends, before the next run of that stack empties `test-results`; the `!!!` block and a failed step's tail say
       where. That log folder is verify's own, made in the OS temp folder for each run (`hana-verify-*`, printed as
@@ -16472,7 +16744,8 @@ login on your machine and no token.
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
     and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
-    list; else the step's log), the log's path and the traces kept. While a run goes, the record says it hasn't
+    list; else the step's log), the log's path and the traces kept. The vitest records name every failure only when each
+    package pnpm says failed has a failed test in them (one that crashed has none). While a run goes, the record says it hasn't
     finished: a run ended by Ctrl-C, a crash or a kill leaves that mark, which refuses the next resume (what failed in
     it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
     every step by itself. After a failure that wasn't the code's (a flaky test that failed
@@ -16703,33 +16976,33 @@ login on your machine and no token.
   and has no skip switch of its own. It runs the `--quick` tier only: the default tier before a merge stays the rule.
 - What runs when (D383, D857). Minutes are free while the repository is public, but CI still runs only the jobs a
   change can affect, so a PR's checks come back quickly and a docs-only change skips the heavy jobs. The `changes` job
-  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are expected ones on
-  a standard 4-vCPU runner (the last runs before D387, 2026-11-04, plus what was added since); every job has a
+  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are measured on
+  a standard 4-vCPU runner (2026-12-22); every job has a
   `timeout-minutes`:
 
   | Job | Runs when | Usually | Timeout |
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
-  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
-  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
+  | gitleaks (history + rule self-test), dependency advisories, TypeScript (five jobs side by side: typecheck with the anvil lanes, and four groups of packages' tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories under 1 min; TypeScript 4–9 min each | 10, 10, 30 each |
+  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
-  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 10 min when runners are free | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
-  cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count
+  cancelled (a newer push to the same PR; on a branch, only a waiting run is replaced: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
   push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
-  kind) is caught on the merge that brought it. Each browser is its own job, `Playwright (<browser>)`, from the
+  kind) is caught on the merge that brought it. Each browser has its own four jobs, `Playwright (<browser> <n>/4)`, from the
   `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,
-  so one browser's failure doesn't cancel the others (D1203). On a CI runner the config uses 2 workers, one retry,
+  so one job's failure doesn't cancel the others (D1203, D1224). On a CI runner the config uses 2 workers, one retry,
   `failOnFlakyTests`, and gives the local stack 5 minutes to build and start (2 locally). D857's `ci.yml` has no `schedule`: GitHub runs one only from the
   default branch's copy (`develop`), and the pushes now cover what the nightly did; `develop` has carried that file
   since 2026-12-01, so nothing runs nightly. On a Playwright
   failure the run keeps the HTML report with the failed tests' traces as the artifact
-  `playwright-report-<browser>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
+  `playwright-report-<browser>-<quarter>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
   dropped (rerun the test locally for one). A new file the Rust tests read outside `contracts/` must be added to
   `RUST_EXTERNAL_INPUTS` in `scripts/ci-changes.mjs`; `scripts/test/ci-changes.test.ts` fails if a repo-root path read
   by the Rust tests is missing.

@@ -7,7 +7,7 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { policyId } from '@hana-id/core/policy';
-import { SHARED_WALLET_NO_AUTO_APPROVE } from '@hana-id/console-core';
+import { SHARED_WALLET_NO_AUTO_APPROVE, type SignInScope } from '@hana-id/console-core';
 import { loadEnv } from '@hana-id/env';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type AppCmdDeps, appChangesAnnounce } from '../lib/admin-apps.ts';
@@ -119,6 +119,8 @@ interface Harness {
   files: Map<string, string>;
   chainReads: string[];
   clients: [string, string][] | null;
+  /** The scope as `--login-methods email` reads it: only our email client, no shared login. */
+  signIn: SignInScope | null;
   now: number;
   apiChecks: number;
   ids: ReturnType<typeof testIds>;
@@ -141,12 +143,13 @@ beforeEach(() => {
       ['google', IOS],
       ['apple', 'not-google.example'],
     ],
+    signIn: { clients: [['email', 'email:s1']], allow_shared: false, pending: [] },
     now: NOW,
     apiChecks: 0,
     ids: testIds(),
     run: async (argv, m = sandbox) => {
       const args = parseCli(argv, {
-        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'reason'],
+        strings: ['app', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'login-methods', 'reason'],
         booleans: ['remote', 'yes', 'allow-demo-scope'],
       });
       const deps: AppSettingsDeps = {
@@ -155,6 +158,10 @@ beforeEach(() => {
         scopeClients: async (scopeId) => {
           state.chainReads.push(scopeId);
           return state.clients;
+        },
+        scopeSignIn: async (scopeId) => {
+          state.chainReads.push(scopeId);
+          return state.signIn;
         },
         // Policy files live in WORK, the directory the command was "run" from.
         baseDir: WORK,
@@ -175,7 +182,7 @@ beforeEach(() => {
       await appSettings(m, args.positionals[0] ?? KEY, args, 'local D1 test', deps);
     },
     announce: (changeId) => {
-      const deps: AppCmdDeps = { d1: d1Of(db), scopeOnChain: async () => true, now: () => state.now, log: (l) => state.out.push(l), actor: { id: 'cli:tester' }, ids: state.ids, requireC3Api: async () => undefined };
+      const deps: AppCmdDeps = { d1: d1Of(db), scopeOnChain: async () => ({ clients: [], allow_shared: true, pending: [] }), now: () => state.now, log: (l) => state.out.push(l), actor: { id: 'cli:tester' }, ids: state.ids, requireC3Api: async () => undefined };
       return appChangesAnnounce(sandbox, changeId, 'local D1 test', deps);
     },
   };
@@ -959,6 +966,7 @@ describe('app:settings writes only over the row it read', () => {
         return rows;
       },
       scopeClients: async () => null,
+            scopeSignIn: async () => null,
       readFile: () => JSON.stringify(policy('Wider')),
       baseDir: WORK,
       now: () => h.now,
@@ -1021,6 +1029,7 @@ describe('app:settings --auto-approve path', () => {
     const deps: AppSettingsDeps = {
       d1: d1Of(h.db),
       scopeClients: async () => null,
+            scopeSignIn: async () => null,
       readFile: readPolicyFile,
       baseDir: dir,
       now: () => NOW,

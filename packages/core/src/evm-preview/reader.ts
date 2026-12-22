@@ -28,6 +28,11 @@
 //
 // Written by hand (no compiler), assembled below with labels checked; the anvil lane runs it on a real EVM.
 //
+// The slot number (SLOTNUM, EIP-7843) is one more query, not a header word: on a chain without the opcode a program that
+// had it would fail whole. The engine places SLOT_READER_CODE (a contract that answers SLOTNUM) at a random address of
+// its own, and the reader calls it as it calls a token: where the opcode is missing, only that query fails. Asked only on
+// a chain marked `slotNumbers` (limits.ts): every other request is the same without it.
+//
 // On an Arbitrum chain (limits.ts `ChainFamily`) a second program, ARBITRUM_READER_CODE: the same queries, the same 10
 // header words, but three of them read otherwise, because Nitro defines them otherwise (`NUMBER` is the L1 block
 // number; `BLOCKHASH` reads an L1 table; `BLOBBASEFEE` fails the whole call):
@@ -46,7 +51,7 @@ type Item = string | { readonly push: bigint; readonly bytes: number } | { reado
 const OPCODES: Readonly<Record<string, number>> = {
   ADD: 0x01, SUB: 0x03, GT: 0x11, EQ: 0x14, ISZERO: 0x15, AND: 0x16, SHL: 0x1b,
   BALANCE: 0x31, CALLDATALOAD: 0x35, CALLDATASIZE: 0x36, RETURNDATASIZE: 0x3d,
-  BLOCKHASH: 0x40, COINBASE: 0x41, TIMESTAMP: 0x42, NUMBER: 0x43, PREVRANDAO: 0x44, GASLIMIT: 0x45, CHAINID: 0x46, BASEFEE: 0x48, BLOBBASEFEE: 0x4a,
+  BLOCKHASH: 0x40, COINBASE: 0x41, TIMESTAMP: 0x42, NUMBER: 0x43, PREVRANDAO: 0x44, GASLIMIT: 0x45, CHAINID: 0x46, BASEFEE: 0x48, BLOBBASEFEE: 0x4a, SLOTNUM: 0x4b,
   POP: 0x50, MLOAD: 0x51, MSTORE: 0x52, JUMP: 0x56, JUMPI: 0x57, JUMPDEST: 0x5b,
   DUP1: 0x80, DUP2: 0x81, DUP3: 0x82, DUP5: 0x84, SWAP1: 0x90,
   RETURN: 0xf3, STATICCALL: 0xfa, REVERT: 0xfd,
@@ -188,6 +193,9 @@ const READER_BY_FAMILY: Readonly<Record<ChainFamily, string>> = Object.freeze({ 
 /** The reader's code for a chain of `family`. */
 export const readerCode = (family: ChainFamily): string => READER_BY_FAMILY[family];
 
+/** The contract the `slot` query calls: answers SLOTNUM as one word, whatever it is sent (9 bytes, `0x` hex). */
+export const SLOT_READER_CODE: string = toHex0x(assemble(['SLOTNUM', p(0), 'MSTORE', p(0x20), p(0), 'RETURN']));
+
 /** Words before the queries' answers. */
 export const READER_HEADER_WORDS = 10;
 /** Calldata words per query, and output words per query. */
@@ -202,7 +210,8 @@ export const ANSWER_WORDS = 4;
  *   - `permit2`: Permit2's `allowance(user, token, spender)` (amount, expiration, nonce);
  *   - `owner` (D976 phase 4): an ERC-721 collection's `ownerOf(id)` (no user argument);
  *   - `held` (phase 4): an ERC-1155 collection's `balanceOf(user, id)`;
- *   - `item_approval` (phase 4): an ERC-721 collection's `getApproved(id)` (no user argument).
+ *   - `item_approval` (phase 4): an ERC-721 collection's `getApproved(id)` (no user argument);
+ *   - `slot`: SLOTNUM, as the engine's own contract at `reader` reads it (SLOT_READER_CODE; not about the user).
  * An item id is a whole 256-bit word, chosen by a log (it only says WHICH item to read).
  */
 export type ReadQuery =
@@ -212,7 +221,8 @@ export type ReadQuery =
   | { readonly kind: 'permit2'; readonly token: string; readonly spender: string }
   | { readonly kind: 'owner'; readonly collection: string; readonly id: bigint }
   | { readonly kind: 'held'; readonly collection: string; readonly id: bigint }
-  | { readonly kind: 'item_approval'; readonly collection: string; readonly id: bigint };
+  | { readonly kind: 'item_approval'; readonly collection: string; readonly id: bigint }
+  | { readonly kind: 'slot'; readonly reader: string };
 
 const UINT256 = 1n << 256n;
 const word = (a: string) => a.slice(2).toLowerCase().padStart(64, '0');
@@ -243,6 +253,8 @@ function callOf(q: ReadQuery, user: string): { contract: string; selector: strin
       return { contract: q.collection, selector: '00fdd58e', args: [word(user), idWord(q.id)], answerBytes: 32 }; // balanceOf(address,uint256)
     case 'item_approval':
       return { contract: q.collection, selector: '081812fc', args: [idWord(q.id)], answerBytes: 32 }; // getApproved(uint256)
+    case 'slot':
+      return { contract: q.reader, selector: '00000000', args: [], answerBytes: 32 }; // no function: the code reads no calldata
   }
 }
 

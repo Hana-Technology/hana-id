@@ -11493,7 +11493,7 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
 - **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
   (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
   into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
-  `.secrets/<env>/live-smoke/mailbox.json` (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
+  `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, whichever worktree the run is from (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
   you can write to; refused otherwise) and the sender from `envs/<env>.json` `emailIssuer.from`. Then:
   - checks the test calls page is on its loopback origin and clicks Sign in;
   - checks the sign-in window is on the manifest's `authOrigin`, then types the inbox address;

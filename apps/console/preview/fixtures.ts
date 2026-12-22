@@ -332,9 +332,25 @@ export function members(now: number): MembersAnswer {
 /**
  * The scope page's answer. `other-member`: the signed-in owner (Aiko) isn't an on-chain owner, Dmitri (an owner here)
  * is. `near`: only a NEAR account is (D954: a scope moved in from before the console, like sandbox-dev's legacy ones).
- * `mine`: one change waiting and one unlocked, ready for Execute (D955's screenshots).
+ * `email-only`: our email client and no Google. `mine`: one change waiting and one unlocked, ready for Execute (D955's screenshots).
  */
-export function scope(now: number, who: 'mine' | 'other-member' | 'near' = 'mine') {
+export function scope(now: number, who: 'mine' | 'other-member' | 'near' | 'email-only' = 'mine') {
+  if (who === 'email-only') {
+    return {
+      scope: {
+        id: 'slumenlive',
+        actionNonce: 1,
+        allowShared: false,
+        clients: [{ provider: 'email', aud: 'email:slumenlive' }],
+        owners: [{ kind: 'member', userId: 'usr_Ak3Pz8Qw2n', email: 'aiko.tanaka@examplelabs.example', orgOwner: true }],
+        pending: [],
+      },
+      drift: { hasDrift: false, missingOnChain: [], notOrgOwners: [], unknownOnChain: 0 },
+      youAreOnChainOwner: true,
+      emailOnly: true,
+      now,
+    };
+  }
   if (who === 'near') {
     return {
       scope: {

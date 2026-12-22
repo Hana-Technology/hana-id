@@ -60,7 +60,10 @@ the page.
   request already waiting. When the second approval was declined or its window closed while it was on show, the slot
   shows the same step, and Continue sends only the second request, from the click: the message isn't signed again. Any
   other stamp whose approval waits on the launcher shows "Your approval is ready. Continue opens it in the Journear
-  Passport window." with the same button. Copy: the blurb "Two approvals: sign a message, then send it. The contract
+  Passport window." with the same button. While a slot shows Continue for a waiting approval, the page's notice doesn't
+  repeat the launcher's hint ("Click “…” on the Journear Passport button…", still shown for a launcher no slot speaks
+  for, a blocked sign-in window): coming in above the passport, it moved every slot down as Continue appeared, and a
+  click in that moment could miss it (seen on Linux WebKit, 2026-12-22). Copy: the blurb "Two approvals: sign a message, then send it. The contract
   checks it on chain.", the stages "Approval 1 of 2: sign the message…" and "Approval 2 of 2: send it to the contract…".
 - **Which stamps are open** is computed on the page from the chain (`src/view.ts`), but the contract decides: its
   refusals (`ERR_NO_ARRIVAL`, `ERR_ALREADY`, `ERR_NOT_SPONSORED`, `ERR_NOT_OWN_FARE`, `ERR_BAD_PROOF`, `ERR_NOT_IMPLICIT`,

@@ -10,12 +10,14 @@
 // `token_has_pii`) as login tokens are (D271, D274), on both paths (the endpoint and ConsoleRpc.ownerAction): an
 // owner's email or Workspace domain is never relayed.
 import { EMAIL_PROVIDER, verifyEmailToken } from './email-token.ts';
-import { AUTHENTICATED_OWNER_METHODS, clientProofNonce, ownerActionNonce } from '@hana-id/console-core';
+import { AUTHENTICATED_OWNER_METHODS, SIGN_IN_NO_GOOGLE_YET, clientProofNonce, ownerActionNonce, signInMethodsOf } from '@hana-id/console-core';
+import { GOOGLE_PROVIDER } from '@hana-id/jwks';
 import { verifyIdToken } from '@hana-id/oidc';
 import { hex } from './bytes.ts';
 import { disallowedClaim } from './claims.ts';
 import type { Env } from './env.ts';
 import { logStaleJwks } from './log.ts';
+import { addGoogleOn } from './login-methods.ts';
 import type { ContractCall } from './near/tx.ts';
 import { getConfig, getScope, isSharedOrPending } from './views.ts';
 
@@ -37,6 +39,12 @@ export interface PrecheckOptions {
    * applies on every path, this one included (D274).
    */
   console?: boolean;
+}
+
+/** An app on the scope (not deleted) offers email alone: nothing there may let Google in yet, whatever the others offer. */
+async function hasEmailOnlyApp(env: Env, scopeId: string): Promise<boolean> {
+  const { results } = await env.DB.prepare('SELECT login_methods FROM apps WHERE scope_id = ?1 AND deleted_at IS NULL').bind(scopeId).all<{ login_methods: string }>();
+  return results.some((r) => signInMethodsOf(r.login_methods) === 'email');
 }
 
 /** `token_has_pii` for a verified token with a claim outside the allow-list, else null (D274). */
@@ -119,6 +127,7 @@ export async function precheckOwnerAction(env: Env, call: ContractCall, now: num
       const change = args.change as { AddClient?: { provider: string; aud: string }; SetAllowShared?: { allow: boolean } };
       if (change.SetAllowShared && scope.allow_shared) return no(409, 'shared_login_enabled', 'Shared login is already enabled for this scope');
       const add = change.AddClient;
+      if ((change.SetAllowShared || add?.provider === GOOGLE_PROVIDER) && !addGoogleOn(env) && (await hasEmailOnlyApp(env, scopeId))) return no(409, 'google_not_available', SIGN_IN_NO_GOOGLE_YET);
       if (add?.provider === EMAIL_PROVIDER) {
         // The scope's email client (D447): the issuer's JWS JSON proof, checked against the published keys and the on-chain signer policy.
         const proof = await verifyEmailToken(env, args.client_proof as string, now, 0);

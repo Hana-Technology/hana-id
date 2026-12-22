@@ -24,13 +24,15 @@ export function oidcOwners(scope: ScopeView): [string, string][] {
 /**
  * createApp and assignScopeOrg (spec "Apps, scopes"): the scope must exist on chain and every `Owner::Oidc` of it must
  * be the Google sub of an owner of the org (`orgOwnerSubs`, from StaffRpc.listMembers). Otherwise `scope_conflict`.
+ * Answers the scope as read.
  */
-export async function requireOwnersInOrg(env: Env, scopeId: string, orgOwnerSubs: readonly string[]): Promise<void> {
+export async function requireOwnersInOrg(env: Env, scopeId: string, orgOwnerSubs: readonly string[]): Promise<ScopeView> {
   const scope = await scopeOnChain(env, scopeId);
   if (!scope) refuse('scope_conflict', `Scope ${scopeId} is not registered on ${env.SIGNER_ACCOUNT}`);
   const subs = new Set(orgOwnerSubs);
   const strangers = oidcOwners(scope!).filter(([provider, sub]) => provider !== 'google' || !subs.has(sub));
   if (strangers.length) refuse('scope_conflict', `The scope has ${strangers.length} on-chain OIDC owner(s) who are not owners of this org`);
+  return scope!;
 }
 
 /** The scope's Google client ids on chain (what `googleWebClientId` may name). */

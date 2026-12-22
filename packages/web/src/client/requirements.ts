@@ -36,12 +36,12 @@ export function partnerPageIssues(win: Window): PartnerIssue[] {
   if (g?.accounts?.id !== undefined || gsiScript) {
     issues.push({
       code: 'google_identity_services',
-      message: 'Google Identity Services is loaded on this page. Journear Passport signs in through its own window; GIS on the partner page is unsupported.',
+      message: 'This page loads another sign-in script (accounts.google.com/gsi). It isn’t supported next to Journear Passport, which signs in through its own window.',
     });
   }
   const ua = win.navigator?.userAgent ?? '';
   if (isInAppWebView(ua)) {
-    issues.push({ code: 'in_app_webview', message: 'This looks like an in-app browser. Google refuses sign-in there (disallowed_useragent); open the page in the system browser.' });
+    issues.push({ code: 'in_app_webview', message: 'This looks like an in-app browser. Sign-in may not work here. Open the page in the system browser.' });
   }
   return issues;
 }

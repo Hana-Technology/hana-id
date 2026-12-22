@@ -49,11 +49,14 @@ describe('the admin config', () => {
   it('SCOPE_REGISTRATION: sandbox-dev\'s council signs, both votes in one command; the Worker reads exactly that back', () => {
     const m = loadEnv('sandbox-dev');
     const v = scopeRegistrationVar(m);
-    expect(v).toEqual({ ownerKind: 'sputnik', owner: m.owner, councilMembers: m.council!.members, devCouncilKeys: true, sharedClientIds: m.sharedGoogleClientIds });
+    expect(v).toEqual({ ownerKind: 'sputnik', owner: m.owner, councilMembers: m.council!.members, devCouncilKeys: true, sharedClientIds: m.sharedGoogleClientIds, emailLogin: true });
     expect(scopeRegistrationOf(JSON.stringify(v))).toEqual(v);
+    // An env without our email issuer, or a Worker still on the var from before: no email-only scope.
+    expect(scopeRegistrationVar({ ...m, emailIssuer: undefined } as Manifest).emailLogin).toBe(false);
+    expect(scopeRegistrationOf(JSON.stringify({ ...v, emailLogin: undefined }))!.emailLogin).toBe(false);
     // A non-dev env never claims one-command votes; an account owner has no council.
     expect(scopeRegistrationVar({ ...m, name: 'staging' } as Manifest).devCouncilKeys).toBe(false);
-    expect(scopeRegistrationOf(JSON.stringify(scopeRegistrationVar(TEST_MANIFEST)))).toEqual({ ownerKind: 'account', owner: 'owner.test.near', councilMembers: [], devCouncilKeys: false, sharedClientIds: [] });
+    expect(scopeRegistrationOf(JSON.stringify(scopeRegistrationVar(TEST_MANIFEST)))).toEqual({ ownerKind: 'account', owner: 'owner.test.near', councilMembers: [], devCouncilKeys: false, sharedClientIds: [], emailLogin: false });
     // Anything that isn't a plain account or client id (it would land in a shell command) makes the whole var unusable.
     for (const bad of [{ ...v, councilMembers: ['a.testnet; echo x'] }, { ...v, sharedClientIds: ['x y'] }, { ...v, ownerKind: 'dao' }, { ...v, councilMembers: [m.council!.members[0]] }]) expect(scopeRegistrationOf(JSON.stringify(bad))).toBeNull();
     expect(scopeRegistrationOf(undefined)).toBeNull();
@@ -101,7 +104,7 @@ describe('the admin config', () => {
         OWNER_GRANT_DELAY_MS: '60000',
         NEAR_NETWORK: 'testnet',
         WATCHDOG_URL: TEST_WATCHDOG_URL,
-        SCOPE_REGISTRATION: JSON.stringify({ ownerKind: 'account', owner: 'owner.test.near', councilMembers: [], devCouncilKeys: false, sharedClientIds: [] }),
+        SCOPE_REGISTRATION: JSON.stringify({ ownerKind: 'account', owner: 'owner.test.near', councilMembers: [], devCouncilKeys: false, sharedClientIds: [], emailLogin: false }),
       },
       services: [
         { binding: 'API', service: 'hana-id-api-test', entrypoint: 'AdminRpc' },

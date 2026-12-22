@@ -27,7 +27,13 @@ import {
   type AppDetail,
   type OwnerActionBody,
   SHARED_WALLET_NO_AUTO_APPROVE,
+  SIGN_IN_METHODS,
+  SIGN_IN_NO_GOOGLE_YET,
+  type SignInMethods,
   STEP_UP_KINDS,
+  addGoogleProblem,
+  type GoogleRemoval,
+  googleRemovalWarning,
   appIdInput,
   b64url,
   guardedChangeIdInput,
@@ -80,7 +86,7 @@ import type { RequestInfo } from './links.ts';
 import { log } from './log.ts';
 import { setMember, setOrgPolicy } from './members.ts';
 import { NearUnavailable, type ScopeView, oidcOwners, viewScope } from './near.ts';
-import { type OwnerSet, decodeChange, orgOwnerSet, scopeOfOrg } from './scopes.ts';
+import { type OwnerSet, decodeChange, orgOwnerSet, scopeOfOrg, scopeSignInOf } from './scopes.ts';
 import { type Session } from './sessions.ts';
 import { lit, ownerNow } from './sql.ts';
 import { validatePolicy } from './policy.ts';
@@ -127,8 +133,8 @@ const params = {
       googleWebClientId: z.string().min(1).max(255).nullable().optional(),
       /** D411: when Hana asks users to share their email with the app. */
       identityEmail: z.enum(['off', 'on_request', 'at_login']).optional(),
-      /** Batch 9 (D444): turn email login on for this app (`google,email`). Turning it off is `/off`, immediate. */
-      loginMethods: z.enum(['google', 'google,email']).optional(),
+      /** The app's ways to sign in (console-core sign-in-methods.ts has the rules). Turning email off is `/off`, immediate. */
+      loginMethods: z.enum(SIGN_IN_METHODS).optional(),
     })
     .strict(),
   owner_action: z
@@ -379,7 +385,12 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
       const changes: Record<string, unknown> = {};
       for (const k of ['persistence', 'sessionTtlMs', 'idleTtlMs', 'googleWebClientId', 'identityEmail', 'loginMethods'] as const) if (p[k] !== undefined) changes[k] = p[k];
       if (Object.keys(changes).length === 0) no('bad_request', 'Nothing to change');
-      if (changes.loginMethods === 'google,email' && !env.ISSUER) no('bad_request', 'Email login isn’t offered in this environment');
+      if (p.loginMethods !== undefined && p.loginMethods !== 'google' && !env.ISSUER) no('bad_request', 'Email login isn’t offered in this environment');
+      if (p.loginMethods !== undefined) {
+        // What the app alone shows; the API checks every rule again, with the scope's other apps and the chain.
+        const problem = addGoogleProblem(app.settings.loginMethods ?? 'google', p.loginMethods as SignInMethods, app.settings.canAddGoogle === true);
+        if (problem) no('conflict', problem);
+      }
       const ttl = (changes.sessionTtlMs as number | undefined) ?? app.settings.sessionTtlMs;
       const idle = (changes.idleTtlMs as number | undefined) ?? app.settings.idleTtlMs;
       // D1008: the env's limit as the API gives it (an API before that build: 23 h 50 min), checked when the length
@@ -507,6 +518,12 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
   }
 }
 
+/** Before the sign-in: Google can't be let into wallet settings with an email-only app, until the env allows it (the API refuses it too). */
+async function refuseGoogleForEmailOnly(env: Env, c: OrgCaller, ctx: RpcCtx, scopeId: string): Promise<void> {
+  const r = await scopeSignInOf(env, ctx, c.orgId, scopeId);
+  if (r && !r.canAddGoogle) no('conflict', SIGN_IN_NO_GOOGLE_YET);
+}
+
 /** The pending changes' and owner-action views share scopes.ts; here the owner action itself. */
 async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<(typeof params)['owner_action']>, now: number): Promise<Built> {
   if (!(await scopeOfOrg(env, ctx, c.orgId, p.scopeId))) return no('not_found', 'No such wallet settings in this organisation');
@@ -515,6 +532,9 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
     no('not_owner', 'The wallet settings page lists who can do this; if none of them is an owner of your organisation, contact Journear.');
   }
   const owners: OwnerSet = await orgOwnerSet(env, c.orgId, now);
+  if (p.change?.kind === 'SetAllowShared' || p.change?.kind === 'AddClient') await refuseGoogleForEmailOnly(env, c, ctx, p.scopeId);
+  /** What the owner must read before a Google sign-in goes; it never blocks. */
+  const removalWarning = async (removed: GoogleRemoval) => googleRemovalWarning(p.scopeId, scope, removed, (await scopeSignInOf(env, ctx, c.orgId, p.scopeId))?.activeApps ?? null);
   const args: Record<string, unknown> = { scope_id: p.scopeId };
   let decoded: Record<string, unknown> = {};
   switch (p.method) {
@@ -577,13 +597,13 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
       if (scope.clients.length <= 1 && !scope.allow_shared) no('conflict', 'The last client can’t be removed while shared login is off');
       args.provider = provider;
       args.aud = aud;
-      decoded = { method: p.method, provider, aud, immediate: true };
+      decoded = { method: p.method, provider, aud, immediate: true, ...(provider === 'google' ? { googleRemovalWarning: await removalWarning({ client: aud }) } : {}) };
       break;
     }
     case 'disable_shared_login': {
       if (!scope.allow_shared) no('conflict', 'Shared login is already off');
       if (scope.clients.length === 0) no('conflict', 'Shared login must stay on while there is no Google client of your own');
-      decoded = { method: p.method, immediate: true };
+      decoded = { method: p.method, immediate: true, googleRemovalWarning: await removalWarning('shared_login') };
       break;
     }
   }

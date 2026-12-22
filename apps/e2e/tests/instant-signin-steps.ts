@@ -7,7 +7,8 @@ import { QUIET_SIGNIN_SDK_MIN, sdkAtLeast, shortWalletAddress } from '@hana-id/c
 import { VERSION } from '@hana-id/web';
 import { routeStubs } from '../src/browser-routes.ts';
 import { GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
-import { API_URL } from '../src/stack.ts';
+import { API_URL, VAULT_ORIGIN } from '../src/stack.ts';
+import { PIN_READ_TIMEOUT_MS, STANDING_GRACE_MS } from '../../../packages/web/src/vault/login.ts';
 import { type App, LOGIN_ENDPOINT, type PartnerOptions, clickAction, closeOf, expect, launcher, okValue, openPartner, runAction, vaultFrame, waitPersisted, walletDirectory } from './fixtures.ts';
 
 export type Chain = 'stellar' | 'evm' | 'near';
@@ -135,6 +136,62 @@ export async function delay(page: Page, url: RegExp, ms: number, answer?: { stat
   };
   await page.route(url, handler);
   return () => page.unroute(url, handler);
+}
+
+/** How long a patient vault (below) waits instead: longer than any of these tests lets a sign-in take. */
+const PATIENT_MS = 60_000;
+
+/**
+ * Before the page loads: its vault frame waits PATIENT_MS where the product stops after PIN_READ_TIMEOUT_MS (this
+ * browser's own store) or STANDING_GRACE_MS (the two NEAR providers' answers). When a limit runs out the vault waits for
+ * google-match, which is right and safe, so on a starved machine a test that says "this sign-in goes ahead" would be
+ * measuring the machine. With this, what decides is what the store and the providers say, however late. Nothing else
+ * changes: the order of events is still the product's, and the limits themselves are the unit tests' (packages/web
+ * test/vault/member-ahead.test.ts and match-not-awaited.test.ts). A timer is known by its length only, so the vault's
+ * other waits of exactly these lengths (retries after a failure, a closed window's grace) are longer here too: not for
+ * a test that needs one of those.
+ */
+export async function patientVault(page: Page): Promise<void> {
+  await page.addInitScript(
+    ([origin, limits, patient]) => {
+      if (location.origin !== origin) return;
+      const real = window.setTimeout.bind(window) as (fn: TimerHandler, ms?: number, ...args: unknown[]) => number;
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => real(fn, ms !== undefined && limits.includes(ms) ? patient : ms, ...args)) as typeof window.setTimeout;
+    },
+    [VAULT_ORIGIN, [PIN_READ_TIMEOUT_MS, STANDING_GRACE_MS] as number[], PATIENT_MS] as const,
+  );
+}
+
+/**
+ * Waits until this browser's store remembers a linked sign-in's word. A sign-in writes it after it is done (login()
+ * never waits for it), after the wallet's record too, so `waitPersisted` does not say it is there.
+ */
+export async function waitWordRemembered(page: Page): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        vaultFrame(page).evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              const open = indexedDB.open('hana-vault');
+              open.onerror = () => resolve(false);
+              open.onsuccess = () => {
+                const db = open.result;
+                const req = db.transaction('records', 'readonly').objectStore('records').getAll();
+                req.onsuccess = () => {
+                  db.close();
+                  resolve(req.result.some((r: { t?: unknown }) => r?.t === 'member-link'));
+                };
+                req.onerror = () => {
+                  db.close();
+                  resolve(false);
+                };
+              };
+            }),
+        ),
+      { message: 'the linked sign-in’s word was not remembered' },
+    )
+    .toBe(true);
 }
 
 // ---- D990: the card in the vault frame ----

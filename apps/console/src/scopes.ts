@@ -6,8 +6,8 @@
 // What a partner sees (D296): on-chain owners that are members of the org by their user id and address (the org's own
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
-import { clientProofNonce, scopeIdInput } from '@hana-id/console-core';
-import type { Actor } from '@hana-id/console-core';
+import { clientProofNonce, emailOnlyScopeProblem, googleRemovalWarning, scopeIdInput } from '@hana-id/console-core';
+import type { Actor, GoogleRemovalWarning, ScopeSignIn } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
 import { NearUnavailable, type ScopeView, viewScope } from './near.ts';
@@ -25,6 +25,19 @@ export async function scopeOfOrg(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   const r = await env.API.listApps({ ...ctx, orgId });
   return r.ok && r.apps.some((a) => a.scopeId === scopeId);
 }
+
+/** The API's word on signing in on the org's scope; null when it doesn't answer (an API before this method, or down). */
+export async function scopeSignInOf(env: Env, ctx: RpcCtx, orgId: string, scopeId: string): Promise<ScopeSignIn | null> {
+  const r = await env.API.scopeSignIn({ ...ctx, orgId, scopeId }).catch(() => null);
+  return r?.ok ? r : null;
+}
+
+/**
+ * Whether the scope is email only for its partner: the contract takes no Google sign-in for it and its apps offer email
+ * alone. An app that still offers Google on such a scope (its Google client removed, say) needs the Google controls to
+ * put one back, so it isn't; nor is it while the API doesn't say.
+ */
+const emailOnlyScope = (s: ScopeView, signIn: ScopeSignIn | null): boolean => emailOnlyScopeProblem(s.id, s) === null && signIn !== null && signIn.methods.every((m) => m === 'email');
 
 export interface OwnerSet {
   /** The Google subs of the org's usable owners now (not disabled, role or matured grant), for a SetOwners. */
@@ -76,7 +89,10 @@ export interface ScopeAnswer {
     id: string;
     actionNonce: number;
     allowShared: boolean;
-    clients: { provider: string; aud: string }[];
+    /** `googleRemovalWarning`, on Google clients only: what to warn before this one is removed, or null for none. */
+    clients: { provider: string; aud: string; googleRemovalWarning?: GoogleRemovalWarning | null }[];
+    /** The same before shared login is turned off (null while it is off). */
+    sharedLoginRemovalWarning: GoogleRemovalWarning | null;
     owners: DecodedOwner[];
     pending: { id: number; change: Record<string, unknown>; unlockAt: number; executable: boolean }[];
   };
@@ -84,11 +100,16 @@ export interface ScopeAnswer {
   drift: { hasDrift: boolean; missingOnChain: { userId: string; email: string }[]; notOrgOwners: { userId: string; email: string }[]; unknownOnChain: number };
   /** Whether the signed-in member is an on-chain owner (owner actions need it). */
   youAreOnChainOwner: boolean;
+  /** Email is the only way to sign in here (`emailOnlyScope`): the page then shows nothing about Google. */
+  emailOnly: boolean;
+  /** The API didn't say how users sign in: the page says so, and offers only what stops a way to sign in. */
+  signInUnread: boolean;
   /** The Worker's clock when it judged `executable` (the page measures its own clock against it, D701). */
   now: number;
 }
 
-export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number): ScopeAnswer {
+export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number, signIn: ScopeSignIn | null): ScopeAnswer {
+  const apps = signIn?.activeApps ?? null;
   const decoded = s.owners.map((o) => decodeOwner(o, owners));
   const onChainSubs = new Set(s.owners.flatMap((o) => ('Oidc' in o && o.Oidc.provider === 'google' ? [o.Oidc.sub] : [])));
   const missingOnChain = owners.subs.filter((sub) => !onChainSubs.has(sub)).map((sub) => ({ userId: owners.members.get(sub)!.userId, email: owners.members.get(sub)!.email }));
@@ -99,12 +120,15 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
       id: s.id,
       actionNonce: s.action_nonce,
       allowShared: s.allow_shared,
-      clients: s.clients.map(([provider, aud]) => ({ provider, aud })),
+      clients: s.clients.map(([provider, aud]) => ({ provider, aud, ...(provider === 'google' ? { googleRemovalWarning: googleRemovalWarning(s.id, s, { client: aud }, apps) } : {}) })),
+      sharedLoginRemovalWarning: s.allow_shared ? googleRemovalWarning(s.id, s, 'shared_login', apps) : null,
       owners: decoded,
       pending: s.pending.map((p) => ({ id: p.id, change: decodeChange(p.change, owners), unlockAt: p.unlock_at_ms, executable: p.unlock_at_ms <= now })),
     },
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
+    emailOnly: emailOnlyScope(s, signIn),
+    signInUnread: signIn === null,
     now,
   };
 }
@@ -121,7 +145,8 @@ export async function scopeRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   }
   if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
   const now = Date.now();
-  return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now));
+  const [owners, signIn] = await Promise.all([orgOwnerSet(env, orgId, now), scopeSignInOf(env, ctx, orgId, scopeId)]);
+  return json(200, scopeAnswer(s, owners, mySub, now, signIn));
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/gu, (c) => `&#${c.charCodeAt(0)};`);

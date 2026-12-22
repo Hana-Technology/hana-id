@@ -50,8 +50,8 @@ describe('createHana', () => {
     createHana({ publishableKey: PK, environment: 'sandbox-dev' }).destroy();
     createHana({ publishableKey: PK, environment: 'sandbox-dev' }).destroy();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]?.[0])).toContain('Google Identity Services');
-    expect(String(warn.mock.calls[0]?.[0])).toMatch(/^\[Journear Passport\] Google Identity Services is loaded on this page. Journear Passport signs in through its own window/u);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('accounts.google.com/gsi');
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(/^\[Journear Passport\] This page loads another sign-in script \(accounts\.google\.com\/gsi\)\. It isn’t supported next to Journear Passport/u);
   });
 
   it('the package root exports the client API', () => {

@@ -1,7 +1,7 @@
 // Email login in the API (docs/email-login-build-plan.md batch 6, docs/email-login-spec.md "API changes"): email tokens
 // on /v1/sessions and /v1/login, the D137 proof of possession on /v1/sessions, /v1/login's link precheck (D133), the
 // email-login panics as errors, GET /v1/app's sign-in methods, and the link relays with share revocation.
-import { supportIdOf } from '@hana-id/console-core';
+import { SIGN_IN_SAME_METHODS, supportIdOf } from '@hana-id/console-core';
 import { identitySub } from '@hana-id/core/identity';
 import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,9 +13,10 @@ import { sessionStanding } from '../src/session-standing.ts';
 import { clearViewCaches } from '../src/views.ts';
 import { autoLinkNonce, createProofPayload, linkAccountNonce, linkChangeNonce, linkNewNonce, linkedCkdPayload, sessionNonce, sessionNoncePreimage } from '../src/session-crypto.ts';
 import { EMAIL_ISS, type EmailChain, emailAud, emailEnv, emailSigner, emailToken, ikSync, issuer, setLoginMethods, withEmail } from './email-helpers.ts';
-import { MINUTE_WAIT_LIMIT_MS, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
+import { type Chain, MINUTE_WAIT_LIMIT_MS, type SeededApp, appHeaders, bytes, call, chain, google, newSessionKey, seedApp, sessionBody, signSession, uid, minuteHeadroom, startOfMinuteClock } from './helpers.ts';
 import { appKey, hanaHeaders, loginBody, withCombinedCall } from './login-helpers.ts';
 import { panic } from './near-mock.ts';
+import { appRow, consoleRpc, member, newOrg } from './rpc-helpers.ts';
 import { ledger } from './usage-ledger.ts';
 import { RECORD_EMAIL_SQL, syncEmailUsage } from '../src/usage/email-sync.ts';
 
@@ -26,8 +27,8 @@ const newAud = (): string => `${uid()}.apps.googleusercontent.com`;
 const G_SUB = '1234567890';
 
 /** An app with its own Google client and email on (D1 and chain), on a chain that runs the combined call. */
-async function setup(methods = 'google,email') {
-  const app = await seedApp();
+async function setup(methods = 'google,email', seeded?: SeededApp) {
+  const app = seeded ?? (await seedApp());
   const aud = newAud();
   const near = withEmail(withCombinedCall(chain({ [aud]: app.scope })), [app.scope]);
   // create_session for an email token (the chain() mock reads a compact JWT's aud): the email path.
@@ -58,6 +59,36 @@ async function emailUsage(appId: string): Promise<{ email_sessions: number; link
 }
 
 const sessions = (app: { key: string }, req: unknown, bindings: Partial<typeof env> = emailEnv()) => call('/v1/sessions', { headers: appHeaders(app), body: req, env: bindings });
+
+describe('the emergency stop for one of several apps that share a wallet', () => {
+  it('the partner suspends it, though email can’t be turned off for it alone: its sign-ins stop, the other app’s go on; resuming brings it back', async () => {
+    const a = await seedApp();
+    const b = await seedApp({ scope: a.scope });
+    const org = newOrg();
+    await env.DB.prepare('UPDATE scopes SET org_id = ?2 WHERE scope_id = ?1').bind(a.scope, org).run();
+    const { near } = await setup('google,email', a);
+    await setLoginMethods(b.id, 'google,email');
+    const signIn = async (app: SeededApp): Promise<[number, unknown]> => {
+      const res = await sessions(app, await emailSessionBody(app.scope));
+      return [res.status, (await body(res)).code];
+    };
+    const suspend = (suspended: boolean) => consoleRpc().setSuspended({ ...member(), orgId: org, appId: a.id, suspended });
+    expect(await signIn(a)).toEqual([200, undefined]);
+    const other = await appRow(b.id);
+
+    expect(await consoleRpc().turnOff({ ...member(), orgId: org, appId: a.id, what: 'email', expectedVersion: 0 })).toMatchObject({ ok: false, code: 'conflict', error: SIGN_IN_SAME_METHODS });
+    expect(await suspend(true)).toEqual({ ok: true, suspendedBy: 4 });
+    const sent = near.sent.length;
+    expect(await signIn(a)).toEqual([403, 'app_suspended']);
+    expect(near.sent).toHaveLength(sent);
+    expect(await signIn(b)).toEqual([200, undefined]);
+    expect(await appRow(b.id)).toEqual(other);
+
+    expect(await suspend(false)).toEqual({ ok: true, suspendedBy: 0 });
+    expect(await signIn(a)).toEqual([200, undefined]);
+    expect((await appRow(a.id)).login_methods).toBe('google,email');
+  });
+});
 
 describe('POST /v1/sessions: email tokens and the proof of possession (D137)', () => {
   it('an email sign-in’s session must end at least a minute from now and at most 24 hours less a minute (D973): refused 400 outside, nothing relayed; relayed just inside', async () => {
@@ -199,6 +230,50 @@ const login = (app: { key: string }, req: unknown, bindings: Partial<typeof env>
 /** The Support ID of the account rooted at (provider, sub): the identity token's `sub`'s short form (D346). */
 const rootSupportId = (scope: string, provider: string, sub: string): string =>
   supportIdOf(identitySub(Uint8Array.from(atob(env.IDENTITY_SUB_KEY!), (c) => c.charCodeAt(0)), scope, { provider, sub }));
+
+describe('a Google token for an app without Google', () => {
+  const both = async (app: SeededApp, aud: string): Promise<[string, number, unknown][]> => {
+    const out: [string, number, unknown][] = [];
+    for (const [path, req] of [
+      ['/v1/sessions', await sessionBody(app.scope, aud)],
+      ['/v1/login', await loginBody(app.scope, aud)],
+    ] as const) {
+      const res = await call(path, { headers: path === '/v1/login' ? hanaHeaders(app) : appHeaders(app), body: req, env: emailEnv() });
+      out.push([path, res.status, (await body(res)).code]);
+    }
+    return out;
+  };
+
+  it('is refused on /v1/sessions and /v1/login, though its scope takes Google on chain; nothing is relayed', async () => {
+    const { app, aud, near } = await setup('email');
+    expect(await both(app, aud)).toEqual([
+      ['/v1/sessions', 403, 'login_method_disabled'],
+      ['/v1/login', 403, 'login_method_disabled'],
+    ]);
+    expect(near.sent).toHaveLength(0);
+    // Its email sign-in is unchanged.
+    expect((await sessions(app, await emailSessionBody(app.scope))).status).toBe(200);
+  });
+
+  it('an app with Google is unchanged, with email or a passkey beside it or not', async () => {
+    for (const methods of ['google', 'google,email', 'google,passkey', 'google,email,passkey']) {
+      const { app, aud } = await setup(methods);
+      expect(await both(app, aud), methods).toEqual([
+        ['/v1/sessions', 200, undefined],
+        ['/v1/login', 200, undefined],
+      ]);
+    }
+  });
+
+  it('an app with Google whose Google client is not on chain fails as before, not as an app without Google', async () => {
+    const { app, near } = await setup();
+    expect(await both(app, newAud())).toEqual([
+      ['/v1/sessions', 403, 'unregistered_client'],
+      ['/v1/login', 403, 'unregistered_client'],
+    ]);
+    expect(near.sent).toHaveLength(0);
+  });
+});
 
 describe('POST /v1/login with a link (D133)', () => {
   /** Case A: the email identity E has a wallet, the Google identity G none: G joins E's account at once. */
@@ -397,6 +472,41 @@ describe('GET /v1/app: the sign-in methods', () => {
   it('email only, with its client: google null', async () => {
     const { app } = await setup('email');
     expect(await body(await get(app))).toMatchObject({ google: null, loginMethods: ['email'], email: { aud: emailAud(app.scope) } });
+  });
+
+  it('an app that lists Google but lost its Google client is refused, never answered as email only', async () => {
+    // The wallet page takes `google: null` as "this app has no Google", so each way to lose the client must be an error.
+    const lost: [string, (app: SeededApp, near: Chain) => Promise<void>][] = [
+      ['no Google client in the scope, shared login off', async () => undefined],
+      [
+        'shared login on, but the contract has no shared client',
+        async (app, near) => {
+          near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients: [['email', emailAud(app.scope)]], pending: [], action_nonce: 0, allow_shared: true });
+        },
+      ],
+      ['its own web client no longer in the scope', async (app) => void (await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(newAud(), app.id).run())],
+    ];
+    for (const [name, lose] of lost) {
+      const app = await seedApp();
+      const near = withEmail(chain({}), [app.scope]);
+      await setLoginMethods(app.id, 'google,email');
+      await lose(app, near);
+      clearViewCaches();
+      const res = await get(app);
+      const answer = await body(res);
+      expect([res.status, answer.code], name).toEqual([409, 'no_google_client']);
+      expect(answer, name).not.toHaveProperty('loginMethods');
+      // The same scope serves an app that lists email alone: that one chose to have no Google.
+      await setLoginMethods(app.id, 'email');
+      expect(await body(await get(app)), name).toMatchObject({ google: null, loginMethods: ['email'] });
+    }
+  });
+
+  it('email only on a scope that still has a Google client: google null, the client not named', async () => {
+    const { app, aud } = await setup('email');
+    const res = await get(app);
+    expect(JSON.stringify(await body(res.clone()))).not.toContain(aud);
+    expect(await body(res)).toMatchObject({ google: null, loginMethods: ['email'] });
   });
 
   it('D1 refuses an unknown method', async () => {

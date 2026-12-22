@@ -288,7 +288,7 @@ origin, removing the policy, turning raw signing off, suspending, revoking a key
 
 ## 2. Install
 
-The packages are not on a registry yet (`@hana-id/*` is the reserved scope). Journear sends you the four tarballs of one
+Only an empty `0.0.0` of each package, with no code, is on npm (`@hana-id/*` is the reserved scope). Journear sends you the four tarballs of one
 release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then install them together with npm, pnpm
 or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
 

@@ -283,7 +283,7 @@ const one = (level: PreviewLine['level'], code: PreviewLineCode): PreviewView =>
 export const notTriedView = (): PreviewView => one('warning', 'not_tried');
 
 /** Phase 5: the double-check's view when it has nothing to say (a new object each time, like `one`'s). */
-const silent = (): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
+export const silentView = (): PreviewView => ({ basis: 'estimate', complete: false, rows: [], permissions: [], lines: [] });
 
 /** Whether an allowance of `units` has no practical limit, as the exact card judges it (summary.ts `unlimited`). */
 const noLimit = (units: bigint, decimals: number | null): boolean => units >= PRACTICALLY_UNLIMITED || (decimals !== null && units > PINNED_UNLIMITED_WHOLE * 10n ** BigInt(decimals));
@@ -340,10 +340,10 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
   if (card === null) return NO_PREVIEW;
   // Phase 5: the double-check says nothing while it runs, nor when it couldn't run for a reason of its own.
   const exact = card.kind === 'exact';
-  if (run === 'loading') return exact ? silent() : one('muted', 'loading');
+  if (run === 'loading') return exact ? silentView() : one('muted', 'loading');
   switch (run.kind) {
     case 'unavailable':
-      if (exact) return run.cause === 'transaction' ? one('warning', 'not_tried') : silent();
+      if (exact) return run.cause === 'transaction' ? one('warning', 'not_tried') : silentView();
       return one('muted', 'unavailable');
     case 'disagree':
       return one('warning', 'disagree');
@@ -402,7 +402,7 @@ export function previewView(summary: ApprovalSummary, decoded: DecodedApproval, 
     // A partial run (both providers saw a change it couldn't read: an item's owner, a log it can't attribute) can't
     // vouch for the card either: the amber line, as when a token it nominated can't be read (the security review of
     // PR 455), never silence.
-    if (!moreLeaving && !moreAllowed) return run.kind === 'partial' ? one('warning', 'not_tried') : silent();
+    if (!moreLeaving && !moreAllowed) return run.kind === 'partial' ? one('warning', 'not_tried') : silentView();
     if (moreLeaving) lines.push({ level: 'danger', code: 'more_leaving' });
     if (moreAllowed) lines.push({ level: 'danger', code: 'more_allowed' });
   }

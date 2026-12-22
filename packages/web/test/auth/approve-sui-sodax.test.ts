@@ -9,7 +9,7 @@ import { newRequestId } from '@hana-id/core';
 import { REVIEWED_PROGRAMS, type ReviewedProgramCall, reviewNotePath } from '@hana-id/core/decode';
 import { base64Decode, decodeSuiTransactionData } from '@hana-id/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
+import { MAINNET_DEMO_WHY, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 import BUILT from '../../../core/test/fixtures/sodax-sui-sdk-built.json' with { type: 'json' };
@@ -91,12 +91,13 @@ afterEach(() => {
 });
 
 describe('a Sodax deposit from Sui in the window', () => {
-  it('the bridge, its entry live and the wide ownAddresses: the card, "Move USDC to Base", with the demo banner and Approve', () => {
+  it('the bridge, its entry live and the wide ownAddresses: the card, "Move USDC to Base", the test-key note in the fold, and Approve', () => {
     show(ON, BRIDGE);
     expect(page.state).toBe('request');
     expect(title()).toBe('Move USDC to Base');
     const text = pageText();
-    expect(text).toContain(MAINNET_DEMO_BANNER);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
+    expect(text).not.toMatch(/Real money|\$\d/u);
     // The network the deposit is signed on, and where the USDC arrives, to the user's own EVM address whole.
     expect(text).toContain('NetworkSui mainnet');
     expect(text).toContain(`On BaseToYour account${BUILT.evmUser}`);
@@ -108,11 +109,11 @@ describe('a Sodax deposit from Sui in the window', () => {
     expect(title()).toBe('Swap on Sodax');
   });
 
-  it('no ownAddresses (an older vault): no card, the demo banner, still readable', () => {
+  it('no ownAddresses (an older vault): no card, still readable', () => {
     show(ON, BRIDGE, { ownAddresses: undefined });
     expect(page.state).toBe('request');
     expect(title()).not.toBe('Move USDC to Base');
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
     expect(approve()).not.toBeNull();
   });
 
@@ -136,15 +137,16 @@ describe('a Sodax deposit from Sui in the window', () => {
   const WHOLE = bytesOf('Sui USDC → Base USDC (whole coin)');
   const wholeCoins = decodeSuiTransactionData(WHOLE).inputs.flatMap((i) => (i.kind === 'ImmOrOwnedObject' ? [i.ref] : []));
   const field = (amount = '1000000', coins = wholeCoins) => ({ coins: coins.map((c) => ({ objectId: c.objectId, version: c.version.toString(), digest: c.digest })), amount });
-  it('a whole coin with the vault’s suiWholeCoin: the card, its amount shown, the demo banner, Approve', () => {
+  it('a whole coin with the vault’s suiWholeCoin: the card, its amount shown, Approve', () => {
     show(ON, WHOLE, { suiWholeCoin: field() });
     expect(page.state).toBe('request');
     expect(title()).toBe('Move USDC to Base');
     const text = pageText();
-    // The amount the vault read (1 USDC), sent and received; the demo's limit beside it.
+    // The amount the vault read (1 USDC), sent and received.
     expect(text).toContain('You sendUUSDCReal USDC, checked by Journear−1Program');
     expect(text).toContain('You getUUSDCReal USDC, checked by Journear+1On Base');
-    expect(text).toContain(MAINNET_DEMO_BANNER);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
+    expect(text).not.toMatch(/Real money|\$\d/u);
     expect(approve()).not.toBeNull();
   });
   it.each<[string, Record<string, unknown>]>([

@@ -9,7 +9,7 @@
 // Tech Lead's decision, D810): a request Journear can't explain states its risk in plain words above them instead.
 // Nothing a partner controls decides what is folded.
 import { isDisplaySafeLine } from '@hana-id/core';
-import { type ApprovalSummary, type IdRole, type OwnSpender, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
+import { type ApprovalSummary, type IdRole, type DemoSodaxView, type OwnSpender, type ReviewedProgramCall, type SummaryMovement, type SummaryPart, type SummaryText, type SummaryWarning, displayUnits, isLongId, isRealTokenLine, knownSolanaToken, knownSuiToken, nearDisplay, shortId, summarizeApproval, summaryString, summaryTitle, isHashDecodedMessage, isSolanaSuiHashText, isStellarHashDecodedMessage } from '@hana-id/core/decode';
 import {
   type AbiValue,
   type DecodedApproval,
@@ -1116,12 +1116,11 @@ function suiMessage(d: Dom, decoded: Extract<DecodedApproval, { kind: 'sui_messa
  * everywhere, not only in {App}.", the app named as every sentence of the window names it (bold, its direction
  * isolated, wrapping like any text however long; "this app" when the window shows no name, D970). A test app's keeps
  * its caution in view, in the same box (the security review of PR 232: a request not limited to test money says so in
- * view); with the real-money demo on, the demo's advice. The fact that the signature counts on every network stays,
+ * view); with the real-money demo on, the live app's note. The fact that the signature counts on every network stays,
  * word for word, in the fold (`noNetworkFold`).
  */
 export const MESSAGE_AGREE_NOTE: SummaryText = Object.freeze(['Read all of this. Sign only if you agree. It counts everywhere, not only in ', { kind: 'app' }, '.']) as SummaryText;
 export const MESSAGE_AGREE_TEST_APP_NOTE = 'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Don’t keep real money here.';
-export const MESSAGE_AGREE_DEMO_NOTE = 'Read all of this. Sign only if you agree. This is a test app, but your signature counts with real money too. Keep only small amounts here.';
 /**
  * A message Journear can't read (D884 review): the user can't agree with hex, so the advice is raw signing's, and the
  * box is amber like the line above it that says Journear can't read the message (never calmer than it).
@@ -1147,7 +1146,7 @@ function noNetworkNote(d: Dom, kind: 'message' | 'unreadable' | 'raw', ctx: Appr
   const cls = test ? 'note no-network test-app' : 'note no-network';
   if (kind === 'unreadable') return warnLine(d, cls, test ? UNREADABLE_NO_NETWORK_TEST_APP_NOTE : UNREADABLE_NO_NETWORK_NOTE);
   // D1007 piece 1: a message Journear reads; the network fact is in the fold (noNetworkFold). A live app's names the app.
-  if (kind === 'message') return test ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_TEST_APP_NOTE) : ctx.testApp ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_DEMO_NOTE) : noteLine(d, `${cls} message-agree`, ...summaryNodes(d, MESSAGE_AGREE_NOTE, appName));
+  if (kind === 'message') return test ? noteLine(d, `${cls} message-agree`, MESSAGE_AGREE_TEST_APP_NOTE) : noteLine(d, `${cls} message-agree`, ...summaryNodes(d, MESSAGE_AGREE_NOTE, appName));
   return noteLine(d, cls, test ? RAW_NO_NETWORK_TEST_APP_NOTE : RAW_NO_NETWORK_NOTE);
 }
 
@@ -1723,15 +1722,15 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
     const body = runs.flatMap((r) => {
       const network = r.ms.find((m) => m.network !== undefined)?.network;
       return [
-        ...r.ms.map((m) => movementRow(d, m, movementWho(m, r.label, me, book.number(r.who)))),
+        ...r.ms.map((m) => movementRow(d, m, m.noWho === true ? movementName(m) : movementWho(m, r.label, me, book.number(r.who)))),
         // Piece 6: where it arrives, when it isn't the request's own network ("On Stellar").
         network !== undefined ? d.h('p', { class: 'move-network' }, MOVE_TEXT.on(network)) : null,
-        dir === 'arrive' && arriveSilent ? null : whoRow(r.who, dir, r.label, r.ms[0]),
+        r.ms[0]?.noWho === true || (dir === 'arrive' && arriveSilent) ? null : whoRow(r.who, dir, r.label, r.ms[0]),
       ];
     });
     return [d.h('div', { class: `group ${dir}` }, d.h('h3', { class: 'group-title' }, MOVE_TEXT[dir]), ...body)];
   });
-  book.place(moves.map((m) => ({ role: 'to', full: m.counterparty })));
+  book.place(moves.filter((m) => m.noWho !== true).map((m) => ({ role: 'to', full: m.counterparty })));
   return d.h('section', { class: 'moves', attrs: { 'aria-label': MOVE_TEXT.card } }, ...groups);
 }
 
@@ -1760,7 +1759,7 @@ export interface ApprovalRenderContext extends NearRenderContext {
   readonly address?: string;
   /** The build's accounts of Journear's reviewed NEAR contracts (HanaEnv.nearReviewed): their exact calls read in plain words. */
   readonly reviewedNear?: ReviewedNearAccounts;
-  /** The page's own notices (the test-app note or the mainnet demo's banner, the out-of-policy line): after the request's. */
+  /** The page's own notices (the test-app note, the out-of-policy line): after the request's. */
   readonly notes?: readonly (HTMLElement | null)[];
   /** First in the details (the Support ID). */
   readonly detailsExtra?: readonly (HTMLElement | null)[];
@@ -1818,6 +1817,9 @@ export interface ApprovalRenderContext extends NearRenderContext {
    * checked by Journear)", as a verified contract's does. Absent: as before.
    */
   readonly ownSpender?: OwnSpender;
+  /** The staff mainnet demo's own reading of a Sodax swap or bridge, and the Sodax accounts a permission before one names (core's SummaryContext). */
+  readonly demoSodax?: DemoSodaxView;
+  readonly demoSodaxSpenders?: readonly string[];
 }
 
 /** D1049: the id of the red box's bold first sentence (else its lead), only with `markRed`. */
@@ -2093,6 +2095,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     ...(ctx.nowMs !== undefined ? { nowMs: ctx.nowMs } : {}),
     ...(ctx.reviewedPrograms ? { reviewedPrograms: { own: ctx.reviewedPrograms.own, list: ctx.reviewedPrograms.list, notes: ctx.reviewedPrograms.notes } } : {}),
     ...(ctx.ownSpender ? { ownSpender: ctx.ownSpender } : {}),
+    ...(ctx.demoSodax ? { demoSodax: ctx.demoSodax } : {}),
+    ...(ctx.demoSodaxSpenders ? { demoSodaxSpenders: ctx.demoSodaxSpenders } : {}),
   });
   const k = kindParts(d, decoded, appName, ctx, summary, ctx.nowMs);
   // D896: the app's labels. A match adds the partner's box after every warning box; a request that doesn't meet its
@@ -2128,7 +2132,7 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   book.namedSpender = ctx.namedSpender;
   // D974: what the request moves, exactly, and who to: each counterparty whole in the card, so no box repeats it.
   const moves = summary.movements ?? [];
-  for (const m of moves) book.reserve(m.counterparty);
+  for (const m of moves) if (m.noWho !== true) book.reserve(m.counterparty);
   // The headline's values are the first to get their rows, which come right after the red box (D809: nothing comes
   // between the headline and the red box; D814: a control change's key row comes right under it).
   const headRefs: IdRef[] = [];
@@ -2201,8 +2205,8 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
     headRows,
     ...lines,
     keyFacts.some(Boolean) ? rows(d, keyFacts, 'jp-kv facts summary-facts') : null,
-    // Everything of Journear's, in its own order: the request's facts, then the page's notes (the test-app note, the
-    // mainnet demo's banner, the out-of-policy line: alerts of every source the window has).
+    // Everything of Journear's, in its own order: the request's facts, then the page's notes (the test-app note,
+    // the out-of-policy line: alerts of every source the window has).
     ...journearAfterWarnings(k, ctx),
     // D896: the partner's own description of this exact request, attributed: after everything Journear says, every
     // warning of any source included, and only the folded details below it. Its one place, for every request.

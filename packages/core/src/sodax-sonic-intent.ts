@@ -25,7 +25,7 @@
 // - the source is Sonic (146) and the signing address's own 20 bytes, so a refund comes straight back to the user;
 // - then the shared destination and terms checks of every deposit reader (sodax-deposit.ts checkSwapDestination,
 //   checkSwapTerms): a network the listing has, the user's own wallet there, a listed asset of that network; no named
-//   solver, no intent data at all (no fee, no hook, no delivery data, no array: the fee option is never passed), not
+//   solver, no intent data at all (no hook, no delivery data, no array; with `fees: 'read'`, one partner fee entry), not
 //   partly fillable, a deadline that exists and, unless the caller only shows the receiver, is after now and at most
 //   an hour away.
 import { from0xHex } from './bytes.ts';
@@ -43,6 +43,7 @@ import {
   checkSwapTerms,
   decodeOr,
   reading,
+  swapFeeEntry,
   tokenOf,
   uintOf,
   unknownCall,
@@ -58,7 +59,7 @@ export interface SodaxSonicIntentFacts<H extends SodaxListedAsset = SodaxListedA
   readonly token: string;
   /** The input is S, the coin (`0x0`), sent as the transaction's value. */
   readonly native: boolean;
-  /** What leaves the user's address, in the input's smallest unit: the intent's input amount (no fee is read). */
+  /** What leaves the user's address, in the input's smallest unit: the intent's input amount, and its fee when one is read. */
   readonly amount: bigint;
   /** The intent's creator, EIP-55: the signing address's own Sodax wallet on Sonic (sodaxSonicRouterWallet). */
   readonly creator: string;
@@ -78,6 +79,8 @@ export interface SodaxSonicIntentOptions<H extends SodaxListedAsset = SodaxListe
   readonly receivers?: SodaxReceivers;
   /** The server-corrected time. */
   readonly nowMs: number;
+  /** `'read'`: the intent may carry exactly one partner fee entry (SodaxSwapFee), taken on top of the input. */
+  readonly fees?: 'read';
 }
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
@@ -106,7 +109,10 @@ export function readSodaxSonicIntent<H extends SodaxListedAsset>(tx: DecodedEvmT
     const asset = native ? hub.native : tokenOf(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}, inputToken);
     const inputAmount = uintOf(items[4]);
     if (inputAmount === 0n) unknownCall('a swap of nothing');
-    if (native ? tx.value !== inputAmount : tx.value !== 0n) unknownCall('a swap sent with the wrong amount of S');
+    const data = from0xHex(bytesOf(items[13]));
+    // The contract pulls the partner fee on top of the input amount.
+    const amount = inputAmount + (options.fees === 'read' && data.length > 0 ? swapFeeEntry(data).amount : 0n);
+    if (native ? tx.value !== amount : tx.value !== 0n) unknownCall('a swap sent with the wrong amount of S');
 
     if (!options.receivers) return unknownCall('a swap whose recipient can’t be checked');
     const receivers = options.receivers;
@@ -118,8 +124,8 @@ export function readSodaxSonicIntent<H extends SodaxListedAsset>(tx: DecodedEvmT
     if (!eq(bytesOf(items[10]), signer)) wrongDestination('a swap that names another source address');
 
     const to = checkSwapDestination(items, options.listing, receivers);
-    // No fee option: any intent data is refused, so the whole input amount is what leaves the user's address.
-    const swap = checkSwapTerms(items, inputAmount, options.nowMs, receivers, to);
-    return { kind: 'swap', asset, token: inputToken, native, amount: inputAmount, creator, maxFee: tx.maxFeeWei, swap };
+    // Without the fee option any intent data is refused, so the input amount is what leaves the user's address.
+    const swap = checkSwapTerms(items, amount, options.nowMs, receivers, to, options.fees);
+    return { kind: 'swap', asset, token: inputToken, native, amount, creator, maxFee: tx.maxFeeWei, swap };
   });
 }

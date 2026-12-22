@@ -281,17 +281,6 @@ describe('the demo (assessMainnetDemo) and its signed-entry gate', () => {
     expect(a).toMatchObject({ ok: false, reason: 'mainnet_demo_over_cap' });
     expect(base.movements.find((m) => m.what === 'deposit')!.usdMicros).toBeLessThan(MAINNET_DEMO.txCapUsdMicros);
   });
-  it('a swap under the 80% floor with live prices on both sides', () => {
-    enable(['sodax-solana-swap']);
-    const book = parseMainnetDemoPrices({ atMs: NOW_MS, assets: { ...fixed.assets, SOL: { source: 'live', usdMicros: '200000000' }, USDC: { source: 'live', usdMicros: '1000000' } } }, NOW_MS);
-    if (!book) throw new Error('book');
-    // 0.02 SOL at $200 is $4; the minimum is 5 USDC: above the floor.
-    expect(assess(SOL_SWAP.bytes, SOL_SWAP.data, book).ok).toBe(true);
-    const cheap = parseMainnetDemoPrices({ atMs: NOW_MS, assets: { ...fixed.assets, SOL: { source: 'live', usdMicros: '300000000' }, USDC: { source: 'live', usdMicros: '950000' } } }, NOW_MS);
-    if (!cheap) throw new Error('book');
-    // $6 in, a minimum worth $4.75: under 80%.
-    expect(assess(SOL_SWAP.bytes, SOL_SWAP.data, cheap)).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
-  });
   it('assessSolana never values the variant on its own; a decoded variant is read again by the full assessment', () => {
     enable(['sodax-solana-swap']);
     const decoded = decode(SOL_SWAP);

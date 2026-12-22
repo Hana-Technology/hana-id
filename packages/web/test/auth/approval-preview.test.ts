@@ -8,13 +8,12 @@
 // the red "more_allowed" line, and the re-check's rule for them.
 import { type ApprovalDigestInput, approvalDigest, evmTxSigningPayload, KNOWN_TOKENS, type KnownTokenList, newRequestId, parseEvmTxRequest, utf8 } from '@hana-id/core';
 import { type ApprovalSummary, type DecodedApproval, decodeApprovalRequest, parseFunctionSignature, summarizeApproval } from '@hana-id/core/decode';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { type CountChange, type ItemChange, type PermissionChange, type PreviewRun, type PreviewSource, previewView } from '@hana-id/core/evm-preview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
 import { dom } from '../../src/auth/dom.ts';
-import { authPageMetaCsp, connectSources, demoBalanceBuild, previewOrigins } from '../../src/auth/pages.ts';
+import { authPageMetaCsp, connectSources, previewOrigins } from '../../src/auth/pages.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
 import { FOLD_VARIANT, PREVIEW_TEXT, previewSlot, splitInflows, splitPermissions } from '../../src/auth/preview/render-preview.ts';
 import { PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, RECHECK_TIMEOUT_MS, recheckVerdict, windowPreview, windowPreviewSource } from '../../src/auth/preview/window-preview.ts';
@@ -250,19 +249,19 @@ describe('switched off (no `evm.preview`: every env today)', () => {
     }
   });
 
-  it('the same CSP as before: `/approve` connects only to the demo balance origins in a dev build, nothing otherwise', () => {
+  it('`/approve` connects nowhere, in a dev build too', () => {
     for (const env of [ENV, { ...ENV, devEnv: false }]) {
       expect(previewOrigins(env)).toEqual([]);
-      expect(connectSources(env, 'approve')).toEqual(demoBalanceBuild(env) ? [...MAINNET_DEMO_BALANCE_ORIGINS] : []);
+      expect(connectSources(env, 'approve')).toEqual([]);
     }
     expect(authPageMetaCsp({ ...ENV, devEnv: false }, 'approve')).not.toContain('connect-src');
   });
 });
 
 describe('switched on: the CSP names exactly the providers', () => {
-  it('both policies’ list: the demo origins (dev builds), then every provider origin, sorted, once', () => {
+  it('both policies’ list: every provider origin, sorted, once', () => {
     expect(previewOrigins(PREVIEW_ENV)).toEqual([RPC_A, RPC_B]);
-    expect(connectSources(PREVIEW_ENV, 'approve')).toEqual([...MAINNET_DEMO_BALANCE_ORIGINS, RPC_A, RPC_B]);
+    expect(connectSources(PREVIEW_ENV, 'approve')).toEqual([RPC_A, RPC_B]);
     expect(connectSources({ ...PREVIEW_ENV, devEnv: false }, 'approve')).toEqual([RPC_A, RPC_B]);
     expect(authPageMetaCsp({ ...PREVIEW_ENV, devEnv: false }, 'approve')).toContain(`connect-src ${RPC_A} ${RPC_B}`);
     // No other page gains them.

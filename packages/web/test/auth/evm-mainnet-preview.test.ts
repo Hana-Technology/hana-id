@@ -7,7 +7,6 @@
 // of the bytes is ok. Otherwise nothing runs and nothing is fetched for it. It never holds Approve. The CSP names the
 // block's origins only in a build with it. Nothing here touches a network.
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest } from '@hana-id/core';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { type PreviewRun, type PreviewSource } from '@hana-id/core/evm-preview';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
@@ -16,6 +15,7 @@ import { connectSources, previewOrigins } from '../../src/auth/pages.ts';
 import { FIRST_RUN_WAIT_MS, PREVIEW_TIMEOUT_MS, RECHECK_AFTER_MS, mainnetDemoPreviewWanted, mainnetPreviewChains, windowMainnetPreviewSource } from '../../src/auth/preview/window-preview.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { HANA_ENVS } from '../../src/envs.generated.ts';
+import SDK_SWAPS from '../../../core/test/fixtures/sodax-sdk-requests.json' with { type: 'json' };
 import { MAINNET_PREVIEW_STATES, mainnetPreviewStateOf } from '../../../env/src/mainnet-preview.fixture.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 
@@ -78,7 +78,7 @@ const results = () => vault.postMessage.mock.calls.map((c) => c[0] as Record<str
 const primary = () => document.querySelector<HTMLButtonElement>('button.primary');
 const slot = () => document.querySelector<HTMLElement>('.preview-slot');
 /** Every fetch the page made to a preview provider (the balance line's reads go to its own pinned origins). */
-const previewFetches = () => fetches.filter((f) => !MAINNET_DEMO_BALANCE_ORIGINS.includes(new URL(f.url).origin));
+const previewFetches = () => fetches;
 
 /**
  * Starts the window for `env`. `mainnet`/`test`: scripted sources injected for the mainnet table and the test networks
@@ -138,7 +138,7 @@ describe('the window’s gate: a demo request on Base in a build with the block'
     const test = scripted(SHORT);
     start(BOTH_ENV, { mainnet, test });
     send(request());
-    expect(pageText()).toContain('Real money, test system');
+    expect(pageText()).not.toContain('Real money');
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([8453]);
     expect(mainnet.calls).toBe(1);
@@ -149,7 +149,7 @@ describe('the window’s gate: a demo request on Base in a build with the block'
     expect(slot()?.textContent ?? '').not.toBe('');
   });
 
-  it('through the build’s own providers: the two mainnet endpoints are asked (JSON-RPC), and nothing else but the balance line', async () => {
+  it('through the build’s own providers: the two mainnet endpoints are asked (JSON-RPC), and nothing else', async () => {
     start(MAINNET_ENV);
     send(request());
     await vi.advanceTimersByTimeAsync(PREVIEW_TIMEOUT_MS);
@@ -179,6 +179,54 @@ describe('the window’s gate: a demo request on Base in a build with the block'
     await vi.advanceTimersByTimeAsync(0);
     expect(results()).toHaveLength(1);
     expect(results()[0]).toMatchObject({ approved: true });
+  });
+});
+
+describe('a Sodax swap on Base: the test run is a silent double-check of what goes in', () => {
+  const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const swap = SDK_SWAPS.swaps.find((c) => c.name === 'Base USDC → Stellar XLM' && c.fee === 'none') as unknown as { tx: { to: string; data: string; value: string } };
+  const OWN = { evm: SDK_SWAPS.evmUser, stellar: SDK_SWAPS.user };
+  const sodax = (ownAddresses: Record<string, string> = OWN) => request(8453, { testApp: true, mainnetDemo: true, address: SDK_SWAPS.evmUser, ownAddresses }, { to: swap.tx.to, data: swap.tx.data, value: '0x0' });
+  const ran = (usdcOut: bigint): PreviewRun => ({ kind: 'ok', baseBlock: 1000n, gasUsed: 21_000n, feePaidWei: 42_000n, deltas: [{ asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - 42_000n }, { asset: { kind: 'erc20', token: USDC }, before: 10n ** 12n, after: 10n ** 12n - usdcOut }], permissions: [], items: [], counts: [] });
+  const amountIn = 1_000_000n;
+  const show = async (run: PreviewRun, own?: Record<string, string>) => {
+    resetDom();
+    start(MAINNET_ENV, { mainnet: scripted(run) });
+    send(sodax(own));
+    await vi.advanceTimersByTimeAsync(0);
+    return slot()?.textContent ?? '';
+  };
+  const warnings = () => [...document.querySelectorAll('.jp-alert, .risk-box')].filter((e) => !e.closest('details') && !(e as HTMLElement).closest('[hidden]'));
+
+  it('takes exactly what the card says: nothing more on screen', async () => {
+    expect(await show(ran(amountIn))).toBe('');
+    expect(document.querySelector('.moves')?.textContent).toContain('−1');
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it('takes more than the card says: the red line', async () => {
+    expect(await show(ran(amountIn + 1n))).toContain('The test run shows more leaving your account than this request says.');
+  });
+
+  it('couldn’t run: its one line on a swap to the user; beside the "pays someone else" warning it stays out', async () => {
+    expect(await show({ kind: 'unavailable', why: 'network' })).toContain('couldn’t try this out first.');
+    expect(warnings()).toHaveLength(1);
+    page.stop();
+    const other = { ...OWN, stellar: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' };
+    expect(await show({ kind: 'unavailable', why: 'network' }, other)).toBe('');
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]!.textContent).toContain('This pays someone else, not you.');
+    page.stop();
+    // Only a Sodax call's: a permission to a stranger keeps the line beside its own warning, as before.
+    page.stop();
+    resetDom();
+    start(MAINNET_ENV, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
+    send(request(8453, undefined, { to: USDC, value: '0x0', data: `0x095ea7b3${OTHER.slice(2).padStart(64, '0')}${(1_000_000n).toString(16).padStart(64, '0')}` }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slot()?.textContent).toContain('couldn’t try this out first.');
+    page.stop();
+    // A run that found something still says so there.
+    expect(await show(ran(amountIn + 1n), other)).toContain('more leaving your account');
   });
 });
 
@@ -319,8 +367,8 @@ describe('/approve’s CSP: the block’s origins only in a build with it', () =
     for (const e of envs.filter((x) => x.name !== 'sandbox-dev')) {
       expect(e.evmMainnetPreview, e.name).toBeUndefined();
       for (const o of MAINNET_RPC_ORIGINS) expect(previewOrigins(e), `${e.name} ${o}`).not.toContain(o);
-      // connect-src is the demo balance line's pinned origins and the test runs' providers, nothing more.
-      expect(connectSources(e, 'approve').sort(), e.name).toEqual([...new Set([...(e.devEnv && e.network === 'testnet' ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...previewOrigins(e)])].sort());
+      // connect-src is the test runs' providers, nothing more.
+      expect(connectSources(e, 'approve').sort(), e.name).toEqual(previewOrigins(e));
       expect(connectSources(e, 'approve'), e.name).not.toContain('https://base-rpc.publicnode.com');
     }
   });

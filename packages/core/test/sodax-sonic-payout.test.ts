@@ -8,14 +8,13 @@
 //   asset named for Sonic, a Sonic token or S named for another network), chain (146 without the member, an
 //   inherited member, a neighbour of 146) and term (amounts, fee, partial fill, solver, deadline) is refused;
 // - a session without Solana or Sui addresses reads the payout on Sonic, and Solana and Sui payouts as before;
-// - the demo's swap floor values a Sonic output by its token there; the demo itself (no `hub` member) refuses them all.
 // The partner cards' listing reads every one as before (sodax-s6b2-differential.test.ts, reviewed-programs.test.ts).
 import { StrKey } from '@stellar/stellar-base';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { base64Decode, from0xHex, toHex } from '../src/bytes.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { DEMO_CANT_VALUE_WORDS, type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices, sonicSwapFloor } from '../src/mainnet-demo.ts';
+import { DEMO_CANT_VALUE_WORDS, type DemoAsset, MAINNET_DEMO, assessMainnetDemo, fixedMainnetDemoPrices } from '../src/mainnet-demo.ts';
 import type { MainnetDemoPriceBook } from '../src/mainnet-demo-prices.ts';
 import { SOLANA_MAINNET_GENESIS_HASH, decodeSolanaTransaction } from '../src/solana/codec.ts';
 import {
@@ -296,87 +295,11 @@ describe('the intent’s terms on a payout on Sonic: the same as on every networ
   });
 });
 
-describe('the demo’s swap floor on a Sonic output', () => {
-  const usd = (n: number) => BigInt(Math.round(n * 1e6));
-  const priced = (symbol: string, decimals: number, price: number): DemoAsset => ({ symbol, priceAsset: symbol, decimals, priceUsdMicros: usd(price) }) as DemoAsset;
-  /** The book with every asset live at the fixed table's prices. */
-  const live = (): MainnetDemoPriceBook => {
-    const b = fixedMainnetDemoPrices();
-    return { ...b, assets: Object.fromEntries(Object.entries(b.assets).map(([k, v]) => [k, { ...v, source: 'live' }])) } as MainnetDemoPriceBook;
-  };
-  const USDC = MAINNET_DEMO.evm[8453]!.tokens['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913']!;
-  const HUB: SodaxHubListing<DemoAsset> = { native: priced('ETH', 18, 1), tokens: { '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': priced('USDC', 6, 1) } };
-  const terms = (outputToken: string, minOutputAmount: bigint) => ({ input: USDC, amount: 1_000_000n, outputToken, minOutputAmount });
-
-  it('finds the output’s price by its token on Sonic, in any letter case', () => {
-    const book = live();
-    for (const token of ['0x29219dd400f2Bf60E5a23d13Be72B486D4038894', '0x29219dd400f2bf60e5a23d13be72b486d4038894']) {
-      expect(sonicSwapFloor(terms(token, 1_000_000n), book, HUB)).toMatchObject({ below: false });
-      expect(sonicSwapFloor(terms(token, 700_000n), book, HUB)).toMatchObject({ below: true });
-    }
-    // S by the zero address: the hub's `native` entry.
-    expect(sonicSwapFloor(terms(ZERO, 10n ** 18n), book, HUB)).toMatchObject({ below: false });
-  });
-
-  it('values no token for a `hub` member whose `tokens` is inherited (S still has its floor)', () => {
-    const book = live();
-    const inherited = Object.assign(Object.create({ tokens: HUB.tokens }) as object, { native: HUB.native }) as SodaxHubListing<DemoAsset>;
-    expect(inherited.tokens).toBe(HUB.tokens);
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, HUB)).toMatchObject({ below: false });
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, inherited)).toBe('unlisted');
-    expect(sonicSwapFloor(terms(ZERO, 10n ** 18n), book, inherited)).toMatchObject({ below: false });
-  });
-
-  it('values the output at the book’s price, never at the listing entry’s own', () => {
-    const book = live();
-    const usdc = BigInt(book.assets.USDC.usdMicros);
-    // The entry's own price far above the book's: at the book's, 0.7 USDC for 1 USDC is under the floor.
-    const dear: SodaxHubListing<DemoAsset> = { native: HUB.native, tokens: { '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': priced('USDC', 6, 10) } };
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 700_000n), book, dear)).toMatchObject({ below: true, inputUsdMicros: usdc, minimumUsdMicros: (usdc * 7n) / 10n });
-    // Far below it: at the book's, 0.9 USDC for 1 USDC is above the floor.
-    const cheap: SodaxHubListing<DemoAsset> = { native: HUB.native, tokens: { '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': priced('USDC', 6, 0.1) } };
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 900_000n), book, cheap)).toMatchObject({ below: false, minimumUsdMicros: (usdc * 9n) / 10n });
-  });
-
-  it('values wS at S’s price and Sonic’s WETH at ETH’s (their price assets), never by their symbols', () => {
-    const book = live();
-    const [sPrice, ethPrice, usdc] = [BigInt(book.assets.S.usdMicros), BigInt(book.assets.ETH.usdMicros), BigInt(book.assets.USDC.usdMicros)];
-    const entry = (symbol: string, priceAsset: string): DemoAsset => ({ symbol, priceAsset, decimals: 18, priceUsdMicros: 1n }) as DemoAsset;
-    const hub: SodaxHubListing<DemoAsset> = { native: entry('S', 'S'), tokens: { '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': entry('wS', 'S'), '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': entry('WETH', 'ETH') } };
-    // Just over and just under 80% of the 1 USDC that goes in, at each price asset's book price.
-    for (const [token, price] of [['0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', sPrice], ['0x50c42dEAcD8Fc9773493ED674b675bE577f2634b', ethPrice]] as const) {
-      const atFloor = (usdc * 8n * 10n ** 18n) / (10n * price);
-      const over = sonicSwapFloor(terms(token, atFloor + 1n), book, hub);
-      expect(over, token).toMatchObject({ below: false, minimumUsdMicros: ((atFloor + 1n) * price) / 10n ** 18n });
-      expect(sonicSwapFloor(terms(token, (atFloor * 9n) / 10n), book, hub), token).toMatchObject({ below: true });
-    }
-    // Its price asset (S) on the fixed table: refused, though the symbol's own would be live; WETH keeps its floor.
-    const fixedS = { ...book, assets: { ...book.assets, S: { ...book.assets.S, source: 'fixed' } } } as MainnetDemoPriceBook;
-    expect(() => sonicSwapFloor(terms('0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38', 1n), fixedS, hub)).toThrow(DEMO_CANT_VALUE_WORDS);
-    expect(sonicSwapFloor(terms('0x50c42dEAcD8Fc9773493ED674b675bE577f2634b', 1n), fixedS, hub)).not.toBeNull();
-  });
-
-  it('values nothing it can’t find: an unlisted token, no hub listing (the demo’s today), an asset the book doesn’t price', () => {
-    const book = live();
-    expect(sonicSwapFloor(terms(OTHER_EVM, 1_000_000n), book, HUB)).toBe('unlisted');
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book)).toBe('unlisted');
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1_000_000n), book, undefined)).toBe('unlisted');
-    expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: priced('SODA', 18, 0.1), tokens: {} })).toBe('unlisted');
-    // An entry with no price asset, or one the book doesn't have, is not valued (and never by its symbol).
-    expect(sonicSwapFloor(terms(ZERO, 1n), book, { native: { symbol: 'USDC', decimals: 6, priceUsdMicros: 1n } as DemoAsset, tokens: {} })).toBe('unlisted');
-    // A hub asset is not a Sonic token: never found here, even one the demo lists.
-    expect(sonicSwapFloor(terms(USDC.sodaxHubAsset!, 1_000_000n), book, HUB)).toBe('unlisted');
-  });
-
-  it('has no floor while either price is the fixed table’s', () => {
-    expect(sonicSwapFloor(terms('0x29219dd400f2Bf60E5a23d13Be72B486D4038894', 1n), fixedMainnetDemoPrices(), HUB)).toBeNull();
-  });
-
-  it('the demo itself (no `hub` member) refuses every payout on Sonic as a chain it doesn’t list', () => {
+describe('a payout on Sonic in the demo without its Sonic config', () => {
+  it('signs (the demo trusts the SDK), with no route for the window to show: Sonic isn’t listed there', () => {
     for (const c of [...EVM, ...STELLAR]) {
-      const r = assessMainnetDemo(subjectOf(c), NOW, live(), OWN);
-      expect(r.ok, c.name).toBe(false);
-      if (!r.ok) expect([r.reason, r.message], c.name).toEqual(['mainnet_demo_wrong_destination', 'This sends funds somewhere other than your own wallet (a swap to a chain the demo doesn’t list), so the mainnet demo won’t sign it']);
+      const r = assessMainnetDemo(subjectOf(c), NOW, fixedMainnetDemoPrices(), OWN);
+      expect(r.ok && r.sodax, c.name).toMatchObject({ route: null });
     }
   });
 });

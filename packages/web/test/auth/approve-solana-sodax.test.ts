@@ -18,7 +18,7 @@ import type { SolanaDepositCheck, SolanaDepositCheckRequest, SolanaDepositCheckS
 import { base58 } from '@scure/base';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
-import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
+import { MAINNET_DEMO_WHY, startApprovePage } from '../../src/auth/approve-page.ts';
 import { DEPOSIT_WOULD_FAIL_REST } from '../../src/auth/preview/solana-deposit-check.ts';
 import { PREVIEW_TEXT } from '../../src/auth/preview/render-preview.ts';
 import { SOLANA_TOKEN_CHECK_TIMEOUT_MS, SOLANA_TOKEN_RECHECK_TIMEOUT_MS, TOKEN_CHECK_TEXT } from '../../src/auth/preview/solana-token-check.ts';
@@ -181,12 +181,13 @@ afterEach(() => {
 });
 
 describe('a Sodax deposit from Solana in the window', () => {
-  it('the bridge, its entries live and the wide ownAddresses: the card, "Move USDC to Base", the banner, the fold’s fee and block hash', async () => {
+  it('the bridge, its entries live and the wide ownAddresses: the card, "Move USDC to Base", the fold’s test-key note, fee and block hash', async () => {
     await show(ON, USDC_BRIDGE);
     expect(page.state).toBe('request');
     expect(title()).toBe('Move USDC to Base');
     const text = pageText();
-    expect(text).toContain(MAINNET_DEMO_BANNER);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
+    expect(text).not.toMatch(/Real money|\$\d/u);
     expect(text).toContain('NetworkSolana mainnet');
     expect(text).toContain(`On BaseToYour account${SOLANA_WALLETS.evm}`);
     expect(text).toContain(`Block hash${base58.encode(USDC_BRIDGE.message.recentBlockhash)}`);
@@ -203,7 +204,7 @@ describe('a Sodax deposit from Solana in the window', () => {
     await show(ON, USDC_BRIDGE, { list: null, source });
     expect(page.state).toBe('request');
     expect(title()).not.toBe('Move USDC to Base');
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
+    expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
     expect(source.checks).toHaveLength(1);
   });
 

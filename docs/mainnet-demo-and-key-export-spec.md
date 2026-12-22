@@ -9,6 +9,8 @@ is a batch spec: once the branch merges it is history, and the reference docs (`
 
 **Amended by D476 (branch `feat/mainnet-demo-usdc-bridge`, 2026-11-09):** the valuation also accepts Sodax's USDC ⇄ USDC bridge between Base and Stellar; marked where it changes the rules below.
 
+**Amended by D1232 (branch `fix/simple-swaps`, 2026-12-22):** no banner, value or balance in the window; no price or receiver checks on Sodax calls; `mainnet_demo_low_minimum` is gone. Rule 6 below no longer exists.
+
 ## Contents
 
 - [Address impact (read first)](#address-impact-read-first)

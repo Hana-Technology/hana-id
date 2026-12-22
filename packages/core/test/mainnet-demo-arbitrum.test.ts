@@ -9,17 +9,17 @@ import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi, serializeTr
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
 import { decodeApprovalRequest } from '../src/decode/request.ts';
-import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_BALANCE_ORIGINS, MAINNET_DEMO_EVM_CHAINS } from '../src/demo-config.ts';
+import { MAINNET_DEMO_EVM_CHAINS } from '../src/demo-config.ts';
 import {
   type DemoAssessment,
   type DemoBridgeRecipients,
   MAINNET_DEMO,
   MAINNET_DEMO_RULE,
-  assessMainnetDemo,
   demoNetworkOf,
   fixedMainnetDemoPrices,
   mainnetDemoState,
 } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { parsePortEvent } from '../src/protocol.ts';
 import { REVIEWED_PROGRAMS } from '../src/reviewed-programs.ts';
 import { SODAX_NETWORKS, sodaxHubWalletOf } from '../src/sodax-deposit.ts';
@@ -66,7 +66,7 @@ const CAP_WEI = (9_990_000n * WEI_PER_ETH) / 8_000_000_000n;
 
 const MODES: readonly (DemoBridgeRecipients | undefined)[] = [{ wallets: WALLETS }, 'shown', undefined];
 /** No defaults: `recipients` undefined is the mode with no receivers. */
-const assess = (s: ApprovalSubject, recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessMainnetDemo(s, NOW, PRICES, recipients);
+const assess = (s: ApprovalSubject, recipients: DemoBridgeRecipients | undefined): DemoAssessment => assessFullReading(s, NOW, PRICES, recipients);
 const ok = (s: ApprovalSubject, recipients: DemoBridgeRecipients = { wallets: WALLETS }) => {
   const r = assess(s, recipients);
   if (!r.ok) throw new Error(`refused: ${r.reason} ${r.message}`);
@@ -101,7 +101,7 @@ const named = (list: readonly Captured[], name: string): Captured => list.find((
 const arbSwap = (name: string, change: Parameters<typeof baseSwapWith>[1]) => evmSubject(baseSwapWith(named(SWAPS, name), change), 42161);
 
 describe('the reviewed config for Arbitrum', () => {
-  it('pins Arbitrum’s ETH and Circle’s USDC with the hub assets read from the chain, Sodax’s asset manager, and Offchain Labs’ public endpoint', () => {
+  it('pins Arbitrum’s ETH and Circle’s USDC with the hub assets read from the chain, Sodax’s asset manager', () => {
     expect(ARB.chainId).toBe(42161);
     expect(ARB.name).toBe('Arbitrum');
     expect(ARB.native).toMatchObject({ symbol: 'ETH', decimals: 18, sodaxHubAsset: ARB_ETH_HUB });
@@ -116,9 +116,6 @@ describe('the reviewed config for Arbitrum', () => {
     }
     expect(ARB.sodaxAssetManager).toBe(SODAX_NETWORKS.find((n) => n.id === 'arbitrum')!.assetManager);
     expect(ARB.sodaxAssetManager).toBe('0x348BE44F63A458be9C1b13D6fD8e99048F297Bc3');
-    expect(ARB.balanceRpc).toBe('https://arb1.arbitrum.io/rpc');
-    expect(MAINNET_DEMO_BALANCE_ENDPOINTS.evm).toEqual({ 8453: 'https://mainnet.base.org', 42161: 'https://arb1.arbitrum.io/rpc', 146: ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] });
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('prices Arbitrum’s ETH and USDC exactly as Base’s (no new price, the same 45-day table)', () => {
@@ -223,7 +220,7 @@ describe('as built: the staff demo on Arbitrum, as on Base, while Arbitrum’s r
     expect(assess(s, undefined).ok).toBe(false);
   });
 
-  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee})`, c] as const))('refuses the SDK’s %s: the demo signs no partner fee', (_n, c) => {
+  it.each(FEE_SWAPS.map((c) => [`${c.name} (${c.fee})`, c] as const))('the full reading without its fee option doesn’t read the SDK’s %s', (_n, c) => {
     expect(refused(subjectOf(c)).reason).toBe('mainnet_demo_unknown_call');
   });
 

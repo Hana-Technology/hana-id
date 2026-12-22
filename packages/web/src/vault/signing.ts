@@ -67,7 +67,7 @@ import {
 import { withChainKey } from '@hana-id/core/derivation';
 import { type WalletProof, type WalletProofContext, signWalletProof, walletProofMessage } from '@hana-id/core/identity';
 import { isSponsorDomain } from '@hana-id/core/evm-sponsor';
-import { type DemoAssessment, MAINNET_DEMO, MAINNET_DEMO_SWAP_FLOOR_PERCENT, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, mainnetDemoConfig, usdMicrosToString } from '@hana-id/core/mainnet-demo';
+import { type DemoAssessment, MAINNET_DEMO, type MainnetDemoPriceBook, assessMainnetDemo, formatUsd, mainnetDemoConfig } from '@hana-id/core/mainnet-demo';
 import {
   parseStellarAuthPreimage,
   parseStellarEnvelope,
@@ -532,7 +532,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
       // The mainnet demo covers Base, Arbitrum, Sonic under its switch, Stellar's public network and, with the build's rule (checked above),
       // Solana and Sui mainnet: NEAR mainnet is always refused (D726).
       if (!rules.mainnetDemo || mainnet.chain === 'near') throw new VaultError(ErrorCode.unauthorized, mainnetNotAllowedLine(mainnet.chain), { reason: 'mainnet_not_allowed', ...mainnet });
-      // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them: a Sodax bridge or swap must deliver to this user's own wallet on the other chain.
+      // The session's own addresses (EVM and Stellar, plus Solana and Sui where it has them); this call binds them for a Sodax deposit signed on Solana or Sui, which must deliver to this user's own wallet. One signed on Base, Arbitrum, Sonic or Stellar is held to its amount alone.
       // M5g: a Sui deposit of whole coins is valued with the amount both providers gave for exactly its coins.
       // M6g: a Solana deposit is valued with the request's details (the same bytes the rule read above).
       const assessed = assessMainnetDemo(subject, rules.mainnetDemo.nowMs, rules.mainnetDemo.prices, { wallets: addresses }, rules.sodaxSui?.wholeCoin, requestSodaxData(request), mainnetDemoConfig(rules.mainnetDemo.sonic));
@@ -544,9 +544,7 @@ export function approvalSubject(request: SignRequest, addresses: SigningAddresse
 
 /**
  * The 4100 a mainnet demo refusal answers: the reason, the network and, over the cap, the value and the cap; a Solana
- * or Sui refusal's short line keeps its case in `detail` and the unpriced token in `token`, for developers (M3c); under
- * a swap's floor (D1174), the deposit's value (rounded up), the minimum's (rounded down), both exact dollars, the
- * minimum as a percentage of the deposit (rounded down) and the floor, for a developer: never in the user's sentence.
+ * or Sui refusal's short line keeps its case in `detail` and the unpriced token in `token`, for developers (M3c).
  */
 export function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: NonNullable<ReturnType<typeof mainnetOfRequest>>): VaultError {
   const message = a.reason === 'mainnet_not_allowed' ? mainnetNotAllowedLine(mainnet.chain) : a.message;
@@ -556,33 +554,23 @@ export function demoRefusal(a: Extract<DemoAssessment, { ok: false }>, mainnet: 
     ...(a.usdMicros !== undefined ? { usd: formatUsd(a.usdMicros), capUsd: formatUsd(MAINNET_DEMO.txCapUsdMicros) } : {}),
     ...(a.detail !== undefined ? { detail: a.detail } : {}),
     ...(a.token !== undefined ? { token: a.token } : {}),
-    ...(a.swapFloor
-      ? {
-          inputUsd: usdMicrosToString(a.swapFloor.inputUsdMicros),
-          minimumUsd: usdMicrosToString(a.swapFloor.minimumUsdMicros),
-          minimumPercent: `${(a.swapFloor.ratioBps / 100n).toString()}.${(a.swapFloor.ratioBps % 100n).toString().padStart(2, '0')}`,
-          floorPercent: MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString(),
-        }
-      : {}),
   });
 }
 
 /** The reasons a mainnet demo refusal carries (`mainnet_not_allowed` stays D39's). */
-export const MAINNET_DEMO_REFUSALS: ReadonlySet<string> = new Set(['mainnet_demo_unknown_call', 'mainnet_demo_unpriced', 'mainnet_demo_wrong_destination', 'mainnet_demo_over_cap', 'mainnet_demo_prices_stale', 'mainnet_demo_low_minimum']);
+export const MAINNET_DEMO_REFUSALS: ReadonlySet<string> = new Set(['mainnet_demo_unknown_call', 'mainnet_demo_unpriced', 'mainnet_demo_wrong_destination', 'mainnet_demo_over_cap', 'mainnet_demo_prices_stale']);
 
 /** What the launcher flashes when the vault refuses a mainnet demo request (in Journear Passport's own UI, at most 80 characters). */
 export function demoRefusalFlash(reason: string): string {
   switch (reason) {
     case 'mainnet_demo_over_cap':
-      return `Refused: over Journear’s ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} mainnet demo limit per transaction`;
+      return `Over the ${formatUsd(MAINNET_DEMO.txCapUsdMicros)} limit for one payment. Try a smaller amount.`;
     case 'mainnet_demo_unpriced':
       return 'Refused: Journear has no price for an asset this moves (mainnet demo)';
     case 'mainnet_demo_prices_stale':
       return 'Refused: Journear’s mainnet demo prices need a review';
     case 'mainnet_demo_wrong_destination':
       return 'Refused: this sends funds to a wallet that isn’t yours (mainnet demo)';
-    case 'mainnet_demo_low_minimum':
-      return 'Refused: this swap could return much less than it takes.';
     default:
       return 'Refused: Journear can’t tell how much this mainnet request moves';
   }

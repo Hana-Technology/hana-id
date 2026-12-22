@@ -159,8 +159,6 @@ export function pagesWranglerConfig(m: Manifest, origin: PageOrigin, compatibili
             ...(m.emailIssuer ? { EMAIL_ISSUER_URL: emailIssuerUrl(m) } : {}),
             // Batch C11: the logo pages' img-src names the files origin (the build's meta policy does too).
             ...(m.files ? { FILES_ORIGIN: m.files.origin } : {}),
-            // The mainnet demo (D428): /approve reads a demo wallet's balance, in a dev env on testnet only.
-            ...(isDevEnv(m.name) && m.network === 'testnet' ? { MAINNET_DEMO_BALANCE: '1' } : {}),
             // The EVM transaction preview (D976 phase 2) and the Solana and Sui test runs (their phase 2): /approve's
             // connect-src names their providers, only when the manifest's `evm.preview`, `solana.preview` or
             // `sui.preview` switches one on (the build's meta policy does too). One var for all: sorted, each origin once.

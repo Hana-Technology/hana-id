@@ -64,7 +64,6 @@ import { windowLabelDocuments } from './render-labels.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
-import { type BalanceFetch, DEMO_BALANCE_TIMEOUT_MS, type DemoBalanceProviders, readDemoBalance } from './demo-balance.ts';
 import { type PreviewFetch, type WindowPreview, mainnetDemoPreviewWanted, mainnetPreviewChains, previewChains, windowMainnetPreviewSource, windowPreview, windowPreviewSource } from './preview/window-preview.ts';
 import { type SolanaWindowSources, solanaWindowDemoBuild, solanaWindowPreview, solanaWindowSources } from './preview/solana-test-run.ts';
 import { type SuiWindowSources, suiWindowPreview, suiWindowSources } from './preview/sui-test-run.ts';
@@ -74,7 +73,7 @@ import { suiTokenCheck } from './preview/sui-token-check.ts';
 import type { SolanaTestRunSource } from '@hana-id/core/solana-preview';
 import type { SuiTestRunSource } from '@hana-id/core/sui-preview';
 import type { PreviewSource } from '@hana-id/core/evm-preview';
-import { type DemoBridge, type DemoNetwork, type DemoSwap, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, SODAX_SONIC_OWN_WALLET_NAME, sodaxSonicRouterWallet, sonicOwnRouterWalletSpender, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
+import { type DemoAssessment, MAINNET_DEMO, type MainnetDemoConfig, assessMainnetDemo, demoNetworkOf, demoSodaxSpenders, demoSodaxView, fixedMainnetDemoPrices, formatUsd, mainnetDemoConfig, parseMainnetDemoPrices, SODAX_SONIC_OWN_WALLET_NAME, sodaxSonicRouterWallet, sonicOwnRouterWalletSpender, sonicPreviewTarget } from '@hana-id/core/mainnet-demo';
 import { MAINNET_DEMO_SONIC_CHAIN_ID } from '@hana-id/core/demo-config';
 
 /** How long the popup waits for a follow-up request after an answer before it closes. */
@@ -228,9 +227,7 @@ export const EMAIL_SHARED_TEXT = {
   stopped: (app: string) => `Stopped. ${appAtStart(app)} no longer gets your email from ${BRAND.company}; it may keep the address it already received, so ask ${appInLine(app)} to delete it.`,
   failed: `${BRAND.company} couldn’t stop sharing. Try again.`,
 };
-/** The mainnet demo's banner headline (D428): every approval of a request for Base or Stellar's public network. */
-export const MAINNET_DEMO_BANNER = 'Real money, test system: you could lose it.';
-/** Under the headline: why (the keys come from the testnet MPC). */
+/** The note about the test keys, under "More details" of a request on a mainnet (the keys come from the testnet MPC). */
 // D974's second pass: it was "…with keys from {Journear}'s test system, which can be reset or broken…".
 export const MAINNET_DEMO_WHY = `This test app uses real money with ${BRAND.company}’s test keys, which can be reset or broken. Use small amounts only.`;
 
@@ -430,7 +427,7 @@ export interface TestAppMarks {
  * reads has its own note (render-approval.ts `MESSAGE_AGREE_*`, D1007 piece 1: a test app's carries the caution in
  * view, and the network fact is in the fold, `noNetworkFold`); a message it can't read and raw signing keep their own
  * network notes in view (render-approval.ts, unchanged); a request for a demo mainnet (`demoRequest`)
- * keeps the red banner. The badge's name says "test money only" only for a request limited to test money, the demo off.
+ * has nothing in view and the note about the test keys in the fold. The badge's name says "test money only" only for a request limited to test money, the demo off.
  */
 export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: boolean; readonly demoRequest: boolean; readonly kind: TestAppRequestKind; readonly demoSonic?: boolean }): TestAppMarks {
   const N = TEST_APP_BADGE.name;
@@ -438,9 +435,9 @@ export function testAppMarks(r: { readonly testApp: boolean; readonly demoOn: bo
   const TEST_APP_DEMO_NOTE_HERE = r.demoSonic === true ? TEST_APP_DEMO_NOTE_WITH_SONIC : TEST_APP_DEMO_NOTE;
   const TEST_APP_DEMO_DETAILS_HERE = r.demoSonic === true ? TEST_APP_DEMO_DETAILS_WITH_SONIC : TEST_APP_DEMO_DETAILS;
   if (!r.testApp) return { badge: null, inView: null, inDetails: null };
-  // The red banner says what matters for a real-money request (and the demo's facts): nothing more in the fold. The
-  // badge names the demo only when it is on (with it off the vault refuses such a request).
-  if (r.demoRequest) return { badge: r.demoOn ? N.demo : N.notOnlyTest, inView: null, inDetails: null };
+  // A request on a mainnet: nothing in view, the note about the test keys in the fold. The badge names the demo only
+  // when it is on (with it off the vault refuses such a request).
+  if (r.demoRequest) return { badge: r.demoOn ? N.demo : N.notOnlyTest, inView: null, inDetails: MAINNET_DEMO_WHY };
   if (r.demoOn) {
     if (r.kind === 'near_delegate') return { badge: N.demo, inView: TEST_APP_DEMO_NOTE_HERE, inDetails: null };
     if (r.kind === 'not_only_test') return { badge: N.demo, inView: TEST_APP_DEMO_NOT_ONLY_TEST_NOTE, inDetails: TEST_APP_DEMO_DETAILS_HERE };
@@ -472,11 +469,10 @@ export interface ApprovePageDeps {
   /** Whether a click is a real user gesture (event.isTrusted; tests inject one). */
   isGesture?: GestureCheck;
   /**
-   * The mainnet demo's balance reads and the EVM transaction preview's calls (default: the browser's fetch); only
-   * Hana's pinned public endpoints and the build's preview providers (`env.evmPreview`, `env.solanaPreview`,
-   * `env.suiPreview`).
+   * The transaction preview's calls (default: the browser's fetch), only to the build's preview providers
+   * (`env.evmPreview`, `env.solanaPreview`, `env.suiPreview`).
    */
-  fetch?: BalanceFetch;
+  fetch?: PreviewFetch;
   /** The EVM transaction preview's source for a chain (tests inject a scripted one; default: the build's providers). */
   previewSource?: (chainId: number) => PreviewSource | null;
   /**
@@ -529,7 +525,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const { win, env } = deps;
   const now = deps.now ?? (() => Date.now());
   const isGesture = deps.isGesture ?? isUserGesture;
-  const balanceFetch: BalanceFetch = deps.fetch ?? ((url, init) => fetch(url, init));
+  const pageFetch: PreviewFetch = deps.fetch ?? ((url, init) => fetch(url, init));
   const renderRequest = deps.render ?? renderApproval;
   const renderPolicy = deps.renderConsentScreen ?? renderConsent;
   const clipboard = (): ApproveClipboard | null => (deps.clipboard === undefined ? browserClipboard() : deps.clipboard);
@@ -616,9 +612,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    */
   let preview: WindowPreview | null = null;
   const previewOn = env.evmPreview !== undefined && Object.keys(env.evmPreview).length > 0;
-  const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, balanceFetch as PreviewFetch));
+  const sourceFor = deps.previewSource ?? ((chainId: number) => windowPreviewSource(env, chainId, pageFetch));
   /** The staff mainnet demo's preview source (`env.evmMainnetPreview`), asked only for a request the gate accepts. */
-  const mainnetSourceFor = deps.mainnetPreviewSource ?? ((chainId: number) => windowMainnetPreviewSource(env, chainId, balanceFetch as PreviewFetch));
+  const mainnetSourceFor = deps.mainnetPreviewSource ?? ((chainId: number) => windowMainnetPreviewSource(env, chainId, pageFetch));
   /**
    * The Solana test run's sources (Solana phase 2; by network since M2f): one per window and network, so each
    * provider's calls stay spaced across the requests it shows; only with the Solana switch (without which no Solana
@@ -627,9 +623,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * other name, has none: nothing of the test run runs, and a token send's check holds Approve ("couldn't check").
    * Since M3d a mainnet request can reach a window (core approval.ts isSolanaNetwork), only from the staff mainnet demo.
    */
-  const solanaSources: SolanaWindowSources | null = env.solana ? solanaWindowSources(env, balanceFetch as PreviewFetch, { devnet: deps.solanaTestRun, mainnet: deps.solanaMainnetTestRun }) : null;
+  const solanaSources: SolanaWindowSources | null = env.solana ? solanaWindowSources(env, pageFetch, { devnet: deps.solanaTestRun, mainnet: deps.solanaMainnetTestRun }) : null;
   /** The Sui test run's sources (Sui phase 2, D1112; by network since M2f), as Solana's: testnet's at once, mainnet's when first asked. */
-  const suiSources: SuiWindowSources | null = env.sui ? suiWindowSources(env, balanceFetch as PreviewFetch, { testnet: deps.suiTestRun, mainnet: deps.suiMainnetTestRun }) : null;
+  const suiSources: SuiWindowSources | null = env.sui ? suiWindowSources(env, pageFetch, { testnet: deps.suiTestRun, mainnet: deps.suiMainnetTestRun }) : null;
   const visible = () => win.document.visibilityState !== 'hidden';
   const hasFocus = () => (typeof win.document.hasFocus === 'function' ? win.document.hasFocus() : true);
   const focusedAtStart = visible() && hasFocus() ? now() : null;
@@ -1121,84 +1117,6 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     return box;
   }
 
-  /**
-   * The mainnet demo's red banner (D428, D436): the request's value, from this popup's own decoding (never a number the
-   * vault sends) at the vault's price book, once it passes the same checks here (the fixed table otherwise, the highest
-   * value it could show), Hana's per-transaction limit, and the wallet's balance once read. A warning, never a block:
-   * the vault has already refused anything over the limit.
-   */
-  // D1078: `cardShown`: the request's reviewed-call card says where its bridge or swap delivers and its minimum, so the
-  // banner leaves out its own two lines for them (they would say it twice). Its warning, value and balance stay.
-  /**
-   * The balance line's Solana and Sui mainnet providers: the build's pinned ones for the window's mainnet check. Sui's
-   * pair always; Solana's pair, or its one provider in the staff demo's one-provider build (only a demo app's request
-   * shows the banner), as the window's test run takes them: `testApp` is the request's own flag, never assumed.
-   */
-  const solanaMainnet = env.solanaMainnetPreview;
-  const balanceProviders = (testApp: boolean): DemoBalanceProviders => ({
-    ...(solanaMainnet
-      ? typeof solanaMainnet.rpcFallback === 'string'
-        ? { solana: [solanaMainnet.rpc, solanaMainnet.rpcFallback] }
-        : solanaWindowDemoBuild(env, testApp)
-          ? { solana: [solanaMainnet.rpc] }
-          : {}
-      : {}),
-    ...(env.suiMainnetPreview ? { sui: [env.suiMainnetPreview.grpc, env.suiMainnetPreview.grpcFallback] } : {}),
-  });
-
-  function demoBanner(input: ApprovalDigestInput, network: DemoNetwork, id: string, demoPrices: unknown, cardShown = false, testApp = false, suiWholeCoin: ReturnType<typeof suiWholeCoinOf> = null, sodaxData: Uint8Array | undefined = undefined, demo: MainnetDemoConfig = MAINNET_DEMO): HTMLElement {
-    const cap = formatUsd(MAINNET_DEMO.txCapUsdMicros);
-    const prices = parseMainnetDemoPrices(demoPrices, null) ?? fixedMainnetDemoPrices();
-    // `shown`: this page holds the signing chain's address only, so it shows a bridge's or swap's recipient (the vault
-    // has bound it to the user's own wallet before this popup opened), and the assessment still checks the hub wallet and
-    // a swap's other fields against that address itself, so a recipient appears only once they are verified.
-    // M5g: a Sui deposit of whole coins is valued with the amount the vault read for exactly its coins (suiWholeCoinOf).
-    // M6h: a Solana deposit is valued with the details it carries (their hash is checked against the signed bytes first).
-    // Display only: `shown` binds no recipient, so nothing here lets Approve on (the deposit check does; the vault values
-    // it again with the user's own wallets before the key is used).
-    const assessed = assessMainnetDemo(input, now(), prices, 'shown', suiWholeCoin ?? undefined, sodaxData, demo);
-    const value = assessed.ok
-      ? // D974's second pass: it was "…about $X, fees included."
-        `This can move about ${formatUsd(assessed.usdMicros)} with fees. ${BRAND.company}’s limit is ${cap} each time.`
-      : `${BRAND.company}’s limit is ${cap} each time.`;
-    const balance = d.h('p', { class: 'muted demo-balance', attrs: { role: 'status' } }, 'Reading this account’s balance…');
-    void readDemoBalance(network, input.address, balanceFetch, prices, DEMO_BALANCE_TIMEOUT_MS, balanceProviders(testApp)).then((b) => {
-      if (current?.kind !== 'request' || current.msg.id !== id) return;
-      if (b.kind === 'unknown') {
-        balance.textContent = 'Couldn’t read the balance.';
-        return;
-      }
-      const held = formatUsd(b.usdMicros);
-      if (b.usdMicros > MAINNET_DEMO.balanceWarnUsdMicros) {
-        balance.className = 'danger demo-balance';
-        balance.textContent = `This account holds about ${held}. Keep less than ${formatUsd(MAINNET_DEMO.balanceWarnUsdMicros)} here and move the rest out.`;
-      } else balance.textContent = `This account holds about ${held}.`;
-    });
-    // One danger alert (the system's `.jp-alert-danger`): its icon, then the banner's lines.
-    return alert(
-      d,
-      'danger',
-      { tag: 'div', class: 'mainnet-demo', attrs: { role: 'alert' } },
-      d.h('p', { class: 'danger takeover' }, MAINNET_DEMO_BANNER),
-      d.h('p', { class: 'danger' }, value),
-      assessed.ok && assessed.bridge && !cardShown ? bridgeLine(assessed.bridge) : null,
-      assessed.ok && assessed.swap && !cardShown ? swapLine(assessed.swap) : null,
-      assessed.ok && assessed.swap && !cardShown ? d.h('p', { class: 'demo-swap-minimum' }, `Minimum you receive: ${assessed.swap.minimumOutput} ${assessed.swap.outputSymbol}`) : null,
-      d.h('p', { class: 'muted' }, MAINNET_DEMO_WHY),
-      balance,
-    );
-  }
-
-  /** What a Sodax bridge does (D476): the same amount arrives, on the other chain, at this recipient. */
-  function bridgeLine(b: DemoBridge): HTMLElement {
-    return d.h('p', { class: 'demo-bridge' }, `Moves ${b.amount} ${b.symbol} from ${b.fromChain} to ${b.toChain}. The same amount arrives. Receiver on ${b.toChain}: `, d.h('code', { class: 'mono' }, b.recipient));
-  }
-
-  /** Where a Sodax swap's output goes. */
-  function swapLine(s: DemoSwap): HTMLElement {
-    return d.h('p', { class: 'demo-swap' }, `Swaps on Sodax. Receiver on ${s.toChain}: `, d.h('code', { class: 'mono' }, s.recipient));
-  }
-
   /** A new request replaces the one on screen: the unanswered one is rejected first. */
   function replaceCurrent(id: string): void {
     if (current && current.msg.id !== id) post(result(current, false));
@@ -1313,7 +1231,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // three-part gate, mainnetDemoPreviewWanted). Otherwise nothing of it runs and nothing is fetched for it.
     // The window's own assessment of the bytes under the demo (what the vault will hold them to): the preview's gate,
     // and the router wallet's checked name (only for a request the demo accepts).
-    const demoAssessedOk = (): boolean => assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown', undefined, undefined, demoConfigOf(msg)).ok;
+    let assessed: DemoAssessment | null = null;
+    const demoAssessed = (): DemoAssessment => (assessed ??= assessMainnetDemo(input, now(), parseMainnetDemoPrices(msg.demoPrices, null) ?? fixedMainnetDemoPrices(), 'shown', undefined, undefined, demoConfigOf(msg)));
+    const demoAssessedOk = (): boolean => demoAssessed().ok;
     const mainnetPreview =
       decoded?.kind === 'evm_tx' &&
       mainnetDemoPreviewWanted(env, {
@@ -1388,10 +1308,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       // One reading of the clock for this render: the card check and the request's view (its summary, which reads the
       // card again) get the same time, so they can't disagree about a deadline that comes between two reads.
       const renderNowMs = now();
-      const own = reviewedOn ? ownAddressesOf(msg) : null;
-      const cardShown = reviewedOn && decoded !== null && sodaxReviewedReading(decoded, msg.address, { own, nowMs: renderNowMs, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES })?.kind === 'card';
+      const own = ownAddressesOf(msg);
+      // A Sodax swap or bridge under the demo (Base, Arbitrum, Sonic, Stellar), and a permission before one, show the
+      // demo's own short reading; nothing about the limit or the demo is in view.
+      const demoCtx = demo !== null && demoOn(msg) && (msg.chain === 'evm' || msg.chain === 'stellar') && demoAssessedOk() ? { demoSodax: demoSodaxView(demoAssessed(), msg.address, own), demoSodaxSpenders: demoSodaxSpenders(demoAssessed(), msg.address, demoConfigOf(msg)) } : null;
       const notes = [
-        demo ? demoBanner(input, demo, msg.id, msg.demoPrices, cardShown, msg.testApp === true, suiWholeCoinOf(msg), sodaxDataOf(msg), demoConfigOf(msg)) : marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
+        marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView),
         // The out-of-policy case (the confirm pattern's warning alert): why the app's rules didn't sign this one.
         auto?.reason ? alert(d, 'warning', { class: 'note out-of-policy' }, d.h('span', {}, OUT_OF_POLICY_TEXT[0], appWords(d, msg.appName, APP_IN_LINE), OUT_OF_POLICY_TEXT[1]), ' ', d.h('span', {}, `Why: ${autoApproveReasonText(auto.reason)}.`)) : null,
         // The paused case, in the out-of-policy line's place (the two never come together): an information line among
@@ -1399,7 +1321,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(routerWalletOf(msg, decoded, demoAssessedOk) ?? {}) })
+        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn && !demoCtx?.demoSodax ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(demoCtx?.demoSodax ? { demoSodax: demoCtx.demoSodax } : {}), ...(demoCtx ? { demoSodaxSpenders: demoCtx.demoSodaxSpenders } : {}), ...(routerWalletOf(msg, decoded, demoAssessedOk) ?? {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

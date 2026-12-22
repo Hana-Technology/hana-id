@@ -7,15 +7,14 @@ React bindings for Journear Passport (`@hana-id/web`): `HanaProvider`, `useHana`
 > messages among them). The package names (`@hana-id/*`), the API (`HanaProvider`, `useHana`, `HanaError`,
 > `createHana`, `hana.*`), error codes and event names are unchanged, so no code change is needed.
 
+> **Testnet only** for now. Don't keep real funds in these wallets.
+
 ## Install
 
-The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
-install them together, next to your React:
-
-> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+Install next to your React, with the same version of every `@hana-id` package.
 
 ```sh
-npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz ./hana-id-react-0.10.0.tgz
+npm install @hana-id/core @hana-id/web @hana-id/react
 ```
 
 Peer dependency: `react` `^18.0.0 || ^19.0.0` (tested with 18.3.1 and 19.3.1). ESM only, with TypeScript
@@ -63,9 +62,8 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 - `HanaProvider` creates one client, also under strict mode, and destroys it on unmount. It reads `config` once; to
   switch app or environment, remount it (a `key`). A config `createHana` refuses (unknown environment, malformed
   key) throws from its render, to your error boundary.
-- `login(options)` passes `{ method: 'google' | 'email' | 'passkey', emailHint }` to `hana.login()` (`'passkey'`
-  from 0.8.0); the event `onClick={login}` passes is ignored (SDK releases after 0.2.0; 0.2.0's `login` ignores every
-  argument, so use `useHana().client.login({ method })` there).
+- `login(options)` passes `{ method, emailHint }` to `hana.login()`; the event `onClick={login}` passes is ignored (SDK
+  releases after 0.2.0; 0.2.0's `login` ignores every argument, so use `useHana().client.login({ method })` there).
 - A failed login (`4001`, `popup_blocked`, `login_cancelled`, …) lands in `useHana().error` (a `HanaError`; one from
   the Journear Passport API has `error.requestId`, to send Journear with `useHana().supportId`), and the promise
   `login()` returns is already marked handled, so `onClick={login}` never raises an unhandled rejection. `logout()`
@@ -103,3 +101,9 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 
 Your page's requirements (origins, CSP `frame-src`, popups, COOP), test-network limits and error codes are in the
 `@hana-id/web` README. The Journear Passport partner guide (ask Journear for the current copy) has the rest, the partner portal included.
+
+## Licence
+
+This package is Apache-2.0 (see `LICENSE`). It depends on `@hana-id/core`, which is under the Business Source License 1.1:
+free to build and test with on test networks; for real-money use, talk to Hana Tech Pty Ltd. Core's LICENSE file has the
+exact terms.

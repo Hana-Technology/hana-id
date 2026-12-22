@@ -130,13 +130,13 @@ const show = (chainId: number, tx: TxFields, extra: Record<string, unknown> = SO
 };
 
 describe('the user’s own router wallet as a checked spender (Sonic’s USDC listed)', () => {
-  it('named, checked by Journear: no red box, no “not checked” tag', () => {
+  it('says what Sodax may use: no red box, no “not checked” tag, no warning', () => {
     const text = show(146, approval(DERIVED));
-    expect(text).toContain(`Your Sodax wallet on Sonic (${DERIVED.slice(0, 6)}…${DERIVED.slice(-4)} (written out below), checked by Journear) can take up to 5 USDC`);
+    expect(text).toContain('Let Sodax use your USDC');
     expect(text).not.toContain('not checked by Journear');
     expect(redBox()).toBeNull();
+    expect(document.querySelector('.warning-box')).toBeNull();
     expect(text).not.toContain('Journear can’t check what this does');
-    expect(OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
     page.stop();
   });
 
@@ -151,6 +151,7 @@ describe('the user’s own router wallet as a checked spender (Sonic’s USDC li
     for (const [what, tx] of refused) {
       const text = show(146, tx);
       expect(text, what).toContain('(not checked by Journear)');
+      expect(text, what).not.toContain('Let Sodax');
       expect(text, what).not.toContain(', checked by Journear) can');
       page.stop();
     }
@@ -165,8 +166,8 @@ describe('the user’s own router wallet as a checked spender (Sonic’s USDC li
     }
   });
 
-  it('the intents contract and the router keep their own names, as today', () => {
-    expect(show(146, approval(INTENTS))).toContain('Sodax Intents (');
+  it('the intents contract is Sodax’s too; the router, which no Sodax call needs a permission for, keeps its name and its warning', () => {
+    expect(show(146, approval(INTENTS))).toContain('Let Sodax use your USDC');
     page.stop();
     expect(show(146, approval(ROUTER))).toContain('Sodax Sonic Router (');
     page.stop();

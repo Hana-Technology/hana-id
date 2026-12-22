@@ -154,19 +154,47 @@ describe('docs/integration.md', () => {
     expect(startHere.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
   });
 
-  it('names the current SDK release: the tarballs, the Last verified line and its release notes', () => {
+  it('installs from npm by name: the three commands, one version or none, @sodax/types at the peer version', () => {
+    const sodax = JSON.parse(readText('../../sodax/package.json')) as { peerDependencies: Record<string, string> };
+    const types = sodax.peerDependencies['@sodax/types']!.replace(/^\^/u, '');
+    const s2 = guide.slice(guide.indexOf('## 2. Install'), guide.indexOf('### Release notes'));
+    for (const command of [
+      'npm install @hana-id/core @hana-id/web',
+      'npm install @hana-id/react',
+      `npm install @hana-id/sodax @sodax/types@${types}`,
+    ]) {
+      expect(s2).toContain(`\n${command}\n`);
+    }
+    expect(s2).toContain('Use the same version of every `@hana-id` package.');
+    expect(startHere).toContain('`npm install @hana-id/core @hana-id/web`');
+    expect(startHere).toContain('Use the same version of every `@hana-id` package.');
+    // Every install command in either page: all its @hana-id packages unversioned, or all at the released version.
+    const installed = [guide, startHere].flatMap((doc) =>
+      [...doc.matchAll(/npm install [^`\n]+/gu)].flatMap((line) => [...line[0].matchAll(/@hana-id\/[a-z]+(?:@([\w.^~-]+))?/gu)].map((x) => x[1] ?? '')),
+    );
+    expect(installed.length).toBeGreaterThanOrEqual(6);
+    const versions = new Set(installed);
+    expect(versions.size).toBe(1);
+    expect(['', RELEASED_SDK_VERSION]).toContain([...versions][0]);
+  });
+
+  it('names the current SDK release: no tarball to install, the Last verified line and its release notes', () => {
     const version = (JSON.parse(readText('../package.json')) as { version: string }).version;
     const tarballs = (doc: string) => [...doc.matchAll(/hana-id-(?:core|web|react|sodax)-(\d+\.\d+\.\d+(?:-[\w.]+)?)\.tgz/gu)].map((x) => x[1]);
-    // The guide names the newest release a partner can get; it is the packages' version unless a bump waits for its release.
-    expect(tarballs(guide).length).toBeGreaterThan(0);
-    expect(new Set(tarballs(guide))).toEqual(new Set([RELEASED_SDK_VERSION]));
-    // The READMEs ship in the packages' own tarball, so their lines name the packages' version; while that version is
-    // unreleased each carries the one-line note saying so (the release step removes it).
-    for (const doc of ['../README.md', '../../web/README.md', '../../react/README.md', '../../sodax/README.md'].map(readText)) {
-      expect(tarballs(doc).length).toBeGreaterThan(0);
-      expect(new Set(tarballs(doc))).toEqual(new Set([version]));
-      const note = `> **${version} isn't released yet.** The current release is ${RELEASED_SDK_VERSION}: use ${RELEASED_SDK_VERSION} in the file names below.`;
-      expect(doc.includes(note)).toBe(version !== RELEASED_SDK_VERSION);
+    // The partner pages install from npm: neither names a tarball.
+    expect(tarballs(guide)).toEqual([]);
+    expect(tarballs(startHere)).toEqual([]);
+    // The READMEs ship inside the npm packages: they install by name, naming no tarball and no version to install.
+    for (const [doc, packages] of [
+      ['../README.md', '@hana-id/core @hana-id/web'],
+      ['../../web/README.md', '@hana-id/core @hana-id/web'],
+      ['../../react/README.md', '@hana-id/core @hana-id/web @hana-id/react'],
+      ['../../sodax/README.md', '@hana-id/core @hana-id/web @hana-id/sodax @sodax/types@2.4.0'],
+    ] as const) {
+      const text = readText(doc);
+      expect(text).toContain(`\nnpm install ${packages}\n`);
+      expect(tarballs(text)).toEqual([]);
+      expect(text).not.toMatch(/on a registry|isn't released|isn't published/u);
     }
     expect(guide.split('\n').find((l) => l.startsWith('Last verified'))).toContain(`SDK ${RELEASED_SDK_VERSION}.`);
     const s2 = guide.slice(guide.indexOf('## 2. Install'), guide.indexOf('## 3. Create the client'));

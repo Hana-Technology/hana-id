@@ -7,8 +7,13 @@
 //
 // Fail closed: a shape not listed here, an asset without a configured price, a contract not pinned here, or calldata
 // that doesn't decode exactly as expected is refused. The decoders are the approval page's own (decode/), which
-// accept only canonical encodings, so what is valued here is what the chain executes. A Sodax deposit is read by the
-// shared Sodax reader (sodax-deposit.ts); this file maps what it can't read to the demo's refusals, and values the rest.
+// accept only canonical encodings, so what is valued here is what the chain executes.
+//
+// SECURITY: a swap or bridge on Sodax's own contracts (Base, Arbitrum, Sonic, Stellar; recognised by address) is held to
+// the limit on what it takes from the signer (sodax-spend.ts), and to nothing else: the demo trusts the Sodax SDK. It
+// signs whoever the call pays and however little comes back, so a hacked app page could ask for a swap that pays
+// someone else, up to the limit each time, if the user approves it. The window shows the receiver where the call can be
+// read. To look at again before partners' apps sign on a mainnet.
 //
 // SECURITY: a request is valued with a price book (mainnet-demo-prices.ts, D436): the reviewed, deliberately high table
 // (a higher price makes the cap stricter), or live prices that the vault re-checked against the same band, floor to
@@ -42,10 +47,11 @@ import { KNOWN_TOKENS, KNOWN_TOKENS_AWAITING_TECH_LEAD, type KnownTokenEntry } f
 import { SODAX_HUB_DESTINATION, SODAX_NETWORKS, SODAX_USDT_VAULT_HUB_MEMBER, SODAX_USDT_VAULT_MEMBERS } from './sodax-networks.ts';
 import { readSodaxSonicIntent } from './sodax-sonic-intent.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, type SodaxSonicAsset, sodaxSonicRouterWallet } from './sodax-sonic.ts';
+import { type SodaxSpend, sodaxEvmDepositSpend, sodaxSonicIntentSpend, sodaxSonicRouteSpend, sodaxStellarDepositSpend } from './sodax-spend.ts';
 import { SODAX_SONIC_BRIDGE_TOKENS, type SodaxSonicBridge, readSodaxSonicBridge } from './sodax-sonic-bridge.ts';
 import type { StellarTransaction } from './decode/stellar.ts';
-import type { OwnSpender } from './decode/summary.ts';
-import { SODAX_SONIC_BRIDGE_READING } from './reviewed-programs.ts';
+import type { DemoSodaxView, OwnSpender } from './decode/summary.ts';
+import { SODAX_SONIC_BRIDGE_READING, cardTitle } from './reviewed-programs.ts';
 import type { SolanaCheckNetwork } from './solana/codec.ts';
 import { SOLANA_TOKEN_SETUP_MAX_LAMPORTS } from './solana/token.ts';
 import { suiGasRule } from './sui/codec.ts';
@@ -55,7 +61,6 @@ import {
   SODAX,
   SODAX_SOLANA,
   SODAX_SUI,
-  paysOutOnSonic,
   readSodaxSolanaDeposit,
   readSodaxSuiDeposit,
   type SodaxBridge,
@@ -78,7 +83,7 @@ import {
   readSodaxStellarDeposit,
   sodaxHubWalletOf as sodaxNetworkHubWalletOf,
 } from './sodax-deposit.ts';
-import { MAINNET_DEMO_BALANCE_ENDPOINTS, MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
+import { MAINNET_DEMO_EVM_CHAINS, MAINNET_DEMO_TX_CAP_USD_MICROS, STELLAR_MAINNET_PASSPHRASE } from './networks.ts';
 import { MAINNET_DEMO_ARBITRUM_SDK_MIN, MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN, MAINNET_DEMO_SONIC_CHAIN_ID, MAINNET_DEMO_SONIC_SDK_MIN } from './demo-config.ts';
 import { sdkAtLeast } from './support-id.ts';
 import { MAINNET_DEMO_ASSETS, MAINNET_DEMO_PRICE_BOUNDS, MAINNET_DEMO_SONIC_PRICE_ASSETS, type MainnetDemoAsset, type MainnetDemoPriceBook, type MainnetDemoPricesEvent, fixedMainnetDemoPrices, mainnetDemoPagePrices } from './mainnet-demo-prices.ts';
@@ -96,6 +101,7 @@ export {
   type MainnetDemoPriceSource,
   type MainnetDemoPricesEvent,
   fixedMainnetDemoPrices,
+  keepLiveMainnetDemoPrices,
   mainnetDemoPagePrices,
   parseMainnetDemoPagePrices,
   parseMainnetDemoPrices,
@@ -130,11 +136,6 @@ export interface DemoAsset {
   readonly priceUsdMicros: UsdMicros;
   /** The asset's Sodax hub asset on Sonic (what a Sodax deposit's hub calls must spend), when Sodax lists it. */
   readonly sodaxHubAsset?: string;
-  /**
-   * Moved through Sodax only by its bridge (MAINNET_DEMO_SPOKE_USDT): a swap that spends it or pays it out is refused.
-   * Sends and approvals of it are read as any priced token's.
-   */
-  readonly bridgeOnly?: true;
 }
 
 export interface DemoEvmChain {
@@ -155,8 +156,6 @@ export interface DemoEvmChain {
    * `route` on it (sodax-sonic-bridge.ts), and an approval of Sonic's USDC may name the signer's own router wallet.
    */
   readonly sodaxRouter?: string;
-  /** The public RPC the approval popup reads the balance from (never the partner's), or a pair that must agree (Sonic). */
-  readonly balanceRpc: string | readonly [string, string];
 }
 
 export interface DemoStellar {
@@ -165,13 +164,10 @@ export interface DemoStellar {
   /** Classic assets by `CODE:ISSUER`, each with its Stellar asset contract (C…). */
   readonly assets: Readonly<Record<string, DemoAsset & { readonly assetContract: string }>>;
   readonly sodaxAssetManager: string;
-  /** Horizon, where the approval popup reads the balance. */
-  readonly horizon: string;
 }
 
 /**
- * SUI, SOL and their listed tokens. Deposits and fees count toward the cap. A payout is valued only for
- * the swap floor, at the book's live price for its price asset.
+ * SUI, SOL and their listed tokens. Deposits and fees count toward the cap; a payout is only named.
  */
 type PricedListedAsset = SodaxPayoutListing['native'] & { readonly priceUsdMicros: UsdMicros; readonly priceAsset: MainnetDemoAsset };
 export interface DemoPayoutListing extends SodaxPayoutListing {
@@ -196,8 +192,6 @@ export const MAINNET_DEMO = Object.freeze({
   validUntilMs: Date.UTC(2027, 0, 28),
   /** At most $9.99 per transaction, fee included (the user: "limit funds to <$10"). */
   txCapUsdMicros: MAINNET_DEMO_TX_CAP_USD_MICROS,
-  /** The approval popup warns when the wallet holds more than this (a warning, never a block). */
-  balanceWarnUsdMicros: 10_000_000n,
   /** Sodax's intents contract on the hub (Sonic): the shared reader's (sodax-deposit.ts SODAX). */
   sodaxIntents: SODAX.intents,
   /**
@@ -224,7 +218,6 @@ export const MAINNET_DEMO = Object.freeze({
         '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42': Object.freeze({ symbol: 'EURC', priceAsset: 'EURC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.EURC.ceilingUsdMicros, sodaxHubAsset: '0x228615a4e0cb4cb1a8931605301661db2782adb8' }),
       }),
       sodaxAssetManager: SODAX.assetManagers.evm[8453] as string,
-      balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[8453] as string,
     }),
     // ETH and USDC (Circle has no EURC on Arbitrum; its USDT joins under the Sonic switch only, MAINNET_DEMO_SPOKE_USDT),
     // at the same prices as Base's. USDC is Circle's
@@ -238,7 +231,6 @@ export const MAINNET_DEMO = Object.freeze({
         '0xaf88d065e77c8cC2239327C5EDb3A432268e5831': Object.freeze({ symbol: 'USDC', priceAsset: 'USDC', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDC.ceilingUsdMicros, sodaxHubAsset: '0xdB7BdA65c3a1C51D64dC4444e418684677334109' }),
       }),
       sodaxAssetManager: SODAX.assetManagers.evm[42161] as string,
-      balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[42161] as string,
     }),
   }) as Readonly<Record<number, DemoEvmChain>>,
   stellar: Object.freeze({
@@ -263,7 +255,6 @@ export const MAINNET_DEMO = Object.freeze({
       }),
     }),
     sodaxAssetManager: SODAX.assetManagers.stellar,
-    horizon: MAINNET_DEMO_BALANCE_ENDPOINTS.stellar,
   }) as DemoStellar,
   // SOL and USDC by mint on Solana, SUI and USDC by coin type on Sui.
   solana: Object.freeze({
@@ -280,7 +271,6 @@ export const MAINNET_DEMO = Object.freeze({
   }) as SodaxSuiListing<DemoAsset>,
 });
 
-export { MAINNET_DEMO_BALANCE_ORIGINS } from './networks.ts';
 
 const usdtMember = (network: 'base' | 'arbitrum'): string => {
   const m = SODAX_USDT_VAULT_MEMBERS.find((x) => x.network === network);
@@ -288,12 +278,12 @@ const usdtMember = (network: 'base' | 'arbitrum'): string => {
   return m.hubAsset;
 };
 const spokeUsdt = (network: 'base' | 'arbitrum'): DemoAsset =>
-  Object.freeze({ symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros, sodaxHubAsset: usdtMember(network), bridgeOnly: true });
+  Object.freeze({ symbol: 'USDT', priceAsset: 'USDT', decimals: 6, priceUsdMicros: MAINNET_DEMO_PRICE_BOUNDS.USDT.ceilingUsdMicros, sodaxHubAsset: usdtMember(network) });
 
 // The unreviewed rows await the Tech Lead.
 /**
  * USDT on Base and Arbitrum, the two other ends of the USDT bridge (to and from Sonic, and directly between them), by
- * chain id and EIP-55 address. Bridge-only (`bridgeOnly`): no swap spends or pays out either. Priced by USDT's price
+ * chain id and EIP-55 address. Priced by USDT's price
  * asset ($0.95 to $1.05), never by symbol; the hub assets are the USDT vault's spoke members (sodax-networks.ts). Arbitrum's
  * token calls itself "USD₮0"; the window says "USDT", as Sodax's SDK does. Listed only in the Sonic config
  * (mainnetDemoWithSonic), and only once all three USDT rows (Sonic's too) are cleared: off the list of unreviewed
@@ -406,7 +396,6 @@ export function mainnetDemoWithSonic(
     tokens: hub.tokens,
     sodaxIntents: SODAX_SONIC.intents,
     sodaxRouter: SODAX_SONIC.walletRouter,
-    balanceRpc: MAINNET_DEMO_BALANCE_ENDPOINTS.evm[MAINNET_DEMO_SONIC_CHAIN_ID] as readonly [string, string],
   });
   return Object.freeze({ ...MAINNET_DEMO, evm: Object.freeze({ ...evm, [MAINNET_DEMO_SONIC_CHAIN_ID]: sonic }) as Readonly<Record<number, DemoEvmChain>>, hub });
 }
@@ -491,34 +480,30 @@ export function mainnetDemoSonicOn(evmMainnetPreview: Readonly<Record<string, un
 /** One side of the USDC bridge (sodax-deposit.ts). */
 export type DemoBridgeAsset = SodaxBridgeAsset;
 
-/** A checked Sodax bridge, for the approval popup to say what it does (always 1:1; sodax-deposit.ts), from Sonic too. */
+/** A Sodax bridge that could be read, for the approval popup to say what it does (always 1:1; sodax-deposit.ts), from Sonic too. */
 export type DemoBridge = SodaxBridge | SodaxSonicBridge;
 
 /**
- * Who a bridge or a swap may deliver to (sodax-deposit.ts SodaxReceivers). `wallets`: the user's own addresses, which
- * the recipient must be (the vault always passes these, its Solana and Sui addresses when the session has them, and
- * they are compared in the encoded form the hub receives).
- * `'shown'`: only the popup, which holds the signing chain's address alone and shows the recipient; the vault has
- * already checked it. Omitted: a bridge or a swap is refused. Whichever is given, every Sodax deposit's spoke `to` must
- * be the signing address's own hub wallet (checked offline from the signing address, in both the vault and the popup).
+ * Who a Sodax deposit signed on Solana or Sui may deliver to (sodax-deposit.ts SodaxReceivers). `wallets`: the user's
+ * own addresses, which the recipient must be (the vault always passes these; they are compared in the encoded form the
+ * hub receives). `'shown'`: only the popup, which shows the recipient; the vault has already checked it. Omitted: such a
+ * deposit is refused. A swap or bridge signed on Base, Arbitrum, Sonic or Stellar signs whoever it pays: its receiver is
+ * read for the window alone.
  */
 export type DemoBridgeRecipients = SodaxReceivers;
 
-/** A checked Sodax swap, for the approval popup to say where its output goes. */
+/** A Sodax swap that could be read, for the approval popup to say where its output goes. */
 export interface DemoSwap {
   readonly toChain: SodaxDestinationName;
   /** On the destination chain: StrKey G…, EIP-55 0x…, a Solana address (base58) or a Sui address (0x and 64 hex). */
   readonly recipient: string;
-  /**
-   * The intent's minimum output as a decimal number ("1.234"), for the popup to show. With both prices live, the vault
-   * has refused a minimum worth under MAINNET_DEMO_SWAP_FLOOR_PERCENT of the deposit (demoSwapFloor).
-   */
+  /** The intent's minimum output as a decimal number ("1.234"), for the popup to show. Not checked against a price. */
   readonly minimumOutput: string;
   /** The symbol `minimumOutput` is in. */
   readonly outputSymbol: string;
 }
 
-/** What a deposit's hub calls do beyond spending the deposit: a bridge or a swap, each with its checked recipient. */
+/** What a Sodax call does beyond what it takes: a bridge or a swap, each with its recipient. */
 export type DemoRoute = { readonly bridge: DemoBridge } | { readonly swap: DemoSwap };
 
 /** One thing a request can move out, valued. */
@@ -538,31 +523,25 @@ export type DemoRefusalReason =
   | 'mainnet_demo_unpriced'
   | 'mainnet_demo_wrong_destination'
   | 'mainnet_demo_over_cap'
-  | 'mainnet_demo_prices_stale'
-  | 'mainnet_demo_low_minimum';
-
-/** A swap's minimum against what it takes (demoSwapFloor). */
-export interface DemoSwapFloor {
-  /** The deposit, rounded up to the micro. */
-  readonly inputUsdMicros: UsdMicros;
-  /** The intent's minimum output, rounded down to the micro. */
-  readonly minimumUsdMicros: UsdMicros;
-  /** Whether the minimum is worth less than MAINNET_DEMO_SWAP_FLOOR_PERCENT of the input: the swap is refused. */
-  readonly below: boolean;
-}
+  | 'mainnet_demo_prices_stale';
 
 /**
- * What a `mainnet_demo_low_minimum` refusal carries, for a developer (never the user's line): the two values and the
- * minimum as `floor(minimum × 10,000 / input)` basis points. A refused swap's input is always worth more than 0.
+ * A swap or bridge on Sodax's own contracts, for the approval window: what it takes from the signer and, when the whole
+ * call can be read, what it does with it. `route` null: Journear can't say where it goes or what comes back.
  */
-export interface DemoLowMinimum {
-  readonly inputUsdMicros: UsdMicros;
-  readonly minimumUsdMicros: UsdMicros;
-  readonly ratioBps: bigint;
+export interface DemoSodaxCall {
+  /** What is spent: the listed asset, its token's address or asset contract (null for the network's coin). */
+  readonly symbol: string;
+  readonly decimals: number;
+  readonly token: string | null;
+  readonly amount: bigint;
+  /** The network's coin sent beside a token, if any. */
+  readonly alsoSends: { readonly symbol: string; readonly decimals: number; readonly amount: bigint } | null;
+  readonly route: SodaxRoute | { readonly bridge: DemoBridge } | null;
 }
 
 export type DemoAssessment =
-  | { readonly ok: true; readonly network: DemoNetwork; readonly usdMicros: UsdMicros; readonly capUsdMicros: UsdMicros; readonly movements: readonly DemoMovement[]; readonly bridge?: DemoBridge; readonly swap?: DemoSwap }
+  | { readonly ok: true; readonly network: DemoNetwork; readonly usdMicros: UsdMicros; readonly capUsdMicros: UsdMicros; readonly movements: readonly DemoMovement[]; readonly bridge?: DemoBridge; readonly swap?: DemoSwap; readonly sodax?: DemoSodaxCall }
   | {
       readonly ok: false;
       readonly reason: DemoRefusalReason;
@@ -574,8 +553,6 @@ export type DemoAssessment =
       readonly detail?: string;
       /** The token a `mainnet_demo_unpriced` refusal has no price for (a Solana mint, a Sui coin type), with `detail`. */
       readonly token?: string;
-      /** A `mainnet_demo_low_minimum` refusal's values, for developers. */
-      readonly swapFloor?: DemoLowMinimum;
     };
 
 /**
@@ -652,38 +629,6 @@ export function usdOf(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'price
   return (amount * asset.priceUsdMicros + scale - 1n) / scale;
 }
 
-/** `floor(amount × price / 10^decimals)`: an asset amount in USD micros, rounded down (never over). */
-export function usdOfDown(amount: bigint, asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'>): UsdMicros {
-  if (amount <= 0n) return 0n;
-  return (amount * asset.priceUsdMicros) / 10n ** BigInt(asset.decimals);
-}
-
-/**
- * The least a swap's minimum output may be worth, as a percentage of what it takes: checked only when both
- * the deposited and the output asset have live prices. On the fixed table a price can be several times the market (S's
- * ceiling is about 6.1 times its 2026-12-21 market), so the ratio means nothing there and there is no floor. A swap with
- * S's price on either side (S or wS in or out) is not signed at all while S is on the fixed table (refuseOnFixedS).
- */
-export const MAINNET_DEMO_SWAP_FLOOR_PERCENT = 80n;
-
-/**
- * A swap's minimum output against its deposit, in exact integer maths and against the user: the deposit's value
- * rounded up, the minimum's rounded down. `below` when `minimum × 100 < input × MAINNET_DEMO_SWAP_FLOOR_PERCENT`, so
- * exactly 80% passes. Each side's asset carries the price to value it with.
- */
-export function demoSwapFloor(
-  input: { readonly amount: bigint; readonly asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'> },
-  minimum: { readonly amount: bigint; readonly asset: Pick<DemoAsset, 'decimals' | 'priceUsdMicros'> },
-): DemoSwapFloor {
-  const inputUsdMicros = usdOf(input.amount, input.asset);
-  const minimumUsdMicros = usdOfDown(minimum.amount, minimum.asset);
-  return {
-    inputUsdMicros,
-    minimumUsdMicros,
-    below: minimumUsdMicros * 100n < inputUsdMicros * MAINNET_DEMO_SWAP_FLOOR_PERCENT,
-  };
-}
-
 const isPriceAsset = (a: unknown): a is MainnetDemoAsset => typeof a === 'string' && (MAINNET_DEMO_ASSETS as readonly string[]).includes(a);
 
 /**
@@ -756,6 +701,7 @@ const noPrice = (token: string): never => {
 const unknownCall = (why: string): never => {
   throw new Refusal('mainnet_demo_unknown_call', `Journear can’t tell how much this moves (${why}), so the mainnet demo won’t sign it`);
 };
+// Only a deposit signed on Solana or Sui, whose full reader still binds the receiver.
 const wrongDestination = (why: string): never => {
   throw new Refusal('mainnet_demo_wrong_destination', `This sends funds somewhere other than your own wallet (${why}), so the mainnet demo won’t sign it`);
 };
@@ -791,24 +737,6 @@ function refuseHeldUsdt(chainId: number, address: string): void {
 /** The words for a bridge of a token the demo doesn't bridge: USDC, and USDT once Sonic's is cleared. */
 const otherBridgeAsset = (demo: MainnetDemoConfig): string => `a bridge of an asset other than USDC${usdtCleared(demo, MAINNET_DEMO_SONIC_CHAIN_ID) ? ' or USDT' : ''}`;
 
-/**
- * The demo's rule for a read bridge's token, whichever way it goes and on whichever network it starts (`fromChainId`,
- * null off EVM): USDC as read; USDT only when both ends' USDT is listed and cleared (usdtCleared), and Sonic's too, the
- * USDT vault's own member, when the bridge goes directly between Base and Arbitrum (the shared reader reads no USDT
- * bridge without it). Anything else is refused, before it is valued.
- */
-function checkBridgeToken(bridge: { readonly symbol: string; readonly toChain: string }, fromChainId: number | null, demo: MainnetDemoConfig): void {
-  if (bridge.symbol === 'USDC') return;
-  const to = Object.values(demo.evm).find((c) => c.name === bridge.toChain)?.chainId;
-  const ends = fromChainId === null || to === undefined ? [] : [fromChainId, to, MAINNET_DEMO_SONIC_CHAIN_ID];
-  // The words of a bridge the demo doesn't move (as before USDT), for a USDT end not yet cleared too.
-  if (bridge.symbol !== 'USDT' || ends.length === 0 || !ends.every((id) => usdtCleared(demo, id))) unknownCall('a bridge of an asset other than USDC');
-}
-
-/** Whether `hubAsset` is a bridge-only asset's hub asset on one of `demo`'s EVM chains (MAINNET_DEMO_SPOKE_USDT). */
-const bridgeOnlyHubAsset = (demo: MainnetDemoConfig, hubAsset: string): boolean =>
-  Object.values(demo.evm).some((c) => Object.values(c.tokens).some((t) => t.bridgeOnly === true && t.sodaxHubAsset !== undefined && eq(t.sodaxHubAsset, hubAsset)));
-
 // ---- the Sodax deposit, read by the shared reader (sodax-deposit.ts) ----
 
 /** What the reader couldn't read, as the demo's refusal (same reason, same words); `malformed` as before: no words. */
@@ -831,7 +759,7 @@ function failedReading(e: unknown, network: DemoNetwork): DemoAssessment {
 }
 
 /** The demo's description of a route: a bridge as read, a swap's recipient and minimum only. */
-function demoRoute(route: SodaxRoute): DemoRoute {
+function demoRoute(route: NonNullable<DemoSodaxCall['route']>): DemoRoute {
   if ('bridge' in route) return { bridge: route.bridge };
   const { toChain, recipient, minimumOutput, outputSymbol } = route.swap;
   return { swap: { toChain, recipient, minimumOutput, outputSymbol } };
@@ -839,15 +767,6 @@ function demoRoute(route: SodaxRoute): DemoRoute {
 
 /** A deposit's spoke side, for the hub wallet and intent checks (sodax-deposit.ts). */
 export type DemoSpokeDeposit = SodaxSpokeDeposit;
-
-/** A read swap's terms, for the minimum's floor: the deposit (its listed asset and amount) and the intent's output. */
-/** A read swap's terms, as the floor needs them. */
-export interface SwapTerms {
-  readonly input: DemoAsset;
-  readonly amount: bigint;
-  readonly outputHubAsset: string;
-  readonly minOutputAmount: bigint;
-}
 
 /** What an assessment knows about a bridge or swap: who may receive one, and the one it found. */
 interface BridgeContext {
@@ -857,41 +776,40 @@ interface BridgeContext {
   /** The server-corrected time. */
   readonly nowMs: number;
   found: DemoRoute | null;
-  /** The swap `found` is, if it is one: paid out on a spoke network (by hub asset) or on Sonic itself (by token). */
-  swap: SwapTerms | SonicSwapTerms | null;
+  /** The request's one call to Sodax's own contracts, signed on an EVM network or Stellar. */
+  sodax: DemoSodaxCall | null;
   /** A Sui deposit of whole coins: their amount as the caller read it, bound to exactly those coins (M5g). */
   readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
   /** The config and listing every reader is given (MAINNET_DEMO, or with Sonic under its switch). */
   readonly demo: MainnetDemoConfig;
 }
 
-/** Records a read swap, the request's only bridge or swap (the popup describes it; the floor values it). */
-function foundSwap(ctx: BridgeContext, input: DemoAsset, amount: bigint, swap: SodaxSwap): void {
-  // A bridge-only asset (Base's and Arbitrum's USDT) is never spent or paid out by a swap; Sonic's USDT is paid out
-  // only once every USDT row is cleared.
-  if (input.bridgeOnly === true || (!paysOutOnSonic(swap) && bridgeOnlyHubAsset(ctx.demo, swap.outputHubAsset))) unknownCall('a Sodax call other than a bridge');
-  if (paysOutOnSonic(swap)) refuseHeldUsdt(MAINNET_DEMO_SONIC_CHAIN_ID, swap.outputToken);
-  if (ctx.found) unknownCall('more than one bridge or swap in a request');
-  ctx.found = demoRoute({ swap });
-  ctx.swap = paysOutOnSonic(swap)
-    ? { input, amount, outputToken: swap.outputToken, minOutputAmount: swap.minOutputAmount }
-    : { input, amount, outputHubAsset: swap.outputHubAsset, minOutputAmount: swap.minOutputAmount };
-}
-
-/** A read deposit, or the demo's refusal; at most one bridge or swap per request, so the popup can describe all of it. */
-function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepositReading<A>, fromChainId: number | null = null): SodaxDepositFacts<A> {
+/** A deposit signed on Solana or Sui, read in full, or the demo's refusal. */
+function readDeposit<A extends DemoAsset>(ctx: BridgeContext, reading: SodaxDepositReading<A>): SodaxDepositFacts<A> {
   if (reading.kind === 'unread') return refuse(reading);
   if (reading.kind === 'not_sodax') return unknownCall('a Sodax call other than a deposit');
-  // A bridge-only asset is deposited only as a bridge: a plain deposit would leave it in the hub wallet with no way out.
-  if (reading.kind === 'deposit' && reading.asset.bridgeOnly === true) unknownCall('a Sodax call other than a bridge');
-  if (reading.kind === 'swap') foundSwap(ctx, reading.asset, reading.amount, reading.swap);
-  else if (reading.kind === 'bridge') {
-    checkBridgeToken(reading.bridge, fromChainId, ctx.demo);
-    if (ctx.found) unknownCall('more than one bridge or swap in a request');
-    ctx.found = demoRoute({ bridge: reading.bridge });
-  }
+  if (reading.kind === 'swap') ctx.found = demoRoute({ swap: reading.swap });
+  else if (reading.kind === 'bridge') ctx.found = demoRoute({ bridge: reading.bridge });
   return reading;
 }
+
+/**
+ * A call to Sodax's own contracts: valued at what it takes from the signer, whatever else it does. `read` is the full
+ * reading, for the window only: one that can't be read leaves the route unknown and refuses nothing.
+ */
+function sodaxCall<A extends DemoAsset>(ctx: BridgeContext, spend: SodaxSpend<A>, native: DemoAsset, value: Valuer, read: DemoSodaxCall['route']): DemoMovement[] {
+  const { asset, token, amount, extraNativeValue } = spend;
+  const alsoSends = extraNativeValue > 0n ? { symbol: native.symbol, decimals: native.decimals, amount: extraNativeValue } : null;
+  ctx.sodax = { symbol: asset.symbol, decimals: asset.decimals, token, amount, alsoSends, route: read };
+  if (read) ctx.found = demoRoute(read);
+  const out: DemoMovement[] = [{ what: 'deposit', symbol: asset.symbol, amount, usdMicros: value(amount, asset) }];
+  if (extraNativeValue > 0n) out.push({ what: 'send', symbol: native.symbol, amount: extraNativeValue, usdMicros: value(extraNativeValue, native) });
+  return out;
+}
+
+/** What the window shows of a call: the recipient as the call names it, one partner fee read. Never binds anything. */
+const forDisplay = (ctx: BridgeContext) => ({ listing: ctx.demo, receivers: 'shown' as const, fees: 'read' as const, nowMs: ctx.nowMs });
+const routeOf = (r: { readonly kind: string; readonly swap?: SodaxSwap; readonly bridge?: DemoBridge }): DemoSodaxCall['route'] => (r.swap ? { swap: r.swap } : r.bridge ? { bridge: r.bridge } : null);
 
 // ---- EVM ----
 
@@ -915,50 +833,37 @@ function assessEvm(tx: DecodedEvmTx, chain: DemoEvmChain, value: Valuer, ctx: Br
   if (tx.to === null) unknownCall('a contract creation');
   const data = from0xHex(tx.data);
   const to = tx.to as string;
-  // Sonic: Sodax's intents contract takes exactly one call, a swap's `createIntent` (sodax-sonic-intent.ts), read
-  // whole by the shared reader before anything else, a plain send to it included. The transaction is valued on its own:
-  // what it spends (S as its value, or the token the contract pulls) and its fee, never the approval before it. Any
+  const hub = Object.hasOwn(ctx.demo, 'hub') ? ctx.demo.hub : undefined;
+  // Sonic: Sodax's intents contract takes one call, a swap's `createIntent`. Valued on its own: what it takes (S as its
+  // value, or the token the contract pulls, its partner fee included) and its fee, never the approval before it. Any
   // other call to it (a cancel, a fill, a plain send) is `mainnet_demo_unknown_call`.
   if (chain.sodaxIntents !== undefined && eq(to, chain.sodaxIntents)) {
-    const r = readSodaxSonicIntent(tx, ctx.signer, { listing: ctx.demo, receivers: ctx.recipients, nowMs: ctx.nowMs });
-    if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a swap');
-    if (r.kind === 'unread') return refuse(r);
+    const spend = sodaxSonicIntentSpend(tx, hub);
+    if (spend.kind === 'unread') return refuse(spend);
     // The first Sonic switch-on holds back every Solana and Sui leg on Sonic, both ways (paysOnSonic for the other).
-    if (heldBackFromSonic(r.swap.toChain)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
-    // The token it spends, by the address the intent names: Sonic's USDT only once every USDT row is cleared.
-    refuseHeldUsdt(chain.chainId, r.token);
-    foundSwap(ctx, r.asset, r.amount, r.swap);
-    out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
-    return out;
+    if (spend.toNetwork !== null && SONIC_HELD_BACK_KINDS.includes(spend.toNetwork.kind)) return cantValue('no live review for a swap from Sonic to Solana or Sui');
+    if (spend.token !== null) refuseHeldUsdt(chain.chainId, spend.token);
+    return [...out, ...sodaxCall(ctx, spend, native, value, routeOf(readSodaxSonicIntent(tx, ctx.signer, forDisplay(ctx))))];
   }
-  // Sonic: Sodax's wallet router takes exactly one call, a USDC or USDT bridge's `route` (sodax-sonic-bridge.ts), read
-  // whole by the shared reader with the caller's receivers (the vault's are the session's own wallets), a plain send to
-  // it included. Valued as a deposit of the amount the user's router wallet pulls, plus the fee at its most (above).
-  // Any other call to it (a swap through the router, any other list of calls) is `mainnet_demo_unknown_call`.
+  // Sonic: Sodax's wallet router takes one call, a bridge's `route`. Valued as what its calls pull from the signer, plus
+  // the fee at its most (above). Any other call to it is `mainnet_demo_unknown_call`.
   if (chain.sodaxRouter !== undefined && eq(to, chain.sodaxRouter)) {
-    const r = readSodaxSonicBridge(tx, ctx.signer, { listing: ctx.demo, ...(ctx.recipients !== undefined ? { receivers: ctx.recipients } : {}) });
-    if (r.kind === 'not_sodax') return unknownCall('a Sodax call other than a bridge');
-    if (r.kind === 'unread') return refuse(r);
-    // The first Sonic switch-on holds back every Solana and Sui leg on Sonic (as for a swap from Sonic, above).
-    if (heldBackFromSonic(r.bridge.toChain)) return cantValue('no live review for a bridge from Sonic to Solana or Sui');
-    // USDT only with both ends' USDT listed and cleared (checkBridgeToken), as for a bridge to Sonic.
-    checkBridgeToken(r.bridge, chain.chainId, ctx.demo);
-    if (ctx.found) unknownCall('more than one bridge or swap in a request');
-    ctx.found = { bridge: r.bridge };
-    out.push({ what: 'deposit', symbol: r.asset.symbol, amount: r.amount, usdMicros: value(r.amount, r.asset) });
-    return out;
+    const spend = sodaxSonicRouteSpend(tx, ctx.signer, hub);
+    if (spend.kind === 'unread') return refuse(spend);
+    if (spend.toHeldNetwork) return cantValue('no live review for a bridge from Sonic to Solana or Sui');
+    if (spend.token !== null) refuseHeldUsdt(chain.chainId, spend.token);
+    return [...out, ...sodaxCall(ctx, spend, native, value, routeOf(readSodaxSonicBridge(tx, ctx.signer, forDisplay(ctx))))];
   }
   if (data.length === 0) {
     out.push({ what: 'send', symbol: native.symbol, amount: tx.value, usdMicros: value(tx.value, native) });
     return out;
   }
-  // Sodax's spoke asset manager: a deposit of native ETH (value == amount) or of a priced token.
+  // Sodax's spoke asset manager: a deposit of the network's coin or of a priced token.
   if (chain.sodaxAssetManager !== undefined && eq(to, chain.sodaxAssetManager)) {
-    const { asset, amount, extraNativeValue } = readDeposit(ctx, readSodaxEvmDeposit(tx, chain.chainId, ctx.signer, { listing: ctx.demo, receivers: ctx.recipients, nowMs: ctx.nowMs }), chain.chainId);
-    out.push({ what: 'deposit', symbol: asset.symbol, amount, usdMicros: value(amount, asset) });
-    // A native deposit's value is its amount (the reader checked); a token deposit's value is a send of its own.
-    if (extraNativeValue > 0n) out.push({ what: 'send', symbol: native.symbol, amount: extraNativeValue, usdMicros: value(extraNativeValue, native) });
-    return out;
+    const spend = sodaxEvmDepositSpend(tx, chain.chainId, ctx.demo);
+    if (spend.kind === 'unread') return refuse(spend);
+    if (spend.token !== null) refuseHeldUsdt(chain.chainId, spend.token);
+    return [...out, ...sodaxCall(ctx, spend, native, value, routeOf(readSodaxEvmDeposit(tx, chain.chainId, ctx.signer, forDisplay(ctx))))];
   }
   // ERC-20 transfers and approvals of a priced token.
   const erc20 = [ERC20_TRANSFER, ERC20_TRANSFER_FROM, ERC20_APPROVE].find((f) => f.selector === tx.selector);
@@ -1014,12 +919,6 @@ function stellarAsset(code: string): DemoAsset & { assetContract: string } {
   return s.assets[code] ?? unpriced(`the asset ${code}`);
 }
 
-/** Operation `index`, the Sodax Stellar deposit, read by the shared reader (readSodaxStellarDeposit, which says what it accepts). */
-function assessSodaxStellar(tx: StellarTransaction, networkPassphrase: string, index: number, signer: string, value: Valuer, ctx: BridgeContext): DemoMovement {
-  const { asset: token, amount } = readDeposit(ctx, readSodaxStellarDeposit(tx, networkPassphrase, index, signer, { listing: ctx.demo, receivers: ctx.recipients, nowMs: ctx.nowMs, anotherRoute: ctx.found !== null }));
-  return { what: 'deposit', symbol: token.symbol, amount, usdMicros: value(amount, token) };
-}
-
 function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer: string, value: Valuer, ctx: BridgeContext): DemoMovement[] {
   const s = MAINNET_DEMO.stellar;
   const out: DemoMovement[] = [];
@@ -1045,7 +944,12 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
       case 'invokeHostFunction': {
         const hf = op.hostFunction;
         if (hf.type !== 'invokeContract' || hf.contract !== s.sodaxAssetManager) unknownCall('a Soroban call Journear can’t read');
-        out.push(assessSodaxStellar(tx, networkPassphrase, index, signer, value, ctx));
+        // The window shows the Sodax call alone, so nothing may go with it (Stellar itself takes no other operation
+        // beside a contract call).
+        if (tx.operations.length !== 1) unknownCall('another operation beside a bridge or swap');
+        const spend = sodaxStellarDepositSpend(tx, index, signer, ctx.demo);
+        if (spend.kind === 'unread') return refuse(spend);
+        out.push(...sodaxCall(ctx, spend, s.native, value, routeOf(readSodaxStellarDeposit(tx, networkPassphrase, index, signer, forDisplay(ctx)))));
         break;
       }
       default:
@@ -1063,15 +967,6 @@ function assessStellar(tx: StellarTransaction, networkPassphrase: string, signer
  * Arbitrum and Stellar stay.
  */
 const SONIC_HELD_BACK_KINDS: readonly string[] = Object.freeze(['solana', 'sui']);
-/**
- * Whether a swap or bridge from Sonic to `toChain` is held back: by the network's kind (Solana's, Sui's) in Sodax's
- * table, never by its name alone, so a renamed network stays held back; a name the table lacks (other than Sonic's) is
- * held back too.
- */
-const heldBackFromSonic = (toChain: string): boolean => {
-  const n = SODAX_NETWORKS.find((x) => x.name === toChain);
-  return n === undefined ? toChain !== SODAX_HUB_DESTINATION.name : SONIC_HELD_BACK_KINDS.includes(n.kind);
-};
 /**
  * Whether a Solana or Sui deposit's route pays out on Sonic (a swap or a bridge to it). The demo refuses every one, even
  * with the Sonic switch on and whatever the reviewed entries say: Solana and Sui stay out of Sonic's first switch-on.
@@ -1104,7 +999,7 @@ function assessSodaxSui(decoded: Extract<DemoSuiTx, { send: 'sodax' }>, value: V
  * A Sodax deposit on Solana mainnet (the decoder's `sodax` variant): read again from its message and details with the
  * demo's own listing, clock and receivers, never the cached reading. Only a swap or bridge whose own entry is live:
  * unsigned (every entry at merge), it is refused. Movements: `maxFee` in SOL (the base and priority fee on the limit
- * asked for, never below what the cluster charges) and the deposit, both counted in the cap; a swap's floor as on Base.
+ * asked for, never below what the cluster charges) and the deposit, both counted in the cap.
  */
 function assessSodaxSolana(decoded: Extract<DemoSolanaTx, { send: 'sodax' }>, value: Valuer, ctx: BridgeContext): DemoMovement[] {
   if (decoded.network !== 'mainnet') return cantValue('a Solana deposit for another network');
@@ -1215,7 +1110,8 @@ export function demoNetworkOf(decoded: DemoDecoded, demo: MainnetDemoConfig = MA
  * fixed table). `nowMs` is the server-corrected time, against which a fixed price's validity is checked: a request
  * valued with any expired fixed price is refused (`mainnet_demo_prices_stale`), one valued only with live prices is
  * not. Never throws: anything that doesn't decode is refused. `prices` is a book parseMainnetDemoPrices accepted.
- * `recipients` is who a Sodax bridge or swap may deliver to (DemoBridgeRecipients); without it both are refused.
+ * `recipients` is who a Sodax deposit signed on Solana or Sui may deliver to (DemoBridgeRecipients); without it both are
+ * refused. A Sodax call signed on Base, Arbitrum, Sonic or Stellar is held to its amount alone, whoever it pays.
  * `suiWholeCoin`: for a Sodax deposit from Sui that hands over whole coins, their amount as the vault read it from
  * both mainnet providers (never from the request); used only when it names exactly the deposit's coins.
  * `demo`: the config every reader is given (default MAINNET_DEMO: no Sonic); the vault passes mainnetDemoConfig of its
@@ -1289,7 +1185,7 @@ export function assessMainnetDemoDecoded(
   // With the whole table in use nothing is asked of the request first, as before live prices.
   if (expired && MAINNET_DEMO_ASSETS.every((a) => prices.assets[a].source === 'fixed')) return stale;
   const { value, usedFixed } = demoValuation(prices);
-  const ctx: BridgeContext = { recipients, signer, nowMs, found: null, swap: null, demo, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
+  const ctx: BridgeContext = { recipients, signer, nowMs, found: null, sodax: null, demo, ...(suiWholeCoin ? { suiWholeCoin } : {}) };
   let movements: DemoMovement[];
   try {
     if (decoded.kind === 'evm_tx') movements = assessEvm(decoded.tx, demo.evm[decoded.chainId] as DemoEvmChain, value, ctx);
@@ -1324,90 +1220,66 @@ export function assessMainnetDemoDecoded(
       message: `Journear’s mainnet demo signs at most ${formatUsd(cap)} per transaction; this one can move about ${formatUsd(usdMicros)}`,
     };
   }
-  // Valuing the output can refuse (an asset the book doesn't price): a refusal here is the request's, as above.
-  let swapFloor: DemoSwapFloor | null | 'unlisted';
-  try {
-    swapFloor = ctx.swap ? ('outputToken' in ctx.swap ? sonicSwapFloor(ctx.swap, prices, Object.hasOwn(demo, 'hub') ? demo.hub : undefined) : liveSwapFloor(ctx.swap, prices)) : null;
-    // No floor at all (a price on the fixed table): a page could then set any minimum. A swap that starts or ends on
-    // Sonic is refused; the other networks' swaps keep the older rule (signed without a floor).
-    if (swapFloor === null && ctx.swap && ('outputToken' in ctx.swap || (decoded.kind === 'evm_tx' && decoded.chainId === MAINNET_DEMO_SONIC_CHAIN_ID))) {
-      cantValue('a swap that starts or ends on Sonic while a price it needs is on the fixed price table');
-    }
-  } catch (e) {
-    return failedReading(e, network);
-  }
-  if (swapFloor === 'unlisted') return { ok: false, reason: 'mainnet_demo_unknown_call', network, message: 'Journear can’t tell what this swap returns, so the mainnet demo won’t sign it' };
-  if (swapFloor?.below) {
-    // `below` means minimum × 100 < input × 80, so the input is worth more than 0.
-    const { inputUsdMicros, minimumUsdMicros } = swapFloor;
-    return {
-      ok: false,
-      reason: 'mainnet_demo_low_minimum',
-      network,
-      swapFloor: { inputUsdMicros, minimumUsdMicros, ratioBps: (minimumUsdMicros * 10_000n) / inputUsdMicros },
-      message: `This swap could return much less than it takes: its minimum is worth under ${MAINNET_DEMO_SWAP_FLOOR_PERCENT.toString()}% of what goes in, so the mainnet demo won’t sign it`,
-    };
-  }
-  return { ok: true, network, usdMicros, capUsdMicros: cap, movements, ...ctx.found };
+  return { ok: true, network, usdMicros, capUsdMicros: cap, movements, ...ctx.found, ...(ctx.sodax ? { sodax: ctx.sodax } : {}) };
+}
+
+// ---- what the approval window shows of a Sodax call ----
+
+/** The user's own addresses as the window was given them; one it wasn't given is absent. */
+export type DemoOwnAddresses = Partial<Record<'evm' | 'stellar' | 'solana' | 'sui', string>>;
+
+/** The tokens of the network named `name` on the demo's list (Sonic's too), each with its address there (null: its coin). */
+function tokensOn(name: string): { readonly token: string | null; readonly asset: { readonly symbol: string; readonly decimals: number; readonly sodaxHubAsset?: string } }[] {
+  const demo = MAINNET_DEMO_WITH_SONIC;
+  const evm = name === SODAX_HUB_DESTINATION.name ? demo.hub : Object.values(demo.evm).find((c) => c.name === name);
+  const at = evm ?? (name === 'Stellar' ? { native: demo.stellar.native, tokens: demo.stellar.assets } : name === 'Solana' ? demo.solana : name === 'Sui' ? demo.sui : undefined);
+  return at ? [{ token: null, asset: at.native }, ...Object.entries(at.tokens).map(([token, asset]) => ({ token, asset }))] : [];
 }
 
 /**
- * A swap valued at S's price on either side (S or wS in or out, by price asset) while S's price is on the fixed table:
- * refused in the demo's "can't value" words. With S fixed such a swap would have no floor, and S's ceiling is several
- * times its market, so nothing would hold its minimum to a fair price. Another fixed price gives no floor (null), which
- * the assessment refuses for a swap that starts or ends on Sonic and takes for the others.
+ * An accepted request's Sodax call as the window's card needs it, or null when it has none. `signer` is the request's
+ * address. Whether the receiver is the user's own wallet is compared here with `signer` and `own`: `'unknown'` when the
+ * window holds no address of the user's on that network. A part that can't be named leaves the whole route out.
  */
-function refuseOnFixedS(input: MainnetDemoAsset, output: MainnetDemoAsset, prices: MainnetDemoPriceBook): void {
-  if ((input === 'S' || output === 'S') && prices.assets.S.source !== 'live') cantValue('a swap valued at S’s price while S is on the fixed price table');
+export function demoSodaxView(a: DemoAssessment, signer: string, own: DemoOwnAddresses | null): DemoSodaxView | null {
+  if (!a.ok || !a.sodax || (a.network.chain !== 'evm' && a.network.chain !== 'stellar')) return null;
+  const family = a.network.chain;
+  const { symbol, decimals, token, amount, alsoSends, route } = a.sodax;
+  const sends = [{ symbol, decimals, token, amount }, ...(alsoSends ? [{ ...alsoSends, token: null }] : [])];
+  const only: DemoSodaxView = { chain: family, sends, route: null };
+  if (!route) return only;
+  const { toChain, recipient } = 'swap' in route ? route.swap : route.bridge;
+  const kind = toChain === SODAX_HUB_DESTINATION.name ? 'evm' : SODAX_NETWORKS.find((n) => n.name === toChain)?.kind;
+  const out = tokensOn(toChain).find(({ token: t, asset }) =>
+    'bridge' in route ? asset.symbol === route.bridge.symbol : 'outputToken' in route.swap ? eq(t ?? ZERO_TOKEN, route.swap.outputToken) : asset.sodaxHubAsset !== undefined && eq(asset.sodaxHubAsset, route.swap.outputHubAsset),
+  );
+  if (kind === undefined || !out) return only;
+  const mine = kind === family ? signer : own?.[kind];
+  const from = family === 'stellar' ? 'Stellar' : MAINNET_DEMO_WITH_SONIC.evm[(a.network as { chainId: number }).chainId]?.name;
+  // A bridge delivers exactly what it takes, in the token's units on each network.
+  const got = 'swap' in route ? route.swap.minOutputAmount : (amount * 10n ** BigInt(out.asset.decimals)) / 10n ** BigInt(decimals);
+  return {
+    ...only,
+    route: {
+      title: 'swap' in route ? cardTitle('swap', { name: toChain }) : cardTitle('bridge', { name: toChain }, route.bridge.symbol),
+      chain: kind,
+      network: toChain === from ? null : toChain,
+      gets: { symbol: out.asset.symbol, decimals: out.asset.decimals, token: out.token, amount: got, atLeast: 'swap' in route },
+      receiver: recipient,
+      receiverIs: mine === undefined ? 'unknown' : (kind === 'evm' ? eq(mine, recipient) : mine === recipient) ? 'user' : 'someone_else',
+      fee: 'swap' in route ? (route.swap.fee?.amount ?? null) : null,
+    },
+  };
 }
-
-/** Every asset the demo lists, deposited or paid out, with the hub asset that names it. */
-function listedDemoAssets(): DemoAsset[] {
-  const evm = Object.values(MAINNET_DEMO.evm).flatMap((c) => [c.native, ...Object.values(c.tokens)]);
-  const payout = [MAINNET_DEMO.solana, MAINNET_DEMO.sui].flatMap((p) => [p.native, ...Object.values(p.tokens)]);
-  return [...evm, MAINNET_DEMO.stellar.native, ...Object.values(MAINNET_DEMO.stellar.assets), ...payout];
-}
+const ZERO_TOKEN = '0x0000000000000000000000000000000000000000';
 
 /**
- * A read swap's floor (demoSwapFloor) at the book's prices, or null when it has none: either side's price asset on the
- * fixed table (but S fixed on either side refuses the swap: refuseOnFixedS). The output asset is the one in `listed` (default: every asset the demo lists) the intent's hub asset
- * names; `unlisted` (unreachable from the demo: the reader returns only a listed output, from the same listing) is
- * refused, as nothing could value it. Both sides are priced by price asset, never by symbol.
+ * The accounts of Sodax's that an accepted request's token permission names before an ordinary swap or bridge on its
+ * network: the asset manager, or on Sonic the intents contract and the signer's own router wallet.
  */
-export function liveSwapFloor(terms: SwapTerms, prices: MainnetDemoPriceBook, listed: readonly DemoAsset[] = listedDemoAssets()): DemoSwapFloor | null | 'unlisted' {
-  const output = listed.find((a) => a.sodaxHubAsset !== undefined && eq(a.sodaxHubAsset, terms.outputHubAsset));
-  if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
-  refuseOnFixedS(terms.input.priceAsset, output.priceAsset, prices);
-  if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
-  return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
-}
-
-/** A read swap that pays out on Sonic itself, for the floor: the deposit and the intent's output, named by its token there. */
-export interface SonicSwapTerms {
-  readonly input: DemoAsset;
-  readonly amount: bigint;
-  /** EIP-55 on Sonic; the zero address for S (sodax-deposit.ts SodaxSonicSwap). */
-  readonly outputToken: string;
-  readonly minOutputAmount: bigint;
-}
-
-/**
- * What MAINNET_DEMO lists on Sonic itself (its listing's `hub` member): nothing. So the reader, given MAINNET_DEMO, reads
- * no payout on Sonic, and sonicSwapFloor values none; the assessment passes the Sonic config's `hub` under the switch.
- */
-const DEMO_HUB: SodaxHubListing<DemoAsset> | undefined = Object.hasOwn(MAINNET_DEMO, 'hub') ? (MAINNET_DEMO as { readonly hub?: SodaxHubListing<DemoAsset> }).hub : undefined;
-
-/**
- * A Sonic payout's floor, as liveSwapFloor's (null when either side's price asset is on the fixed table, a refusal when
- * that is S's): the output is
- * the entry of `hub` (default: MAINNET_DEMO's, none) that the intent's token names on Sonic, by its address there
- * (S for the zero address), never by hub asset, and is valued at the book's price for its price asset (wS at S's, WETH
- * at ETH's), never at its own `priceUsdMicros` or by its symbol. `unlisted` (nothing to value it with) is refused.
- */
-export function sonicSwapFloor(terms: SonicSwapTerms, prices: MainnetDemoPriceBook, hub: SodaxHubListing<DemoAsset> | undefined = DEMO_HUB): DemoSwapFloor | null | 'unlisted' {
-  const output = hub === undefined ? undefined : /^0x0{40}$/u.test(terms.outputToken) ? hub.native : Object.entries(Object.hasOwn(hub, 'tokens') ? hub.tokens : {}).find(([a]) => eq(a, terms.outputToken))?.[1];
-  if (!output || !isPriceAsset(output.priceAsset) || !isPriceAsset(terms.input.priceAsset)) return 'unlisted';
-  refuseOnFixedS(terms.input.priceAsset, output.priceAsset, prices);
-  if (prices.assets[terms.input.priceAsset].source !== 'live' || prices.assets[output.priceAsset].source !== 'live') return null;
-  return demoSwapFloor({ amount: terms.amount, asset: pricedDemoAsset(terms.input, prices) }, { amount: terms.minOutputAmount, asset: pricedDemoAsset(output, prices) });
+export function demoSodaxSpenders(a: DemoAssessment, signer: string, demo: MainnetDemoConfig = MAINNET_DEMO): readonly string[] {
+  if (!a.ok || a.network.chain !== 'evm') return [];
+  const chain = demo.evm[a.network.chainId];
+  if (!chain) return [];
+  return [chain.sodaxAssetManager, chain.sodaxIntents, chain.sodaxRouter === undefined ? undefined : sodaxSonicRouterWallet(signer)].filter((s): s is string => s !== undefined);
 }

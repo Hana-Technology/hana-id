@@ -1,6 +1,6 @@
 // M3e (the M3 plan, sections 1.6, 2 and 4), the Sui twin of solana-mainnet-demo.test.ts: a Sui mainnet send in the
 // staff mainnet demo, through the port. A pk_test_ app with the staff switch on, in a dev testnet build whose env has
-// `sui.mainnet` and its `demoSends` flag and the test-send check wired, gets the popup with the red banner and a
+// `sui.mainnet` and its `demoSends` flag and the test-send check wired, gets the popup and a
 // signature valued under the cap; every other app and build is refused before any popup and before any provider is
 // asked. One network value goes from the request to the providers, the window and the signer. The event's proof is
 // made with the signature: it shows the session controls the address, and is not tied to the transaction.

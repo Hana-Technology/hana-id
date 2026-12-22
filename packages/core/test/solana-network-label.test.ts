@@ -1,6 +1,6 @@
 // The approval window's network row for a Solana transaction follows the network its approval context names (the Tech
 // Lead's words, 2026-12-18): devnet stays "Solana (test network)"; mainnet, which only the staff mainnet demo signs,
-// is "Solana mainnet" (the demo's red banner says it is real money). Both shapes: a plain SOL send and a token send.
+// is "Solana mainnet" (never "(mainnet)" twice). Both shapes: a plain SOL send and a token send.
 import { PublicKey } from '@solana/web3.js';
 import { describe, expect, it } from 'vitest';
 import { type ApprovalSubject, decodeApprovalRequest, summarizeApproval, summaryString } from './entries.ts';

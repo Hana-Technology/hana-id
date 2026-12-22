@@ -84,18 +84,23 @@ describe('a bridge from Sonic in the vault, the Sonic switch on', () => {
     expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
   });
 
-  it('to anyone else: refused before any popup (the vault binds the recipient to the session’s own wallets)', async () => {
+  it('to anyone else: to the popup, with the user’s own addresses, and signed', async () => {
     const s = await session();
-    const reply = await s.t.request('eth_signTransaction', { tx: routeFor(s.evm, OTHER) });
-    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination', chainId: 146 } });
-    await sleepReal(20);
-    expect(popups(s.t)).toHaveLength(0);
+    const tx = routeFor(s.evm, OTHER);
+    const reply = s.t.request('eth_signTransaction', { tx });
+    await waitLauncher(s.t, 'Review in Journear Passport');
+    const popup = openApproval(s.t);
+    const m = await popup.next('hana:approve-request');
+    expect(m.ownAddresses).toMatchObject({ evm: s.evm });
+    answer(s.t, popup, m, true);
+    expect(evmTxSigner((await reply).result as string, tx)).toBe(s.evm);
   });
 
-  it('a route pulling from another address into its router wallet: refused before any popup', async () => {
+
+  it('a route that takes nothing from the signer (it pulls from another address): refused before any popup', async () => {
     const s = await session();
     const reply = await s.t.request('eth_signTransaction', { tx: routeFor(OTHER, s.evm) });
-    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_wrong_destination' } });
+    expect(reply.error).toMatchObject({ code: 4100, data: { reason: 'mainnet_demo_unknown_call' } });
     await sleepReal(20);
     expect(popups(s.t)).toHaveLength(0);
   });

@@ -4253,9 +4253,7 @@ Vars are generated from `envs/<env>.json` by `apps/api/scripts/gen-wrangler.ts` 
 | `PLATFORM_IP_LIMIT`, `PLATFORM_REVOKE_IP_LIMIT` | Rate Limiting (`ratelimits`) | `gen` writes them (`src/platform/ip-limit.ts`): namespaces `95007`, `95008`; 100 and 20 per 10 s | The platform API's per-IP flood brake on every `/v1/platform…` request and the self-revoke's allowance past it, per location (D943); missing or failing → `503 rate_limiter_unavailable` (the self-revoke's path asks its allowance, then goes on) |
 
 `gen` also writes the page Workers' `wrangler.vault.jsonc` (var `VAULT_ORIGIN`, assets, service binding `API` to this
-Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set,
-`MAINNET_DEMO_BALANCE: "1"` in a dev env on testnet only (D429: `/approve`'s `connect-src` then lists Hana's
-balance endpoints, `https://rpc.soniclabs.com`, `https://sonic-rpc.publicnode.com`, `https://mainnet.base.org`, `https://arb1.arbitrum.io` and `https://horizon.stellar.org`, as the build's meta policy does); assets),
+Worker) and `wrangler.auth.jsonc` (vars `AUTH_ORIGIN`, `API_URL`, `NEAR_RPC`, `NEAR_RPC_FALLBACK` when set; assets),
 both gitignored (`apps/api/scripts/pages-wrangler.ts`).
 
 `HANA_BUILD` (all three Workers, and the email issuer's): the build id (D384), never written by `gen`; `deploy` and

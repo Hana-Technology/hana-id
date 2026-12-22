@@ -1,7 +1,7 @@
 // The test-app badge (2026-12-08, the Tech Lead's ok of that day): in a real browser, in all three, a test
 // app's request window has a small "Sandbox" badge (the Tech Lead's word, 2026-12-08) right after the app's name instead
 // of the long test-app notes; the note about the app is in the closed fold ("More details"); every note about the request itself stays in view (the amber
-// line of typed data naming no network and its test-app note; the real-money demo's red banner and its why line). The
+// line of typed data naming no network and its test-app note); a real-money request in the demo has no banner, its why line in the fold. The
 // badge has words and a name for screen readers, wraps whole beside a long name at 320 px without overflowing or
 // meeting "2 of 2", reads in light and dark (contrast measured), doesn't move under reduced motion, and never moves
 // Reject or Approve: it is there from the first frame. After the security review of PR 232: the badge is its own
@@ -143,12 +143,8 @@ test('typed data naming no network: the amber line and the test-app note about t
   await expect(popup.getByText('test money only', { exact: false })).toHaveCount(0);
 });
 
-test('the real-money demo: a test-money request has the badge and the demo’s line in the fold; a real-money one keeps the red banner and its why line', async ({ page }) => {
+test('the real-money demo: a test-money request has the badge and the demo’s line in the fold; a real-money one has no banner, and its why line in the fold', async ({ page }) => {
   test.setTimeout(120_000);
-  await page.context().route('https://horizon.stellar.org/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ balances: [{ asset_type: 'native', balance: '25.0000000' }] }) }),
-  );
-  await page.context().route('https://mainnet.base.org/**', (route) => route.fulfill({ status: 500, body: 'not in this test' }));
   await openPartner(page, await newApp({ mainnetDemo: true }));
   await login(page);
   let popup = await popupFor(page, 'send', 'ethSignTx', evmTx());
@@ -162,10 +158,12 @@ test('the real-money demo: a test-money request has the badge and the demo’s l
   await okValue(page, 'send');
   await closeAnswered(popup);
   popup = await popupFor(page, 'pubnet', 'stellarSignPubnet', '2');
-  const banner = popup.locator('.mainnet-demo[role="alert"]');
-  await expect(banner).toBeVisible();
-  await expect(banner.getByText('Real money, test system: you could lose it.', { exact: true })).toBeVisible();
-  await expect(banner.getByText('This test app uses real money with Journear’s test keys, which can be reset or broken. Use small amounts only.', { exact: true })).toBeVisible();
+  await expect(popup.locator('.moves')).toBeVisible();
+  await expect(popup.locator('[role="alert"]:visible')).toHaveCount(0);
+  const why = popup.getByText('This test app uses real money with Journear’s test keys, which can be reset or broken. Use small amounts only.', { exact: true });
+  await expect(why).toBeHidden();
+  await popup.getByText('More details', { exact: true }).click();
+  await expect(why).toBeVisible();
   await expect(badge(popup)).toBeVisible();
   await approve(popup);
   await okValue(page, 'pubnet');

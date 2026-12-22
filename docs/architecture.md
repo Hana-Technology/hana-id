@@ -52,8 +52,8 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `@hana-id/core` (layouts, CKD, derivation v1, signers, decoders, policies, verified contracts) | `develop` | In the deployed API and page Workers |
 | `packages/env` `vaultOrigin`/`authOrigin`, `rpcFallback` | `develop` | In use (sandbox-dev's manifest sets all three; its `rpcFallback` is dRPC's `near-testnet.drpc.org` since D977, live since 2026-12-08) |
 | `packages/env` `apiRpcFallbacks`, the API's RPC failover (`apps/api/src/near/rpc.ts`, D435) | `develop` (from `feat/api-near-rpc-fallback`) | Live on sandbox-dev (since D977, live since 2026-12-08: `near-testnet.drpc.org`, then `rpc.testnet.near.org`; D1082 replaces the latter with `api.zan.top/near-testnet` and `testnet-rpc.intea.rs`, not deployed yet) |
-| `@hana-id/web`: vault, auth pages `/login`, `/login/callback`, `/approve`, `/export`, partner client `createHana` (EIP-1193, Stellar, SWK module) | `develop` (packaging from `feat/sdk-packaging`) | Deployed in sandbox-dev's page Workers; built as installable tarballs (`pnpm run pack:check`, D71), not published (registry and licence open, D72) |
-| `@hana-id/react` (`HanaProvider`, `useHana`, `useWallet`), `@hana-id/sodax` (Stellar and EVM wallet-provider adapters) | `develop` (packaging from `feat/sdk-packaging`) | Code done; tarballs as `@hana-id/web`, not published |
+| `@hana-id/web`: vault, auth pages `/login`, `/login/callback`, `/approve`, `/export`, partner client `createHana` (EIP-1193, Stellar, SWK module) | `develop` (packaging from `feat/sdk-packaging`) | Deployed in sandbox-dev's page Workers; built as installable tarballs (`pnpm run pack:check`, D71); public npm under `@hana-id` from 0.10.0, published from the SDK tag (D1195, D1221); Apache-2.0, `core` BUSL-1.1 (D747) |
+| `@hana-id/react` (`HanaProvider`, `useHana`, `useWallet`), `@hana-id/sodax` (Stellar and EVM wallet-provider adapters) | `develop` (packaging from `feat/sdk-packaging`) | Code done; tarballs and public npm as `@hana-id/web` |
 | `@hana-id/sodax/solana` and `/sui` entry points, the Wallet Standard register helper, `@mysten/sui` as an optional peer (D1130, D1133, part 0 of the Solana and Sui providers) | `feat/sodax-solana-sui-entry-points` | Code done, not merged; the entries export only their chain ids until parts 1 to 4 |
 | `registerSodaxSolanaWallet` in `@hana-id/sodax/solana`: Journear Passport in Solana wallet lists (Wallet Standard), devnet only, plain and token sends only (D1130, D1133, part 1 of the Solana and Sui providers) | `feat/sodax-solana-wallet` | Code done, not merged |
 | `registerSodaxSuiWallet` in `@hana-id/sodax/sui`: Journear Passport in Sui wallet lists (Wallet Standard, Sodax's `@mysten/dapp-kit`), testnet only, plain and token sends only; `hana.sui.publicKey` (D1130, D1133, part 2 of the Solana and Sui providers) | `feat/sodax-sui-wallet` | Code done, not merged |
@@ -1159,7 +1159,7 @@ policy, a Stellar transaction or auth entry for the public network's passphrase,
 data without a `chainId` name no network and pass. Raw requests are refused outright for test apps (4100
 `raw_not_allowed_for_test_apps`, whatever `raw_sign` says): a raw digest can be a mainnet transaction's hash.
 Sonic testnet (14601) is on `TEST_EVM_CHAINS` ("Sonic (test network)", coin S); Sonic (146) is only in
-`KNOWN_EVM_MAINNETS` ("Sonic (real money)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
+`KNOWN_EVM_MAINNETS` ("Sonic (mainnet)"), so a test app is refused there. The retired Sonic Blaze testnet (57054)
 is on neither list (D1197): a test app refuses it like any unknown chain.
 
 Blind hash messages (D1145, design D1139; D1147): a `personal_sign`, `stellar_signMessage`, `solana_signMessage` or
@@ -1314,7 +1314,7 @@ system's confirm and sign (D765, `amountHeadline`) where it applies. Then the ti
 (D859), the summary's plain lines (at most four grouped lines, D814; a listed token's "This is the real … token" line
 goes to the fold when the card names that token), a fee the user pays as a `dl.jp-kv.summary-facts` row (the account
 and the network are in the block above the title); then the request's own facts (the NEAR leaving the account, a NEP-413
-recipient, a message's text, a Stellar memo), the page's notes (the mainnet demo banner, the test-app note about this
+recipient, a message's text, a Stellar memo), the page's notes (the test-app note about this
 signature for typed data naming no network ("Test app, but this signature isn't limited to test money. …"; with the
 demo on "… Keep only small amounts in this account."), on a relayed NEAR call the test-app note (with the
 demo on, the demo's paragraph: D729's caution), the out-of-policy line as a warning alert, the paused line; since the
@@ -1327,7 +1327,7 @@ test-app note word for word on a request limited to test money and on one the wi
 demo on, but on a relayed NEAR call, `TEST_APP_DEMO_DETAILS`:
 "Test app with Journear's real-money demo on: real-money requests on Base, Arbitrum and Stellar, up to $9.99 each, always ask you
 first. Other real networks are refused. Its keys are test keys, so keep only small amounts in this account."; none on
-a request for a demo mainnet, whose red banner says it, or, the demo off, on a message, raw signing, typed data
+a request for a demo mainnet, which has the test-key note there instead, or, the demo off, on a message, raw signing, typed data
 naming no network or a relayed NEAR call, whose note in view says it),
 the Support ID, nonces, hashes, gas, an EVM
 value and fee as the coin and its raw number in the chain's own unit from `evmNativeUnits` (wei, weibars on Hedera,
@@ -2554,7 +2554,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    until the demo signs on Sonic). A price belongs to a **price asset**, not a symbol: each listed token names the
    asset it is valued at (`DemoAsset.priceAsset`; for Sonic `MAINNET_DEMO_SONIC_PRICE_ASSETS`: wS as S, WETH as ETH),
    and the valuation, the stale-prices rule after the table's expiry (`demoValuation`'s `usedFixed`: any price asset
-   the request was valued with on the fixed table) and the swap floor all key on it. The port event carries the whole
+   the request was valued with on the fixed table) all key on it. The port event carries the whole
    book to an SDK whose hello names `MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN` and `MAINNET_DEMO_SONIC_SDK_MIN` (both
    0.10.0) or later, and its four-asset view (`mainnetDemoPagePrices`) to an older one (`mainnetDemoPricesForSdk`):
    the set a 0.9.0 SDK's check takes, with the book's time (the oldest live price's, possibly one of the other four's)
@@ -2746,7 +2746,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    the details as a sixth argument and passes the option for a Solana request with receivers) reads the variant again
    with its own listing, clock and receivers and accepts a swap or bridge only when both ends of its route are live
    (`liveSolanaRoute`): unsigned, as all are, `mainnet_demo_unknown_call`. Its movements are `maxFee` in SOL and the
-   deposit, both in the cap; a swap's floor as on Base.
+   deposit, both in the cap.
    Tests: `packages/core/test/solana-sodax-demo.test.ts`, `solana-sodax-vault-core.test.ts`.
    **The vault (piece M6g).** `packages/web/src/vault/signing.ts`: `SubjectRules.sodaxSolana` (`{ nowMs }`) is set by
    `solanaSodaxRules` only for a Solana mainnet request in a demo build whose env has `solana`, the mainnet view (built,
@@ -2781,8 +2781,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    its `demoSends` and the window's mainnet check, with the recipient shown (`'shown'`: the vault bound it) and the
    details the message carries (`sodaxData`, converted once): without them the request is unread ("This is missing its
    details."), and details that don't hash to the signed hash leave it unread too; either way there is no Approve and
-   no check. A deposit read whole renders as a Sui deposit does: the demo banner (valued with the same details; display
-   only), the summary's red, or the reviewed card ("Swap on Sodax", "Move USDC to {network}") with both ends live and
+   no check. A deposit read whole renders as a Sui deposit does: the summary's red, or the reviewed card ("Swap on Sodax", "Move USDC to {network}") with both ends live and
    the vault's wide `ownAddresses`; the fold has "Max fee" (`maxFee` in SOL and lamports) and "Block hash". Gate 2 is
    the third held check (`preview/solana-deposit-check.ts`, on the chain-neutral `held-check.ts`, beside the token
    sends'): the window's mainnet source (`solanaWindowSources`, one provider only in the staff demo) runs
@@ -2808,8 +2807,7 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    `packages/sodax/test/solana-sodax-deposit.test.ts`.
    `MAINNET_DEMO.solana` and `.sui` list what a swap may pay out
    there (SOL and Circle's USDC by mint; SUI and Circle's USDC by coin type; each carries the fixed table's price since
-   M3a). The cap counts the deposit and maximum fee on the source chain. A swap's minimum-output floor values
-   the payout at the book's live price by symbol (M3f). The USDC bridge lists Sui as a spoke and Solana for payout only (the demo's `sodaxBridge.payoutUsdc`: Solana is a spoke network of the shared reader since M6b, whose reader the demo doesn't call). The recipient is
+   M3a). The cap counts the deposit and maximum fee on the source chain. The USDC bridge lists Sui as a spoke and Solana for payout only (the demo's `sodaxBridge.payoutUsdc`: Solana is a spoke network of the shared reader since M6b, whose reader the demo doesn't call). The recipient is
    32 bytes, bound to the session's own Solana or Sui address (`SodaxReceivers` `wallets.solana`, `wallets.sui`), and
    in the vault the network counts as a destination only when the session has that address (a build with the switch on, an SDK of
    0.9.0 or later), so without one every request reads as before; the popup's 'shown' mode always lists the payout networks. The demo's lines name the network as for the others
@@ -2820,25 +2818,23 @@ An exception to D39 for the Sodax demo; spec `docs/mainnet-demo-and-key-export-s
    (`unread`, with the reason and the words), and the demo turns `unread` into its refusal. The approval window
    reads Sodax deposits only through `assessMainnetDemo` for now. The vault also reads every app's request with it
    to decide whether to send the user's own addresses ("The user's own addresses for the Sodax rows").
-   **A swap's minimum (M3f, D1174).** Last, after the cap: a swap whose deposited and output assets both have live
-   prices in the book must have a minimum output (`minOutputAmount`, valued as the listed asset its hub asset names,
-   rounded down) worth at least 80% of the deposit (rounded up), `demoSwapFloor`; otherwise `mainnet_demo_low_minimum`
-   with `data.inputUsd`, `minimumUsd`, `minimumPercent` and `floorPercent` (`signing.ts` `demoRefusal`). With either
-   price fixed no floor can be computed: a swap that starts or ends on Sonic is then refused
-   (`mainnet_demo_unknown_call`, D1216, D1223), any other is taken without one. Sends, transfers,
-   approvals, bridges and plain deposits are never checked.
-3. The approval popup decodes the bytes itself, shows the red banner with its own valuation and the cap, and reads the
-   wallet's balance from Hana's pinned endpoints (`auth/demo-balance.ts`; `/approve`'s CSP lists them in dev builds).
-   Solana and Sui mainnet (M3g) are read from the build's pinned mainnet providers for the window
-   (`solanaMainnetPreview`, `suiMainnetPreview`): each must first prove mainnet (Solana's genesis hash, Sui's chain
-   identifier) and every provider given must answer the same amounts, else the line says "Couldn’t read the balance."
-   Solana: one `getMultipleAccounts([user, the user's USDC token account])`; the token account counts only when it is a
-   classic Token account of USDC's mint owned by the user (another owner or mint is unknown, never zero); the staff
-   demo's one-provider build (D1173) reads its one provider alone, as the window's test run does. Sui: `StateService/
-   GetBalance` for SUI and for USDC (its `balance`, address balance plus coins), the answer naming the coin type asked.
+   **What the demo asks of a Sodax call (D1232).** `assessMainnetDemo` values a call to Sodax's own contracts, signed on
+   Base, Arbitrum, Stellar or Sonic, by what it takes from the signer (`sodax-spend.ts`: the asset, the amount and any
+   coin beside it) plus the largest fee, and refuses it only when that can't be read or is over the cap; on Stellar the
+   call must be the only operation. No minimum, receiver, deadline, solver, fee or output refuses it. The readers above
+   run too, in `'shown'` mode with the partner fee read, for the window alone (`assessment.sodax.route`, null when the
+   call isn't read in full). Deposits signed on Solana or Sui keep the strict reading, without a price floor.
+3. The approval popup decodes the bytes itself and runs the same assessment. For a Sodax call `demoSodaxView` gives its
+   card: the title, what goes in, what comes out and on which network, compared with the user's own addresses the vault
+   sent (`receiverIs`: `user`, `someone_else`, `unknown`). `demoSodaxSummary` (`decode/summary.ts`) draws it with at most
+   one warning, and a token permission to Sodax's own accounts (`demoSodaxSpenders`) reads "Let Sodax use your USDC". The
+   vault sends the addresses beside every demo Sodax call. No banner, value, limit or balance is shown, and `/approve`
+   reads no balance: in the demo it connects to the preview's providers only. The test-key note is in the fold.
+   Where the build has the test run for the chain (Base and Sonic), it is a silent double-check of what the card says goes
+   in (`summary.takes`): it speaks only when it finds something else, or can't be done and the card has no warning.
    On a Solana mainnet token send the window's two-provider check also holds Approve, with the red "more leaving"
    line, when the setup fee both agree on is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS` (core
-   `solanaTokenSetupOverMax`): the banner's value and the vault's cap count that much, so a higher fee would be short.
+   `solanaTokenSetupOverMax`): the vault's cap counts that much, so a higher fee would be short.
    Never auto-approved.
 4. After signing, the vault reports `POST /v1/mainnet-demo/events` (chain, network, kind, USD value), signed by the
    session key with the session's wallet proof of the address; no key or bytes. The API checks the proofs, the
@@ -4701,7 +4697,7 @@ engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Base and Sonic mainnet). `env.evmPreview
 `approve-page.ts` decides per request with `mainnetDemoPreviewWanted` (`preview/window-preview.ts`): the build has the
 table and is a testnet dev build; the request is an EVM transaction on a chain in the table and in the engine's
 mainnet-demo table; and it is the demo's: the message has `testApp` and `mainnetDemo` (the vault's word that it opened
-it under the demo), its chain is one of the demo's networks (the red banner's own test), and the window's own
+it under the demo), its chain is one of the demo's networks (the demo's own test), and the window's own
 `assessMainnetDemo` of the bytes, at the vault's prices as the banner reads them, is ok; on Sonic (146) also the
 vault's `mainnetDemoSonic` flag with this build's own 146 entry (the Sonic switch, D1213; the window then reads with
 core's `MAINNET_DEMO_WITH_SONIC`), and a target the demo has pinned (`sonicPreviewTarget`: the Intents contract or a
@@ -5061,8 +5057,8 @@ the later networks' entries show once signed, like Base's and Stellar's.
 - **In the window** (`approve-page.ts`, `render-approval.ts`, the switch `HanaEnv.reviewedPrograms`): with the switch on
   it passes the request's `ownAddresses` and the window's list and notes (`auth/reviewed-list.ts`, core's own) to the renderer;
   the card's "To" shows "Your account" with the whole address, "On Stellar"/"On Base" under what arrives, the details
-  "Your Sodax hub wallet", "Intent ID" and "Deadline". When the card shows, the mainnet demo banner drops its "Swaps on
-  Sodax…", "Moves … from Base to Stellar…" and "Minimum you receive…" lines (its warning stays). Piece 3's buttons follow
+  "Your Sodax hub wallet", "Intent ID" and "Deadline". A mainnet demo request has its own
+  card instead, whatever this switch says (D1232). Piece 3's buttons follow
   the card: plain on a card, "Reject" first on W7/W8. The fee's group "Fee" comes after "You get": the amount with no
   sign, "Part of the {amount sent}", "To" and the receiver whole (never "Your account"); an amber W9 keeps piece 3's
   buttons plain. The approval digest and the bytes are the same either way. Not in it: "If it can't finish, Sodax
@@ -5200,8 +5196,7 @@ listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only
   approval `approve(asset manager, exact amount)` included; unlimited is over the cap).
 - **The approval on Sonic.** The router-wallet spender takes Sonic's USDT too, once all three rows are cleared, on USDC's terms (the
   amount in full toward the cap; 0 allowed; another token, another wallet or S beside it refused).
-- **The window.** The demo's bridge line names the token ("Moves 1 USDT from Base to Sonic…"); the reviewed card's
-  title (`cardTitle`) takes the bridged symbol ("Move USDT to Sonic"), though no reviewed listing reads USDT.
+- **The window.** The demo's card and the reviewed card share the title (`cardTitle`), which takes the bridged symbol ("Move USDT to Sonic"), though no reviewed listing reads USDT.
 - **The vault table.** `sodax-networks.ts` `SODAX_BRIDGE_VAULTS`: one row per vault, `{ symbol, vault, members,
   hubMember }`. USDC's row is the sodaUSDC vault with `SODAX_USDC_VAULT_MEMBERS` and `SODAX_USDC_VAULT_HUB_MEMBER` (so
   `SODAX.bridge.vault` and the existing exports are views of it); USDT's is the sodaUSDT vault with

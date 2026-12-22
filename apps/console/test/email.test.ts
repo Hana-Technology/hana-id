@@ -5,10 +5,11 @@
 import { SIGN_IN_EMAIL_STAYS, SIGN_IN_LAST_METHOD, SIGN_IN_NO_GOOGLE_YET, newPublishableKey, ownerActionNonce } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scopeRoute } from '../src/scopes.ts';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
 import { MockGoogle } from './google.ts';
-import { auditRows, seedHotApp } from './helpers.ts';
+import { auditRows, member as asMember, seedHotApp } from './helpers.ts';
 
 let google: MockGoogle;
 beforeEach(async () => {
@@ -159,6 +160,18 @@ describe('an app that offers email alone', () => {
     expect(await read()).toBe(false);
     await setScope({ ...chain, allow_shared: false });
     expect(await read()).toBe(true);
+  });
+
+  it('when the API doesn’t say how users sign in, its wallet settings say so and never read as email only; owners and changes stay', async () => {
+    const { m, app } = await emailOnly();
+    const pending = [{ id: 4, change: { SetOwners: { owners: [oidc(m.sub)] } }, unlock_at_ms: 5 }];
+    await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]], allow_shared: false, pending });
+    const listApps = (c: never) => env.API.listApps(c);
+    const read = async (scopeSignIn: (c: never) => Promise<unknown>) =>
+      (await scopeRoute({ ...env, API: { listApps, scopeSignIn } } as never, asMember(), m.org, app.scope, m.sub)).json<Record<string, unknown>>();
+    expect(await read((c) => env.API.scopeSignIn(c))).toMatchObject({ emailOnly: true, signInUnread: false });
+    for (const fails of [async () => Promise.reject(new Error('no such method')), async () => ({ ok: false, code: 'internal' })])
+      expect(await read(fails)).toMatchObject({ emailOnly: false, signInUnread: true, youAreOnChainOwner: true, scope: { owners: [{ kind: 'member' }], pending: [{ id: 4, executable: true }] } });
   });
 
   it('before a Google sign-in goes, the wallet settings (for each client, and shared login) and the action give the same one warning; it never blocks', async () => {

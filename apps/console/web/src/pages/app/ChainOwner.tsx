@@ -124,6 +124,22 @@ export function ChainOwnerGate({ chain, org, scopeId, cant, doIt, journear }: { 
   );
 }
 
+/** A client's name by its provider, before its id: Google's (and an answer without a provider), ours, or the raw provider. */
+export function clientName(provider: unknown): string {
+  if (provider === 'email') return 'Journear’s email client';
+  if (provider === 'passkey') return 'Journear’s passkey client';
+  if (provider === 'google' || provider === undefined) return 'the Google client';
+  return `the client ${String(provider)}`;
+}
+
+/** The way to sign in that a client stands for, where the page lists them. */
+export function signInName(provider: string): string {
+  if (provider === 'email') return 'Journear’s email sign-in';
+  if (provider === 'passkey') return 'Journear’s passkey sign-in';
+  if (provider === 'google') return 'Google sign-in';
+  return provider;
+}
+
 /**
  * What an owner reads before the last Google sign-in goes, from the server's `googleRemovalWarning` alone: one sentence,
  * or null for none (and for an older server, which doesn't say).

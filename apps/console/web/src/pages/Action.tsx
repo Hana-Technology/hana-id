@@ -11,7 +11,7 @@ import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
 import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHeader, Panel, WriteNote } from '../ui.tsx';
 import { identityEmailLabel } from './app/Sessions.tsx';
-import { googleRemovalText } from './app/ChainOwner.tsx';
+import { clientName, googleRemovalText } from './app/ChainOwner.tsx';
 import { ConsentPreview } from './Consent.tsx';
 import { type DiffLine, DiffList, afterEmail, AccountLines } from '../labels/Diff.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -53,7 +53,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(
 
 function OwnerChange({ change }: { change: Record<string, unknown> }) {
   if (change.kind === 'AddClient' && change.provider === 'email') return <p>Add Journear’s email client <span className="mono">{str(change.aud)}</span> to these wallet settings: users of the apps sharing them can then sign in with email.</p>;
-  if (change.kind === 'AddClient') return <p>Add the Google client <span className="mono">{str(change.aud)}</span> to these wallet settings.</p>;
+  if (change.kind === 'AddClient') return <p>Add {clientName(change.provider)} <span className="mono">{str(change.aud)}</span> to these wallet settings.</p>;
   if (change.kind === 'SetAllowShared') return <p>Turn on shared login: users may sign in through Journear’s shared Google clients.</p>;
   if (change.kind === 'SetOwners') {
     const owners = (change.owners as Record<string, unknown>[]) ?? [];

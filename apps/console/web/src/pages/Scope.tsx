@@ -11,7 +11,7 @@ import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../
 import { Callout, ConfirmButton, CopyButton, ErrorNote, Loading, PageHeader, Panel, StepUpHint, Why, WriteNote } from '../ui.tsx';
 import { clockOffset, useReloadAt } from './Apps.tsx';
 import { useIds } from '../route-ids.tsx';
-import { SETTINGS_ARE, SETTINGS_TITLE, anyOf, googleRemovalText, ownersWhoCanAct, tooManyOwners, tooManyToSet } from './app/ChainOwner.tsx';
+import { SETTINGS_ARE, SETTINGS_TITLE, anyOf, clientName, googleRemovalText, ownersWhoCanAct, signInName, tooManyOwners, tooManyToSet } from './app/ChainOwner.tsx';
 
 type Owner = { kind: 'near'; accountId: string } | { kind: 'member'; userId: string; email: string; orgOwner: boolean } | { kind: 'other_google' } | { kind: 'other'; provider: string };
 
@@ -20,7 +20,10 @@ interface ScopeAnswer {
     id: string;
     actionNonce: number;
     allowShared: boolean;
-    clients: { provider: string; aud: string }[];
+    /** `googleRemovalWarning`: what to say before this Google client goes (`googleRemovalText`). */
+    clients: { provider: string; aud: string; googleRemovalWarning?: string | null }[];
+    /** The same before shared login is turned off. */
+    sharedLoginRemovalWarning?: string | null;
     owners: Owner[];
     pending: { id: number; change: Record<string, unknown>; unlockAt: number; executable: boolean }[];
   };
@@ -28,8 +31,8 @@ interface ScopeAnswer {
   youAreOnChainOwner: boolean;
   /** Email is the only way to sign in here (an older server leaves it out): nothing about Google is shown. */
   emailOnly?: boolean;
-  /** What to say before the last Google sign-in goes (`googleRemovalText`). */
-  googleRemovalWarning?: string | null;
+  /** The server couldn't read how users sign in (an older one leaves it out): said so, in place of the Google controls. */
+  signInUnread?: boolean;
   /** The Worker's clock when it judged `executable` (D701). */
   now?: number;
 }
@@ -42,8 +45,7 @@ function ownerText(o: Owner): string {
 }
 
 function changeText(c: Record<string, unknown>): string {
-  if (c.kind === 'AddClient' && c.provider === 'email') return `Add Journear’s email client ${String(c.aud)}`;
-  if (c.kind === 'AddClient') return `Add the Google client ${String(c.aud)}`;
+  if (c.kind === 'AddClient') return `Add ${clientName(c.provider)} ${String(c.aud)}`;
   if (c.kind === 'SetAllowShared') return 'Turn shared login on';
   if (c.kind === 'SetOwners') return `Set the on-chain owners to: ${((c.owners as Owner[]) ?? []).map(ownerText).join('; ')}`;
   return 'Unknown change';
@@ -113,8 +115,8 @@ export function ScopePage() {
   const answeredAt = typeof r.data?.now === 'number' ? r.data.now : Number.NEGATIVE_INFINITY;
   const locked = (r.data?.scope.pending ?? []).filter((p) => !p.executable && p.unlockAt > answeredAt).map((p) => p.unlockAt);
   useReloadAt(locked.length ? Math.min(...locked) : null, r.reload, offset);
-  // Until the settings are read, the header doesn't name Google either.
-  const google = r.data !== undefined && r.data.emailOnly !== true;
+  // Until the settings, and how users sign in, are read, the page doesn't name Google either.
+  const google = r.data !== undefined && r.data.emailOnly !== true && r.data.signInUnread !== true;
   const head = (
     <PageHeader
       back={{ to: `/orgs/${org}`, label: 'Apps' }}
@@ -141,7 +143,6 @@ export function ScopePage() {
   const can = owner && youAreOnChainOwner;
   const act = (params: Record<string, unknown>) => void step.start('owner_action', { scopeId: s.id, ...params });
   const now = Date.now() + offset;
-  const lastGoogle = googleRemovalText(r.data.googleRemovalWarning);
   const limit = tooManyOwners(s.owners, drift.missingOnChain.length);
   const limitToSet = tooManyToSet(s.owners, drift.missingOnChain.length);
   return (
@@ -192,13 +193,13 @@ export function ScopePage() {
               {s.clients.map((c) => (
                 <li key={`${c.provider}:${c.aud}`} className="row-between">
                   <span className="mono small">{c.aud}</span>
-                  {can && <ConfirmButton label="Remove" confirm="Remove at once (confirm with Google)" detail={(c.provider === 'google' ? lastGoogle : null) ?? 'Users of this client can’t sign in any more.'} busy={step.busy} onConfirm={() => act({ method: 'remove_client', aud: c.aud })} />}
+                  {can && <ConfirmButton label="Remove" confirm="Remove at once (confirm with Google)" detail={googleRemovalText(c.googleRemovalWarning) ?? 'Users of this client can’t sign in any more.'} busy={step.busy} onConfirm={() => act({ method: 'remove_client', aud: c.aud })} />}
                 </li>
               ))}
               {s.clients.length === 0 && <li className="muted">None of its own.</li>}
             </ul>
             <p>Shared login (Journear’s shared Google clients): {s.allowShared ? 'on' : 'off'}</p>
-            {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail={lastGoogle ?? 'Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.'} busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
+            {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail={googleRemovalText(s.sharedLoginRemovalWarning) ?? 'Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.'} busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
             {can && s.allowShared && s.clients.length === 0 && <Why>Shared login can’t be turned off while there is no Google client of your own: users would have no way to sign in.</Why>}
             {can && !s.allowShared && (
               <button type="button" className="jp-btn jp-btn-secondary btn-wrap" disabled={step.busy} onClick={() => act({ method: 'propose_change', change: { kind: 'SetAllowShared' } })}>
@@ -207,12 +208,21 @@ export function ScopePage() {
             )}
             {can && <AddClient org={org} scopeId={s.id} start={step.start} busy={step.busy} />}
           </Panel>
+        ) : r.data.signInUnread ? (
+          <Panel title="How users sign in">
+            <p>
+              Couldn’t read how users sign in.{' '}
+              <button type="button" className="link-btn" onClick={r.reload}>
+                Try again.
+              </button>
+            </p>
+          </Panel>
         ) : (
           <Panel title="How users sign in">
             <ul className="plain-list">
               {s.clients.map((c) => (
                 <li key={`${c.provider}:${c.aud}`}>
-                  Journear’s email sign-in <span className="mono small">{c.aud}</span>
+                  {signInName(c.provider)} <span className="mono small">{c.aud}</span>
                 </li>
               ))}
             </ul>

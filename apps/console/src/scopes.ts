@@ -102,6 +102,8 @@ export interface ScopeAnswer {
   youAreOnChainOwner: boolean;
   /** Email is the only way to sign in here (`emailOnlyScope`): the page then shows nothing about Google. */
   emailOnly: boolean;
+  /** The API didn't say how users sign in: the page says so, and offers no sign-in control. */
+  signInUnread: boolean;
   /** The Worker's clock when it judged `executable` (the page measures its own clock against it, D701). */
   now: number;
 }
@@ -126,6 +128,7 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
     emailOnly: emailOnlyScope(s, signIn),
+    signInUnread: signIn === null,
     now,
   };
 }

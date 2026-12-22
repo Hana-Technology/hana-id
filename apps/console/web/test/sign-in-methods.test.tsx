@@ -22,8 +22,8 @@ interface Setup {
   emailScope?: unknown;
   changes?: Record<string, unknown>;
   noApps?: boolean;
-  /** The server's `googleRemovalWarning`; left out as an older server does. */
-  warning?: unknown;
+  /** The API didn't say how users sign in. */
+  unread?: boolean;
   /** An owner of the organisation who isn't an on-chain owner. */
   drift?: boolean;
 }
@@ -60,7 +60,7 @@ function setUp(s: Setup) {
       scope: { id: 's1', actionNonce: 4, allowShared: s.methods !== 'email', clients: email ? [{ provider: 'email', aud: 'email:s1' }] : [], owners: [{ kind: 'member', userId: 'usr_a', email: 'me@partner.example', orgOwner: true }], pending: [], ...s.scope },
       drift: { hasDrift: s.drift === true, missingOnChain: s.drift ? [{ userId: 'usr_b', email: 'b@partner.example' }] : [], notOrgOwners: [], unknownOnChain: 0 },
       youAreOnChainOwner: true,
-      ...(s.warning === undefined ? {} : { googleRemovalWarning: s.warning }),
+      ...(s.unread === undefined ? {} : { signInUnread: s.unread }),
       ...(s.scopeEmailOnly === undefined ? {} : { emailOnly: s.scopeEmailOnly }),
     },
     '/api/actions/act_999999999999': { id: 'act_999999999999', kind: 'app.settings', status: 'ok', decoded: { appId: 'app_1', appName: 'Wallet', from: settings, changes: s.changes ?? {} }, expiresAt: 0, outcome: { status: 'ok' } },
@@ -157,10 +157,60 @@ describe('an email-only app', () => {
     expect(text).not.toMatch(/button: (Remove|Propose|Turn)/u);
   });
 
+  const SET_OWNERS = { id: 4, change: { kind: 'SetOwners', owners: [{ kind: 'member', userId: 'usr_b', email: 'b@partner.example', orgOwner: true }] }, unlockAt: 5, executable: true };
+  /** What an owner needs whatever the page knows about signing in: the owners, their difference and the waiting change. */
+  const ownersAndChanges = (text: string) => {
+    expect(text).toContain('Set the on-chain owners to: b@partner.example');
+    for (const name of ['Cancel', 'Execute', 'Propose: set the on-chain owners to your organisation’s owners (confirm with Google)']) expect(screen.getByRole('button', { name })).toHaveProperty('disabled', false);
+    expect(document.querySelector('main')!.textContent).toMatch(/fresh Google sign-in as me@partner\.example/u);
+  };
+
+  it('an owner still sees a waiting change of the owners, the difference in owners and the fresh sign-in hint', async () => {
+    ownersAndChanges(await page('/orgs/org_a/scopes/s1', email({ drift: true, scope: { pending: [SET_OWNERS] } })));
+  });
+
+  it('how users sign in left unread: says so, with no Google control; the owners and the waiting changes stay', async () => {
+    const unread: Setup = { methods: 'google,email', scope: both, scopeEmailOnly: false, unread: true, drift: true };
+    const text = await page('/orgs/org_a/scopes/s1', { ...unread, scope: { ...both, pending: [SET_OWNERS] } });
+    expect(document.querySelector('main')!.textContent).toContain('Couldn’t read how users sign in. Try again.');
+    expect(text).not.toMatch(/google clients?\b|shared login|button: Remove/iu);
+    ownersAndChanges(text);
+    // "Try again." reads the page again.
+    setUp({ ...unread, unread: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again.' }));
+    expect(await screen.findByRole('heading', { name: 'Google clients' })).toBeTruthy();
+    expect(document.querySelector('main')!.textContent).not.toContain('Couldn’t read how users sign in');
+  });
+
   it('a change of its sign-in methods reads Email only, never "off"', async () => {
     const text = await page('/actions/act_999999999999', { methods: 'google,email', changes: { loginMethods: 'email' } });
     expect(text).toContain('td: Email login\ntd: on (Google and email)\ntd: Email only');
     expect(text).not.toContain('off (Google only)');
+  });
+});
+
+describe('a client is named by its provider', () => {
+  const NAMES: [string, string, string][] = [
+    ['email', 'Journear’s email sign-in', 'Journear’s email client'],
+    ['google', 'Google sign-in', 'the Google client'],
+    ['passkey', 'Journear’s passkey sign-in', 'Journear’s passkey client'],
+    ['other-kind', 'other-kind', 'the client other-kind'],
+  ];
+  it.each(NAMES)('%s: in the list, in a waiting change and on the review page', async (provider, listed, named) => {
+    const change = { kind: 'AddClient', provider, aud: 'aud-1' };
+    await page('/orgs/org_a/scopes/s1', { methods: 'email', scopeEmailOnly: true, scope: { clients: [{ provider, aud: 'aud-1' }], pending: [{ id: 4, change, unlockAt: 5, executable: true }] } });
+    expect([...document.querySelectorAll('main li')].map((li) => li.textContent)).toContain(`${listed} aud-1`);
+    expect(screen.getByText(`Add ${named} aud-1`)).toBeTruthy();
+    cleanup();
+    routes['/api/actions/act_999999999999'] = { id: 'act_999999999999', kind: 'owner_action', status: 'pending', decoded: { scopeId: 's1', actionNonce: 3, method: 'cancel_change', changeId: 4, change }, expiresAt: Date.now() + 60_000 };
+    window.history.replaceState(null, '', '/actions/act_999999999999');
+    render(
+      <ConsoleRouter>
+        <App />
+      </ConsoleRouter>,
+    );
+    await screen.findByRole('button', { name: 'Confirm with Google' });
+    expect(document.querySelector('main')!.textContent).toContain(`Add ${named} aud-1`);
   });
 });
 
@@ -190,14 +240,18 @@ describe('before the last Google sign-in goes, the server’s one warning is sho
     for (const w of [STOPS, LOCKS]) expect(text.includes(w), w).toBe(w === want);
   };
 
-  it.each(CASES)('wallet settings, once Remove or Turn off is clicked, never in the way: %s', async (_n, warning, want) => {
-    await page('/orgs/org_a/scopes/s1', { methods: 'google,email', scope: both, warning });
+  it.each([
+    ...CASES.map(([n, w, text]) => [`${n}, for the client`, { client: w }, [text, null, null]]),
+    ...CASES.map(([n, w, text]) => [`${n}, for shared login`, { shared: w }, [null, null, text]]),
+  ] as [string, { client?: unknown; shared?: unknown }, (string | null)[]][])('wallet settings, once Remove or Turn off is clicked, never in the way: %s', async (_n, w, want) => {
+    const clients = [{ provider: 'google', aud: GOOGLE, ...(w.client === undefined ? {} : { googleRemovalWarning: w.client }) }, both.clients[1]];
+    await page('/orgs/org_a/scopes/s1', { methods: 'google,email', scope: { ...both, clients, ...(w.shared === undefined ? {} : { sharedLoginRemovalWarning: w.shared }) } });
     only(null);
-    // The Google client, then our email client (never the Google warning), then shared login.
+    // The Google client, then our email client, then shared login: each has its own warning.
     const steps: [() => HTMLElement, string, string | null][] = [
-      [() => screen.getAllByRole('button', { name: 'Remove' })[0]!, 'Remove at once (confirm with Google)', want],
-      [() => screen.getAllByRole('button', { name: 'Remove' })[1]!, 'Remove at once (confirm with Google)', null],
-      [() => screen.getByRole('button', { name: 'Turn shared login off' }), 'Turn it off at once (confirm with Google)', want],
+      [() => screen.getAllByRole('button', { name: 'Remove' })[0]!, 'Remove at once (confirm with Google)', want[0]!],
+      [() => screen.getAllByRole('button', { name: 'Remove' })[1]!, 'Remove at once (confirm with Google)', want[1]!],
+      [() => screen.getByRole('button', { name: 'Turn shared login off' }), 'Turn it off at once (confirm with Google)', want[2]!],
     ];
     for (const [open, confirm, text] of steps) {
       fireEvent.click(open());

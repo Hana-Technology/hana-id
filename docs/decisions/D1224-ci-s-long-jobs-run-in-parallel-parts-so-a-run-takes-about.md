@@ -18,7 +18,8 @@
   passing `node_modules` on as an artifact: the install takes 15 seconds from the cache, and artifacts count toward
   storage. Larger runners: billed (D857).
 - **Known limit.** GitHub's free plan runs 20 jobs at once for the organisation; a run with everything is 25 jobs. With
-  several PRs running, jobs wait for a runner.
+  several PRs running, jobs wait for a runner:
+  the first PR run (50974024227) took 14 minutes with jobs waiting up to 7; its longest job took 10.
 - Address impact: **none**.
 
 Amends: D857, D1203

@@ -423,7 +423,8 @@ jobs:
             contracts/webauthn-probe
             contracts/hana-guestbook
             contracts/hana-stamps
-          save-if: ${{ github.event_name == 'push' }}
+          # One cache for both parts, saved by the one that builds every current contract.
+          save-if: ${{ github.event_name == 'push' && matrix.api == true }}
       # Prebuilt release binary, checksum-verified (building it needs Rust >= 1.93 and libudev, and takes ~15 min).
       - name: Install cargo-near
         working-directory: .

@@ -15699,7 +15699,8 @@ login on your machine and no token.
     wait for the contract job. A new file in `contracts/integration-tests/tests/` must be added to one of the two
     (`targets`); the same test fails until it is.
   - **The limit is 20 jobs at once** for the whole organisation (GitHub's free plan). A run with everything is 25 jobs
-    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer.
+    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer (2026-12-22, with four other runs: a PR's run took 14
+    min, some of its jobs waiting up to 7). The Rust cache of the two sandbox jobs is one, saved by the second.
 - **Every package's tests run, whatever fails** (2026-12-22): `pnpm -r … --no-bail test` in each group. Without
   `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
   the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
@@ -16401,7 +16402,7 @@ login on your machine and no token.
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
   | gitleaks (history + rule self-test), dependency advisories, TypeScript (five jobs side by side: typecheck with the anvil lanes, and four groups of packages' tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories under 1 min; TypeScript 4–9 min each | 10, 10, 30 each |
-  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e about 10 min each with a warm cache | 30, 60 each |
+  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
   | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |

@@ -5851,7 +5851,14 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   **Limits accepted:** a wallet or a link made straight on the contract isn't checked (the hourly job raises
   `unmarked_wallet` for the first, once the directory has seen it); two wallets opened while the switch is off stay two;
   a lost `wallet-result` or an unknown end keeps the person's other sign-in waiting until this one's token has ended; a
-  directory row whose `sub` was filled in after the job had passed it is never sent (D1231).
+  directory row whose `sub` was filled in after the job had passed it is never sent (D1231). **A login already on its way when
+  its sign-in is removed can end in two wallets (D1234):** Google is in a wallet and signs in; a member isn't checked, so
+  nothing notes that login. Google is removed before the login lands, and the login opens a wallet of its own. Email, with no wallet yet, signs in
+  before a final block shows that wallet, and opens a second one (or the same with the two swapped). It takes a removal and
+  two sign-ins within about a second, longer only if the first login is held up on its way; 2 of 4,000 simulated people in a
+  run built to provoke it. Nobody else's wallet is touched: both belong to the same person. While the API can't read NEAR, an
+  email member removed in the last second or two can likewise open a wallet without being asked about a Google wallet whose
+  address nobody knows.
 - **Google's verified email stays off chain and off the partner page** (D25, D254, D270): the ID token that goes on
   chain is always from an openid-only request; the access token for the `email` scope rides in an encrypted
   follow-up slot to the vault, and goes only to the issuer's google-match (CORS `vaultOrigin`) or google-record,

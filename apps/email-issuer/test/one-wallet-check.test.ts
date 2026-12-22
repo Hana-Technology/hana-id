@@ -848,6 +848,46 @@ describe('an ordinary member of a wallet, and its owner', () => {
     await putMark(scope, `google:${g}`, { at_ms: 1, token_end_ms: 2, has_wallet: 1 });
     expect(await ask(h, scope, ['email', e], { unread: true })).toEqual(refusal('unavailable'));
   });
+
+  /** Both sign-ins in one wallet, each with its old mark, and a Google wallet of somebody whose address nobody knows. */
+  const besideUnknown = async (h: Harness) => {
+    const both = await pair(h);
+    h.chain.open(both.scope, 'google', both.g);
+    h.chain.link(both.scope, ['google', both.g], ['email', both.e]);
+    for (const who of [`google:${both.g}`, `email:${both.e}`]) await putMark(both.scope, who, { at_ms: 1, token_end_ms: 2, has_wallet: 1 });
+    await putMark(both.scope, `google:${newGoogle()}`, { at_ms: 1, token_end_ms: 2, has_wallet: 1, no_address: 1 });
+    blocksAt(h, h.clock.now - 1500);
+    return both;
+  };
+
+  it('an email owner is not asked "Used Google here before?" because of somebody else’s Google wallet', async () => {
+    const h = await harness();
+    for (const complete of [true, false]) {
+      const { scope, e } = await besideUnknown(h);
+      expect(await ask(h, scope, ['email', e], { complete, unread: true })).toEqual(opened('joined'));
+    }
+  });
+
+  it('removed while the check is still looking: asked after all, since a new wallet would open', async () => {
+    const h = await harness();
+    for (const complete of [true, false]) {
+      const { scope, g, e } = await besideUnknown(h);
+      // Right after NEAR was read the email sign-in is removed and Google gets another mark: the write fails, NEAR is read again.
+      const real = h.chain.standingsOnBoth.bind(h.chain);
+      let reads = 0;
+      h.chain.standingsOnBoth = async (...args) => {
+        const seen = await real(...args);
+        if (reads++ === 0) {
+          h.chain.unlink(scope, ['google', g], ['email', e]);
+          await putMark(scope, `google:${g}`, { at_ms: 3, token_end_ms: 4, has_wallet: 1 });
+        }
+        return seen;
+      };
+      expect(await ask(h, scope, ['email', e], { complete, unread: true })).toEqual(refusal('google_unknown'));
+      expect(reads).toBeGreaterThan(1);
+      h.chain.standingsOnBoth = real;
+    }
+  });
 });
 
 describe('one login with both sign-ins', () => {

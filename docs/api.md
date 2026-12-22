@@ -5483,7 +5483,8 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
   active member of the account being joined or of one this sign-in was removed from, passes only if it has no mark or a block
   5 seconds later than its newest one still shows it there; otherwise `in_use`. The asking sign-in itself: with a wallet of its
   own, `known`. A member: `unavailable` when the API did read NEAR (the two blocks differ, for a second or two); with
-  `unread`, the usual judgement and a mark, and `unavailable` for whatever stands against it.
+  `unread`, the usual judgement and a mark, `unavailable` for whatever stands against it, and never `google_unknown` from
+  that judgement.
 - **At most 42 NEAR calls** a check: two providers, two calls per sign-in, one more each for the block. A second
   judgement that wouldn't fit isn't started: `unavailable`.
 - **`complete`** is the API's word that every wallet of the scope has a mark. Without it, every sign-in known at the

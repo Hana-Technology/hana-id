@@ -111,7 +111,8 @@ async function person(seed: number, tally: Map<string, number>): Promise<string[
     const word = a.result === 'open' ? a.how : a.reason;
     tally.set(`${what} ${word}`, (tally.get(`${what} ${word}`) ?? 0) + 1);
     say(`${what} ${i.p}${over?.unread ? ' (unread)' : ''}: ${word}`);
-    if (a.result !== 'open') return null;
+    // "Used Google here before?" "No."
+    if (a.result !== 'open') return a.reason === 'google_unknown' ? passes(what, i, { ...over, noGoogleHere: true }) : null;
     if (rnd(8)) return req.markId;
     await walletResult(h.deps, { v: 1, scopeId: scope, markId: req.markId, outcome: 'not_sent' });
     return null;
@@ -162,6 +163,8 @@ async function person(seed: number, tally: Map<string, number>): Promise<string[
 
   // ---- a person's day ----
   if (root.p !== 'passkey') await putMark(scope, k(root), { at_ms: 1, token_end_ms: 2, has_wallet: 1 });
+  // Somebody else's Google wallet, whose address nobody knows.
+  if (seed % 4 === 0) await putMark(scope, `google:${newGoogle()}`, { at_ms: 1, token_end_ms: 2, has_wallet: 1, no_address: 1 });
   await confirm(G.s, E.s, h.clock.now);
   for (let step = 0; step < 8; step++) {
     lag = 1000 + rnd(1001);
@@ -196,5 +199,5 @@ it('600 random people add, cancel and remove sign-ins and come back at once: nev
   }
   expect(two.sort((a, b) => a.length - b.length)[0] ?? [], `${two.length} people`).toEqual([]);
   // The run went where it should.
-  for (const word of ['login unavailable', 'login first', 'login in_use', 'login link_pending', 'add in_use', 'add joined', 'add has_wallet']) expect(tally.get(word) ?? 0, `${word} ${JSON.stringify([...tally])}`).toBeGreaterThan(0);
+  for (const word of ['login unavailable', 'login first', 'login in_use', 'login link_pending', 'login google_unknown', 'add in_use', 'add joined', 'add has_wallet']) expect(tally.get(word) ?? 0, `${word} ${JSON.stringify([...tally])}`).toBeGreaterThan(0);
 });

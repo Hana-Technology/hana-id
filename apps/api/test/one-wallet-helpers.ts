@@ -21,6 +21,8 @@ import type { OneWalletState } from '../src/one-wallet.ts';
 /** An email sign-in's `sub` as the issuer makes them (`e1.` and 43 characters). */
 export const emailSubOf = (name: string): string => `e1.${name}${'x'.repeat(43 - name.length)}`;
 
+/** The mark id of a sign-in only the directory ever told the issuer of. */
+const DIRECTORY = 'd'.repeat(22);
 const other = { google: 'email', email: 'google' } as const;
 
 export class FakeIssuer {
@@ -93,14 +95,13 @@ export class FakeIssuer {
     for (const m of body.marks) this.marks.push({ scopeId: body.scopeId, signIn: `${m.provider}:${m.sub}`, markId: body.markId, hasWallet: false });
   }
 
-  private take(body: WalletImportRequest): WalletImportAnswer {
+  take(body: WalletImportRequest): WalletImportAnswer {
     const unmarked: number[] = [];
     body.signIns.forEach((s, i) => {
       const had = this.marks.filter((m) => m.scopeId === s.scopeId && m.signIn === `${s.provider}:${s.sub}`);
-      if (had.length === 0) {
-        unmarked.push(i);
-        this.marks.push({ scopeId: s.scopeId, signIn: `${s.provider}:${s.sub}`, markId: 'd'.repeat(22), hasWallet: true });
-      } else had.forEach((m) => (m.hasWallet = true));
+      if (had.every((m) => m.markId === DIRECTORY)) unmarked.push(i);
+      if (had.length === 0) this.marks.push({ scopeId: s.scopeId, signIn: `${s.provider}:${s.sub}`, markId: DIRECTORY, hasWallet: true });
+      else had.forEach((m) => (m.hasWallet = true));
     });
     return { v: 1, unmarked, unknown: [] };
   }

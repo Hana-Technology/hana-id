@@ -3284,7 +3284,7 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 | `on --reason "<why>"` | the check decides. Takes about a minute, in which new wallets are refused. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
 | `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
-| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent |
+| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent. An `on` that is running stops with "changed meanwhile" |
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
@@ -3326,6 +3326,11 @@ each reason and hour, with counts and scopes only:
 | `unmarked_wallet` | a wallet first seen while the check was on that it never saw |
 
 `unmarked_wallet` can also be a person whose wallet is older than the wallet directory, signing in for the first time since.
+It can come an hour late, when the job's call or its database failed.
+
+**Reading `would:google_unknown` in `report`.** It counts the people `on` would ask "Used Google here before?". Somebody who
+joins the wallet their email sign-in already has is left out when a mark shows that wallet; `on` reads NEAR for it instead, so
+the two can differ by a few.
 
 ## Per-app usage roll-up (hot-DB migration 0054, usage ledger 0014, D1132)
 

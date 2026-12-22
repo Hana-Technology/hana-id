@@ -502,7 +502,8 @@ async function report(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   const db = deps.env.DB;
   const now = deps.now();
   const writes = req.marks.map((m) => db.prepare(WRITE_REPORT).bind(req.scopeId, m.provider, m.sub, req.markId, now, m.tokenEndMs));
-  const r = await timed(times, 'marks', () => db.batch([...writes, ...readStatements(db, req)]));
+  const joinsItsWallet = db.prepare('SELECT ?3 AND EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND sign_in = ?2 AND has_wallet = 1) AS x').bind(req.scopeId, req.joins ? signInOf(req.joins) : '', joinsItsEmail(req) ? 1 : 0);
+  const r = await timed(times, 'marks', () => db.batch([...writes, ...readStatements(db, req), joinsItsWallet]));
   const state = snapshotOf(req, r.slice(writes.length), now);
   const same = new Set([...req.marks.map(signInOf), ...(req.joins ? [signInOf(req.joins)] : [])]);
   const marks = state.seen.flatMap((s) => s.marks).filter((m) => !same.has(m.signIn));
@@ -511,7 +512,9 @@ async function report(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   if (marks.some((m) => m.hasWallet)) return { ...answer, would: 'has_wallet' };
   if (waiting.length > 0) return { ...answer, would: 'in_use', ...(await firstTimeBlocked(deps, times, req.scopeId, [...new Set(waiting.map((m) => m.signIn))])) };
   if (state.seen.some((s) => !s.fresh)) return { ...answer, would: 'no_address' };
-  if (state.noAddress && !req.noGoogleHere && req.marks.some((m) => m.provider === 'email')) return { ...answer, would: 'google_unknown' };
+  // Nor would anybody be asked who joins the wallet their email sign-in has; here a mark says so, where `on` reads NEAR.
+  const hasIt = (r.at(-1)!.results as { x: number }[])[0]?.x === 1;
+  if (state.noAddress && !req.noGoogleHere && !hasIt && req.marks.some((m) => m.provider === 'email')) return { ...answer, would: 'google_unknown' };
   return answer;
 }
 
@@ -583,17 +586,24 @@ export async function walletImport(deps: Deps, req: WalletImportRequest): Promis
                 CASE WHEN j.value ->> 'signIn' GLOB 'google:*' AND NOT EXISTS (SELECT 1 FROM google_addresses WHERE google_sub = substr(j.value ->> 'signIn', 8)) THEN 1 ELSE 0 END
            FROM json_each(?1) j
           WHERE NOT EXISTS (SELECT 1 FROM wallet_marks m WHERE m.scope_id = j.value ->> 'scope' AND m.sign_in = j.value ->> 'signIn')
-         ON CONFLICT DO NOTHING RETURNING scope_id, sign_in`,
+         ON CONFLICT DO NOTHING`,
       )
       .bind(list, now),
+    // Not only the ones added just now: the answer to an earlier call may never have arrived, and then the same sign-ins
+    // come again. Any other mark means that the check, or the list, knew of the sign-in.
+    db
+      .prepare(
+        `SELECT j.key AS i FROM json_each(?1) j
+          WHERE NOT EXISTS (SELECT 1 FROM wallet_marks m WHERE m.scope_id = j.value ->> 'scope' AND m.sign_in = j.value ->> 'signIn' AND m.how <> 'directory') ORDER BY j.key`,
+      )
+      .bind(list),
     db.prepare("UPDATE wallet_marks SET has_wallet = 1 WHERE has_wallet = 0 AND (scope_id, sign_in) IN (SELECT value ->> 'scope', value ->> 'signIn' FROM json_each(?1))").bind(list),
     db.prepare(COUNT_UNKNOWN).bind(req.countFromMs, req.countToMs),
   );
   const r = await db.batch(statements);
-  const fresh = new Set((r[added]!.results as { scope_id: string; sign_in: string }[]).map((x) => `${x.scope_id} ${x.sign_in}`));
   return {
     v: 1,
-    unmarked: signIns.flatMap((s, i) => (fresh.has(`${s.scope} ${s.signIn}`) ? [i] : [])),
-    unknown: (r[added + 2]!.results as { scope_id: string; n: number }[]).map((x) => ({ scopeId: x.scope_id, count: x.n })),
+    unmarked: (r[added + 1]!.results as { i: number }[]).map((x) => x.i),
+    unknown: (r[added + 3]!.results as { scope_id: string; n: number }[]).map((x) => ({ scopeId: x.scope_id, count: x.n })),
   };
 }

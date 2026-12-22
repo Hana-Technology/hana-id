@@ -120,6 +120,28 @@ describe('the wallet directory goes to the email issuer', () => {
     expect(sent()).toEqual([a]);
   });
 
+  it('a reset during the run is not undone: the place is not kept, and everything goes again', async () => {
+    const warned: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void warned.push(a.map(String).join(' ')));
+    const a = await row({ firstSeen: 1 });
+    const place = async (): Promise<unknown> => (await env.DB.prepare('SELECT row_at FROM one_wallet_import').all()).results;
+    await run();
+    expect(await place()).toEqual([{ row_at: 1 }]);
+    const b = await row({ firstSeen: 2 });
+    issuer.onImport = async (body) => {
+      await env.DB.batch([env.DB.prepare('DELETE FROM one_wallet_import'), env.DB.prepare("UPDATE one_wallet SET state = 'closing', ready_at = NULL, changed_at = changed_at + 1")]);
+      return issuer.take(body);
+    };
+    await run(NOW + HOUR);
+    expect(await place()).toEqual([]);
+    expect(warned.join('\n')).toContain('switch_changed');
+    issuer.onImport = null;
+    issuer.imports.length = 0;
+    await run(NOW + 2 * HOUR);
+    expect(sent()).toEqual([a, b]);
+    expect(await place()).toEqual([{ row_at: 2 }]);
+  });
+
   it('a row the call can’t carry is left out and said so, and doesn’t stop the others', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'warn').mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' ')));
@@ -193,8 +215,8 @@ describe('alerts', () => {
     for (let i = 0; i < 60; i++) await row({ firstSeen: 5001 + i });
     const batch = vi.spyOn(env.DB, 'batch');
     await run();
-    // The clean-up's two at the end, and nothing that grows with the sign-ins.
-    expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual([2]);
+    // The place with its alert, the clean-up's two, and nothing that grows with the sign-ins.
+    expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual([2, 2]);
     expect((await events()).map((e) => e.detail.wallets)).toEqual([60]);
   });
 
@@ -243,17 +265,31 @@ describe('alerts', () => {
     expect((await events()).map((e) => e.detail)).toEqual([{ reason: 'off', hours: 2 }]);
   });
 
-  it('the database fails right after the email service marked the page: its strangers still raise the alert, once', async () => {
+  it('an unmarked wallet raises its alert once, also when the answer is lost or the database fails anywhere in the run', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await readyAt(5000);
     await setSwitch('on');
-    // The list can't be read, the counts can't be written, the place can't be kept.
-    for (const [i, failing] of ['one_wallet_unchecked)', "'unknown'", 'INSERT INTO one_wallet_import'].entries()) {
+    const failing = (what: RegExp) => ({ ...issuer.bindings, DB: dbWith((s) => (what.test(s) ? new Error('D1') : undefined)) });
+    const cut: Partial<typeof env> = { EMAIL_ISSUER: { fetch: async (u: RequestInfo, i?: RequestInit) => (await issuer.bindings.EMAIL_ISSUER.fetch(u, i), Promise.reject(new Error('cut'))) } as unknown as Fetcher };
+    const cases: [string, Partial<typeof env>, 'this run' | 'the next'][] = [
+      ['the list can’t be read', failing(/one_wallet_unchecked\)/u), 'this run'],
+      ['the counts can’t be written', failing(/'unknown'/u), 'this run'],
+      ['the place can’t be kept', failing(/INSERT INTO one_wallet_import/u), 'the next'],
+      ['the alert can’t be written', failing(/INSERT INTO security_events/u), 'the next'],
+      ['nothing can be written', failing(/INSERT INTO/u), 'the next'],
+      ['the answer never arrives', cut, 'the next'],
+    ];
+    for (const [i, [name, bindings, when]] of cases.entries()) {
       await env.DB.prepare("DELETE FROM security_events WHERE kind = 'one_wallet'").run();
-      await row({ firstSeen: 5001 + i, scope: `s${i + 2}` });
-      issuer.onImport = (b) => ({ v: 1, unmarked: b.signIns.flatMap((s, k) => (s.scopeId === `s${i + 2}` ? [k] : [])), unknown: [{ scopeId: 's1', count: 1 }] });
-      await run(NOW, undefined, { ...issuer.bindings, DB: dbWith((s) => (s.includes(failing) ? new Error('D1') : undefined)) });
-      expect((await events()).map((e) => e.detail), failing).toEqual([{ reason: 'unmarked_wallet', wallets: 1, scopes: [`s${i + 2}`] }]);
+      const scope = `s${i + 2}`;
+      await row({ firstSeen: 5001 + i, scope });
+      issuer.onImport = (b) => ({ ...issuer.take(b), unknown: [{ scopeId: 's1', count: 1 }] });
+      const at = NOW + i * 10 * HOUR;
+      const one = [{ reason: 'unmarked_wallet', wallets: 1, scopes: [scope] }];
+      await run(at, undefined, bindings);
+      expect((await events()).map((e) => e.detail), name).toEqual(when === 'this run' ? one : []);
+      for (const later of [1, 2]) await run(at + later * HOUR);
+      expect((await events()).map((e) => e.detail), `${name}, later`).toEqual(one);
     }
   });
 

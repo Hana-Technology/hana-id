@@ -102,6 +102,9 @@ export interface Chain {
   standingsOnBoth(scopeId: string, signIns: readonly { provider: string; sub: string }[], opts: { atBlock: boolean; signal?: AbortSignal }): Promise<{ standings: Standing[]; finalMs: number | null }>;
 }
 
+/** The most calls `standingsOnBoth` makes to the providers: each one's block, and two views per sign-in. */
+export const standingsCalls = (signIns: number, atBlock: boolean): number => 2 * (2 * signIns + (atBlock ? 1 : 0));
+
 const isU64 = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /** `get_account`'s answer, shape-checked (`retirement` absent or null reads as none). Throws `ChainUnavailable`. */

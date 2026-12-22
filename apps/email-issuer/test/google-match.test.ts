@@ -7,6 +7,7 @@ import { sha256 } from '../src/bytes.ts';
 import { autoLinkPreimage, identityKey, nonceOf, sessionPreimage } from '../src/layouts.ts';
 import { rememberScope, rememberedScope } from '../src/early-scope.ts';
 import { IP_MATCH_LIMITS } from '../src/limits.ts';
+import { ask, refusal } from './one-wallet-helpers.ts';
 import {
   GOOGLE_CLIENT,
   SHARED_CLIENT,
@@ -692,6 +693,24 @@ describe('the four cases', () => {
     expect((await match(h, app, accounts[0]!, { linkTicket: login.linkTicket! })).body.emailToken).toBeUndefined();
     const again = await emailLogin(h, app, email);
     expect((await match(h, app, accounts[9]!, { linkTicket: again.linkTicket! })).body.emailToken).toBeDefined();
+  });
+
+  it('with the check on, at most sixteen accounts of an address are read, the latest: the rest is the check’s own to refuse, and a request never runs out of calls', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    setOneWallet(h, { on: true, complete: true });
+    const email = `many${uid()}@corp.example`;
+    const eSub = await sub(h, email);
+    const accounts = Array.from({ length: 17 }, (_, i) => `7${i}${uid().replace(/\D/gu, '')}`);
+    for (const [i, g] of accounts.entries()) await putAddress(g, eSub, h.clock.now - (i + 1) * DAY);
+    h.chain.open(app.scope, 'google', accounts[16]!);
+    h.chain.calls.length = 0;
+    expect((await emailLogin(h, app, email)).googleWallet).toBe(false);
+    // Two for the address, two for each account.
+    expect(h.chain.calls.filter((c) => c === 'get_identity' || c === 'get_account')).toHaveLength(34);
+    expect(await ask(h, app.scope, ['email', eSub], { complete: false })).toEqual(refusal('unavailable'));
+    h.chain.open(app.scope, 'google', accounts[15]!);
+    expect((await emailLogin(h, app, email)).googleWallet).toBe(true);
   });
 
   it('with the check on, nobody known at the address, or only in the old match records: a session, and nothing read on NEAR', async () => {

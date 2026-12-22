@@ -233,7 +233,7 @@ describe('verify', () => {
     return { status: result.status, line: requestLines(lines)[0]! };
   };
 
-  it('the limit, the app, the Google records and the signing; each Google record found adds a round to `identities`', async () => {
+  it('the limit, the app, the Google records and the signing; however many Google records are found, they are read side by side', async () => {
     const { h, clock } = await slow();
     const app = await seedApp(h);
     const acc = account();
@@ -243,7 +243,7 @@ describe('verify', () => {
     expect(plain.line).not.toHaveProperty('scopeCached');
     await google(h, clock, app, acc);
     await google(h, clock, app, { ...account(), email: acc.email });
-    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340 * 2, sign: 7 });
+    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
   });
 });
 

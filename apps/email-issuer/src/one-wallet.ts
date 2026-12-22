@@ -14,7 +14,7 @@
 import { WALLET_CHECK_ANSWER_MS, type RefusalReason, type WalletCheckAnswer, type WalletCheckRequest, type WalletImportAnswer, type WalletImportRequest, type WalletResultRequest } from '@hana-id/console-core';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { base64UrlEncode, sha256, toHex, utf8 } from './bytes.ts';
-import { type Standing, ChainUnavailable } from './chain.ts';
+import { type Standing, ChainUnavailable, standingsCalls } from './chain.ts';
 import { type Judgement, type Side, judge, reaches, rootIk } from './decide.ts';
 import type { Deps } from './deps.ts';
 import { EMAIL_PROVIDER, PASSKEY_PROVIDER, identityKey } from './layouts.ts';
@@ -29,6 +29,11 @@ const ADDRESS_WAIT_MS = 1000;
 const ADDRESS_POLL_MS = 150;
 /** More other sign-ins than this can't be read in time: no certain answer. */
 export const MAX_OTHERS = 8;
+/**
+ * NEAR calls one check may make. The Workers free plan lets a request make 50 outside calls and fails every one after
+ * that, so a check that would need more stops before them, with no certain answer.
+ */
+export const MAX_NEAR_CALLS = 40;
 /** A mark whose result is still unknown after this counts as "NEAR never told us". */
 const UNKNOWN_AFTER_MS = 2 * 60_000;
 
@@ -275,6 +280,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   }
 
   // At most two judgements, and one more turn when only the address was late.
+  const calls = { left: MAX_NEAR_CALLS };
   for (let judged = 0, turn = 0; turn < 4 && !signal.aborted; turn++) {
     if (state.seen.some((s) => !s.fresh)) {
       const waited = await timed(times, 'address', () => waitForAddress(read, state, signal));
@@ -287,7 +293,7 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
     let over: string[] = [];
     if (others.some((o) => o.size > 0)) {
       if (judged++ >= 2) break;
-      const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, signal));
+      const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, calls, signal));
       if (verdict.kind === 'known') return open('known', false);
       if (verdict.kind === 'refused') return verdict.waiting ? { ...verdict.answer, ...(await firstTimeBlocked(deps, times, req.scopeId, verdict.waiting)) } : verdict.answer;
       how = verdict.how;
@@ -354,18 +360,23 @@ const splitSignIn = (s: string): SignIn => {
   return { provider: s.slice(0, i) as Provider, sub: s.slice(i + 1) };
 };
 
-async function judgeOthers(deps: Deps, req: WalletCheckRequest, others: readonly Map<string, Mark[]>[], signal: AbortSignal): Promise<Verdict> {
+async function judgeOthers(deps: Deps, req: WalletCheckRequest, others: readonly Map<string, Mark[]>[], calls: { left: number }, signal: AbortSignal): Promise<Verdict> {
   const now = deps.now();
   const all = new Set(others.flatMap((o) => [...o.keys()]));
   if (all.size > MAX_OTHERS) return { kind: 'refused', answer: refused('unavailable') };
   const inRequest = new Set(req.marks.map(signInOf));
-  const over = (marks: readonly Mark[]): boolean => marks.length > 0 && marks.every((m) => m.tokenEndMs <= now);
+  const signIns = new Set([...inRequest, ...all]).size;
+  const once = async (atBlock: boolean): Promise<Verdict | 'unproved'> => {
+    calls.left -= standingsCalls(signIns, atBlock);
+    return calls.left < 0 ? { kind: 'refused', answer: refused('unavailable') } : judgeOnce(deps, req, others, inRequest, now, atBlock, signal);
+  };
   // A block's time is needed only to prove that a token has ended, and is one more trip. A sign-in known to have a wallet
-  // is first read without it: NEAR nearly always shows that wallet.
-  const needsProof = others.some((o) => [...o].some(([k, marks]) => !inRequest.has(k) && over(marks) && !marks.some((m) => m.hasWallet)));
+  // is first read without it, if the calls allow a second read: NEAR nearly always shows that wallet.
+  const ended = others.flatMap((o) => [...o].filter(([k, marks]) => !inRequest.has(k) && marks.length > 0 && marks.every((m) => m.tokenEndMs <= now)).map(([, marks]) => marks));
+  const needsProof = ended.some((marks) => !marks.some((m) => m.hasWallet)) || (ended.length > 0 && standingsCalls(signIns, false) + standingsCalls(signIns, true) > calls.left);
   try {
-    const first = await judgeOnce(deps, req, others, inRequest, now, needsProof, signal);
-    return first === 'unproved' ? ((await judgeOnce(deps, req, others, inRequest, now, true, signal)) as Verdict) : first;
+    const first = await once(needsProof);
+    return first === 'unproved' ? ((await once(true)) as Verdict) : first;
   } catch (err) {
     if (err instanceof ChainUnavailable) return { kind: 'refused', answer: refused('unavailable') };
     throw err;
@@ -395,7 +406,7 @@ async function judgeOnce(
   if (req.marks.length === 1 && !req.joins && reaches(sides.get(signInOf(req.marks[0]!))!.identity)) return { kind: 'known' };
 
   const joinsKey = req.joins ? toHex(identityKey(req.scopeId, req.joins.provider, req.joins.sub)) : null;
-  const found: { one: One; name: string; marks: Mark[]; passkey: boolean }[] = [];
+  const found: { one: One; name: string; marks: Mark[]; passkey: boolean; record: boolean }[] = [];
   req.marks.forEach((m, i) => {
     const own = sides.get(signInOf(m))!;
     for (const [name, marks] of others[i]!) {
@@ -403,7 +414,7 @@ async function judgeOnce(
       const google = m.provider === 'google' ? own : them;
       const email = m.provider === 'google' ? them : own;
       const one = judgeOne({ own, them, marks, joinsKey, inRequest: inRequest.has(name), finalMs, now, scopeId: req.scopeId, judged: () => judge(req.scopeId, google, email) });
-      found.push({ one, name, marks, passkey: (them.identity.root ?? them.account?.root)?.provider === PASSKEY_PROVIDER });
+      found.push({ one, name, marks, passkey: (them.identity.root ?? them.account?.root)?.provider === PASSKEY_PROVIDER, record: them.account !== null });
     }
   });
   const having = (one: One) => found.filter((f) => f.one === one);
@@ -416,7 +427,9 @@ async function judgeOnce(
   if (waiting.length > 0) return { kind: 'refused', answer: refused('in_use', { method: methodOf(waiting[0]!.name) }), waiting: waiting.map((f) => f.name) };
   if (having('unproved').length > 0) return 'unproved';
   const how = (['joined', 'anyway', 'replaced'] as const).find((h) => having(h).length > 0) ?? 'first';
-  return { kind: 'pass', how, over: having('replaced').flatMap((f) => f.marks.filter((x) => !x.hasWallet).map((x) => x.key)) };
+  // The marks of a sign-in with an account record stay, though they are over: where a wallet may have no mark, such a
+  // record without one is never a certain answer, so dropping them would refuse this person's next attempt for good.
+  return { kind: 'pass', how, over: having('replaced').flatMap((f) => (f.record ? [] : f.marks.filter((x) => !x.hasWallet).map((x) => x.key))) };
 }
 
 function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: string | null; inRequest: boolean; finalMs: number | null; now: number; scopeId: string; judged: () => Judgement }): One {
@@ -439,8 +452,9 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
   if (end > c.now) return 'in_use';
   if (c.finalMs === null) return 'unproved';
   if (c.finalMs <= end) return 'in_use';
-  if (root === c.joinsKey) return 'joined';
-  return them.account === null ? 'replaced' : 'unavailable';
+  // An account record without members and without a wallet (a link proposed, then cancelled) is as empty as none: only a
+  // new token of that sign-in could make something of it, and that one would leave a mark of its own.
+  return root === c.joinsKey ? 'joined' : 'replaced';
 }
 
 // ---- report ----
@@ -494,7 +508,11 @@ export async function walletResult(deps: Deps, req: WalletResultRequest): Promis
 /** A directory mark's id comes from its sign-in, so importing the same wallet again adds nothing. */
 export const directoryMarkId = (signIn: string): string => base64UrlEncode(sha256(utf8(`hana-id/directory-mark/v1/${signIn}`))).slice(0, 22);
 
-/** The wallet directory's sign-ins: each gets a mark that says "has a wallet", and a Google one its address if we know it. */
+/**
+ * The wallet directory's sign-ins: each gets a mark that says "has a wallet", and a Google one its address if we know it.
+ * The user directory's address counts whenever it was seen later than the one kept here: an address changed at Google
+ * while only the directory was being written would otherwise stay unknown, and email at it would open a second wallet.
+ */
 export async function walletImport(deps: Deps, req: WalletImportRequest): Promise<WalletImportAnswer> {
   const db = deps.env.DB;
   const now = deps.now();
@@ -504,7 +522,7 @@ export async function walletImport(deps: Deps, req: WalletImportRequest): Promis
     const { results } = await db
       .prepare(
         `SELECT sub, email, hosted, last_seen_ms FROM user_emails WHERE provider = 'google' AND email_verified = 1 AND sub IN (SELECT value FROM json_each(?1))
-           AND NOT EXISTS (SELECT 1 FROM google_addresses a WHERE a.google_sub = user_emails.sub)`,
+           AND NOT EXISTS (SELECT 1 FROM google_addresses a WHERE a.google_sub = user_emails.sub AND a.seen_ms >= user_emails.last_seen_ms)`,
       )
       .bind(JSON.stringify(googleSubs))
       .all<{ sub: string; email: string; hosted: number; last_seen_ms: number }>();

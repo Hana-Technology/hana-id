@@ -87,8 +87,8 @@ export const PARTNER_PROOF_STAFF = 'partner-console';
 const PARTNER_PROOF_LIMITS: Limit[] = [{ name: 'partner-proof:1d', windowMs: 86_400_000, max: 20 }];
 /** The `sub` of a staff client proof (client-proof.ts): not an `e1.` sub, so it can never be an email user's identity. */
 export { CLIENT_PROOF_SUB } from './client-proof.ts';
-/** Google accounts of one address judged at a time by verify (each takes four reads on NEAR). */
-const GOOGLE_ACCOUNTS_AT_ONCE = 8;
+/** Google accounts of one address that verify reads on NEAR (`judgeGoogleAccounts`). */
+export const MAX_GOOGLE_ACCOUNTS = 16;
 /** A wallet-import body: 200 sign-ins of at most 255 characters each, with their scopes. */
 const MAX_IMPORT_BODY = 128 * 1024;
 /** A bounce suppresses for 30 days; a complaint until a staff unsuppress (M3). */
@@ -854,42 +854,33 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 // ---- verify ----
 
-/** Every one of these Google accounts, judged with the address; `opens`: it opens a wallet here, or waits to be linked. */
-async function judgeGoogleAccounts(ctx: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
-  const out: { googleSub: string; judged: Judgement; opens: boolean }[] = [];
-  for (let i = 0; i < known.length; i += GOOGLE_ACCOUNTS_AT_ONCE) {
-    out.push(
-      ...(await Promise.all(
-        known.slice(i, i + GOOGLE_ACCOUNTS_AT_ONCE).map(async (googleSub) => {
-          const { judged, google } = await judgeSides(ctx, scopeId, googleSub, emailSubValue);
-          return { googleSub, judged, opens: reaches(google.identity) || google.identity.status === 'pending' };
-        }),
-      )),
-    );
-  }
-  return out;
+/**
+ * These Google accounts, the latest first, judged with the address; `opens`: it opens a wallet here, or waits to be
+ * linked. Two calls each and two for the address, and a request may make 50 outside calls, so only the latest sixteen are
+ * read: a request that ran out of calls would keep the owner of an email wallet out for good. Nobody gets a second wallet
+ * through the rest: the check right before a login is sent looks at every account, and refuses if it can't read them all.
+ */
+async function judgeGoogleAccounts({ deps, times }: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
+  if (known.length === 0) return [];
+  const [email, ...accounts] = await timed(times, 'identities', () =>
+    Promise.all([readSide(deps, times, scopeId, EMAIL_PROVIDER, emailSubValue), ...known.slice(0, MAX_GOOGLE_ACCOUNTS).map((sub) => readSide(deps, times, scopeId, 'google', sub))]),
+  );
+  return accounts.map((google) => ({ googleSub: google.sub, judged: judge(scopeId, google, email), opens: reaches(google.identity) || google.identity.status === 'pending' }));
 }
 
 /** Reads G, E and their accounts and judges the case (spec "The four cases"). */
-const judgeChain = async (...args: Parameters<typeof judgeSides>): Promise<Judgement> => (await judgeSides(...args)).judged;
-async function judgeSides({ deps, times }: Ctx, scopeId: string, googleSub: string, emailSubValue: string): Promise<{ judged: Judgement; google: Side }> {
-  const [gi, ei, ga, ea] = await timed(times, 'identities', () =>
-    Promise.all([
-      deps.chain.identity(scopeId, 'google', googleSub, times),
-      deps.chain.identity(scopeId, EMAIL_PROVIDER, emailSubValue, times),
-      deps.chain.account(scopeId, 'google', googleSub, times),
-      deps.chain.account(scopeId, EMAIL_PROVIDER, emailSubValue, times),
-    ]),
-  );
+async function judgeChain({ deps, times }: Ctx, scopeId: string, googleSub: string, emailSubValue: string): Promise<Judgement> {
+  const [google, email] = await timed(times, 'identities', () => Promise.all([readSide(deps, times, scopeId, 'google', googleSub), readSide(deps, times, scopeId, EMAIL_PROVIDER, emailSubValue)]));
+  return judge(scopeId, google, email);
+}
+
+async function readSide(deps: Deps, times: Ctx['times'], scopeId: string, provider: string, sub: string): Promise<Side> {
+  const [identity, account] = await Promise.all([deps.chain.identity(scopeId, provider, sub, times), deps.chain.account(scopeId, provider, sub, times)]);
   // The identity key each view reports must be the one computed here (as the API's `checkKey`): a lying or broken RPC
   // that answers another identity's key (a passkey root's, say) would otherwise steer the join the token commits to.
   // Fails closed (`near_unavailable`), nothing minted.
-  if (gi.key !== toHex(identityKey(scopeId, 'google', googleSub)) || ei.key !== toHex(identityKey(scopeId, EMAIL_PROVIDER, emailSubValue))) {
-    throw new ChainUnavailable('get_identity: another identity');
-  }
-  const google: Side = { sub: googleSub, identity: gi, account: ga };
-  const email: Side = { sub: emailSubValue, identity: ei, account: ea };
-  return { judged: judge(scopeId, google, email), google };
+  if (identity.key !== toHex(identityKey(scopeId, provider, sub))) throw new ChainUnavailable('get_identity: another identity');
+  return { sub, identity, account };
 }
 
 export async function handleVerify(request: Request, ctx: Ctx): Promise<Response> {

@@ -189,6 +189,9 @@ export interface GoogleAccount {
   /** tokeninfo answers for this audience (default: the ID token's). */
   tokenAud?: string;
   tokenSub?: string;
+  /** tokeninfo's `azp` (default: the audience) and `expires_in` (default: 3500 s). */
+  tokenAzp?: string;
+  tokenExpiresIn?: string | number;
   /** userinfo answers for this `sub` (default: the account's). */
   userinfoSub?: string;
 }
@@ -238,7 +241,7 @@ export class FakeGoogle {
       const t = this.tokens.get(new URLSearchParams(body).get('access_token') ?? '');
       if (!t) return j(400, { error: 'invalid_token' });
       if (this.tokeninfoStatus !== 200) return j(this.tokeninfoStatus, { error: 'invalid_token' });
-      return j(200, { aud: t.account.tokenAud ?? t.aud, azp: t.account.tokenAud ?? t.aud, sub: t.account.tokenSub ?? t.account.sub, scope: 'openid email', expires_in: '3500' });
+      return j(200, { aud: t.account.tokenAud ?? t.aud, azp: t.account.tokenAzp ?? t.account.tokenAud ?? t.aud, sub: t.account.tokenSub ?? t.account.sub, scope: 'openid email', expires_in: t.account.tokenExpiresIn ?? '3500' });
     }
     if (url === GOOGLE_USERINFO_URL) {
       const t = this.tokens.get((auth ?? '').replace(/^Bearer /u, ''));

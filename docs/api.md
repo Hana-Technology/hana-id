@@ -5187,7 +5187,7 @@ answer and never changing it; errors and `409`s record nothing.
   app's scope has the wallet check on (`oneWallet.on`, below), every one that ever showed this address, in any scope
   and with no time limit (`google_addresses`); otherwise, off or report only, this scope's match records (`email_hints`):
   the latest four, a non-Google-hosted one only within 180 days (D199; an older row is kept but never counts, D1227).
-  None: nothing is read on NEAR.
+  None: nothing is read on NEAR. At most the latest 16 are read, two calls each and two for the address.
 - `sealedEmail` (D438): only on a `session` purpose's `idToken` answer, with `IDENTITY_SEAL_KEY` set: the normalized
   login address sealed for the app and the session key and expiry of the challenge's commitment (`start` keeps them in
   the challenge record as `seal`; a challenge made before the deploy has none and gets no blob). The popup relays it
@@ -5314,7 +5314,7 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 
 | Route | Body | Answer |
 |---|---|---|
-| `/v1/email/wallet-check` | the mode (`on` or `report`), the scope, `complete`, the attempt's id, its sign-in or two (each with its token's end), `joins`, `unread`, `noGoogleHere` | `200` `open` (`marked`, `how`: `first`, `replaced`, `joined`, `anyway`, `known`; in report also `would`) or `refused` (`reason`, `method?`, `root?`, `person?`); `5xx` when the database fails: the API then opens nothing |
+| `/v1/email/wallet-check` | the mode (`on` or `report`), the scope, `complete`, the attempt's id (one per attempt, never used again), its sign-in or two (each with its token's end, **in milliseconds**: a value in seconds is refused), `joins` (required with two sign-ins), `unread`, `noGoogleHere` | `200` `open` (`marked`, `how`: `first`, `replaced`, `joined`, `anyway`, `known`; in report also `would`) or `refused` (`reason`, `method?`, `root?`, `person?`); `5xx` when the database fails: the API then opens nothing |
 | `/v1/email/wallet-result` | the scope, the attempt's id, `has_wallet` or `not_sent` | `204` |
 | `/v1/email/wallet-import` | up to 200 sign-ins of the wallet directory, and a span of time | `200`: which had no mark, and per scope how many attempts of that span have no known result |
 
@@ -5325,10 +5325,13 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 - **Marks stand against it:** each other sign-in is read on NEAR from two providers, which must agree. In order:
   unreadable, or more than 8 of them: `unavailable`; waiting to be linked: `link_pending`; it opens a wallet that isn't
   the one being joined, and wasn't unlinked from this one: `has_wallet`; its token may still be used: `in_use`. A mark
-  with no wallet is replaced only when both providers' final blocks are later than its token's end and, **read at those
+  with no wallet (an account record without members counts as none) is replaced only when both providers' final blocks are later than its token's end and, **read at those
   blocks**, show nothing. The Worker's own clock can only say "not yet".
+- **At most 40 NEAR calls** a check: two providers, two calls per sign-in, one more each for the block. A second
+  judgement that wouldn't fit isn't started: `unavailable`.
 - **`complete`** is the API's word that every wallet of the scope has a mark. Without it, every sign-in known at the
-  address is read on NEAR as well.
+  address is read on NEAR as well; there, more than 8 Google accounts at the address stay `unavailable`
+  for good, and an account record with neither a wallet nor a mark until that sign-in is used again (D1230).
 - **A Google sign-in needs its address**, confirmed within the last 15 minutes; a late one is waited for about a second,
   then `no_address`. A Google wallet here with no known address makes a new email sign-in answer `google_unknown`; the
   person is asked, and `noGoogleHere` is their "No". It never passes a real match, and the Google wallet being joined
@@ -5664,7 +5667,7 @@ and true or false, and drops anything else (`test/step-times.test.ts`):
 | `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them |
 | `tokeninfo`, `userinfo` | yes | yes | | Google's two calls, side by side |
 | `hint` | yes | while the wallet check is on | sign-in codes | the issuer's D1: the address's write, or (`verify`) the read of the Google accounts |
-| `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` makes one such round per Google account found, side by side (at most 4 while the wallet check is not on). For Passport Home's removal code, `get_account` on two providers |
+| `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` reads the address once and every Google account found, all side by side (at most 16, and 4 while the wallet check is not on). For Passport Home's removal code, `get_account` on two providers |
 | `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
 
 `wallet-check` has `marks` (its database transactions), `address` (waiting for a late address) and `identities` (the

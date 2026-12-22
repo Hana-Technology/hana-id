@@ -2,6 +2,7 @@
 // without email login, a sign-up's backup address, a code request, and what every new route writes to the logs.
 import { describe, expect, it } from 'vitest';
 import type { IssuerRpcClient } from '@hana-id/console-core';
+import { Google } from '../src/google.ts';
 import { type GoogleAccount, GOOGLE_CLIENT, type Harness, SHARED_CLIENT, type TestApp, VAULT, captureLogs, emailLogin, env, harness, nonceFor, seedApp, sessionCommitment, setOneWallet, uid } from './helpers.ts';
 import { HOUR, api, ask, confirm, marksOf, newGoogle, newMarkId, newScope, putMark, request, subOf } from './one-wallet-helpers.ts';
 
@@ -69,6 +70,9 @@ describe('google-seen', () => {
       ['no address', h.google.accessToken(withoutAddress(), SHARED_CLIENT)],
       ['not an address', h.google.accessToken(account('nobody'), SHARED_CLIENT)],
       ['unknown token', 'ya29.made-up-token-of-nobody'],
+      ['issued to one client, asked for by another', h.google.accessToken(account(mail(), { tokenAzp: 'someone-else.apps.googleusercontent.com' }), SHARED_CLIENT)],
+      ['ended', h.google.accessToken(account(mail(), { tokenExpiresIn: '0' }), SHARED_CLIENT)],
+      ['no end', h.google.accessToken(account(mail(), { tokenExpiresIn: 'soon' }), SHARED_CLIENT)],
     ];
     const { lines } = await captureLogs(async () => {
       for (const [name, token] of cases) {
@@ -81,7 +85,7 @@ describe('google-seen', () => {
     });
     expect(await everyAddress()).toBe(before);
     const ends = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'google_seen');
-    expect(ends.map((l) => l.decision)).toEqual(['client', 'account', 'not_verified', 'not_shared', 'not_verified', 'token', 'unavailable']);
+    expect(ends.map((l) => l.decision)).toEqual(['client', 'account', 'not_verified', 'not_shared', 'not_verified', 'token', 'token', 'token', 'token', 'unavailable']);
   });
 
   it('the API or NEAR failing: the same answer; a shared client is still known without the API, a partner’s without NEAR', async () => {
@@ -122,6 +126,22 @@ describe('google-seen', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 31; i++) statuses.push((await seen(h, token, { ip })).status);
     expect(statuses).toEqual([...Array<number>(30).fill(202), 429]);
+  });
+
+  it('the time stored is when the request came in, however long Google takes', async () => {
+    const h = await harness();
+    const came = h.clock.now;
+    h.deps.google = new Google(
+      (url, init) => {
+        h.clock.now += 5000;
+        return h.google.fetch(url, init);
+      },
+      () => h.clock.now,
+    );
+    const acc = account(`slow${uid()}@gmail.com`);
+    await seen(h, h.google.accessToken(acc, SHARED_CLIENT));
+    expect(h.clock.now).toBeGreaterThan(came);
+    expect(await addresses(acc.sub)).toEqual([expect.objectContaining({ seen_ms: came })]);
   });
 
   it('an older request that ends after a newer one doesn’t make the old address the latest', async () => {

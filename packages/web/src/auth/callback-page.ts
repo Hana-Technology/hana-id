@@ -625,7 +625,7 @@ async function addedGoogle(deps: CallbackRun, fragment: Exclude<CallbackFragment
     return info.reason === 'wrong_client' ? stopLogin(deps, taken, state, 'tokeninfo_client_mismatch') : askId(null, false);
   }
   const { loginHint } = taken;
-  if (!loginHint || fragment.kind === 'access') return unusable();
+  if (!loginHint) return unusable();
   if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error) && !taken.interactive) return askId(loginHint, false);
   if (fragment.kind === 'token' && unverifiedSub(fragment.idToken) !== loginHint) return stopLogin(deps, taken, state, 'google_account_mismatch');
   return relayLeg(deps, fragment, taken, scriptStart);

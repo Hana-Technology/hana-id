@@ -6025,7 +6025,14 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   shows or the link id: the second provider must give the same `effective_at_ms`.
 - **`hana.linkAccount`**: two fresh sign-ins (the new method over `link_new`, the account root over `link_account`,
   one salt and the epoch the vault read), the new identity checked to have no wallet and no account before the second;
-  pending for `change_delay_ms` on chain.
+  pending for `change_delay_ms` on chain. While "one wallet per person" is on, Google's access token for the new account
+  goes from the window to the email service (`google-seen`), never to the API; the vault gets one only as the answer to
+  "Your Google email address is needed", encrypted as at a sign-in, and doesn't use it. The ID token must be of that same account. `noGoogleHere` is sent only after the person's own "No"; no answer, or any other, adds nothing. A request
+  is repeated only after a refusal that sent nothing to NEAR, at most once for each reason, and never once the window is
+  seen closed, the user has signed out or (a passkey wallet) a signing request waits. The window says why it stopped;
+  the partner's page hears a plain cancel or "try again" (`forPage`), but may notice that the call took 2 or 8 s longer.
+  A closed window can't be seen after a passkey's sign-in (its offered backup) or where Google's page cut the handle off: an
+  add the person had already confirmed is then still sent, and waits its day like any other.
 - **`/login/email` reaches only the issuer and the API** (CSP `connect-src {issuer origin} {api}`; the auth Worker's
   `EMAIL_ISSUER_URL`, `packages/web/src/auth/pages.ts`); `/login` stays fetch-free (D77). The address goes only to
   the issuer's `start`, the code only to `verify`; neither is stored or logged. The token is held only until

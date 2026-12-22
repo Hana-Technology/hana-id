@@ -971,7 +971,8 @@ waits reports no result: the hourly job does once it has started. `not_sent` is 
 
 An added sign-in that has a wallet **itself** stays `422 link_refused` (`has_wallet`, `already_linked`), and an app
 without Google refuses a Google `newJwt` with `403 login_method_disabled`, both before the check. The access token goes to
-`google-seen`, not to `google-record`: that one wants an ID token whose nonce is a session's.
+`google-seen`, not to `google-record`: that one wants an ID token whose nonce is a session's. What the pages do with each
+answer: `architecture.md` "One wallet per person: adding a sign-in".
 
 Then the claim and the limits (D250, D252): one relay per set of tokens (sha256 of them reserved in the `link-tokens`
 object for 10 minutes, released when the relay certainly didn't execute; a duplicate is `409 link_in_flight`); per
@@ -1127,7 +1128,8 @@ A login of an app with email (batch 8b, D256) also uses **follow-up slots**: ord
 `followKey` only the vault and its popup hold (`@hana-id/core` `links.ts` `followSlot`), the vault writing its notices
 (google-match's screens, link banners, its last word) and the popup its answers (Google's access token, a link token, a
 proof), each slot written once and read once by the other side, each value AES-GCM under the login's `relayKey`. The
-API sees only ciphertext and slot ids; a writer can't forge a value without `relayKey`.
+API sees only ciphertext and slot ids; a writer can't forge a value without `relayKey`. A channel has 14 slots, the last
+two kept for the one question about a sign-in being added and the word after it.
 
 ### `GET {VAULT_ORIGIN}/vault?pk=<publishable key>` · B
 

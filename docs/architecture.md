@@ -170,7 +170,7 @@ Who talks to whom:
 | Partner client → approval popup | `window.open` only (it holds the WindowProxy; the popup takes no message from it) | — |
 | Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email. Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING`): that same order under token_first, chosen per sign-in by a marker in the auth origin's `localStorage` ("Automatic linking" step 2) |
 | `/login/callback` → Google tokeninfo | `fetch` `POST https://oauth2.googleapis.com/tokeninfo` (form body, no cookies; its CSP `connect-src` lists it in an env with an email issuer, in both the Worker's header and the built `<meta>` policy) | Under `'token_first'` (in force): the access token, for its client and `sub` (the login hint) |
-| `/login/callback` → email issuer | `fetch`, `Origin: authOrigin`, no cookies, never awaited (`packages/web/src/auth/google-seen.ts`) | Under `'token_first'`, as soon as Google's access token arrives: `POST /v1/email/google-seen {accessToken}`, a head start for "one wallet per person", in every state of its switch. The answer is never read; lost, the login asks for the address itself |
+| `/login/callback` → email issuer | `fetch`, `Origin: authOrigin`, no cookies, never awaited (`packages/web/src/auth/google-seen.ts`) | Under `'token_first'`, as soon as Google's access token arrives: `POST /v1/email/google-seen {accessToken}`, a head start for "one wallet per person", in every state of its switch. The answer is never read; lost, the login asks for the address itself. A Google sign-in being **added** to a wallet sends it only while that switch is on, because only then is Google asked for an access token there |
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
@@ -433,13 +433,14 @@ key, for the user directory only (no google-match, no link); in an env without a
 message.
 
 1. **The follow-up channel** (D256). The vault adds `followKey` (32 random bytes) to `hana:auth-params`. Slot `n`
-   (1..12) of the login's channel is a relay slot whose read key is `HMAC-SHA256(followKey, "hana-id/relay-follow/v1"
+   (1..14) of the login's channel is a relay slot whose read key is `HMAC-SHA256(followKey, "hana-id/relay-follow/v1"
    ‖ u8 n)` and whose id is `b64url(sha256(read key))`; every value is AES-GCM under the login's `relayKey` with that
    slot's AAD. The vault writes its notices in slots 2, 4, 6, … (`POST /v1/login-relay` with the slot's id in
    `x-hana-relay-id`, from `vaultOrigin`, which the API now accepts) and reads the popup's answer to notice `n` in slot `n + 1`; slot 1 is Google's access token
    (token_first's first answer; under `'second_request'` the second request's). After its token is relayed the popup doesn't close: `/login/callback` hands over to
    `/login/email`'s follow-up mode (or the email step goes on in place), which long-polls the vault's next notice and
-   shows it (`FollowNotice`: `link_code`, `use_email`, `prove`, `done`, `stop`).
+   shows it (`FollowNotice`: `link_code`, `use_email`, `prove`, `done`, `stop`). Slots 13 and 14 are kept: only the one
+   question about a sign-in being added, and the word after it, may use them.
    Every read of the channel by the vault ends when what it waits for ends: the login (its 5-minute limit,
    `LOGIN_PENDING_MS`, `cancelLogin()`, a newer login, a logout), a `linkAccount` task, or the banners' 5 minutes
    (`AFTERWORD_MS`). The login then ends with its own error (`login_timeout`, `login_cancelled`) and writes `stop` to
@@ -752,6 +753,8 @@ message.
    meanwhile the call no longer counts as running, so another `linkAccount()` or the email sheet may start. An abort
    while `/v1/link` runs doesn't hide a link that landed: the call answers with it. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
    (`passkey_required`).
+   While "one wallet per person" is on, an added sign-in may be asked about or stopped: "One wallet per person: adding a
+   sign-in" below.
 
 ### Wallet directory (D310–D317, D346)
 
@@ -4519,6 +4522,38 @@ every screen are as before; the only new request is the head start (`google-seen
    again; **Yes**, or a wallet found, ends the sign-up (the window says why, the page gets `login_cancelled`): it never
    goes on without the backup.
 7. **Pages from before this** refuse the new notices as unreadable and end the sign-in; no wallet opens.
+
+### One wallet per person: adding a sign-in (`packages/web/src/vault/one-wallet.ts` `sendLink`, `vault/login.ts` `PendingLink` and `passkeyLinkStep`, `auth/callback-page.ts` `addedGoogle`, `auth/email-page.ts`; built, off)
+
+The two ways to add one: `hana.linkAccount()`, and the backup offered after a passkey's sign-in. Passport Home has none.
+Off or in `report`, which a page can't tell apart, the screens, the requests and their order are as before.
+
+1. **Google's address first.** The window asks Google for an access token (`openid email`, the account chooser), sends it to
+   `google-seen` as it arrives, then asks for the ID token of that same account without a screen. Another account's token
+   stops it (`google_account_mismatch`). When `tokeninfo` can't say whose token it is, Google is asked as before the check.
+   The access token stays in the window, and never goes to the API; only the question of `google_address_needed` is answered
+   to the vault with one, as at a sign-in, encrypted, and the vault makes no use of it there.
+2. **The answers of `POST /v1/link`** (`api.md`). Nothing was sent to NEAR, so the same tokens are sent again:
+
+   | Answer | What happens |
+   |---|---|
+   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once |
+   | `google_wallet_unknown` | "Used Google here before?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." |
+   | `other_sign_in_has_wallet`, `link_refused` (`has_wallet`, `already_linked`) | "This email (or: Google account) already has a wallet here. Use another one." |
+   | `other_sign_in_in_use` | sent once more after 8 s (`IN_USE_WAIT_MS`), the window still saying "Finishing sign-in…"; then "Try again later." It comes to everybody who adds a second sign-in within about 7 s of using the first: the email service wants a final block 5 s later than that use |
+   | `link_pending`, from here or from `verify` | "This sign-in method was added to a wallet recently…"; at `verify` with the address field, for another one |
+   | `wallet_not_open`, `near_unavailable`, `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
+
+   Each of these happens at most once per add: four requests at the most.
+3. **Every stop has a Close button**, and the partner's call is answered when the window has gone (at most `AFTERWORD_MS`), as
+   for a passkey's backup: the page closes the window as soon as the call fails. A window closed in one of the waits ends
+   the call like any closed window, and nothing more is sent. The backup offered after a passkey's sign-in has no call to
+   end: closed in a wait, it is still sent, as the person had confirmed it with the passkey.
+4. **The partner's page** hears a plain `login_cancelled`, or `api_unavailable` for "try again" (`forPage`). `link_refused` with
+   `has_wallet` or `already_linked` reaches it as before, unless the check had already said something about the person's
+   other sign-in.
+5. **A passkey's sign-up with a backup** goes through `/v1/login` (step 6 above). Its stops have the same words and the
+   Close button.
 
 ### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)
 

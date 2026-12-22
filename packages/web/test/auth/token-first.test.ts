@@ -652,5 +652,14 @@ describe('/login/callback, a Google sign-in being added: its address first', () 
       await run(s.win, b);
       expect(await decrypt(s.relayKey, s.state, b)).toEqual({ error });
     }
+    // An access token where the ID token was asked for: never relayed either.
+    for (const [, extra] of shapes) {
+      resetDom();
+      const late = added(access, { ...extra, seen: 'id', loginHint: SUBJECT });
+      const c = api();
+      await run(late.win, c);
+      expect(await decrypt(late.relayKey, late.state, c)).toMatchObject({ error: 'invalid_response' });
+      expect(c.writeRelay).toHaveBeenCalledTimes(1);
+    }
   });
 });

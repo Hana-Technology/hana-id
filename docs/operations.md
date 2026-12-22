@@ -16812,7 +16812,11 @@ can't change. So running it again on that tag fails the same way.
     `~/.config/hana-id/mini-ssh`, or in `HANA_MINI_SSH`. It is never in this repository, which is public. The Mini
     needs what the laptop needs (pnpm, gitleaks, Rust, cargo-near, cargo-audit, Foundry, the near-sandbox binary,
     Playwright's three browsers), and the Sodax SDK in `~/src/hana-id-sample-partner`. A missing tool or browser is
-    named before the check starts.
+    named before the check starts, and so is a browser that doesn't start.
+
+    **After the Mini restarts, someone must log in on its own screen** (or by Screen Sharing), as the user the checks run
+    as, and stay logged in: WebKit doesn't start at the login window (2026-12-22). Merge checks without WebKit don't
+    show it.
 
     **What you see**: the check's own lines as they come, then one line that says how it ended.
 

@@ -41,6 +41,7 @@ export function logDirOf(text: string): string | null;
 export function listFiles(root: string): { name: string; size: number }[];
 export function useCargoFolder(home: string, to: string, env?: NodeJS.ProcessEnv): { sameBuilds: boolean; cleaned: () => void };
 export function missingBrowsers(dryRun: string): string[];
+export const START_BROWSERS: string;
 export function takeLock(o: {
   home: string;
   dir: string;

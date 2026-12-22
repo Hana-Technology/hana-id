@@ -197,6 +197,23 @@ export function useCargoFolder(home, to, env = process.env) {
 export const missingBrowsers = (dryRun) =>
   [...new Set([...dryRun.matchAll(/^\s*Install location:\s+(\/.+?)\s*$/gmu)].map((m) => m[1]))].filter((p) => !existsSync(p));
 
+/** Starts and closes each browser with the checked commit's Playwright, and names those that don't start. Run in the e2e
+ * package. macOS's WebKit needs someone logged in on the machine's own screen: after a restart it hangs at its start,
+ * and each of its tests would wait three minutes for it. */
+export const START_BROWSERS = `
+const playwright = require('@playwright/test');
+(async () => {
+  for (const name of ['chromium', 'firefox', 'webkit']) {
+    try {
+      await (await playwright[name].launch({ timeout: 60000 })).close();
+    } catch (e) {
+      console.log('DOES NOT START ' + name + ': ' + String(e && e.message).split('\\n')[0]);
+      process.exitCode = 1;
+    }
+  }
+})();
+`;
+
 /**
  * The machine's lock, held by a child of lockf that ends when this process does, however it ends. A few seconds a try:
  * the marker is renewed between two. `release` resolves once the lock is free.
@@ -328,6 +345,13 @@ export async function runCheck({ dir, home, commit, tree, waitMs, cargoFolder, s
     const absent = missingBrowsers(browsers.text);
     if (absent.length) return ended('error', `the browsers this commit's Playwright uses are not installed there: ${absent.map((p) => basename(p)).join(', ')}`);
     if (stopped()) return ended('stopped', 'stopped before the check started');
+    const starts = await read('browser-starts.log', 'pnpm', ['--filter', '@hana-id/e2e', 'exec', 'node', '-e', START_BROWSERS]);
+    if (stopped()) return ended('stopped', 'stopped before the check started');
+    if (starts.code !== 0) {
+      const dead = starts.text.split('\n').filter((l) => l.startsWith('DOES NOT START ')).map((l) => l.slice('DOES NOT START '.length, 300));
+      const hint = dead.some((l) => l.startsWith('webkit')) ? '. WebKit needs someone logged in on the Mac mini\'s own screen, which a restart ends' : '';
+      return ended('error', `a browser does not start there: ${dead.join('; ') || starts.text.trim().slice(-400)}${hint}`);
+    }
 
     const started = Date.now();
     save({ phase: 'running', verifyStartedAt: iso(started) });

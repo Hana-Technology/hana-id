@@ -444,6 +444,30 @@ describe('verify:mini: the connection', { timeout: SLOW }, () => {
     expect(missingTools({ env: { PATH: '/nonexistent' } })).toEqual(['pnpm', 'lockf', 'git', 'gitleaks', 'cargo', 'cargo-near', 'cargo-audit', 'forge', 'anvil', 'cast']);
   });
 
+  it('a browser that does not start is named before the check runs, and WebKit says what it needs', async () => {
+    const m = mini();
+    // Stands in for require('@playwright/test'): what each browser's launch does, and what was started and closed.
+    const playwright = (bad: string) =>
+      writeFileSync(join(m.home, 'playwright.cjs'), `const { appendFileSync } = require('node:fs');
+const launch = (n) => async () => { if (n === '${bad}') throw new Error('browserType.launch: Timeout 60000ms exceeded.\\nCall log: x'); return { close: async () => appendFileSync(process.env.HOME + '/closed', n + ' ') }; };
+const M = require('node:module'), load = M._load;
+M._load = (id, ...a) => (id === '@playwright/test' ? Object.fromEntries(['chromium', 'firefox', 'webkit'].map((n) => [n, { launch: launch(n) }])) : load(id, ...a));
+`);
+    playwright('webkit');
+    const r = await run(m);
+    expect(r.said).toMatch(/COULD NOT RUN on the Mac mini: a browser does not start there: webkit: browserType\.launch: Timeout 60000ms exceeded\.\. WebKit needs someone logged in on the Mac mini's own screen/u);
+    expect([r.code, r.files]).toEqual([1, []]);
+    expect(existsSync(join(m.home, 'verify-args.json'))).toBe(false);
+    playwright('firefox');
+    const f = await run(m);
+    expect(f.said).toContain('does not start there: firefox: ');
+    expect(f.said).not.toContain('logged in');
+    writeFileSync(join(m.home, 'closed'), '');
+    playwright('none');
+    expect((await run(m)).code).toBe(0);
+    expect(readFileSync(join(m.home, 'closed'), 'utf8')).toBe('chromium firefox webkit ');
+  });
+
   it('drops while it runs: connects again and shows every line once', async () => {
     const m = mini();
     m.mode('slow');

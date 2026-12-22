@@ -27,6 +27,9 @@
   - **The Mini's contract builds name the laptop's cargo folder.** Found in the first trial: a contract's bytes hold the
     path of the builder's cargo folder, so the reviewed NEAR rebuild failed there under another user name. With the path
     rewritten the hash is the deployed one; it is still compared, so nothing else can pass.
+  - **All three browsers are started once before the check.** In the third trial WebKit did not start, with nobody logged
+    in on the Mini's screen since a restart, and each of its tests waited three minutes. Someone has to log in there
+    after a restart; the check says so within about a minute and doesn't run without it.
 - **Found on the way: our contracts can't be checked by others yet.** A deployed contract's bytes hold the path of the
   builder's cargo folder, `/Users/<name>/.cargo/registry/…`, for each crate that can panic (in the laptop's builds of
   2026-12-22: 42 such paths in hana-signer, 23 in the stamps contract, 18 in the guestbook). Measured on the guestbook,

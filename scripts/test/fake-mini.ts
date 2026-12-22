@@ -125,8 +125,10 @@ export function fakeMini(template: string): FakeMini {
     writeFileSync(path, text);
     chmodSync(path, 0o755);
   };
-  for (const t of ['pnpm', 'gitleaks', 'forge', 'anvil', 'cast']) script(join(tools, t), '#!/bin/sh\nexit 0\n');
+  for (const t of ['gitleaks', 'forge', 'anvil', 'cast']) script(join(tools, t), '#!/bin/sh\nexit 0\n');
   script(join(tools, 'cargo'), '#!/bin/sh\n[ "$1" = audit ] && [ -e "$HOME/no-cargo-audit" ] && exit 101\nexit 0\n');
+  // Its `exec node -e` runs the runner's own script, with the Playwright that `~/playwright.cjs` stands in for.
+  script(join(tools, 'pnpm'), '#!/bin/sh\n[ "$4" = node ] && [ -e "$HOME/playwright.cjs" ] && exec node -r "$HOME/playwright.cjs" -e "$6"\nexit 0\n');
   script(join(tools, 'lockf'), FAKE_LOCKF);
   script(join(tools, 'login-shell'), '#!/bin/sh\nexec /bin/sh -c "$2"\n');
   const path = `${tools}:${process.env.PATH ?? ''}`;

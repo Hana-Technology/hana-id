@@ -570,9 +570,15 @@ describe('the mainnet demo in the vault', () => {
       const s = await withPrices({ ...LIVE, atMs: NOW - 10 * 60_000 });
       expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
       s.t.browser.backend.app = { ...s.t.browser.backend.app, mainnetDemoPrices: { atMs: null, assets: Object.fromEntries(Object.entries({ ...FIXED_PAGE.assets, SOL: { usdMicros: '300000000' }, SUI: FIXED_SUI, S: FIXED_S, USDT: { usdMicros: '1050000' } }).map(([k, a]) => [k, { ...a, source: 'fixed' }])) } };
-      s.t.browser.timers.advance(60_000);
+      // The API's own clock moves too: the vault corrects its clock by it on every answer, so a book ages by that one.
+      const pass = (ms: number) => {
+        const at = s.t.browser.backend.serverNow() + ms;
+        s.t.browser.backend.serverNow = () => at;
+        s.t.browser.timers.advance(ms);
+      };
+      pass(60_000);
       expect((await s.t.request('eth_signTransaction', { tx: send({ value: `0x${(5n * 10n ** 15n).toString(16)}` }) })).error).toMatchObject({ data: { usd: '$11.26' } });
-      s.t.browser.timers.advance(5 * 60_000);
+      pass(5 * 60_000);
       expect((await s.t.request('eth_signTransaction', { tx: big() })).error).toMatchObject({ data: { reason: 'mainnet_demo_over_cap', usd: '$16.01' } });
     });
 

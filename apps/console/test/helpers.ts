@@ -117,6 +117,12 @@ export async function minuteHeadroom(headroomMs = 15_000): Promise<void> {
   if (left < headroomMs) await new Promise((r) => setTimeout(r, left + 250));
 }
 
+/**
+ * The time limit of a test that waits with `minuteHeadroom` for 15 s or more of the minute: up to that long is a real
+ * wait, by the clock alone, and the file's usual 30 s must still be there for the test's own requests.
+ */
+export const MINUTE_WAIT_LIMIT_MS = 60_000;
+
 // ---- the hot DB behind the real API (shared with the auxiliary API Worker as HOT_DB) ----
 
 export interface HotApp {

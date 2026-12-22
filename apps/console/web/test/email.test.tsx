@@ -183,7 +183,8 @@ describe('EmailLogin', () => {
     expect(reads).toBe(1 + 1);
     await new Promise((r) => setTimeout(r, 1500));
     expect(reads).toBe(2);
-  });
+    // About 2.8 s of it is real waiting (0.3 s to the unlock, 1 s to the re-read, 1.5 s showing there is no other).
+  }, 15_000);
 
   it('Execute only on the server’s word: an unlock time already past with `executable: false` offers nothing, and sets no re-read loop', async () => {
     let reads = 0;

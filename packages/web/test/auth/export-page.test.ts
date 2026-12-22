@@ -1351,22 +1351,27 @@ describe('/export', () => {
       }
     });
 
-    it('copies a Sui key as suiprivkey1… (Bech32 of 0x00 ‖ seed), the form Sui wallets import; names sui only to an API that lists it', async () => {
+    const suiEnv = { ...ENV, sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } };
+
+    it('copies a Sui key as suiprivkey1… (Bech32 of 0x00 ‖ seed), the form Sui wallets import; names no chain to an API without sui', async () => {
       const address = addressFor('sui');
-      const env = { ...ENV, sui: { network: 'testnet' as const, graphql: 'https://graphql.testnet.sui.io/graphql' } };
-      const { r, copy } = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near'] }) });
+      const { r, copy } = await toReveal({ chain: 'sui', address, env: suiEnv, config: appConfig({ walletChains: ['stellar', 'evm', 'near'] }) });
       expect(pageText()).toContain('Your Sui key');
       click(copy);
       await flush();
       expect(r.clipboardWrites[0]).toMatch(/^suiprivkey1[02-9ac-hj-np-z]{59}$/u);
       expect(addressOfExport('sui', r.clipboardWrites[0] as string)).toBe(address);
       expect(Object.keys(r.loginBodies[0] as object)).not.toContain('exportChain');
-      const named = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains: ['stellar', 'evm', 'near', 'sui'] }) });
-      expect((named.r.loginBodies[0] as { exportChain?: string }).exportChain).toBe('sui');
-      for (const walletChains of ['sui', ['stellar', 'evm', 'near', 'Sui'], ['stellar', 'evm', 'near', 'solana'], undefined]) {
-        const other = await toReveal({ chain: 'sui', address, env, config: appConfig({ walletChains }) });
-        expect(Object.keys(other.r.loginBodies[0] as object), String(walletChains)).not.toContain('exportChain');
-      }
+    });
+
+    it('names sui in the login body to an API that lists it in walletChains', async () => {
+      const { r } = await toReveal({ chain: 'sui', address: addressFor('sui'), env: suiEnv, config: appConfig({ walletChains: ['stellar', 'evm', 'near', 'sui'] }) });
+      expect((r.loginBodies[0] as { exportChain?: string }).exportChain).toBe('sui');
+    });
+
+    it.each([{ walletChains: 'sui' }, { walletChains: ['stellar', 'evm', 'near', 'Sui'] }, { walletChains: ['stellar', 'evm', 'near', 'solana'] }, { walletChains: undefined }])('names no chain for a Sui key to an API that doesn’t list sui: $walletChains', async ({ walletChains }) => {
+      const { r } = await toReveal({ chain: 'sui', address: addressFor('sui'), env: suiEnv, config: appConfig({ walletChains }) });
+      expect(Object.keys(r.loginBodies[0] as object)).not.toContain('exportChain');
     });
 
     it('copies an EVM key as 0x + 64 lowercase hex', async () => {

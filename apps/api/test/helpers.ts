@@ -561,6 +561,12 @@ export async function minuteHeadroom(headroomMs = 8000): Promise<void> {
 }
 
 /**
+ * The time limit of a test that waits with `minuteHeadroom` for 15 s or more of the minute: up to that long is a real
+ * wait, by the clock alone, and the file's usual 30 s must still be there for the test's own requests.
+ */
+export const MINUTE_WAIT_LIMIT_MS = 60_000;
+
+/**
  * D935 (after PR 161's focused review): every rate limiter object's `reserveFresh` answers `'stale'`, as when a stall
  * after the request's freshness check took the object's clock past it (the objects run in this isolate); undone by
  * `vi.restoreAllMocks()`.

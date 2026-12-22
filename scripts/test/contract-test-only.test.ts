@@ -378,7 +378,9 @@ describe.skipIf(!cargoHere)("rustc's dep-info for real: copies of the crate, che
     expect(out).not.toContain(TESTS);
     expect(out.filter((f) => f.startsWith(`${CRATE}/`)).sort()).toEqual([...NON_TEST].sort());
     expect(testOnlyChange(git, 'HEAD', [TESTS, `${CRATE}/src/tests/email/passkeys.rs`, FIXTURE], () => out, root)).toEqual({ testOnly: true, why: null });
-  }, 240_000);
+    // Twice the others' limit: the first check into the empty target folder, so cargo compiles every dependency, for both
+    // runs (128 to 132 s on GitHub's runner, 2026-12-22). One process start: nothing here to split.
+  }, 480_000);
 
   it.each([
     ['a \\u{…} char longer than 8 characters', "const _A: char = '\\u{0_0_0_0_4_1}';\nmod tests;\n"],

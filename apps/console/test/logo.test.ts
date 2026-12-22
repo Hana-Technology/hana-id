@@ -10,7 +10,7 @@ import type { Env } from '../src/env.ts';
 import { LOGO_MAX_INPUT_BYTES, LOGO_OUTPUT, LOGO_TRANSFORM, type LogoCaller, logoRemoveRoute, logoUploadRoute } from '../src/logo.ts';
 import { pngChunkTypes } from '../src/logo-format.ts';
 import { AVIF, type FakeImages, GIF, HTML_TAIL, METADATA_CHUNKS, SVG, ZIP_TAIL, concat, fakeImages, jpeg, png, webp } from './logo-fixtures.ts';
-import { CSRF, ORIGIN, auditRows, minuteHeadroom, request, rid, seedHotApp } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, CSRF, ORIGIN, auditRows, minuteHeadroom, request, rid, seedHotApp } from './helpers.ts';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -205,7 +205,7 @@ describe('logo upload: stored and pointed at', () => {
     expect(audit).toEqual([expect.objectContaining({ outcome: 'failed', details_json: expect.stringContaining('"code":"version_conflict"') })]);
   });
 
-  it('uploads are limited per org (each is a paid transform)', async () => {
+  it('uploads are limited per org (each is a paid transform)', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // The binding's windows are real-clock minutes: the whole run in one (helpers.ts minuteHeadroom).
     await minuteHeadroom();
     const app = await seedHotApp();

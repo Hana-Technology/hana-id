@@ -9,7 +9,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_ORIGIN_CSP } from '../src/auth-flow.ts';
 import { AUTH, CLIENT_ID, MockGoogle, account, authOrigin, getWith, landing, setCookie, setCookieLine, signIn } from './google.ts';
-import { CSRF, ORIGIN, auditRows, db, minuteHeadroom, post, request, seedOrg, shiftClock } from './helpers.ts';
+import { MINUTE_WAIT_LIMIT_MS, CSRF, ORIGIN, auditRows, db, minuteHeadroom, post, request, seedOrg, shiftClock } from './helpers.ts';
 
 let google: MockGoogle;
 beforeEach(async () => {
@@ -374,7 +374,7 @@ describe('CSRF and rate limits on the auth routes', () => {
     for (const body of [{}, { purpose: 'step_up' }, { purpose: 'login', extra: 1 }, { purpose: 'login', invite: 'short' }]) expect((await post('/api/auth/start', body)).status, JSON.stringify(body)).toBe(400);
   });
 
-  it('10 a minute per IP across /api/auth/* and the auth origin: the 11th is 429, another IP is not', async () => {
+  it('10 a minute per IP across /api/auth/* and the auth origin: the 11th is 429, another IP is not', { timeout: MINUTE_WAIT_LIMIT_MS }, async () => {
     // The binding's windows are real-clock minutes: the whole run in one (helpers.ts minuteHeadroom).
     await minuteHeadroom();
     const ip = '192.0.2.188';

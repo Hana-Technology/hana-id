@@ -22,12 +22,15 @@ import {
   sonicOwnRouterWalletSpender,
   sonicRouterWalletTokens,
 } from '../src/mainnet-demo.ts';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../src/known-tokens.ts';
 import { SODAX_SONIC_BRIDGE_READING } from '../src/reviewed-programs.ts';
-import { asListed } from './reviewed-rows.ts';
 import { sodaxHubWalletOf } from '../src/sodax-deposit.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 
+// The lists as they were before the Tech Lead's check of 2026-12-22: the four Sonic rows and Base's and Arbitrum's USDT
+// awaiting again (reviewed-rows.ts heldKnownTokens), so this file keeps testing what held rows refuse. FULL takes the
+// Sonic rows as listed today.
+vi.mock('../src/known-tokens.ts', async (importOriginal) => (await import('./reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../src/known-tokens.ts')>()));
+const SONIC_ROWS = (await vi.importActual<typeof import('../src/known-tokens.ts')>('../src/known-tokens.ts')).KNOWN_TOKENS.evm[146];
 const USER = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826';
 const OTHER = '0x4444444444444444444444444444444444444444';
 const USDC = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
@@ -35,7 +38,7 @@ const USDT = '0x6047828dc181963ba44974801FF68e538dA5eaF9';
 const WALLETS = { evm: USER, stellar: 'GDVEU3DD4KOFECV66VIHWEZOYX4ZKR3WV27L464SIIPOU2IUI3JCZA57', solana: 'GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB', sui: '0x6c889013fb165a3a991a62d706af2435d3145a2655347074db6fc94b0eb97ad3' } as const;
 const NOW = Date.UTC(2026, 11, 21, 12);
 /** The Sonic config with every Sonic token off the list awaiting the Tech Lead (as each check will move it). */
-const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+const FULL = mainnetDemoWithSonic(mainnetDemoSonicListing({}, SONIC_ROWS));
 const OWN = sodaxSonicRouterWallet(USER);
 /** One character off the user's router wallet. */
 const LOOKALIKE = `${OWN.slice(0, -1)}${OWN.endsWith('0') ? '1' : '0'}`.toLowerCase();
@@ -63,7 +66,7 @@ describe('sonicOwnRouterWalletSpender: the address from the signer alone, under 
     expect(sodaxSonicRouterWallet(OTHER)).not.toBe(OWN);
   });
 
-  it('none without a token the demo allows to it: today’s Sonic config (all four await the Tech Lead), or no Sonic', () => {
+  it('none without a token the demo allows to it: the held Sonic config (all four await the Tech Lead), or no Sonic', () => {
     expect(sonicRouterWalletTokens(MAINNET_DEMO_WITH_SONIC)).toEqual([]);
     expect(sonicOwnRouterWalletSpender(USER, MAINNET_DEMO_WITH_SONIC)).toBeNull();
     expect(sonicOwnRouterWalletSpender(USER, MAINNET_DEMO)).toBeNull();
@@ -111,13 +114,13 @@ describe('without the pin', () => {
         return { ...original, SODAX_SONIC_BRIDGE_READING: change(original.SODAX_SONIC_BRIDGE_READING) };
       });
       const demo = await import('../src/mainnet-demo.ts');
-      const full = demo.mainnetDemoWithSonic(demo.mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+      const full = demo.mainnetDemoWithSonic(demo.mainnetDemoSonicListing({}, SONIC_ROWS));
       expect(demo.sonicOwnRouterWalletSpender(USER, full)).toBeNull();
     });
   }
 });
 
-describe('once the three USDT rows are off the list awaiting the Tech Lead', () => {
+describe('with the lists as they are today: the three USDT rows listed (the Tech Lead’s check, 2026-12-22)', () => {
   afterEach(() => {
     vi.doUnmock('../src/known-tokens.ts');
     vi.resetModules();
@@ -125,17 +128,10 @@ describe('once the three USDT rows are off the list awaiting the Tech Lead', () 
 
   it('Sonic’s USDT joins USDC, still exactly as the demo’s approval rule allows', async () => {
     vi.resetModules();
-    vi.doMock('../src/known-tokens.ts', async (importOriginal) => {
-      const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
-      const usdt = new Set(['0x6047828dc181963ba44974801ff68e538da5eaf9', '0xfde4c96c8593536e31f229ea8f37b2ada2699bb2', '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9']);
-      const evm = Object.fromEntries(Object.entries(original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm).map(([id, rows]) => [id, Object.fromEntries(Object.entries(rows).filter(([a]) => !usdt.has(a.toLowerCase())))]));
-      // The reviewed change moves them onto KNOWN_TOKENS: off the awaiting list alone is a deletion, still refused.
-      const { withListed } = await import('./reviewed-rows.ts');
-      const moved = Object.fromEntries(Object.entries(original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm).map(([id, rows]) => [id, Object.fromEntries(Object.entries(rows).filter(([a]) => usdt.has(a.toLowerCase())))]));
-      return { ...original, KNOWN_TOKENS_AWAITING_TECH_LEAD: { evm }, KNOWN_TOKENS: { ...original.KNOWN_TOKENS, evm: withListed(original.KNOWN_TOKENS.evm, moved) } };
-    });
+    // This file's own mock holds the rows awaiting; here the lists are the real ones.
+    vi.doMock('../src/known-tokens.ts', async (importOriginal) => importOriginal());
     const demo = await import('../src/mainnet-demo.ts');
-    const full = demo.mainnetDemoWithSonic(demo.mainnetDemoSonicListing({}, asListed(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146])));
+    const full = demo.mainnetDemoWithSonic(demo.mainnetDemoSonicListing({}, SONIC_ROWS));
     const tokens = demo.sonicRouterWalletTokens(full).map((t) => t.toLowerCase());
     expect(tokens.sort()).toEqual([USDC.toLowerCase(), USDT.toLowerCase()].sort());
     for (const token of Object.keys(SODAX_SONIC_TOKENS.tokens)) {

@@ -347,9 +347,9 @@ starts on Sonic is an `approve` to Sodax's intents contract and a `createIntent`
 user's own Sodax wallet on Sonic, which Sodax's wallet router (`0xC67C…4733`) deploys. Journear now has, built and
 read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts` `sodaxSonicRouterWallet`, equal to the
 router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
-6, USDT 6, WETH 18; S 18). The four tokens' rows on Journear's token list await the Tech Lead: USDC's address against
-Circle's page (a person's check), wS's page and code, and an issuer's own page for USDT and for WETH (bridged tokens;
-a token with none found is dropped). The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
+6, USDT 6, WETH 18; S 18). All four are on Journear's token list since the Tech Lead's check of 2026-12-22: USDC from
+Circle's page; wS (with a look at its code), USDT and WETH from Sonic Labs' contract addresses page, which names no
+issuer for USDT or WETH and is accepted as their source. The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
 read against the five swaps the SDK builds in raw mode), and nothing calls it. Nothing signs on Sonic mainnet yet; the
 switch-on is a later piece.
 
@@ -375,8 +375,8 @@ USDT token and a USDC token (it deposits into one vault and withdraws from the o
 shares the wallet doesn't hold, and Journear refuses it. Journear's shared reader reads a USDT bridge (Base or
 Arbitrum to Sonic, Sonic to Base or Arbitrum, Base to Arbitrum and back) only for a caller whose listing's `hub`
 member lists Sonic's USDT. The partner cards' listing never has it; the staff demo signs a USDT bridge only once
-Sonic's, Base's and Arbitrum's USDT rows are all cleared by the Tech Lead (none is yet), so today every USDT bridge is
-refused.
+Sonic's, Base's and Arbitrum's USDT rows are all cleared by the Tech Lead (all three since 2026-12-22) and only with
+the Sonic switch on; no env has it, so today every USDT bridge is refused.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is

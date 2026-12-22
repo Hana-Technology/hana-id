@@ -353,7 +353,7 @@ function allUsdtCleared(awaiting: EvmRows = KNOWN_TOKENS_AWAITING_TECH_LEAD.evm,
 /**
  * What the demo may spend and pay out on Sonic: S, and only the Sonic tokens whose row is cleared (rowCleared: off
  * `awaiting`, KNOWN_TOKENS_AWAITING_TECH_LEAD's rows for 146, and on `listed`, KNOWN_TOKENS' rows for 146, at that
- * exact address as a token with its symbol and decimals). Today all four await, so only S. Each is priced by its price
+ * exact address as a token with its symbol and decimals). Since the Tech Lead's check (2026-12-22) all four are listed. Each is priced by its price
  * asset (wS at S's, WETH at ETH's), never by symbol.
  */
 export function mainnetDemoSonicListing(
@@ -451,8 +451,10 @@ export function sonicOwnRouterWalletSpender(signer: string, demo: MainnetDemoCon
 }
 
 /**
- * Whether a Sonic request's target is one the demo has pinned, for the window's preview there: Sodax's intents
- * contract, Sodax's wallet router (a bridge from Sonic) or a token the config lists on 146. Only these: Sonic's test run is always 12 s after its base block while
+ * Whether a Sonic request's target is one the demo names, for the window's preview there: Sodax's intents contract
+ * and Sodax's wallet router (a bridge from Sonic), whose code is reviewed and pinned (reviewed-programs.ts, the
+ * upgrade watch), or a token the config lists on 146, which is pinned by address only (USDC, USDT and WETH are
+ * upgradeable proxies whose code their admin can replace). Only these: Sonic's test run is always 12 s after its base block while
  * its real blocks come far faster, so any other contract could tell a run from the real send. A send with no data is
  * not among them: sent to a contract (or to an address with delegate code) it runs that code's receive or fallback,
  * and the window can't tell from the request whether the address has code. Such a send gets no preview on 146; the

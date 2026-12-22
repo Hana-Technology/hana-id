@@ -1,9 +1,9 @@
 // USDT in the staff mainnet demo, built and off: Base's and Arbitrum's USDT as the bridge's other ends (MAINNET_DEMO_SPOKE_USDT),
 // the USDT bridge to and from Sonic and directly between Base and Arbitrum, and the approvals before it. The three USDT
-// rows (Sonic's, Base's, Arbitrum's) still await the Tech Lead's issuer-page checks, so with today's lists none of it
-// reaches a user (test/mainnet-demo-sonic-bridge.test.ts and known-tokens.test.ts pin that). Here the token list is
-// mocked: the three USDT rows are taken off the list awaiting the Tech Lead (as their checked rows will be), the rest
-// stays, and a test may put any of the three back to see that each end counts on its own.
+// rows (Sonic's, Base's, Arbitrum's) were listed by the Tech Lead's check of 2026-12-22; while any of them awaits, none
+// of it reaches a user (test/mainnet-demo-sonic-bridge.test.ts and known-tokens.test.ts pin that). Here the token list
+// is mocked: the lists as before that check (the six rows awaiting), then the three USDT rows taken off the awaiting
+// list and listed, the rest held, and a test may put any of the three back to see that each end counts on its own.
 import { type Hex, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, maxUint256, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -42,8 +42,10 @@ const state = vi.hoisted(() => ({
   listedOriginal: {} as Record<number, Record<string, unknown>>,
   listed: { evm: {} } as { evm: Record<number, Record<string, unknown>> },
 }));
+// The lists as they were before the Tech Lead's check of 2026-12-22 (reviewed-rows.ts heldKnownTokens: the six rows
+// awaiting again), so the tests below move the USDT rows themselves and keep testing the rule.
 vi.mock('../src/known-tokens.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../src/known-tokens.ts')>();
+  const original = (await import('./reviewed-rows.ts')).heldKnownTokens(await importOriginal<typeof import('../src/known-tokens.ts')>());
   state.original = original.KNOWN_TOKENS_AWAITING_TECH_LEAD.evm as Record<number, Record<string, unknown>>;
   state.listedOriginal = original.KNOWN_TOKENS.evm as Record<number, Record<string, unknown>>;
   state.listed = { ...original.KNOWN_TOKENS, evm: {} };
@@ -54,7 +56,7 @@ vi.mock('../src/known-tokens.ts', async (importOriginal) => {
 function usdtRowsByChain(): Record<number, string> {
   return { 146: '0x6047828dc181963ba44974801FF68e538dA5eaF9', 8453: '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2', 42161: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9' };
 }
-/** Today's awaiting rows with the three USDT rows off, but for those on chains `still` (the mock's list, read per request). */
+/** The held awaiting rows with the three USDT rows off, but for those on chains `still` (the mock's list, read per request). */
 function withUsdtAwaiting(still: readonly number[]): Record<number, Record<string, unknown>> {
   const rows = usdtRowsByChain();
   const out: Record<number, Record<string, unknown>> = {};
@@ -64,7 +66,7 @@ function withUsdtAwaiting(still: readonly number[]): Record<number, Record<strin
   }
   return out;
 }
-/** Today's KNOWN_TOKENS rows with the USDT rows off the awaiting list moved on (as the reviewed change lists them). */
+/** The held KNOWN_TOKENS rows with the USDT rows off the awaiting list moved on (as the reviewed change lists them). */
 function withUsdtListed(still: readonly number[]): Record<number, Record<string, unknown>> {
   const out: Record<number, Record<string, unknown>> = Object.fromEntries(Object.entries(state.listedOriginal).map(([id, r]) => [Number(id), { ...r }]));
   for (const [id, address] of Object.entries(usdtRowsByChain())) {

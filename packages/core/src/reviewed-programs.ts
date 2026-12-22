@@ -913,7 +913,7 @@ export const SODAX_SONIC_BRIDGE_READING = Object.freeze({
 
 /**
  * What a USDT bridge is read against (the USDT bridge piece; sodax-deposit.ts checkBridgeVaultCalls with the sodaUSDT vault's row,
- * read only for a listing whose `hub` member lists Sonic's USDT, which no listing does yet): Sodax's sodaUSDT vault
+ * read only for a listing whose `hub` member lists Sonic's USDT: the staff demo's Sonic config alone): Sodax's sodaUSDT vault
  * on Sonic, read 2026-12-21 at Sonic block 84,405,578 from both Sonic providers (test/fixtures/sodax-usdt-vault-reads.json).
  * It is the sodaUSDC vault's code at another proxy: the same 163-byte proxy build, the same implementation and code
  * hash, the same owner (Sodax's Safe on Sonic, UUPS, no timelock), the same fee recipient and the same rate-limit

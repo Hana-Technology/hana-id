@@ -20,7 +20,7 @@
 // PublicNode), which must agree. Each must answer chain id 146 and its latest block; both are then read at the lower of
 // the two (no more than DEMO_BALANCE_SONIC_MAX_BLOCK_GAP apart): S, and `balanceOf` for wS, USDC, USDT and WETH. A gap,
 // a disagreement or anything malformed is unknown. The popup reads a balance only on a network the demo signs on, so
-// nothing reads Sonic until it is one.
+// Sonic is read only in a build whose env manifest names it (`evm.mainnet.preview`, chain 146).
 import { SOLANA_GENESIS_HASH_OF, SOLANA_TOKEN_PROGRAM, SUI_CHAIN_IDENTIFIER_OF, isSolanaAddress, isSuiAddress, solanaTokenAccount } from '@hana-id/core';
 import { parseAccounts, parseTokenAccount, rpcResult } from '@hana-id/core/solana-preview';
 import { SUI_SERVICE_INFO_METHOD, type SuiGrpcTransport, grpcWebTransport, lenField, one, parseServiceInfo, readCappedBytes, readMessage, serviceInfoRequest } from '@hana-id/core/sui-preview';

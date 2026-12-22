@@ -221,7 +221,7 @@ describe('POST /v1/mainnet-demo/events (D428, as reviewed)', () => {
     expect(await rows(app.id)).toEqual([expect.objectContaining({ kind: 'mainnet_signature', chain: 'evm', network: '42161', address: arbitrum.address, usd_micros: 8000001 })]);
   });
 
-  it('Sonic (146): refused without the env\'s Sonic switch (every checked-in env), taken and stored with it, never with the demo off', async () => {
+  it('Sonic (146): refused without the env\'s Sonic switch (every checked-in env but sandbox-dev), taken and stored with it, never with the demo off', async () => {
     expect(env.MAINNET_DEMO_SONIC).toBeUndefined();
     const { app, near } = await demoSession();
     const spk = spentSession(near, app.scope);

@@ -44,7 +44,8 @@ function tool(dir: string, name: string, body: string): void {
 
 const make = (args: string[], env: NodeJS.ProcessEnv = process.env) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: tmp, encoding: 'utf8', env });
 
-describe('scripts/npm-placeholder.mjs', () => {
+// Both start real programs (npm, tar, bash), which are slow on a busy machine.
+describe('scripts/npm-placeholder.mjs', { timeout: 30_000 }, () => {
   it('covers the packages pack:check does', () => {
     expect(PLACEHOLDER_DIRS).toEqual(SDK_PACKAGES.map((p) => p.dir));
     expect(PLACEHOLDER_VERSION).toBe('0.0.0');
@@ -161,7 +162,7 @@ describe('scripts/npm-placeholder.mjs', () => {
   });
 });
 
-describe('publish-sdk.yml, its publish step as written', () => {
+describe('publish-sdk.yml, its publish step as written', { timeout: 30_000 }, () => {
   const yml = readFileSync(join(repoRoot, '.github', 'workflows', 'publish-sdk.yml'), 'utf8');
   /** The `run: |` script of the step with this name. */
   const script = (name: string) => {

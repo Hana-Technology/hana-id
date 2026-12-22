@@ -50,7 +50,8 @@ const sandboxEnv = hanaEnv(loadEnv('sandbox-dev')) as HanaEnv;
 // (sandbox-dev's manifest has one since M4, checked against its build at the end). Without the passkey domain too:
 // sandbox-dev has one since D1068, and the passkey test below adds its own (and checks sandbox-dev's). Without the EVM
 // preview's providers too (on in sandbox-dev's manifest since D1076, checked against its build at the end).
-const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, ...sandbox } = sandboxEnv;
+// Without the staff mainnet demo's preview providers too (sandbox-dev's Base and Sonic block, checked at the end).
+const { filesOrigin: _sandboxFiles, passkey: _sandboxPasskey, evmPreview: _sandboxPreview, evmMainnetPreview: _sandboxMainnetPreview, ...sandbox } = sandboxEnv;
 // D1118: every auth page's script-src also allows the load watcher, by its hash (load-watch.test.ts pins the value).
 const BASE = `default-src 'none'; script-src 'self' ${LOAD_WATCH_HASH}; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'`;
 
@@ -530,7 +531,7 @@ describe('per-env build', () => {
       const html = readFileSync(join(built.dir, page.file), 'utf8');
       for (const o of providers) expect(html.includes(o), `${page.name} ${o}`).toBe(page.name === 'approve');
     }
-    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org ${providers.join(' ')}`);
+    expect(authPageMetaCsp(sandboxEnv, 'approve')).toContain(`connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://base-rpc.publicnode.com ${providers.join(' ')}`);
   });
 
   it('loads no third-party script: bundles import only their own chunks', () => {

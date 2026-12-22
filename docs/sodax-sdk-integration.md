@@ -190,11 +190,11 @@ for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a p
 its bundler set up for that.
 
 **npm.** Only an empty `0.0.0` is on npm: `@hana-id/core`, `web`, `react` and `sodax` hold no code there
-(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, as a GitHub pre-release of the public repository (four tarballs and
-`SHA256SUMS`, installed by release address; pnpm needs `overrides` for `@hana-id/core` and `@hana-id/web`), decided
-2026-12-21 (D1195, amended by D1202: 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then).
+(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, from npm: there is no GitHub pre-release (D1225, the Tech Lead
+2026-12-22; it amends D1195 and D1202). 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then.
 0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
-eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
+eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. 0.10.0 is called released, tagged and published only after Sonic's
+hand tests pass (D1225). Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
 The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
@@ -341,30 +341,32 @@ but none of Sodax's contracts are on it: it tests signing and sending, not swaps
 transaction's unused gas (seen on testnet), so a padded gas limit costs the user more; the SDK fills `gas` from
 `eth_estimateGas` unpadded.
 
-**Sonic mainnet (146) as a swap's start or end: the data only (piece A1 of the Sonic swaps plan).** A swap that
+**Sonic mainnet (146) as a swap's start or end (the Sonic swaps plan; in the staff demo behind the Sonic switch).** A swap that
 starts on Sonic is an `approve` to Sodax's intents contract and a `createIntent` sent straight to it, created by the
-user's own Sodax wallet on Sonic, which Sodax's wallet router (`0xC67C…4733`) deploys. Journear now has, built and
-read by nothing: that wallet derived offline (`packages/core/src/sodax-sonic.ts` `sodaxSonicRouterWallet`, equal to the
+user's own Sodax wallet on Sonic, which Sodax's wallet router (`0xC67C…4733`) deploys. Journear reads such a swap with: that wallet derived offline (`packages/core/src/sodax-sonic.ts` `sodaxSonicRouterWallet`, equal to the
 router's own answers), the router on the upgrade watch, and S plus four Sonic tokens with their decimals (wS 18, USDC
 6, USDT 6, WETH 18; S 18). All four are on Journear's token list since the Tech Lead's check of 2026-12-22: USDC from
 Circle's page; wS (with a look at its code), USDT and WETH from Sonic Labs' contract addresses page, which names no
 issuer for USDT or WETH and is accepted as their source. The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
-read against the five swaps the SDK builds in raw mode), and nothing calls it. Nothing signs on Sonic mainnet yet; the
-switch-on is a later piece.
+read against the five swaps the SDK builds in raw mode), and the staff
+demo calls it behind the Sonic switch (sandbox-dev's manifest alone); a partner's app without the demo signs nothing on
+Sonic mainnet.
 
 **A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
 with only the intent's destination different: `dstChain` 146, `outputToken` the Sonic token itself (the zero address
 for S), `dstAddress` the user's own 20-byte address. Journear's shared reader reads it, from every source it reads,
 only for a caller whose listing has the Sonic tokens as its `hub` member: the recipient must be the user's own EVM
-address and the token S or one of the four, by its address on Sonic (a hub asset is refused there). No listing has the
-member yet, so a partner window and the demo both still treat a payout on Sonic as a swap to a chain they don't list.
+address and the token S or one of the four, by its address on Sonic (a hub asset is refused there). Only the staff
+demo's Sonic config has the member, so a partner window, and the demo without the Sonic switch, treat a payout on Sonic
+as a swap to a chain they don't list.
 
 **A USDC bridge to Sonic itself (piece D1).** The SDK (`bridge.createBridgeIntent`, Sonic's USDC as `dstToken`)
 builds today's deposit on the source network with four hub calls: the first three as for any bridge (`approve` and
 `deposit` on the vault, then `withdraw` of Sonic's USDC itself), and a fourth that is a plain `transfer(recipient,
 delivered)` on Sonic's USDC token (not the hub asset manager's `transfer`). Journear's shared reader reads it only
 for a caller whose listing's `hub` member lists Sonic's USDC: every amount exact, the recipient the user's own EVM
-address. No listing has the member yet, so a partner window and the demo still refuse it.
+address. Only the staff demo's Sonic config has the member, so a partner window, and the demo
+without the Sonic switch, refuse it.
 
 **USDT bridges (the USDT bridge piece).** Sodax's USDT bridges go through its sodaUSDT vault `0xbDf1…e876` (the sodaUSDC vault's
 code at another address, the same owner): `bridge.createBridgeIntent` builds the USDC bridge's calls with the vault and
@@ -375,7 +377,7 @@ shares the wallet doesn't hold, and Journear refuses it. Journear's shared reade
 Arbitrum to Sonic, Sonic to Base or Arbitrum, Base to Arbitrum and back) only for a caller whose listing's `hub`
 member lists Sonic's USDT. The partner cards' listing never has it; the staff demo signs a USDT bridge only once
 Sonic's, Base's and Arbitrum's USDT rows are all cleared by the Tech Lead (all three since 2026-12-22) and only with
-the Sonic switch on; no env has it, so today every USDT bridge is refused.
+the Sonic switch on (sandbox-dev's manifest alone); without it every USDT bridge is refused.
 
 **New in 2.4.0, not supported (D1134).** 2.4.0 adds six chains: Monad (EVM chain 143, Sodax relay id 48), Tron
 (728126428), XRP Ledger (66), TON (607), Zcash (133) and Cardano (1815). None is named or read, and nothing new is
@@ -624,7 +626,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK, needed before Sodax can depend on it: decided 2026-12-21 (D1195): a GitHub pre-release (SDK 0.10.0, held for Sonic, D1202; 0.9.0 gets its tag but no pre-release), public npm later; `@hana-id/core` stays BUSL-1.1.
+- Publishing the SDK, needed before Sodax can depend on it: public npm under `@hana-id` from SDK 0.10.0 (held for Sonic, D1202), with no GitHub pre-release (D1225, 2026-12-22); 0.9.0 has its tag only; `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

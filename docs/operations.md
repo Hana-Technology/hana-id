@@ -3655,6 +3655,8 @@ off" below). Core's pinned delegate table has **no Base Sepolia or Sonic testnet
 carries the block ("no pinned delegate for chain 84532", "… 14601") until the delegate is deployed and pinned: don't
 add it to a manifest yet.
 
+**Before switching it on on any chain:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) (required).
+
 What it will do: a user's EVM wallet, which holds no coins, sends calls to allowlisted contracts through Journear's own
 relayer, which pays the network fee within daily budgets. The user signs one batch (and, the first time, an EIP-7702
 authorization naming the pinned delegate); the relayer submits it.
@@ -3839,6 +3841,8 @@ many; the actual amount the other sender spent from the relayer wallet isn't kno
 been run against Base Sepolia. Testnet only, Base Sepolia (84532) first; the scripts refuse a mainnet chain id
 outright, whatever the RPC says.
 
+**Required before step 8 and after:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on), for each chain.
+
 **When:** steps 1 to 3 (the keystore, the faucet, the plan) change nothing anywhere and can be done at any time.
 Steps 4 onward run **only on the Tech Lead's explicit go-ahead for this deploy, and not before 2026-11-26**: the
 hackathon demos must stay exactly as they are until the end of 2026-11-25. The contract deploy (step 4) doesn't touch
@@ -4007,6 +4011,71 @@ the delegate keeps working for its own key, and the user's key can remove the de
    transactions of the old one are still in flight makes it stop with `key_mismatch`.)
 5. Signed batches name the old relayer, so the new one can't send them: users sign again.
 
+### Gas rules check (required before switching sponsorship on)
+
+**Required, on each chain, before sponsorship is switched on there, and again while it is on.** Ethereum's Glamsterdam
+upgrade changes what transactions cost (EIP-8037 and others). Sepolia has had it since 2026-10-06, Hoodi since
+2026-12-15. Ethereum mainnet had no date when checked on 2026-12-22. Any other chain can adopt it later, also after
+sponsorship is on. The relay's gas figures were worked out before it.
+
+**1. Has the chain upgraded, and has it upgraded since the last measurement?** Run these with the chain's public RPC
+URL (Base Sepolia shown; Sonic testnet is `https://rpc.testnet.soniclabs.com`). They read only.
+
+```sh
+R=https://sepolia.base.org
+D=0x000000000000000000000000000000000000dEaD
+N=$(cast block-number --rpc-url $R)
+cast estimate --rpc-url $R --from $D $D
+cast estimate --rpc-url $R --from $D 0x$(openssl rand -hex 20) --value 1
+cast logs --rpc-url $R --from-block $((N-9)) --to-block $N --address 0xfffffffffffffffffffffffffffffffffffffffe | grep -c transactionHash
+```
+
+| Line | Without the upgrade | On Sepolia, 2026-12-22 |
+|---|---|---|
+| A send of nothing to oneself | 21000 | 12000 |
+| 1 wei to a new address | 21000 | 207391 |
+| `Transfer` logs of the coin in the last 10 blocks (EIP-7708) | 0 | more than 0 |
+
+After the upgrade, a coin transfer of more than 0 between two different accounts writes a `Transfer` log from
+`0xfffffffffffffffffffffffffffffffffffffffe` (`docs/architecture.md`, the preview's `discover.ts`). A 0 means nothing
+if no coin moved in those blocks.
+
+The preview's provider probe ("The provider probe (by hand; sends a harmless call to two public endpoints)") takes
+Base Sepolia and Sonic testnet too. Its `gas cap` line gives the overhead a call of no value pays: 21,002 on Base
+Sepolia, 15,002 on Sepolia after the upgrade. Its `slot number` line says whether the chain's blocks have one
+(EIP-7843, part of the same upgrade on Sepolia). Its send of 1 wei passes with or without the coin's log, so it does
+not answer this question.
+
+No one of these signs proves the whole upgrade, or that nothing else changed. Also read the chain's announced network
+upgrades since the date in the table below.
+
+**2. If it has: do not switch sponsorship on yet.** First measure these again on that chain, then correct the code and
+the caps in a reviewed PR:
+
+- **The gas cost model:** `apps/api/src/evm/op-fee.ts` and `intrinsicGas` (`apps/api/src/evm-relayer.ts`): the
+  authorization, pre-loop and calldata floor figures. With the old numbers a first-time batch
+  could run short of gas (expected from the new prices, not measured).
+- **A cancelled transaction against the receipt check's 21,000 minimum** (`receiptCost` in `op-fee.ts`). A cancel is
+  the relayer sending nothing to itself, which costs 12,000 after the upgrade. Today's check would call that receipt
+  odd and bill the full reservation.
+- **The sample caps** (`minGas` 100,000, `maxGasPerTx` 300,000): too small for calls that write new storage. Measured
+  on Sepolia: a first WETH deposit 134,169, a first approve 139,776, a send to a new address about 207,000.
+
+**3. While sponsorship is on:** run step 1 again regularly, and before any announced hard fork of a sponsored chain.
+If a chain upgrades, switch sponsorship off for it until the figures are measured again: the "Off switch" above turns
+off every chain of the env; for one chain of several, see step 12 under "Sonic testnet (14601)" (the same way for
+any chain).
+
+**Last measurement.** Add a row, or fill one in, with every new measurement.
+
+| Chain | Date | What was measured | Figures |
+|---|---|---|---|
+| Local anvil, Prague rules (before the upgrade) | 2026-11-18 | The gas formula against the real delegate | The table in "The anvil lane: the relay on a real local node" |
+| Forge tests, Prague rules (before the upgrade) | 2026-11-17 | The delegate's own gas | `contracts/evm-delegate/README.md` "Gas" |
+| Ethereum Sepolia, upgraded (not a sponsored chain) | 2026-12-22 | Single transactions only | WETH first deposit 134,169; first approve 139,776; send to a new address about 207,000 |
+| Base Sepolia (84532) | not measured | Cost model, cancel cost, caps | not measured; no sign of the upgrade in step 1 on 2026-12-22 |
+| Sonic testnet (14601) | not measured | Cost model, cancel cost, caps | not measured; no sign of the upgrade in step 1 on 2026-12-22 |
+
 ### Sonic testnet (14601): supported, switched off
 
 **Off.** Sonic testnet is one of the chains sponsorship supports, and it stays switched off: core pins no delegate
@@ -4040,7 +4109,7 @@ it needs a balance on each chain it sponsors). What differs:
 (3 test S); 5 is comfortable.
 
 **Switching it on (sandbox-dev shown).** The order of the steps above, with Sonic's values. **TL** marks the Tech
-Lead's own step.
+Lead's own step. **First, and before step 8 again:** the [gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) (required).
 
 1. **TL. Deployer keystore** (once; skip if it exists from Base Sepolia):
    `cast wallet new ~/.foundry/keystores hana-evm-deployer`.
@@ -4159,7 +4228,8 @@ fixing). A `price above max fee: yes` on `evm_relay_receipt_odd` means the netwo
 relayer's own limit for a transaction: billing used the limit, so no money is lost (likely a misreporting node, D868).
 
 **Two checks owed before switching sponsorship on** (on Base Sepolia, with the read provider you put in
-`EVM_SPONSOR_RPC_84532`; an engineer can do them in a few minutes with `cast`):
+`EVM_SPONSOR_RPC_84532`; an engineer can do them in a few minutes with `cast`). The
+[gas rules check](#gas-rules-check-required-before-switching-sponsorship-on) is required too.
 1. Send a test transaction with a very low tip (so it waits), and ask the provider for the sending address's pending
    transaction count (`eth_getTransactionCount` with `pending`) before and after: does the count go up while the
    transaction waits?
@@ -4365,7 +4435,7 @@ loopback port with `--base-fee 10000000 --slots-in-an-epoch 4`, so `safe` is hea
 also on failure). Without `anvil` and `cast` on the PATH every test skips and says why; `HANA_ANVIL_REQUIRED=1` makes
 that a failure. `pnpm verify` runs it (required) when the change touches sponsorship code (`EVM_SPONSOR_INPUTS` in
 `scripts/verify.mjs`: the handlers, the relayer, core's `evm-sponsor`, the delegate, the migrations, the lane itself)
-and anvil is installed, and always under `--full`; CI's TypeScript job (which installs Foundry) runs it too.
+and anvil is installed, and always under `--full`; CI's `TypeScript (typecheck, anvil lanes)` job (which installs Foundry) runs it too.
 
 What it checks, each on chain (receipts, logs, account code, both nonces, balances) and in the service's records
 (audit row, billing record, budgets, the relayer's verdict at confirmed depth, the reconciler):
@@ -4604,7 +4674,12 @@ none changed` (no fee) and `ok … fee … wei, exactly what left the account` (
 strict reader refuses, or an override not applied), `disagree`, a balance that changed, the coin falling by more than
 the fee counted, "no fee was counted" (the base fee override wasn't applied), or "short of funds" (the provider
 charges something the engine doesn't count, such as an OP Stack L1 data fee), and the coin falling by less than
-counted (`less than counted: a tip the chain doesn't collect …`). The tipped and data lines read `base fee <n> wei and
+counted (`less than counted: a tip the chain doesn't collect …`). Last, one call moves coin: 1 wei from the burn address
+to `0x1111111111111111111111111111111111111111`, with no fee, because a chain with EIP-7708 (Sepolia) writes a log of its
+own for every coin move and a call of no value never shows it. A pass, for each endpoint alone and both together, on every
+chain the probe takes, is `a send of 1 wei, …: ok: … exactly 1 wei left the account, nothing else changed`; anything else
+fails (a log the engine takes for a token's reads `unavailable (unsupported)` there); `not tried` only when the burn
+address holds no coin at all. The tipped and data lines read `base fee <n> wei and
 a tip of <n> wei, …` and `base fee <n> wei and 1000 bytes of data, …`; on an Arbitrum chain the data line ends `L1
 data gas in the run: <n> (the gas above 21,000 and 16 a byte)`. Each fee call is tried only when the
 burn address holds enough coin on the chain for it, twice over (the engine never overrides the sender's balance); otherwise the
@@ -4636,10 +4711,12 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
-  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
-  fails here, named);
-- **intrinsic gas**: up to 3 real plain transfers (type 2, no data, to an address without code, not touched by an
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (6.81
+  million on Sepolia, whose reads also ask for the slot number; 8.8 million on an Arbitrum chain; the engine's whole
+  round in one request: a cap between about 23.5 and 30.2 million, on Sepolia
+  23.6 and 30.4, fails here, named);
+- **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
+  three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
   blocks past the block being read, the search starts again from the head, each block read once; since D1107, for
   providers that keep only recent state), found on the first endpoint and replayed on both as soon as each is found (`eth_blockNumber`,
@@ -4654,6 +4731,18 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way (the engine's own,
+  `SLOT_READER_CODE`), in a simulated block like the engine's. On Sepolia the engine reads it in every run too, so a
+  provider that fails here gives no preview at all (`unavailable (malformed)` in the lines below). A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+  where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
+  fails), and `slot number: ok, not on this chain (its blocks have none,
+  and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic
+  mainnet included; the failure must be an unknown opcode's, `invalid opcode`, `NotActivated` or `OpcodeNotFound`, so a
+  call out of gas doesn't pass). Fails: another number (`a contract could tell this run from a real send`), a chain that has it with
+  a simulation that doesn't or the reverse (just as a chain upgrades: run it again later), one endpoint with it and one
+  without, and a refused answer (an error, an HTTP 429 or a timeout is sent again twice first). One reading is one node, and an endpoint may
+  have several: `rpc.sepolia.ethpandaops.io` answered from Nethermind, Erigon and reth within an hour on 2026-12-22, all
+  of them right;
 - for information only (its failure fails nothing): one call asking for the rest of the block's gas limit, and what
   the endpoint gave it (`got all of it`, or `got about <n>: this endpoint caps a call there`; on 2026-12-16
   PublicNode's Base Sepolia endpoint gave 43,300,000, the 50,000,000 pool less the first read, and both Sepolia
@@ -5109,7 +5198,9 @@ is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; 
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
-limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+limit and its source in a comment, before it can be a candidate; it gets the `slotNumbers` mark only once its upgrade
+with slot numbers (EIP-7843) is live and the probe's `slot number` line shows one on both endpoints, because a marked
+chain whose blocks have none gives no previews at all): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
 or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
 altogether. In order, each step a person's:
 
@@ -5341,7 +5432,7 @@ dishonest tokens, a router, red pills, failures). `arbitrum.test.ts` (D1107) run
 id and a Nitro stand-in (an ArbSys at 0x64 and a transport adding `l1BlockNumber` and Nitro's `prevRandao` of 1),
 which can't show Nitro's L1 data fee: the probe does, on the real chain. `pnpm verify` runs it (step `anvil-preview`, required) when the
 change touches `EVM_PREVIEW_INPUTS` in `scripts/verify.mjs` and anvil is installed, and always under `--full`; CI's
-TypeScript job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
+`TypeScript (typecheck, anvil lanes)` job too. Without `anvil`/`cast` every test skips and says so; `HANA_ANVIL_REQUIRED=1` makes that a
 failure. After editing `Fixtures.sol`: `cd packages/core/test-anvil/evm-preview/fixtures && forge build && node
 generate.mjs` (the lane's `artifacts.test.ts` fails on a stale `artifacts.json`).
 
@@ -6109,7 +6200,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written, or not within 1 s (blocked storage, a stuck IndexedDB, a very busy device), or another tab signed in at the same moment | the sign-in only waits for the email check, about 1 s later than one that waits from the start. Once on a busy device or with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
@@ -11635,7 +11726,8 @@ auto-approve, the ship gate, the BLS precheck CPU time, replays, gas) is in `app
 ## Live smoke test
 
 The live smoke test checks the EVM preview and the approval window against sandbox-dev in real Chromium, with real
-provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being built; nothing here runs on its own yet.
+provider calls (Firefox, WebKit and real Safari come at mainnet prep). A person starts it; nothing here runs on its
+own. First complete live run: 2026-12-22, 6 passed, 5 "ours" (causes: `docs/verified/2026-12-22-fix-live-smoke-first-run.md`).
 
 - **The test calls page** (`apps/live-smoke`, built): local only on `http://localhost:5176`, never deployed (no
   wrangler config, no deploy script; a unit test fails if one appears). It mounts `@hana-id/web` against the env and
@@ -11649,8 +11741,13 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   `HANA_LIVE_SMOKE_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/live-smoke smoke:live sandbox-dev`
   (`--force`, `--engine chromium`, `--check <id>,…`, `--headless`). Started by a person only, never on a schedule, and
   not while timed sign-ins are being measured (it prints that line first; it warns when `pnpm verify` holds its lock).
-  - It builds the page through the package's own `vite.config.ts` (same refusals) into `apps/live-smoke/dist/` and
-    serves it on `127.0.0.1:5176` only. Every origin and host comes from `envs/<env>.json`.
+  - It builds the page through the package's own `vite.config.ts` (same refusals) into a folder of this run's own under
+    `apps/live-smoke/dist/` (removed when the run ends) and
+    serves it on `localhost:5176`, on both loopback addresses (127.0.0.1 and ::1) and nothing else. It refuses to start
+    (exit 3) when anything already answers there on either, before the build and again after it: a `live-smoke dev` left
+    running listens on ::1, and the browser would load that page. Stop it first. The page the browser loads must also
+    carry this run's own mark (a header), else every check is "harness". Every origin and host comes from
+    `envs/<env>.json`.
   - Engines: a list, `chromium` only for now (`runner/engines.ts`); Firefox and WebKit are added there at mainnet prep.
   - Kept profiles: one per env and engine in `.secrets/<env>/live-smoke/profiles/<engine>/` of the main checkout
     (shared by every worktree). Every level from `.secrets/<env>/live-smoke/` down must be a real folder (never a
@@ -11682,8 +11779,9 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
   - Report: `apps/live-smoke/reports/<env>-<time>.md` and `.json` (gitignored), and one summary line, e.g.
     `live smoke sandbox-dev: 1 passed, exit 0`.
   - Exit codes: 0 all passed ("owed by hand" doesn't fail); 1 something of ours failed; 2 only provider, harness,
-    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, the page
-    didn't build or port 5176 is taken).
+    wallet or budget trouble, or nothing passed; 3 didn't start (cool-down, refused env, bad arguments, an unknown
+    `--check` (which also leaves the cool-down alone), the page
+    didn't build, or something already answers on localhost:5176).
   - Request ledger, continued: a request the browser reports failed after a non-2xx answer came (the preview cancels
     the body of any non-2xx answer, which Chromium reports as `net::ERR_ABORTED`) counts as that answer, so a
     provider's 429 or 403 is seen as one. A 2xx that then fails (reset mid-body, or the window's own time limit) stays
@@ -11718,6 +11816,20 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
         then the "Test run" card with no row and "In the test run none of your coins or tokens moved, apart from the
         network fee." (a send to your own address has no exact card, at any value). Never red or amber; each of the
         chain's two providers must get a POST of `eth_simulateV1`. Rejected; must come back `rejected`.
+      - What the slot showed over time comes from a watcher the runner puts in the window (`runner/in-page.ts`). If it
+        didn't start, the check never passes and the request is rejected. What is plainly seen without it is still "ours": a
+        red or amber line (named in the reason), the "couldn't try this out first" text, a card on the plain send, a
+        result other than `rejected` after Reject. So is a CSP or Worker failure, and a provider's stays the provider's.
+        Anything that rests on the watcher is "harness: the watcher in the approval window didn’t start". The two
+        calls that expect a card wait for the slot itself to finish (at most 15 s); only the plain send ends its wait on
+        silence: both providers asked, every answer in and no further call for 2 s. Its slot must have been there, quiet.
+      - A plain send's pass means "both providers asked, and the window showed nothing". A test run that couldn't finish
+        for a reason other than the transaction (a provider's answer it can't use) is silent in the product too, so this
+        check can't tell it from a run that found all as expected.
+      - A window that shows no Approve button in 20 s (an error answer, a blank page), a button that can't be pressed or
+        a call that gets no result in 30 s is a failed expectation, judged like any other: a 5xx from our Worker is named,
+        the rest is "ours: expected …". `personal-sign` does the same. Every check closes its window at the end, waits
+        for a pending 4001, and closes leftovers before it starts, so one dead window doesn't fail the next check.
       - Each one also reads its `/approve` response's `connect-src`: it must list both of the chain's providers.
         A provider left out, or a console CSP refusal or `securitypolicyviolation` (connect-src) in the window, is an
         "ours" verdict naming the host.
@@ -11736,8 +11848,11 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     `corepack pnpm --filter @hana-id/live-smoke test:runner-e2e`. The second runs the runner against the local e2e
     stack, with a fake sign-in; `HANA_E2E_PORT_BASE` as for `apps/e2e`. Its preview runs route the e2e auth origin to
     the preview build (port base + 49, `LIVE_SMOKE_PREVIEW_UPSTREAM`) and answer the providers with core's scripted
-    node: a pass on both chains, a provider's 429, a policy missing a provider, and a wrong card.
-- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built, not run yet): the runner's `signIn`
+    node: a pass on both chains, a provider's 429, a policy missing a provider, a wrong card, and a plain send with an
+    amber line. A live run is compiled by `tsx`, which these two are not, so `runner/test/in-page.test.ts` (unit) runs
+    the functions the browser gets through `tsx` itself, and in real Chromium. Such functions live in
+    `runner/in-page.ts` only, with no named function inside a function.
+- **The sign-in helper** (`apps/live-smoke/runner/signin/`, built; first signed in on sandbox-dev on 2026-12-22): the runner's `signIn`
   (`runner/signin/index.ts`, through the seam in `runner/signin-seam.ts`). It signs in with the ordinary email login
   into the env's test inbox, and returns the EVM address the page shows in `[data-address]`. It reads
   `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, whichever worktree the run is from (0600, `{ "provider": "agentmail", "inbox", "apiKey" }`, in a folder only
@@ -11748,23 +11863,24 @@ provider calls (Firefox, WebKit and real Safari come at mainnet prep). Being bui
     time limit) for the new code mail;
   - checks the window's origin again, types the code and waits for the page to say signed in.
 
-  It logs "sign-in: signed in in N s" or the failure line, and returns these verdicts:
+  It logs "sign-in: signed in after N s" or the failure line, and returns these verdicts:
   - **provider** (`api.agentmail.to`): "provider: quota" (429), or "provider: mail" (no mail in time, or the service
     down);
   - **not run: budget**: the inbox host's cap is reached;
-  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file),
+  - **harness**: a refused secret file or recorder, "the inbox key was refused" (401/403: check the key in the file; a key
+    AgentMail doesn't know gets a 403 that says only "Forbidden"),
     or a mail with no readable code;
   - **ours**: a wrong origin, the window or the vault failing, or no address shown.
 
   Each sign-in spends one code of the mailbox's limits (5 per 15 min on sandbox-dev). It checks the context options
   itself (no `recordVideo` or `recordHar`) and refuses any `DEBUG`, `PWDEBUG`, `DEBUG_FILE` or `NODE_DEBUG`, as the runner does. The
-  first live run confirms that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
+  first complete live run confirmed that the inbox list's `preview` holds the code. `docs/security.md` "The live smoke test's
   sign-in" has what it accepts and what it never says.
 - **The test app**: set up once, by hand (below).
 
 ### Setup: the test app, the test wallet, the funding (by the Tech Lead, once)
 
-Needs: staff access to sandbox-dev's admin portal, the mailbox from the plan (an AgentMail inbox with a one-inbox, read-only key in
+Needs: staff access to sandbox-dev's admin portal, the mailbox from the plan (an AgentMail inbox with a read-only key for that one inbox in
 `.secrets/sandbox-dev/live-smoke/mailbox.json`, done), `apps/api/wrangler.jsonc` written by `gen sandbox-dev`, and
 Cloudflare access for sandbox-dev's account (`CLOUDFLARE_ACCOUNT_ID` pinned, "sandbox-dev Cloudflare account"). Run
 every command from the repo root. Use the inbox's address wherever `<inbox address>` appears; it is not a secret, but
@@ -11828,8 +11944,10 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"   # google,email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '$HANA_LIVE_SMOKE_PUBLISHABLE_KEY'"
    ```
+
+   The second prints `google,email`.
 
    Both, although the test signs in by email only: the wallet page refuses the settings of an app without Google
    (`isAppConfig`, `packages/core/src/api-types.ts`). Trouble: the sign-in window closes after about a second with
@@ -11838,10 +11956,10 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
 4. **First sign-in: this creates the test wallet.** Start the test calls page and sign in with the inbox address:
 
    ```sh
-   corepack pnpm --filter @hana-id/live-smoke dev      # http://localhost:5176
+   corepack pnpm --filter @hana-id/live-smoke dev
    ```
 
-   Open it in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
+   It takes no arguments (anything after `dev` is refused). Open http://localhost:5176 in Chrome, press **Sign in with email**, then **Continue with email** if the window offers a choice, type
    `<inbox address>` exactly (the issuer's identity is over the exact
    address, `+tag` kept, so the runner must always use this same one), and read the 6-digit code from the inbox (the
    AgentMail console). Limits: 5 codes per 15 minutes per mailbox on sandbox-dev. The wallet exists once the vault
@@ -11858,11 +11976,12 @@ next 5-minute notice run announces it. Stop and ask if any of these fails:
    The `evm` line under `wallets` (of the account on scope `s2`) is the same address. Check it on the explorers
    (sepolia.basescan.org, sepolia.etherscan.io): 0 ETH before funding.
 
-6. **Fund it, once, by hand.** About 0.0002 test ETH on each chain is enough for the test, so one small claim will do
-   (two of Coinbase's): enough that a preview of the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address
+6. **Fund it, once, by hand.** About 0.001 test ETH on each chain is enough for the test (ten of Coinbase's claims, or
+   one of a larger faucet): enough that a preview of the 1 wei WETH9 `deposit()` and the 1 wei send to the burn address
    don't read "would fail". Nothing is spent: every call is signed and thrown away, never sent. The most one window
-   needs is 1 wei plus 100 000 gas at 1 gwei (0.0001 ETH) for the deposit, and 1 wei plus 0.000021 ETH for the plain
-   send. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent creates no
+   needs is 1 wei plus 300 000 gas at 1 gwei (0.0003 ETH) for the deposit (it costs 134 169 gas on Sepolia and 45 246 on
+   Base Sepolia, measured 2026-12-22), and 1 wei plus 0.000021 ETH for the plain send. The test wallet holds 0.05 on
+   each. Test ETH only, never real money. Free faucets (you open and sign in to them yourself; an agent creates no
    account). Paste only the address: connect no wallet, pay nothing.
    - Base Sepolia (84532), from Base's list (docs.base.org, "Network faucets"):
      - Coinbase Developer Platform: needs a Coinbase developer account, on its page and by its API
@@ -12361,8 +12480,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    ```sh
    near account create-account sponsor-by-faucet-service hana-id-stamps-dev1.testnet autogenerate-new-keypair save-to-legacy-keychain network-config testnet create
    near tokens <your funded testnet account> send-near hana-id-stamps-dev1.testnet '10 NEAR' network-config testnet sign-with-legacy-keychain send
-   near account view-account-summary hana-id-stamps-dev1.testnet network-config testnet now     # about 20 NEAR
+   near account view-account-summary hana-id-stamps-dev1.testnet network-config testnet now
    ```
+
+   The last one shows about 20 NEAR.
 
 2. **Deploy the contract** (read the plan, then build and deploy + `new()` in one transaction; **no `--lock` yet**:
    `deploy-stamps` refuses `--lock` on the run that deploys, so a wrong wasm can't be made final unchecked):
@@ -12371,8 +12492,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    corepack pnpm --filter @hana-id/scripts run deploy-stamps sandbox-dev
    corepack pnpm --filter @hana-id/scripts run deploy-stamps sandbox-dev --yes
    near contract call-function as-read-only hana-id-stamps-dev1.testnet catalog json-args '{}' network-config testnet now
-   near contract call-function as-read-only hana-id-stamps-dev1.testnet totals json-args '{}' network-config testnet now   # {"passports":0,"stamps":0}
+   near contract call-function as-read-only hana-id-stamps-dev1.testnet totals json-args '{}' network-config testnet now
    ```
+
+   `totals` answers `{"passports":0,"stamps":0}`.
 
 3. **Let the relay pay for it**: the API's `NEAR_RELAY` (its receivers) comes from the manifest, which already lists
    the stamps account; regenerate and redeploy the API (the usual `gen` flags for the env), then check:
@@ -12402,8 +12525,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    ```sh
    corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:create --org org_legacy --name "Stamp Trail" \
      --scope s2 --environment test --origin https://hana-id-stamps-sandbox-dev.tingtc.workers.dev --origin http://localhost:5175 --remote
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote     # the key, the origins pending
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
    ```
+
+   The second shows the key, and the origins pending.
 
    The origins are staff proposals: the admin Worker announces them at its next 5-minute run (no `app:changes:announce`:
    that is only for an env without an admin Worker), and they are in force 60 s later (`appChangeDelayMs`); `app:list
@@ -12417,8 +12542,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
 
    ```sh
    corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "UPDATE apps SET login_methods = 'google,email' WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
-   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"   # google,email
+   corepack pnpm --dir apps/api exec wrangler d1 execute hana-id-sandbox-dev --remote --command "SELECT id, name, login_methods FROM apps WHERE publishable_key = '<the Stamp Trail pk_test_ key>'"
    ```
+
+   The second prints `google,email`.
 
    Undo: the same with `'google'`. **Google sign-in is in Testing mode** (D707): only the Google project's test users
    can sign in with Google, so judges and reviewers sign in **by email**.
@@ -12427,8 +12554,13 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    branch, merged like any manifest change), then regenerate and deploy the issuer:
 
    ```sh
-   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote      # the Stamp Trail row's app_… id
-   #   envs/sandbox-dev.json, under "emailIssuer":   "appShares": { "<the app_… id>": 200 }
+   corepack pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --remote
+   ```
+
+   Take the Stamp Trail row's `app_…` id and add `"appShares": { "<the app_… id>": 200 }` under `emailIssuer` in
+   `envs/sandbox-dev.json`. Then:
+
+   ```sh
    corepack pnpm --filter @hana-id/email-issuer gen sandbox-dev
    corepack pnpm --filter @hana-id/email-issuer run deploy
    corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --only issuer
@@ -12439,8 +12571,10 @@ commit, after `corepack pnpm install`; `near` CLI with the legacy keychain, `wra
    `pnpm deploy:env` takes it from there ("One-command deploy", D958).
 
    ```sh
-   HANA_STAMPS_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/stamps run deploy   # gen:envs, vite build, gen, wrangler deploy
+   HANA_STAMPS_PUBLISHABLE_KEY=pk_test_… corepack pnpm --filter @hana-id/stamps run deploy
    ```
+
+   It runs `gen:envs`, the Vite build, `gen` and `wrangler deploy`.
 
    To check without deploying: `… run build`, `… run gen`, then `corepack pnpm --filter @hana-id/stamps exec wrangler
    deploy --dry-run` (each with the variable). Like the hosted demo it deploys with plain `wrangler deploy` (not one of
@@ -15294,6 +15428,54 @@ Warm stage split: create = checks 0.2 s + relay 2.2 s (chain ~0.6 s); derive = r
 sandbox with the mock MPC, not yet on testnet: ≈ 20.5 Tgas in the signer's receipt and 22–23 Tgas in all with a
 Google token (`docs/contract-interface.md` "Gas of the email login calls" and "Upgrades"; 100 Tgas attached).
 
+### The email issuer's step times
+
+Where a slow Google sign-in's email check spends its time. Run this, then sign in:
+
+```sh
+corepack pnpm --dir apps/email-issuer exec wrangler tail <emailIssuer.cloudflare.workerName> --format json --search google-match
+```
+
+**A tail event can carry the user's IP address: read it on the screen, don't save or share the output.** The line
+itself holds no address, person or token, so it is what to copy. `--search google-record` and
+`--search /v1/email/verify` show the other two requests that carry times. The `request` line, with made-up numbers:
+
+```json
+{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":1057,"phases":{"limit":44,"app":45,"scope":238,"keys":60,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
+```
+
+| Look at | Means |
+|---|---|
+| `latencyMs` against the browser's `matchRtt` | the difference is what the issuer never sees: the network, a preflight, and the Worker starting |
+| `limit` | the per-IP limiter object: tens of ms awake, more when it was asleep or new |
+| `app` | the lookup in the API (a service binding and one D1 read), the API Worker's start included |
+| `scope`, `config` | NEAR `get_scope` and `get_config`; about 0 when the instance read them in the last 60 s. `config` adds up two reads when a link is possible: the second is always fresh |
+| `keys` | Google's public keys; about 0 when the instance holds them (1 hour) |
+| `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
+| `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
+| `sign` | only when a token was made: in practice its D1 write |
+| `firstInInstance` true | the first timed request of this Worker instance: usually nothing was cached yet |
+| `scopeCached` false | `get_scope` was read from NEAR |
+| `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
+
+**What overlaps in `google-match`.** The order is `limit`, `app`, `scope`, `config`, `keys`, then the larger of
+`tokeninfo` and `userinfo`, then the larger of `hint` and `identities`, then a second `config` and `sign` for a link.
+Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
+when the app allows Journear's shared Google clients (otherwise it runs beside what follows, and is missing from the
+line if it had not finished). In `google-record`, `config` always runs beside `scope`.
+
+**What the numbers can't show.** Inside a Worker the clock stands still while code runs and moves only when an answer
+from outside arrives. So:
+
+- Our own computing (checking a signature, signing, hashing) reads 0 where it happens. It is counted in the next step
+  that waits for something, and is lost when nothing waits after it.
+- A step that needed nothing from outside reads 0: "held", not "not done".
+- The Worker's own start is before the clock begins. `firstInInstance` hints at it but doesn't measure it.
+- Waits with no name are only in `latencyMs`: reading the request's body, a link ticket, preparing a code for an
+  address Google doesn't host and, in `verify`, the challenge and mailbox objects (most of its trips).
+
+Nothing is switched on: the fields are there from the first issuer deploy that carries them.
+
 ## Common failures
 
 | Symptom | Cause | Fix |
@@ -15626,7 +15808,8 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
 
 ### npm set-up, once
 
-**Done on 2026-12-22: steps 1 to 4, and step 9.**
+**Done on 2026-12-22: all nine steps.** The publishing-access setting of step 6 can't be read from outside; the Tech
+Lead reports it on for all four packages.
 
 The Tech Lead, by hand, once, on any day before 0.10.0 is released (D1221). It creates the four names on npm with an
 empty `0.0.0`, so 0.10.0 itself is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
@@ -15830,10 +16013,10 @@ login on your machine and no token.
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
   near build non-reproducible-wasm` for `hana-signer`, `hana-guestbook` and `hana-stamps`; the EVM delegate (`forge
   fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, Foundry 1.5.1 from its
-  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r --no-bail test`
-  (every package's tests whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
+  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, every package's tests
+  in four jobs side by side (whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
-  required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
+  beside the typecheck, required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser and quarter of the suite, side by side, D1203, D1224); sandbox e2e in two jobs
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
   (`pnpm run pack:check`, [Releasing the SDK packages](#releasing-the-sdk-packages)). Each job, its trigger and its
   usual duration are in the table under "What runs when" below. A newer push to the same PR cancels the run it
@@ -15892,23 +16075,56 @@ login on your machine and no token.
   each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a
   test whose time is a real wait or one process start gets its own commented limit, and no package's global
   `testTimeout` is raised for it.
+  What a test needs before its own checks (a domain's day filled by 102 requests, two sign-ins) goes in the hook, with
+  the hook's own limit. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
+  `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
+  usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
+  holds a file, so the package selection its tests ask for takes less than half the time it did.
+- **CI names the tests close to their time limit** (2026-12-22, `scripts/vitest-slow.mjs`): a test that uses most of
+  its limit passes until a runner is slow, then fails as "Test timed out". On GitHub Actions (`GITHUB_ACTIONS=true`,
+  set by GitHub; nothing in `ci.yml`), every vitest config's `verifyRetry()` adds a reporter that compares each finished
+  test's time with its own limit. At 60% or more the test gets a warning on the run's page (the 5 nearest to their
+  limit of each vitest run; GitHub shows ten a step) and a line in its job's summary ("Slow tests: <package>", at most
+  50 a vitest run, the nearest to its limit first). It never fails a run, and local runs and `pnpm verify` print
+  nothing new. What to do with a named test: split it, move its set-up into a hook, or, when its time is one real wait
+  or process start, give it a longer limit with the reason beside it (the bullet above).
+  - vitest counts a test's `beforeEach` and `afterEach` in its time, though each hook has its own limit, so a test
+    with a long hook can be named while its own part is short. Hooks themselves are not checked: vitest gives a
+    reporter no hook times.
+  - A test that waits on purpose for 60% or more of its limit goes in `WAITS_ON_PURPOSE` in that file, with why; the
+    list is empty today. `scripts/test/vitest-slow.test.ts` fails when an entry names no test, and when a vitest
+    upgrade no longer gives a reporter each test's limit (it reads vitest's internal `task.timeout`).
+  - The warning is written `##[warning …]`, not `::warning …::`: GitHub's runner reads `::` only at the start of a
+    line, and `pnpm -r` puts the package's name before each line when packages run side by side. For the same reason
+    vitest's own `::error` lines from such a step are in the log only, not on the run's page.
 - **A timed test waits for the event it counts, and starts its clock where the page does**: a console page test
   that counts the re-read at a change's time waits for that read itself, then for what it draws. The timer's own
   render already shows the change in force (the clock has passed it) one step before its effect sends the request, so
   a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
   first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
   (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
-- **The TypeScript job runs every package's tests, whatever fails** (2026-12-22): `pnpm -r --no-bail test`. Without
+- **CI's long jobs run in parallel parts** (D1224, 2026-12-22), so a run takes about 10 min when runners are free
+  (a run on `next` took 32 to 50 before). A plain `strategy.matrix`, `fail-fast` off, in `ci.yml`:
+  - `TypeScript (…)`: the typecheck with the two anvil lanes, and four groups of packages: `api`; `core`; `web` and
+    `scripts`; all the others. The last group is written as "every package but those four" (`--filter=!…`), so a new
+    package is tested without a change to CI. `scripts/test/workflows.test.ts` fails unless every workspace package
+    with a `test` script is in exactly one group. To move a package out of the last group, name it in another group
+    and exclude it in the last. Two packages run at a time (`--workspace-concurrency=2`), each with vitest's 3 workers
+    on the runner's 4 cores; four at a time was 12 workers and made tests wait past their time limits.
+  - `Playwright (<browser> <n>/4)`: Playwright's `--shard`.
+  - `Sandbox e2e (…)`: `e2e` and `governance`; then the other test files and the API's `test:sandbox`. They no longer
+    wait for the contract job. A new file in `contracts/integration-tests/tests/` must be added to one of the two
+    (`targets`); the same test fails until it is.
+  - **The limit is 20 jobs at once** for the whole organisation (GitHub's free plan). A run with everything is 25 jobs
+    and a usual PR about 12, so with several PRs running, jobs queue and a run takes longer (2026-12-22, with four other runs: a PR's run took 14
+    min, some of its jobs waiting up to 7). The Rust cache of the two sandbox jobs is one, saved by the second.
+- **Every package's tests run, whatever fails** (2026-12-22): `pnpm -r … --no-bail test` in each group. Without
   `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
-  the rest (run 50926539523: one chance failure in `packages/email`, and most packages' tests never finished). With
-  it pnpm runs every package, lists each failed one under "Summary: N fails, M passes" at the end of the step's log,
-  and exits non-zero (checked with pnpm 11.3.0 on a four-package workspace with two failing packages: exit 1, all four
-  ran; exit 0 when all pass). The tests and the two anvil lanes also run after a failed step before them (`if: ${{
-  !cancelled() && steps.install.outcome == 'success' }}`: not after a failed install, not in a cancelled run), and a
-  failed step still fails the job: no `continue-on-error`. So a failed run now takes as long as a green one (the test
-  step 22 to 27 min, the job 26 to 32 min on 2026-12-21, under its 45-minute limit). Locally `pnpm -r test` still
-  stops at the first failed package; add `--no-bail` to see them all. `scripts/test/workflows.test.ts` holds the
-  step's shape.
+  the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
+  passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
+  after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
+  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
   short: three letters turn up in 55 characters of base64url about once in 5,000 runs (`packages/email`'s sealed
@@ -15992,8 +16208,8 @@ login on your machine and no token.
        `disabled_manually`).
     4. A first run, everything on `next`: `gh workflow run CI -R Hana-Technology/hana-id --ref next` (a manual run runs
        every job and all three browsers). `gh run list -R Hana-Technology/hana-id --workflow ci.yml --limit 1` gives
-       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 35-60 min wall clock: the
-       sandbox e2e waits for the contract job, each browser's Playwright job about 20-35 min. If every job fails within
+       its id; `gh run watch <id> -R Hana-Technology/hana-id` follows it. Expect about 10 min when runners
+       are free (D1224), longer when other runs share the 20 jobs. If every job fails within
        seconds with no steps run and a note about billing or a spending limit, it is the $0 stop budget (above): untick
        "stop usage", keep the alerts, re-run, and tell the assistant.
     5. Then tell the assistant the run id. It reads the results without changing anything:
@@ -16001,10 +16217,10 @@ login on your machine and no token.
        `gh run view <id> -R Hana-Technology/hana-id --log-failed` (the failed steps' logs only),
        `gh run view <id> -R Hana-Technology/hana-id --json jobs --jq '.jobs[] | [.name, .conclusion, .startedAt, .completedAt] | @tsv'`
        (each job's duration, to set the timeouts from), and for a Playwright failure the report artifact:
-       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<attempt>` (kept 3 days). It
+       `gh run download <id> -R Hana-Technology/hana-id -n playwright-report-<browser>-<quarter>-<attempt>` (kept 3 days). It
        fixes what failed in a PR into `next`; that PR's own run then checks the fix (Chromium only on a PR, so a
        WebKit or Firefox fix is confirmed by the push after the merge, or by another manual run). A job that ran out
-       of time is split further (Playwright: `--shard`), not given more than the 60-minute cap.
+       of time is split further (D1224), not given more than the 60-minute cap.
     The first runs' known risks (none of them could be checked without a runner, 2026-12-21): the jobs' durations on
     a 4-vCPU runner (only the 2026-11-04 runs, with far fewer tests, were measured: Playwright 13 min for all three
     browsers, TypeScript 10 min, sandbox e2e 21 min); Linux-only and timing failures in the Playwright suite (it has
@@ -16055,6 +16271,13 @@ login on your machine and no token.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
     more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
     browsers on every runner.
+    The Signature stamp's Continue that opened no window, on Linux WebKit only (`stamps.spec.ts`, runs 50826122783 and
+    50966119484; fixed in `fix/ci-webkit-stamps`), was a click on a moving page. A notice came in above the passport in
+    the same render as Continue and pushed it down 66 px; the browser scrolls a scrolled page back for that (scroll
+    anchoring), at once on macOS, but in both traces only during the click, so the button (44 px high) was no longer
+    under the pointer. No window opened and nothing was signed. The site no longer sends that notice, and the test
+    checks that the passport stays where it is. When a click "is done" in a trace and nothing happened, compare the
+    page's scroll position in the snapshots before and after it.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the
@@ -16302,6 +16525,13 @@ login on your machine and no token.
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,
     `window-leaves.test.ts`).
+    An e2e test that says a Google sign-in goes ahead of google-match loads its page with a patient vault
+    (`patientVault` in `instant-signin-steps.ts`): there the vault's 1 s limit on this browser's store and its 300 ms
+    grace for the two NEAR providers are 60 s, because running out of either makes the sign-in wait, which is right for
+    a user and says nothing about the order the test checks. A test whose next sign-in needs the linked sign-in's
+    remembered word waits until the store has it (`waitWordRemembered`): it is written after login() resolved and after
+    the wallet's record (2026-12-22, `signin-no-email-wait.spec.ts`: a store write over 1 s at a load of 97). The
+    limits themselves are tested on the vault's own suite (`member-ahead.test.ts`, `match-not-awaited.test.ts`).
   - **One retry for a failing test (D985).** A test that fails gets one more try. A test that passes on it doesn't fail
     the run, but the step's result says `pass (N passed only on a retry)` and the run ends with a block every line of
     which starts with `!!!`, headed `PASSED ONLY ON A RETRY`, naming each such test and its step. Each one is a flaky
@@ -16595,33 +16825,33 @@ login on your machine and no token.
   and has no skip switch of its own. It runs the `--quick` tier only: the default tier before a merge stays the rule.
 - What runs when (D383, D857). Minutes are free while the repository is public, but CI still runs only the jobs a
   change can affect, so a PR's checks come back quickly and a docs-only change skips the heavy jobs. The `changes` job
-  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are expected ones on
-  a standard 4-vCPU runner (the last runs before D387, 2026-11-04, plus what was added since); every job has a
+  (`scripts/ci-changes.mjs`) diffs the change and sets the outputs the other jobs read. Durations are measured on
+  a standard 4-vCPU runner (2026-12-22); every job has a
   `timeout-minutes`:
 
   | Job | Runs when | Usually | Timeout |
   |---|---|---|---|
   | Changes | always | under 1 min | 5 |
-  | gitleaks (history + rule self-test), dependency advisories, TypeScript (typecheck + tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories 1–2 min; TypeScript 10 min on 2026-11-04, now perhaps 20–35 (not measured on a runner since) | 10, 10, 45 |
-  | Contract (cargo test + wasm), then sandbox e2e (and the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 2–3 min with a warm cache, about 10 from cold; sandbox e2e 21 min on 2026-11-04, longer now (not measured on a runner since) | 30, 60 |
+  | gitleaks (history + rule self-test), dependency advisories, TypeScript (five jobs side by side: typecheck with the anvil lanes, and four groups of packages' tests) | every PR and push (the tests read `docs/` and `contracts/`; an advisory can appear with no change here) | gitleaks under 1 min; advisories under 1 min; TypeScript 4–9 min each | 10, 10, 30 each |
+  | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
-  | Playwright (one job per browser: Chromium on a PR, all three side by side otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | about 20–35 min per browser expected (the suite has about 800 tests now; 17 min for Chromium on the dev Mac, 2026-12-18) | 55 each |
-  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 35–60 min wall clock (the sandbox e2e waits for the contract) | |
+  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
+  | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 10 min when runners are free | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
-  cancelled (a newer push to the same branch, or to the same PR, cancels the older run: `concurrency`) or failed count
+  cancelled (a newer push to the same PR; on a branch, only a waiting run is replaced: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
   push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
-  kind) is caught on the merge that brought it. Each browser is its own job, `Playwright (<browser>)`, from the
+  kind) is caught on the merge that brought it. Each browser has its own four jobs, `Playwright (<browser> <n>/4)`, from the
   `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,
-  so one browser's failure doesn't cancel the others (D1203). On a CI runner the config uses 2 workers, one retry,
+  so one job's failure doesn't cancel the others (D1203, D1224). On a CI runner the config uses 2 workers, one retry,
   `failOnFlakyTests`, and gives the local stack 5 minutes to build and start (2 locally). D857's `ci.yml` has no `schedule`: GitHub runs one only from the
   default branch's copy (`develop`), and the pushes now cover what the nightly did; `develop` has carried that file
   since 2026-12-01, so nothing runs nightly. On a Playwright
   failure the run keeps the HTML report with the failed tests' traces as the artifact
-  `playwright-report-<browser>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
+  `playwright-report-<browser>-<quarter>-<attempt>` for 3 days (Actions → the run → Artifacts); no video or screenshots are recorded, and over 25 MB the traces are
   dropped (rerun the test locally for one). A new file the Rust tests read outside `contracts/` must be added to
   `RUST_EXTERNAL_INPUTS` in `scripts/ci-changes.mjs`; `scripts/test/ci-changes.test.ts` fails if a repo-root path read
   by the Rust tests is missing.

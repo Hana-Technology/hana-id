@@ -1,6 +1,7 @@
 // One retry for a failing vitest test under `pnpm verify` (D985), and a record of what each test did. Every vitest
 // config spreads `verifyRetry()` into its `test` block. Outside verify it adds nothing: a plain `pnpm test` or
-// `vitest run` keeps retry 0 and its own reporter. verify sets, for the steps whose tests may retry (the unit tests, the
+// `vitest run` keeps retry 0 and its own reporter (on GitHub Actions, and only there, scripts/vitest-slow.mjs's reporter
+// is added beside vitest's own two). verify sets, for the steps whose tests may retry (the unit tests, the
 // API's sandbox tests, the anvil lanes; never the docs checks):
 //
 //   HANA_TEST_RETRY=1                    retry a failing test once (vitest's own `retry`: the test, not its file); a
@@ -25,6 +26,7 @@
 import { appendFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { slowTestReporters } from './vitest-slow.mjs';
 
 /** The environment variable that turns the retry on (`1`; unset, empty or `0` is off). */
 export const RETRY_ENV = 'HANA_TEST_RETRY';
@@ -38,7 +40,8 @@ export const VERIFY_TEST_TIMEOUT = 15_000;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
- * The test options verify needs: `{}` when HANA_TEST_RETRY is off; otherwise `retry: 1` and, beside vitest's default
+ * The test options verify needs: `{}` when HANA_TEST_RETRY is off (on GitHub Actions the reporters vitest picks there by
+ * itself, `default` and `github-actions`, and the slow tests' one); otherwise `retry: 1` and, beside vitest's default
  * reporter, one that records each test that passed only on its retry and each test that failed; `testTimeout`
  * VERIFY_TEST_TIMEOUT (a config's own, set after the spread, wins); and `maxWorkers` when
  * HANA_TEST_WORKERS is set (a whole number, 1 to 64). Throws on any other value, so a typo can't silently retry more or
@@ -48,10 +51,11 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
  */
 export function verifyRetry(env = process.env) {
   const value = env[RETRY_ENV];
-  if (value === undefined || value === '' || value === '0') return {};
+  const slow = slowTestReporters(env);
+  if (value === undefined || value === '' || value === '0') return slow.length ? { reporters: ['default', 'github-actions', ...slow] } : {};
   if (value !== '1') throw new Error(`${RETRY_ENV} must be 0 or 1 (one retry at most), not ${JSON.stringify(value)}`);
   const workers = parseTestWorkers(env[TEST_WORKERS_ENV]);
-  return { retry: 1, testTimeout: VERIFY_TEST_TIMEOUT, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null)], ...(workers === null ? {} : { maxWorkers: workers }) };
+  return { retry: 1, testTimeout: VERIFY_TEST_TIMEOUT, reporters: ['default', retryReporter(env[TEST_LOG_ENV] || null), ...slow], ...(workers === null ? {} : { maxWorkers: workers }) };
 }
 
 /**

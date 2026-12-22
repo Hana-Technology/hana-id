@@ -101,6 +101,15 @@ export interface PreviewChain {
   readonly maxTxGas: bigint;
   /** How its simulated block looks from inside the EVM. */
   readonly family: ChainFamily;
+  /**
+   * The chain's blocks have a slot number (EIP-7843) and `blockSeconds` is one slot: the simulated block's is then the
+   * base block's + 1, missed slots or not, since a block's time is its slot's. Set by hand for each chain, never worked
+   * out from the block time (a Sonic run is 12 s on too, and has no slots). It is checked in the block the provider
+   * returns and as a contract reads it (SLOTNUM, one more query of each read), and a base block without one gives no
+   * result: mark a chain only once its upgrade is live, or it has no previews until then. Absent: neither is asked or
+   * checked.
+   */
+  readonly slotNumbers?: true;
 }
 
 /** A chain's frozen profile; throws when the chain has no MAX_TX_GAS, or is a Sonic chain with another block time. */
@@ -118,7 +127,7 @@ export const previewChain = (blockSeconds: number, id: number, family: ChainFami
  * demo's (PREVIEW_MAINNET_DEMO_CHAINS), each only for a caller that asks for it by name.
  */
 export const PREVIEW_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
-  11155111: previewChain(12, 11155111), // Ethereum Sepolia
+  11155111: Object.freeze({ ...previewChain(12, 11155111), slotNumbers: true as const }), // Ethereum Sepolia
   // Base Sepolia: blocks come about 0.2 s apart, not 2 s (4,000 blocks spanned 800 s on both of its providers on
   // 2026-12-21, and 3 to 5 blocks in a row share one whole-second timestamp: the next block's is the base block's or one
   // more). The simulated block's +2 s is kept as it is live; it deserves the same look as Base mainnet's 1 s below.
@@ -239,7 +248,11 @@ export function blockGapFrom(table: Readonly<Record<number, unknown>>, chainId: 
 export const READ_GAS = 100_000;
 /** The reader call's gas: its own work plus one read per query (a balance, a permission or an item). */
 export const readerGas = (queries: number): bigint => BigInt(100_000 + queries * (READ_GAS + 10_000));
-/** The reader call's gas at every cap full: 6.7 million, what each of a round's two reads may ask for at most (13.4 million together). */
+/**
+ * The reader call's gas at every cap full, on a chain with nothing more to read: 6.7 million (13.4 million for a round's
+ * two reads). The most a read may ask for on a given chain is `maxReaderGas`'s: more on Arbitrum and where the slot number
+ * is read.
+ */
 export const MAX_READER_GAS = readerGas(MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
 /**
  * On an Arbitrum chain, the reader's two ArbSys calls (`arbBlockNumber()`, `arbBlockHash(n)`): the most gas each may
@@ -257,8 +270,11 @@ export const ARBSYS_CALL_GAS = 50_000;
 export const ARBITRUM_READER_EXTRA_GAS = BigInt(2 * ARBSYS_CALL_GAS) + 2_000_000n;
 /** The reader call's gas on a chain of `family`: `readerGas`, plus ARBITRUM_READER_EXTRA_GAS on Arbitrum. */
 export const readerGasOn = (family: ChainFamily, queries: number): bigint => readerGas(queries) + (family === 'arbitrum' ? ARBITRUM_READER_EXTRA_GAS : 0n);
-/** MAX_READER_GAS on a chain of `family`: 6.7 million, 8.8 million on Arbitrum. */
-export const maxReaderGas = (family: ChainFamily): bigint => readerGasOn(family, MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS);
+/**
+ * MAX_READER_GAS on a chain of `family`: 6.7 million, 8.8 million on Arbitrum; one query more (110,000) on a chain marked
+ * `slotNumbers`, where the reader asks for the slot number too (6.81 million on Sepolia).
+ */
+export const maxReaderGas = (family: ChainFamily, slotNumbers = false): bigint => readerGasOn(family, MAX_TOKENS + MAX_PERMISSIONS + MAX_ITEMS + (slotNumbers ? 1 : 0));
 /**
  * Arbitrum's batch poster (the sequencer), `0xA4B000000000000000000073657175656e636572` ("sequencer" in ASCII), lowercase:
  * every block the sequencer makes has it as its `miner`. Nitro charges the L1 data fee only when it is the poster
@@ -302,7 +318,7 @@ export const providerGasCap = (chainId: number): bigint => {
  * chain where it doesn't (checked when it is made, so a new chain can't break it).
  */
 export function roundFitsProviders(chainId: number, p: PreviewChain): boolean {
-  const maxRead = maxReaderGas(p.family);
+  const maxRead = maxReaderGas(p.family, p.slotNumbers);
   return maxRead <= p.maxTxGas && p.maxTxGas + 2n * maxRead <= providerGasCap(chainId);
 }
 /**

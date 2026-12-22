@@ -206,7 +206,7 @@ jobs:
         working-directory: .
       # The Foundry the repo documents (contracts/evm-delegate/README.md): the release's Linux tarball, checksum-verified
       # (GitHub's digest of the release asset, re-computed on download 2026-11-18); solc 0.8.28 is fetched by forge on
-      # first use. Bumping Foundry means re-pinning both values here and in the TypeScript job.
+      # first use. Bumping Foundry means re-pinning both values here and in the TypeScript jobs.
       - name: Install Foundry (checksum-verified)
         working-directory: .
         env:
@@ -224,12 +224,27 @@ jobs:
       - run: forge test
       - run: node scripts/generate.mjs --check
 
-  # 45 minutes (2026-12-21; was 30): the last run, 2026-11-04, took 10 min, and the unit tests have grown since (about
-  # 6 min on the 16-core dev Mac in `pnpm verify --full`, 2026-12-18), so a 4-vCPU runner may need 20-35.
+  # Side by side (D1224; one job took 32 min, 26 of them the tests): the typecheck with the two anvil lanes, then every
+  # package's tests in four groups of about equal time (measured 2026-12-22). The last group is "every package but the
+  # ones named above", so a new package is tested without a change here; scripts/test/workflows.test.ts checks that each
+  # package with a `test` script is in exactly one group. fail-fast off: one part's failure doesn't cancel the others.
   typescript:
-    name: TypeScript (typecheck + tests)
+    name: TypeScript (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: typecheck, anvil lanes
+          - part: api tests
+            packages: '--filter=@hana-id/api'
+          - part: core tests
+            packages: '--filter=@hana-id/core'
+          - part: web and scripts tests
+            packages: '--filter=@hana-id/web --filter=@hana-id/scripts'
+          - part: all other tests
+            packages: '--filter=!@hana-id/api --filter=!@hana-id/core --filter=!@hana-id/web --filter=!@hana-id/scripts'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -256,22 +271,28 @@ jobs:
           echo "$HOME/.foundry/bin" >> "$GITHUB_PATH"
       - id: install
         run: pnpm install --frozen-lockfile
-      - run: pnpm -r typecheck
-      # Every package's tests, whatever fails (2026-12-22). `--no-bail`: pnpm runs the rest of the packages after one
-      # fails, lists every failed package at the end and still exits non-zero; without it the first failed package
-      # stopped the others part-way, so a run showed one failure and hid the rest. The steps from here on run after a
-      # failed step too (not after a failed install, nor in a cancelled run), for the same reason: the job fails if any
-      # of them failed.
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm -r --no-bail test
+      - if: ${{ !matrix.packages }}
+        run: pnpm -r typecheck
+      # The gitignored env constants some packages' tests read (the typecheck writes them in its own job).
+      - if: ${{ matrix.packages }}
+        run: pnpm --filter @hana-id/web run gen:envs
+      # Every package of the group, whatever fails. `--no-bail`: pnpm runs the rest of the packages after one fails,
+      # lists every failed package at the end and still exits non-zero. Two packages at a time, each with vitest's own
+      # 3 workers on the runner's 4 cores (four at a time made tests wait past their time limits).
+      - if: ${{ matrix.packages }}
+        run: pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test
+        env:
+          PACKAGES: ${{ matrix.packages }}
+      # The two anvil lanes run after a failed typecheck too (not after a failed install, nor in a cancelled run); the
+      # job fails if any step failed.
       # EVM gas sponsorship on a local anvil (D868): the real handlers, relayer object and delegate bytecode, as
       # `pnpm verify`'s anvil lane runs it. Required: the job installs anvil above.
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' && !matrix.packages }}
         run: pnpm --filter @hana-id/api run test:anvil
         env:
           HANA_ANVIL_REQUIRED: '1'
       # The EVM preview's engine on a local anvil (D976), as `pnpm verify`'s anvil-preview lane runs it. Required.
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' && !matrix.packages }}
         run: pnpm --filter @hana-id/core run test:anvil
         env:
           HANA_ANVIL_REQUIRED: '1'
@@ -296,22 +317,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run pack:check
 
-  # One job per browser, side by side (2026-12-21): on a 4-vCPU runner with the config's 2 workers Chromium alone is
-  # expected to take about 20-30 min (17 min on the dev Mac in `pnpm verify --full`, 2026-12-18, with three stacks
-  # sharing 16 cores), so the three one after another could not finish in the old single job's 40 minutes. 55 minutes
-  # each: the install, the build and a retry's worth on top. If a browser still runs out, split it with `--shard`.
+  # One job per browser and quarter of the suite, side by side (D1203; quarters since D1224: a whole browser took 22-29
+  # min on a runner with the config's 2 workers). Playwright's own `--shard` splits the tests, so none can be in no
+  # quarter. 40 minutes: a quarter takes about 9; once the system packages alone took 18 (a slow mirror, 2026-12-22).
   # Chromium on PRs; all three after a merge (a push to next, develop or main) and on manual runs (D857;
-  # scripts/ci-changes.mjs `playwright_browsers`). fail-fast off: one browser's failure doesn't cancel the others.
+  # scripts/ci-changes.mjs `playwright_browsers`). fail-fast off: one job's failure doesn't cancel the others.
   playwright:
-    name: Playwright (${{ matrix.browser }})
+    name: Playwright (${{ matrix.browser }} ${{ matrix.shard }}/4)
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         browser: ${{ fromJSON(needs.changes.outputs.playwright_browsers) }}
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: apps/e2e
@@ -336,7 +357,8 @@ jobs:
         id: e2e
         env:
           BROWSER: ${{ matrix.browser }}
-        run: pnpm run e2e --forbid-only --project "$BROWSER"
+          SHARD: ${{ matrix.shard }}
+        run: pnpm run e2e --forbid-only --project "$BROWSER" --shard "$SHARD/4"
       # On a failure only, and small (D857): the HTML report with the failed tests' traces (the config records no video
       # and no screenshots; test-results/ holds the same traces again, so it is not uploaded). About 1 MB plus a few
       # MB per failed attempt; over 25 MB the traces are dropped and the report and error contexts kept.
@@ -354,19 +376,29 @@ jobs:
         if: failure() && steps.e2e.outcome == 'failure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-report-${{ matrix.browser }}-${{ github.run_attempt }}
+          name: playwright-report-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.run_attempt }}
           path: apps/e2e/playwright-report/
           if-no-files-found: ignore
           retention-days: 3
 
-  # 60 minutes (2026-12-21; was 45), the cap: 21 min on 2026-11-04, and the suite has grown since (governance,
-  # passkeys, upgrade tests that build older commits); a cold cache builds every crate first.
+  # Two parts side by side, beside the contract job (D1224; one job after it took 15 min on top of its 3). Every file in
+  # contracts/integration-tests/tests/ is in exactly one part (scripts/test/workflows.test.ts checks it).
+  # 60 minutes, the cap: a cold cache builds every crate first.
   e2e:
-    name: Sandbox e2e (near-workspaces)
-    needs: [changes, contract]
+    name: Sandbox e2e (${{ matrix.part }})
+    needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: e2e, governance
+            targets: '--test e2e --test governance'
+          - part: the rest, API
+            targets: '--lib --test allocator --test email --test fingerprints --test guestbook --test layouts --test passkeys --test stamps --test webauthn'
+            api: true
     defaults:
       run:
         working-directory: contracts/integration-tests
@@ -391,7 +423,8 @@ jobs:
             contracts/webauthn-probe
             contracts/hana-guestbook
             contracts/hana-stamps
-          save-if: ${{ github.event_name == 'push' }}
+          # One cache for both parts, saved by the one that builds every current contract.
+          save-if: ${{ github.event_name == 'push' && matrix.api == true }}
       # Prebuilt release binary, checksum-verified (building it needs Rust >= 1.93 and libudev, and takes ~15 min).
       - name: Install cargo-near
         working-directory: .
@@ -423,17 +456,23 @@ jobs:
           echo "NEAR_SANDBOX_BIN_PATH=$HOME/near-sandbox/near-sandbox" >> "$GITHUB_ENV"
       # 8 tests at a time, each on its own sandbox node, as `pnpm verify` runs them (D423; scripts/verify.mjs
       # SANDBOX_TEST_THREADS). Measured on the 16-core dev Mac; on a 4-vCPU runner watch for startup or RPC timeouts.
-      - run: cargo test --locked -- --test-threads=8
+      - run: cargo test --locked $TARGETS -- --test-threads=8
+        env:
+          TARGETS: ${{ matrix.targets }}
       # Then the API's NEAR meta-transaction and stamps tests on the same binary and the stamps wasm the tests above
       # built (apps/api test-sandbox/, D731), as verify's sandbox lane: required here, so a missing binary fails.
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - if: ${{ matrix.api }}
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - if: ${{ matrix.api }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - if: ${{ matrix.api }}
+        run: pnpm install --frozen-lockfile
         working-directory: .
-      - run: pnpm --filter @hana-id/api run test:sandbox
+      - if: ${{ matrix.api }}
+        run: pnpm --filter @hana-id/api run test:sandbox
         working-directory: .
         env:
           HANA_SANDBOX_REQUIRED: '1'

@@ -442,19 +442,17 @@ describe('ledger-check: a snapshot taken at any level from 0021 to 0026 (D924)',
     }
   });
 
-  it('one snapshot at each level, then 0022 … 0027 in one go: identical, every row and hash as before', async () => {
-    for (const level of LEVELS) {
-      const db = populated(next(level));
-      const before = await snap(db);
-      applyRange(db, next(level), '0028');
-      const after = await snap(db);
-      const c = compareSnapshots(before, after, REFERENCE);
-      expect(c.verdict, `${level}: ${c.lines.join('\n')}`).toBe('identical');
-      for (const t of LEDGER_TABLES) expect(after.tables[t.name]!.sha256, `${level} ${t.name}`).toBe(before.tables[t.name]!.sha256);
-      if (level < '0025') expect(c.lines.join('\n'), level).toContain(`security_events' kinds: at migration ${securityEventsLevel(before.schema.security_events!.sql!)} before, 0027 after`);
-      // 0026's trigger that reads guarded_changes is new since a snapshot before 0026, and held to its SQL.
-      if (level < '0026') expect(c.lines.join('\n'), level).toMatch(/New since: .*scopes_app_user_ids_no_policy/u);
-    }
+  it.each(LEVELS)('one snapshot at level %s, then the rest up to 0027 in one go: identical, every row and hash as before', async (level) => {
+    const db = populated(next(level));
+    const before = await snap(db);
+    applyRange(db, next(level), '0028');
+    const after = await snap(db);
+    const c = compareSnapshots(before, after, REFERENCE);
+    expect(c.verdict, c.lines.join('\n')).toBe('identical');
+    for (const t of LEDGER_TABLES) expect(after.tables[t.name]!.sha256, t.name).toBe(before.tables[t.name]!.sha256);
+    if (level < '0025') expect(c.lines.join('\n')).toContain(`security_events' kinds: at migration ${securityEventsLevel(before.schema.security_events!.sql!)} before, 0027 after`);
+    // 0026's trigger that reads guarded_changes is new since a snapshot before 0026, and held to its SQL.
+    if (level < '0026') expect(c.lines.join('\n')).toMatch(/New since: .*scopes_app_user_ids_no_policy/u);
   });
 
   it('D929: a later migration’s trigger naming the ledger (0033’s) is required only once the database recorded that migration', async () => {

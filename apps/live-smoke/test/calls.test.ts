@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { knownFunction } from '@hana-id/core/decode';
 import { describe, expect, it } from 'vitest';
-import { LIVE_SMOKE_CHAIN_IDS, PLAIN_SEND_TO, TEST_MESSAGE, WETH9, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
+import { DEPOSIT_GAS, LIVE_SMOKE_CHAIN_IDS, PLAIN_SEND_TO, TEST_MESSAGE, WETH9, WETH9_DEPOSIT_SELECTOR, callRequests, testCalls, utf8Hex, weth9On } from '../src/calls.ts';
 
 const SELF = '0x1111111111111111111111111111111111111111';
 
@@ -47,10 +47,22 @@ describe('the requests', () => {
       { method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${id.toString(16)}` }] },
       {
         method: 'eth_signTransaction',
-        params: [{ type: '0x2', chainId: `0x${id.toString(16)}`, nonce: '0x0', gas: '0x186a0', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x5f5e100', to: weth, value: '0x1', data: '0xd0e30db0' }],
+        params: [{ type: '0x2', chainId: `0x${id.toString(16)}`, nonce: '0x0', gas: '0x493e0', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x5f5e100', to: weth, value: '0x1', data: '0xd0e30db0' }],
       },
     ]);
     expect(weth9On(id)).toBe(weth);
+  });
+
+  it('the deposit’s gas limit covers what a first deposit costs on both chains, with room', () => {
+    // eth_estimateGas for 1 wei from a wallet with no WETH9, 2026-12-22: Sepolia, then Base Sepolia.
+    for (const needed of [134_169, 45_246]) expect(DEPOSIT_GAS).toBeGreaterThanOrEqual(2 * needed);
+  });
+
+  it('no window needs more than a hundredth of the test wallet’s 0.05 test ETH a chain', () => {
+    const needs = testCalls().flatMap((c) => callRequests(c, SELF)).flatMap((r) => (r.method === 'eth_signTransaction' ? [BigInt(r.params[0].gas) * BigInt(r.params[0].maxFeePerGas) + BigInt(r.params[0].value)] : []));
+    expect(needs).toHaveLength(6);
+    // The number docs/operations.md gives ("Fund it, once, by hand"): 0.0003 ETH and the 1 wei.
+    expect(needs.reduce((a, b) => (a > b ? a : b))).toBe(300_000_000_000_001n);
   });
 
   it('deposit() selector is keccak-256 of the signature', () => {

@@ -73,11 +73,12 @@ import {
   type Limits,
   type TighterLimits,
 } from './limits.ts';
-import { log } from './log.ts';
+import { log, type LogFields } from './log.ts';
 import { codeMail, confirmMail, linkNoticeMail, mailLook, removalNoticeMail, unlockMail } from './mail.ts';
 import type { BudgetKind, Limit, OwnerClaim, OwnerRef, Reservation } from './rate-limiter.ts';
 import { SignerUnavailable, verifyRs256 } from './signer.ts';
 import { readWebhookBody, SIGNATURE_HEADER, suppressionsOf, TIMESTAMP_HEADER, verifyWebhook, webhookHeadersOk } from './webhook.ts';
+import { StepTimes, timed } from './timing.ts';
 import { type SupportAction, isSupportToken, newSupportToken, openLinkEmail, sealLinkEmail, supportLinkName, tokenHash, UNLOCK_TOKEN_RE } from './support-link.ts';
 
 export const MAX_BODY = 8 * 1024;
@@ -99,19 +100,19 @@ export const COMPLAINT_ALERT_PER_DAY = 5;
 export const LINK_PRESS_STAFF = 'email-link';
 const SUPPORT_TICKET_RE = /^[A-Za-z0-9._#:-]{1,64}$/u;
 
-/** `limits`: the env's limit set (`limitsFor(ENV_NAME)`: dev or production, D340; lowered by EMAIL_TIGHTER_LIMITS, D793), picked once per request. */
-type Ctx = { deps: Deps; requestId: string; endpoint: string; cors: Record<string, string>; limits: Limits };
+/** `limits`: the env's limit set (`limitsFor(ENV_NAME)`: dev or production, D340; lowered by EMAIL_TIGHTER_LIMITS, D793), picked once per request. `times`: the step times of a route in TIMED_ROUTES. */
+type Ctx = { deps: Deps; requestId: string; endpoint: string; cors: Record<string, string>; limits: Limits; times?: StepTimes };
 
 const respond = (ctx: Ctx, res: Response): Response => {
   for (const [k, v] of Object.entries(ctx.cors)) res.headers.set(k, v);
   return res;
 };
 const fail = (ctx: Ctx, status: number, code: string, message: string, data?: Record<string, unknown>, extra: Record<string, string> = {}): Response => {
-  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: status >= 500 ? 'error' : 'rejected', status, code }, status >= 500 ? 'error' : 'info');
+  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: status >= 500 ? 'error' : 'rejected', status, code, ...ctx.times?.fields() }, status >= 500 ? 'error' : 'info');
   return respond(ctx, error(status, code, message, data, extra));
 };
-const ok = (ctx: Ctx, status: number, body: unknown, fields: Record<string, string | number | undefined> = {}): Response => {
-  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', status, ...fields });
+const ok = (ctx: Ctx, status: number, body: unknown, fields: Pick<LogFields, 'appId' | 'scopeId' | 'purpose' | 'jti' | 'decision' | 'code' | 'count'> = {}): Response => {
+  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', status, ...fields, ...ctx.times?.fields() });
   return respond(ctx, json(status, body));
 };
 
@@ -146,7 +147,7 @@ const retryHeader = (ms: number): Record<string, string> => ({ 'retry-after': St
 const tooMany = (ctx: Ctx, ms: number): Response => fail(ctx, 429, 'rate_limited', 'Too many requests, try again later', undefined, retryHeader(ms));
 
 async function ipLimit(ctx: Ctx, request: Request, limits: readonly Limit[]): Promise<Response | null> {
-  const r = await limiter(ctx.deps, `ip:${ipOf(request)}`).hit(limits, ctx.deps.now());
+  const r = await timed(ctx.times, 'limit', async () => limiter(ctx.deps, `ip:${ipOf(request)}`).hit(limits, ctx.deps.now()));
   if (r.ok) return null;
   log({ event: 'limit', requestId: ctx.requestId, endpoint: ctx.endpoint, limit: r.limit });
   countRefusal(ctx.deps, null, r.limit);
@@ -218,10 +219,11 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = 
   // A refusal answers without waiting for it (the read is left to finish on its own: `chain.scope` shares no read in
   // flight with other requests, so nothing else waits on it).
   const remembered = opts.earlyScope ? rememberedScope(pk) : undefined;
-  const early = remembered === undefined ? null : { scopeId: remembered, read: startEarly(() => ctx.deps.chain.scope(remembered)) };
+  const readScope = (scopeId: string) => timed(ctx.times, 'scope', () => ctx.deps.chain.scope(scopeId, false, ctx.times));
+  const early = remembered === undefined ? null : { scopeId: remembered, read: startEarly(() => readScope(remembered)) };
   let passed: string | null = null;
   try {
-    const app = await appByKey(ctx.deps.env.API, pk);
+    const app = await timed(ctx.times, 'app', () => appByKey(ctx.deps.env.API, pk));
     // The moment the sequential code started the scope read: an early read that had already failed is read again;
     // one that fails later is the answer (it comes no later than that read's failure would have).
     const failedBefore = early?.read.failedYet() ?? false;
@@ -229,7 +231,7 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean } = 
     if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
     if (!app.emailOn) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
     const scope =
-      early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => ctx.deps.chain.scope(app.scopeId)) : await ctx.deps.chain.scope(app.scopeId);
+      early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => readScope(app.scopeId)) : await readScope(app.scopeId);
     if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === `email:${app.scopeId}`)) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
     passed = app.scopeId;
     return { ok: true, app };
@@ -252,8 +254,11 @@ export type TokenAudience = { kind: 'scope'; scopeId: string } | { kind: 'home' 
 const scopeAudience = (scopeId: string): TokenAudience => ({ kind: 'scope', scopeId });
 const HOME_AUDIENCE: TokenAudience = Object.freeze({ kind: 'home' });
 
+/** `mintToken`, timed as `sign`: in practice the issuance row's write, since signing is CPU only. */
+const mint = (...args: Parameters<typeof mintToken>): ReturnType<typeof mintToken> => timed(args[0].times, 'sign', () => mintToken(...args));
+
 /** Mints one email token: the issuance row first (so every signature has a row), then the JWS with its self-check. */
-async function mint(ctx: Ctx, app: { id: string } | null, audience: TokenAudience, sub: string, nonce: string, purpose: Purpose | 'client_proof', jti: string = randomId(16)): Promise<{ token: string; jti: string }> {
+async function mintToken(ctx: Ctx, app: { id: string } | null, audience: TokenAudience, sub: string, nonce: string, purpose: Purpose | 'client_proof', jti: string = randomId(16)): Promise<{ token: string; jti: string }> {
   const { deps } = ctx;
   const signers = await deps.signers();
   const iat = Math.floor(deps.now() / 1000);
@@ -846,13 +851,15 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 // ---- verify ----
 
 /** Reads G, E and their accounts and judges the case (spec "The four cases"). */
-async function judgeChain(deps: Deps, scopeId: string, googleSub: string, emailSubValue: string): Promise<Judgement> {
-  const [gi, ei, ga, ea] = await Promise.all([
-    deps.chain.identity(scopeId, 'google', googleSub),
-    deps.chain.identity(scopeId, EMAIL_PROVIDER, emailSubValue),
-    deps.chain.account(scopeId, 'google', googleSub),
-    deps.chain.account(scopeId, EMAIL_PROVIDER, emailSubValue),
-  ]);
+async function judgeChain({ deps, times }: Ctx, scopeId: string, googleSub: string, emailSubValue: string): Promise<Judgement> {
+  const [gi, ei, ga, ea] = await timed(times, 'identities', () =>
+    Promise.all([
+      deps.chain.identity(scopeId, 'google', googleSub, times),
+      deps.chain.identity(scopeId, EMAIL_PROVIDER, emailSubValue, times),
+      deps.chain.account(scopeId, 'google', googleSub, times),
+      deps.chain.account(scopeId, EMAIL_PROVIDER, emailSubValue, times),
+    ]),
+  );
   // The identity key each view reports must be the one computed here (as the API's `checkKey`): a lying or broken RPC
   // that answers another identity's key (a passkey root's, say) would otherwise steer the join the token commits to.
   // Fails closed (`near_unavailable`), nothing minted.
@@ -928,7 +935,7 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (isHomePurpose(rec.purpose) && homeRoute) return homeVerified(ctx, cid, rec, rec.purpose, homeRoute);
   // Passport Home's removal code (D1046): no app either; one token, marked as Home's.
   if (fromHomeRetire(rec)) return homeRetireVerified(ctx, cid, rec);
-  const app = await appById(deps.env.API, rec.appId);
+  const app = await timed(ctx.times, 'app', () => appById(deps.env.API, rec.appId));
   if (!app?.active || !app.emailOn || app.scopeId !== rec.scopeId) return fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app');
   // Checked again at minting (D1034): a switch turned off since `start` mints nothing and mails no notice.
   if (rec.purpose === 'signup_backup' && app.signupBackupOn !== true) return fail(ctx, 403, SIGNUP_BACKUP_DISABLED, SIGNUP_BACKUP_DISABLED_MESSAGE);
@@ -957,17 +964,19 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     // Case B lookup: a Google identity that reported this address as verified has the wallet here (D119). A hint for a
     // non-Google-hosted address counts only if that Google identity logged in with it within 180 days (D199).
     const staleBefore = now - NON_HOSTED_HINT_TTL_MS;
-    await deps.env.DB.prepare('DELETE FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND hosted = 0 AND updated_at_ms <= ?3').bind(rec.scopeId, sub, staleBefore).run();
-    const hints = await deps.env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND (hosted = 1 OR updated_at_ms > ?4) ORDER BY updated_at_ms DESC LIMIT ?3')
-      .bind(rec.scopeId, sub, MAX_HINTS, staleBefore)
-      .all<{ google_sub: string }>();
+    await timed(ctx.times, 'hint', () => deps.env.DB.prepare('DELETE FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND hosted = 0 AND updated_at_ms <= ?3').bind(rec.scopeId, sub, staleBefore).run());
+    const hints = await timed(ctx.times, 'hint', () =>
+      deps.env.DB.prepare('SELECT google_sub FROM email_hints WHERE scope_id = ?1 AND email_sub = ?2 AND (hosted = 1 OR updated_at_ms > ?4) ORDER BY updated_at_ms DESC LIMIT ?3')
+        .bind(rec.scopeId, sub, MAX_HINTS, staleBefore)
+        .all<{ google_sub: string }>(),
+    );
     const caseB: string[] = [];
     let googleWallet = false;
     // D1061: a Google identity that is a backup of a wallet made with a passkey: never linkable (decide.ts), so no
     // ticket for it; the answer says `root: 'passkey'` so the window draws that wallet's own sentence.
     let passkeyRoot = false;
     for (const h of hints.results) {
-      const j = await judgeChain(deps, rec.scopeId, h.google_sub, sub);
+      const j = await judgeChain(ctx, rec.scopeId, h.google_sub, sub);
       if (j.decision === 'case_b') {
         googleWallet = true;
         if (j.linkable) caseB.push(h.google_sub);
@@ -996,12 +1005,12 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner, ...sealed }, { appId: app.id, purpose: rec.purpose }));
   }
 
-  if (await deps.chain.unrecordedWallets()) return fail(ctx, 409, 'links_unavailable', 'Links wait until the owner accepts the wallets opened before v3');
+  if (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times))) return fail(ctx, 409, 'links_unavailable', 'Links wait until the owner accepts the wallets opened before v3');
 
   if (rec.purpose === 'auto_link') {
     // Case A, not Google-hosted, after the code (D195): re-read the chain at minting (D133).
     const a = rec.autoLink!;
-    const j = await judgeChain(deps, rec.scopeId, a.googleSub, sub);
+    const j = await judgeChain(ctx, rec.scopeId, a.googleSub, sub);
     if (j.decision !== 'case_a' || !j.join) return fail(ctx, 409, 'link_refused', 'The sign-in methods can no longer be linked', { decision: j.decision });
     const sessionIk = identityKey(rec.scopeId, 'google', a.googleSub);
     const nonce = nonceOf(autoLinkPreimage(deps.env.SIGNER_ACCOUNT, rec.scopeId, base64UrlDecode(a.sessionHash), sessionIk, { ...j.join, mode: 1 }));
@@ -1121,14 +1130,14 @@ async function homeIdentityHolds(ctx: Ctx, token: unknown, email: string): Promi
 async function homeAudience(ctx: Ctx, purpose: HomePurpose, scopeId: string): Promise<{ ok: true; aud: TokenAudience } | { ok: false; response: Response }> {
   const { chain } = ctx.deps;
   if (purpose === 'home') {
-    if (await chain.homeEmailExit()) return { ok: true, aud: HOME_AUDIENCE };
+    if (await timed(ctx.times, 'config', () => chain.homeEmailExit(ctx.times))) return { ok: true, aud: HOME_AUDIENCE };
     return { ok: false, response: fail(ctx, 409, 'home_email_unavailable', `Email sign-in to ${BRAND.home} is not available`) };
   }
   const notCovered = () => ({ ok: false as const, response: fail(ctx, 409, 'not_covered', `${BRAND.home} can’t open a wallet of this scope with email`) });
-  const scope = await chain.scope(scopeId);
+  const scope = await timed(ctx.times, 'scope', () => chain.scope(scopeId, false, ctx.times));
   if (!scope) return notCovered();
   if (scope.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(scopeId))) return { ok: true, aud: scopeAudience(scopeId) };
-  return (await chain.homeEmailExit()) ? { ok: true, aud: HOME_AUDIENCE } : notCovered();
+  return (await timed(ctx.times, 'config', () => chain.homeEmailExit(ctx.times))) ? { ok: true, aud: HOME_AUDIENCE } : notCovered();
 }
 
 /** The one refusal of a Home removal code whose wallet doesn't stand as the request says (see `homeRetireGate`). */
@@ -1153,13 +1162,13 @@ const fromHomeRetire = (rec: { appId: string; purpose: Purpose }): boolean => re
 async function homeRetireGate(ctx: Ctx, scopeId: string, sub: string, removal: { rootIk: string; epoch: number }): Promise<Response | null> {
   const { chain } = ctx.deps;
   const refused = (): Response => fail(ctx, 409, HOME_RETIRE_REFUSED, `${BRAND.home} can’t send a code to remove that passkey`);
-  if ((await chain.retireDelayMs()) === null) return refused();
+  if ((await timed(ctx.times, 'config', () => chain.retireDelayMs(ctx.times))) === null) return refused();
   // Home's email sign-in itself must still be in force (`("email", "hana-home")` on the exit list): the council's
   // emergency removal of it (D483) stops this code and its mail as it stops every other Home code.
-  if (!(await chain.homeEmailExit())) return refused();
-  const scope = await chain.scope(scopeId);
+  if (!(await timed(ctx.times, 'config', () => chain.homeEmailExit(ctx.times)))) return refused();
+  const scope = await timed(ctx.times, 'scope', () => chain.scope(scopeId, false, ctx.times));
   if (!scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(scopeId))) return refused();
-  const account = await chain.accountOnBoth(scopeId, EMAIL_PROVIDER, sub);
+  const account = await timed(ctx.times, 'identities', () => chain.accountOnBoth(scopeId, EMAIL_PROVIDER, sub));
   if (!account || account.retirement || account.root.provider !== PASSKEY_PROVIDER) return refused();
   const own = toHex(identityKey(scopeId, EMAIL_PROVIDER, sub));
   const rootKey = toHex(identityKey(scopeId, account.root.provider, account.root.sub));
@@ -1415,19 +1424,22 @@ async function checkGoogleSignIn(
   // D979: `get_config`'s shared clients are read beside `get_scope` (no input from the request; a cached, read-only
   // view): its answer, or its failure, counts only when the scope allows shared login, as when it was read after.
   // `get_scope`'s failure is the answer first.
-  const sharedRead = settled(deps.chain.sharedGoogleClients());
-  const scope = await deps.chain.scope(app.scopeId);
+  const sharedRead = settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times)));
+  const scope = await timed(ctx.times, 'scope', () => deps.chain.scope(app.scopeId, false, ctx.times));
   const own = (scope?.clients ?? []).filter(([p, a]) => p === 'google' && (app.googleWebClientId === null || a === app.googleWebClientId)).map(([, a]) => a);
   const audiences = [...own, ...(scope?.allowShared ? valueOf(await sharedRead) : [])];
   if (audiences.length === 0) return refuse(fail(ctx, 409, 'no_google_client', 'The app has no Google client'));
 
-  const id = await deps.google.verifyIdToken(b.googleIdToken as string, audiences);
+  const id = await timed(ctx.times, 'keys', () => deps.google.verifyIdToken(b.googleIdToken as string, audiences));
   if (!id.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'The Google ID token is not valid for this app'));
   if (id.value.nonce !== sessionNonceOf(deps, sc.value)) return refuse(fail(ctx, 400, 'nonce_mismatch', 'The Google ID token nonce does not commit to this session'));
   // D979: tokeninfo and userinfo side by side, only once the ID token and its nonce passed (both take its `sub`).
   // Judged in the order they were asked: tokeninfo's outcome (an error thrown, a refusal) is the answer before
   // anything userinfo said, so userinfo's answer is used only when tokeninfo passed.
-  const [tiRead, uiRead] = await Promise.all([settled(deps.google.checkAccessToken(accessToken, id.value.aud, id.value.sub)), settled(deps.google.userInfo(accessToken, id.value.sub))]);
+  const [tiRead, uiRead] = await Promise.all([
+    settled(timed(ctx.times, 'tokeninfo', () => deps.google.checkAccessToken(accessToken, id.value.aud, id.value.sub))),
+    settled(timed(ctx.times, 'userinfo', () => deps.google.userInfo(accessToken, id.value.sub))),
+  ]);
   const ti = valueOf(tiRead);
   // Another Google account's token (the user picked another account on Google's permission screen): its own code,
   // so the popup can say so (D264).
@@ -1498,13 +1510,13 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   // 24 h (mode 0 below), with link notices (D199's residual risk).
   // D979: the hint's write and the chain's judgement run side by side (neither reads what the other does); both are
   // awaited before any answer, and the write's failure is the answer before the judgement's, as when it came first.
-  const hintWrite = settled(deps.env.DB.batch([
+  const hintWrite = settled(timed(ctx.times, 'hint', () => deps.env.DB.batch([
     deps.env.DB.prepare(
       'INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (scope_id, email_sub, google_sub) DO UPDATE SET hosted = excluded.hosted, updated_at_ms = excluded.updated_at_ms',
     ).bind(app.scopeId, sub, googleSub, googleHosted ? 1 : 0, now),
     deps.env.DB.prepare('DELETE FROM email_hints WHERE rowid IN (SELECT rowid FROM email_hints WHERE hosted = 0 AND updated_at_ms <= ?1 LIMIT ?2)').bind(now - NON_HOSTED_HINT_TTL_MS, HINT_PRUNE_BATCH),
-  ]));
-  const judged = settled(judgeChain(deps, app.scopeId, googleSub, sub));
+  ])));
+  const judged = settled(judgeChain(ctx, app.scopeId, googleSub, sub));
   valueOf(await hintWrite);
   const j = valueOf(await judged);
   // A ticket is single use: any google-match that presents it spends it. It counts only for this address and for one
@@ -1515,7 +1527,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     ticketValid = !!t && t.scopeId === app.scopeId && t.sub === sub && t.googleSubs.includes(googleSub);
   }
   let linkable = j.linkable;
-  if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && (await deps.chain.unrecordedWallets())) linkable = false;
+  if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)))) linkable = false;
   // Every answer from here carries the sealed address (D438), whatever the decision and the app's setting.
   const base = { decision: j.decision, googleHosted, linkable, ...(await sealedGoogle(ctx, checked.value)) };
   const sessionHash = sha256(sessionPreimage(deps.env.SIGNER_ACCOUNT, sc));
@@ -1595,7 +1607,7 @@ const sessionNonceOf = (deps: Deps, c: SessionCommitment): string => nonceOf(ses
 /** google-record's gate: any active app (email login need not be on: D270 asks every Google login for the email). */
 async function activeApp(ctx: Ctx, pk: unknown): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
-  const app = await appByKey(ctx.deps.env.API, pk);
+  const app = await timed(ctx.times, 'app', () => appByKey(ctx.deps.env.API, pk));
   if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
   return { ok: true, app };
@@ -2053,6 +2065,8 @@ export const ROUTES = {
 
 /** Routes whose limits key on the client's IP: refused without a usable `cf-connecting-ip` (L4). */
 const IP_ROUTES: ReadonlySet<string> = new Set([ROUTES.start, ROUTES.homeStart, ROUTES.resend, ROUTES.verify, ROUTES.unlockLink, ROUTES.confirm, ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.sendgridWebhook]);
+/** Routes whose `request` line carries step times (timing.ts). */
+const TIMED_ROUTES: ReadonlySet<string> = new Set([ROUTES.googleMatch, ROUTES.googleRecord, ROUTES.verify]);
 const isStaffRoute = (path: string): boolean => path.startsWith('/v1/email/admin/');
 
 /** Which browser origin may call a POST route (null: no browser caller, no CORS). */
@@ -2067,8 +2081,9 @@ const isJson = (request: Request): boolean => (request.headers.get('content-type
 export async function route(request: Request, deps: Deps): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
+  const times = TIMED_ROUTES.has(path) && request.method === 'POST' ? new StepTimes() : undefined;
   const requestId = randomId(12);
-  const base: Ctx = { deps, requestId, endpoint: path, cors: {}, limits: limitsFor(deps.env.ENV_NAME, tighterLimitsOf(deps.env)) };
+  const base: Ctx = { deps, requestId, endpoint: path, cors: {}, limits: limitsFor(deps.env.ENV_NAME, tighterLimitsOf(deps.env)), ...(times ? { times } : {}) };
   try {
     if (path === ROUTES.jwks || path === ROUTES.openid || path === ROUTES.health) {
       const ctx = { ...base, cors: corsHeaders('*') };
@@ -2113,6 +2128,7 @@ export async function route(request: Request, deps: Deps): Promise<Response> {
       log({ event: 'missing_client_ip', requestId, endpoint: path, outcome: 'rejected' }, 'warn');
       return fail(ctx, 400, 'missing_client_ip', 'The request has no client address');
     }
+    times?.begin();
     return await handler(request, ctx);
   } catch (err) {
     if (err instanceof SignerUnavailable) return failSafe(base, 503, 'signer_unavailable', 'The email issuer can’t sign right now', err.reason);
@@ -2126,7 +2142,7 @@ export async function route(request: Request, deps: Deps): Promise<Response> {
 
 /** An error response for a thrown failure: logs only a fixed reason word, never the error's message. */
 function failSafe(ctx: Ctx, status: number, code: string, message: string, reason: string): Response {
-  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', status, code: `${code}:${reason}` }, 'error');
+  log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'error', status, code: `${code}:${reason}`, ...ctx.times?.fields() }, 'error');
   const origin = allowedOriginSafe(ctx);
   return origin ? respond({ ...ctx, cors: corsHeaders(origin) }, error(status, code, message)) : error(status, code, message);
 }

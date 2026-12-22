@@ -1,9 +1,9 @@
 # @hana-id/web
 
-Journear Passport's browser SDK. Your users sign in with Google and get a Stellar and an EVM wallet and a NEAR
+Journear Passport's browser SDK. Your users sign in and get a Stellar and an EVM wallet and a NEAR
 account, with no extension or seed phrase. You sign through standard interfaces: an EIP-1193 provider, a Stellar
 signer and a Stellar Wallets Kit module, and a NEAR signer (`hana.near`) with gasless calls through Journear
-Passport's relay. Keys and Google tokens never reach your page. They stay in a hidden Journear Passport iframe, and
+Passport's relay. Keys and sign-in tokens never reach your page. They stay in a hidden Journear Passport iframe, and
 every signature needs the user's Approve in a Journear Passport popup, unless it falls under an auto-approve policy
 you set and the user accepted.
 
@@ -33,12 +33,10 @@ ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, N
 
 ## Before you start
 
-During the pilot Journear creates your app on Journear's shared Google client (send Journear the app name users will
-see, your first origins, the Google address of each person who manages it, and a security contact; your own Google
-client is added later in the portal, with a sign-in that proves it is yours).
-Those people accept their invite email first (**Sign in with Google**): their Google accounts become your scope's
-on-chain owners, the only ones who can add origins or set a policy. You then manage the app in the Journear Passport
-**partner portal** (sandbox-dev: `https://hana-id-console-sandbox-dev.tingtc.workers.dev`). On your app's page:
+During the pilot Journear creates your app. Send Journear the app name users will see, your first origins and a
+security contact. Journear can manage the app for you: we send you its key and App ID, and you ask us for any change. If
+you manage it yourself, use the Journear Passport **partner portal**
+(sandbox-dev: `https://hana-id-console-sandbox-dev.tingtc.workers.dev`). On your app's page:
 
 - the header shows the **Publishable key** (`pk_test_…`, public: ship it in your page) and the **App ID** (`app_…`,
   for your backend's identity-token check), each with a Copy button;
@@ -81,7 +79,7 @@ out. Since 0.7.0 the SDK also notes the sign-out in your page's localStorage (`h
 before anything else and removes it when it is done: a page that reloads before the sign-out got through starts
 signed out, and finishes it first. A wallet library's disconnect does the same (0.5.1): wagmi's `disconnect` (it sends `wallet_revokePermissions`
 for `eth_accounts`, which answers `null`) and the Stellar Wallets Kit module's `disconnect()`. The next connect opens
-the sign-in window, with Google's account chooser.
+the sign-in window, so the user can pick another account.
 
 ### Turning the wallet off and on (0.5.0)
 
@@ -206,11 +204,11 @@ partner guide's section 8 lists every reason and the limits.
 
 ### Sign-in methods (apps with email)
 
-Google and email with the same verified address open the same wallet; the Journear Passport popup handles every case. Show pending
-methods to the user, with a way to sign in and cancel:
+A wallet can have more than one sign-in method. The Journear Passport popup handles every case. Show pending methods to
+the user, with a way to sign in and cancel:
 
 ```ts
-const { methods } = await hana.account(); // [{ provider: 'google' | 'email', status: 'active' | 'pending', effectiveAtMs, root }]
+const { methods } = await hana.account(); // for example [{ provider: 'email', status: 'active' | 'pending', effectiveAtMs, root }]
 hana.on('linkChanged', ({ provider, status, effectiveAtMs }) => { /* 'pending' | 'active' | 'removed' */ });
 button.onclick = () => hana.linkAccount({ method: 'email' }); // in a click; pending for 24 h, then it opens the wallet
 ```
@@ -275,8 +273,8 @@ backend take it from the verified token. A change the user makes reaches your pa
 | Not send `Cross-Origin-Opener-Policy: same-origin` | `coop_blocks_popup` |
 | Leave the vault's 320×72 px button (bottom right) uncovered | users can't approve |
 
-Not supported: Google Identity Services (One Tap, the Sign in with Google button) on the same page, and in-app
-browsers (Instagram, TikTok webviews), where Google refuses to sign in.
+Not supported: another sign-in script on the same page, and in-app browsers (Instagram, TikTok webviews), where sign-in
+may not work.
 
 ## Test keys
 
@@ -317,7 +315,7 @@ shares). Match on `code` and `data.reason`, never on either text.
 ## More
 
 The Journear Passport partner guide (ask Journear for the current copy) covers the partner portal, events, sessions, key export,
-auto-approve policies, your own Google client, NEAR and Journear Passport's relay, gas sponsorship, what your users see
+auto-approve policies, NEAR and Journear Passport's relay, gas sponsorship, what your users see
 in Journear Passport's windows, the identity token's verification and every error code. React bindings:
 `@hana-id/react`. Sodax wallet providers: `@hana-id/sodax`.
 

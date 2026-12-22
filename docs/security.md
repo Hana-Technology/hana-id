@@ -159,7 +159,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | `USER_ID_KEY` (batch C4) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/user-id-key` (0600) with an offline backup | Hana | `usage-setup <env> user-id-key` (wrangler stdin, never printed, file never replaced). Not rotated within a contract term; never logged; the uid is `HMAC(key, scope ‖ provider ‖ sub)[0..16]` |
 | `FINGERPRINT_SALT_KEY` (D982; optional) | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/fingerprint-salt-key` (0600) with an offline backup | Hana | A person, once: `openssl rand -base64 32` into the file under `umask 077` (never printed), uploaded with `env-secrets <env> --secret FINGERPRINT_SALT_KEY --yes`. Never replaced; never logged; a salt is `HMAC-SHA256(key, domain ‖ 0x00 ‖ signer ‖ path ‖ generation ‖ derivation version ‖ chain)` |
 | Cloudflare account / `wrangler login` | account credentials | operator's machine | the user | Deploys the Worker: a trust root |
-| Live smoke test inbox key | AgentMail API key, read-only, one inbox | `.secrets/<env>/live-smoke/mailbox.json` (0600, with the inbox address); never a Worker secret | Hana (the Tech Lead) | Reads that one test inbox's messages and nothing else (inbox info 403, inbox list 401). A leak gives sign-in as that one test address on any env that mails it: its testnet wallet and that inbox's mail, no other user. Rotate in AgentMail and rewrite the file |
+| Live smoke test inbox key | AgentMail API key, read-only, one inbox | `.secrets/<env>/live-smoke/mailbox.json` (0600, with the inbox address); never a Worker secret | Hana (the Tech Lead) | Reads that one test inbox: its messages, its info and an inbox list holding only it (all 200); it can't send or change anything, and reaches no other inbox. The helper calls the message list only. A key AgentMail doesn't know answers 403 with only "Forbidden". A leak gives sign-in as that one test address on any env that mails it: its testnet wallet and that inbox's mail, no other user. Rotate in AgentMail and rewrite the file |
 
 Rule (CLAUDE.md): derived keys, CKD secrets, relayer keys, owner keys and Google tokens are never logged, printed,
 written outside `.secrets/` (gitignored, 0600) or committed; a gitleaks pre-commit hook blocks secrets. Its config
@@ -1766,7 +1766,7 @@ actor only, its input can't even name a platform actor), and staff never confirm
 | **The support links (D866)**: an unlock or confirm token works only (a) as a POST from `authOrigin` (CORS, `Origin` required, JSON), after the page's one button: a GET, a link scanner or a mail preview changes nothing; (b) for its own action: its prefix, its record's name (`g:` / `u:` + sha256) and the record's `action` must agree, so an unlock token is refused by `/confirm` and the reverse (`link_invalid`); (c) within 24 h (`link_expired`), once (a confirm is used up atomically in its object; an unlock's grant by the one start it lets through: `link_used`); (d) for the exact address it was mailed to (the grant holds the address's K_sup key; a `+tag` of the same mailbox gets nothing); (e) within 10 presses per 10 min per IP and 10 an hour per token. A token is 32 random bytes, compared only through the hash that names its records (an unknown token finds no record; nothing is compared byte by byte). The unlock clears no lock and no counter: it lets that one start through as D198 designed (≤ 2 checks of its own past the ceiling); with a device ticket in the same start, the active grant decides, so the bound is the same. Every press writes its audit row before the grant changes, until one was written (no simultaneous first presses can skip it). A staff mail's place in the cap comes back only when the provider clearly refused it. Known limit: a mail scanner that runs scripts and presses buttons could press Confirm; accepted, since it only resumes mail to the address the link was mailed to (the suppression protects sending reputation, and that address's holder asked support for it). Each record holds the address only encrypted under a key derived from the token; the answer names that address, which only the token's holder can ask for. The press is audited (`staff` `email-link`, the staff row's ticket), never the token or the address | `src/handlers.ts` `handleUnlockLink`, `handleConfirm`, `linkPress`; `src/support-link.ts`; `src/challenge.ts`; `src/rate-limiter.ts` `activateGrant`; `test/support-links.test.ts` |
 | The issuer's token layouts are checked in the real contract: tokens minted by the issuer's code (session, auto_link case A and B, link_account) pass `hana-signer`'s unit tests | `scripts/gen-contract-fixture.ts`, `contracts/hana-signer/src/tests/email/issuer_tokens.rs` |
 
-### The live smoke test's sign-in (`apps/live-smoke/runner/signin/`; built, not run yet)
+### The live smoke test's sign-in (`apps/live-smoke/runner/signin/`; first run on sandbox-dev 2026-12-22)
 
 The live smoke test signs in with the ordinary email login: no sign-in code of its own in the product, no test path in
 the issuer. It types a dedicated test inbox's address in the sign-in window, reads the code mail through the inbox
@@ -1774,8 +1774,8 @@ provider's API and types the code, as a person would.
 
 - **The inbox.** One AgentMail address used for nothing else: not a staff address, not in `admin.staffEmails`, not a
   council, owner or console contact, never used for a mainnet or production login. Its key is read-only and limited to
-  that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows), follows no
-  redirect, and sends nothing but the key and the query (`limit`, `after`).
+  that inbox. It also reads the inbox's info and an inbox list holding that one inbox; the helper calls only
+  `GET /v0/inboxes/{inbox}/messages`, follows no redirect, and sends nothing but the key and the query (`limit`, `after`).
 - **The secret file**, `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
   read at run time through one file handle, opened without following a symlink and non-blocking (a FIFO is refused, not
   waited on). It is refused unless it is a regular file of this user at mode 0600, at most 4 KiB, in a folder of this
@@ -1788,8 +1788,9 @@ provider's API and types the code, as a person would.
   (5 s allowed for clock difference), from the manifest's `emailIssuer.from` address exactly, addressed to the inbox, with
   the sign-in subject ("Your sign-in code for …" or "Your sign-in code"; every other purpose has its own subject and is
   never taken), not spam. The code is the one 6-digit run in the mail's `preview` (the list's items carry no body);
-  none or two is a failure. **To confirm on the first live run:** that AgentMail's `preview` holds the code (the
-  issuer's text part has it on its third line); if not, the run fails as "no code" and nothing is typed.
+  none or two is a failure. AgentMail's `preview` holds the code (the issuer's text part has it on its third
+  line): confirmed by the first complete live run, 2026-12-22. If it ever doesn't, the run fails as "no code" and nothing
+  is typed.
 - **The sender check is not authentication.** The `from` field is whatever the mail says, and anyone can make the issuer
   send a genuine code to this public inbox address by starting a sign-in with it. A forged or foreign mail can at worst
   make the helper type a wrong code into the real sign-in window on `authOrigin` (the origin checks above): a failed run
@@ -1805,7 +1806,7 @@ provider's API and types the code, as a person would.
   calls `tracing.stop()` with no path (which discards a trace unsaved) before typing the address and again before the
   code. It takes no screenshot. A test against real headless Chromium (`runner/signin/test/playwright.test.ts`) checks
   these against Playwright itself.
-- **What it says.** Progress lines in fixed words, and a result whose only text is "signed in in N s", "already signed
+- **What it says.** Progress lines in fixed words, and a result whose only text is "signed in after N s", "already signed
   in" or a failure reason. The key, the address, its local part and the code are redacted from every log line and from
   the result's line, each on its own: in any case, percent-encoded, as HTML character references, split by whitespace
   or an escaped line break, plus any bearer token and any 6-digit run in an error. Tests run every failure with a
@@ -8123,8 +8124,10 @@ each): the window shows no slot and calls nothing for it, `gen-envs` writes no `
 is not in `@hana-id/core`'s published build, and a test fails if anything but its tests, the probe script, the
 window's preview code, the build's env check and their tests imports it, or if the API's config generator and
 deploy:env's pre-flight take anything from it but the pinned Permit2 table. The only other way to send anything is a
-person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which sends zero-value
-calls from the burn address `0x…dEaD` to itself (one with no fee, one paying the base fee) and nothing else.
+person running `scripts/evm-preview-probe.ts` against endpoints they name (`operations.md`), which only
+simulates: calls from the burn address `0x…dEaD` (at most 1 wei moved in the simulation), and up to 4 recent real
+transfers again, each from its own sender at its own value; beside them the public chain reads `operations.md` lists.
+Nothing is signed or sent.
 
 What the engine guarantees (each a test in `packages/core/test/evm-preview/` or the anvil lane):
 - **An estimate is never exact, and never makes anything safer.** Its rows are their own type
@@ -8191,8 +8194,23 @@ What the engine guarantees (each a test in `packages/core/test/evm-preview/` or 
   gas limit and a fresh random `prevRandao`; the reader checks each from inside the EVM before and after the call, so
   a provider that ignores an override is refused (a fixture per zero-value test on anvil shows the drain).
   `BLOBBASEFEE` can't be overridden (anvil refuses it): it is checked non-zero and the same in both reads, not
-  against the real next block's. The user as the base block's fee recipient is refused (their tip would come back as
-  a false coin row). On an Arbitrum chain (D1107; Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
+  against the real next block's. **SLOTNUM** (the slot number, EIP-7843; on Sepolia since the Glamsterdam upgrade of
+  2026-10-06, on no other chain the preview or its probe runs on) has no override every client takes either. On every chain a `slotNumber` a provider gives must be readable, and two different ones for one base
+  block are `stale`. On Sepolia only (`slotNumbers` in `limits.ts`, set by hand for each chain), at least one
+  provider's base block must have one (neither: no result, and nothing is run), both simulated blocks must carry that + 1
+  (`measure.ts`), and both readings of each provider, before and after the user's call, must read it too: the reader calls a 9-byte contract that answers SLOTNUM
+  (`SLOT_READER_CODE`), placed by the same state override at its own fresh random address, as one more query of at most
+  100,000 gas. Zero, a stale or any other number, and a failed read (no such opcode) are refused (`malformed`). So a node
+  whose returned block looks right while its EVM reads something else is caught, on every run. It isn't asked on a chain
+  without the mark: those requests are what they were. Its cost: a Sepolia provider that stops giving it in simulated
+  blocks, or whose simulation reads it wrong, or both leaving it out of the base block, stops every Sepolia preview (no
+  result: the quiet line, or nothing on an exact card; Approve is never blocked), and nothing alerts us (a probe run
+  shows it: `operations.md`). + 1 is exact with missed slots too: a block's time is its
+  slot's, and the simulated block is 12 s on. Left open: a provider that lies on purpose (it can write any reading into
+  its answer; the second provider's run is the check on that, as for every value here). A chain is
+  marked only after its upgrade: before it, its blocks have no slot number and there would be no previews. The user as the
+  base block's fee recipient is refused (their tip would come back as a false coin row). On an Arbitrum chain (D1107;
+  Arbitrum Sepolia, a candidate, probe only) PREVRANDAO is Nitro's
   constant 1 (checked to be 1), the fee recipient is always the sequencer (Nitro charges the L1 data fee only for it;
   checked by COINBASE), the base block's hash and number come from ArbSys (`arbBlockHash`, `arbBlockNumber()` = N + 1,
   each call required to succeed with exactly 32 bytes or the reader reverts), NUMBER must equal the base block's
@@ -8414,7 +8432,7 @@ partial); an `ownerOf` needing more than the reader's 100,000 gas (ERC721A scann
 is left out, partial; a change with no log at all, as in phases 1 and 3. A long item number in view is its first 6
 and last 4 digits, which hides its length: someone can grind a different item whose number looks the same there (the
 whole number is written out once under "More details", and the collection's address is whole in view). An app
-chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (the room the reads at every
+chooses the transaction's gas limit: within 13.4 million gas of the base block's limit (13.62 million on Sepolia; the room the reads at every
 cap need), or since D1102 above the chain's per-transaction limit (below), there is no test run, only the quiet "couldn't try this out first." line (fail-safe: no rows, the window's
 own warnings stay); on a double-check window (phase 5) that line is amber, with "Approve only if you expected this
 from {App}.", since the card alone is then all the user has. The recipient of an item leaving isn't
@@ -9667,8 +9685,9 @@ Fixed:
   npm are created by hand** with an empty `0.0.0` of each package (`scripts/npm-placeholder.mjs` packs them; it never
   publishes and reads no npm settings), so no version with code is ever published outside the workflow, and "disallow
   tokens" is on from that day (D1221). A trusted publisher's link is made on the release day: npm drops one that
-  hasn't published within 2 days. The three settings and the names are in place (2026-12-22). **Still to do by a person
-  before publishing**: finish the set-up and link the trusted publishers (`docs/operations.md` "npm set-up, once" and "Publish a version to npm").
+  hasn't published within 2 days. The npm set-up is done (2026-12-22; the "disallow tokens" setting as the Tech Lead
+  reports it, since it can't be read from outside). **Still to do by a person, on release day**: link the trusted
+  publishers (`docs/operations.md`, "Publish a version to npm").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy
   checks the code hash on chain against the wasm it sent (upgrades already did). Outside dev envs new code must be a

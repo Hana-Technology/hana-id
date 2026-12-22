@@ -170,6 +170,7 @@ Who talks to whom:
 | Partner client → approval popup | `window.open` only (it holds the WindowProxy; the popup takes no message from it) | — |
 | Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email. Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING`): that same order under token_first, chosen per sign-in by a marker in the auth origin's `localStorage` ("Automatic linking" step 2) |
 | `/login/callback` → Google tokeninfo | `fetch` `POST https://oauth2.googleapis.com/tokeninfo` (form body, no cookies; its CSP `connect-src` lists it in an env with an email issuer, in both the Worker's header and the built `<meta>` policy) | Under `'token_first'` (in force): the access token, for its client and `sub` (the login hint) |
+| `/login/callback` → email issuer | `fetch`, `Origin: authOrigin`, no cookies, never awaited (`packages/web/src/auth/google-seen.ts`) | Under `'token_first'`, as soon as Google's access token arrives: `POST /v1/email/google-seen {accessToken}`, a head start for "one wallet per person", in every state of its switch. The answer is never read; lost, the login asks for the address itself |
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
@@ -575,6 +576,8 @@ message.
    the background with `link: false`. Since D1043 so does an active member of a linked wallet whose link's word this
    browser remembers. Everyone else waits as written here. "Sign-in step 4: the email match is not
    waited for" below has the rules and what the late answer can and cannot do.
+   **While "one wallet per person" is on** (`oneWallet: true` in `GET /v1/app`; off in every env), a new wallet's login is
+   sent beside this call instead of after it: "One wallet per person: the sign-in" below. Off, the order is as written here.
 4. **The four cases**, from google-match's `decision`:
    - `case_a` with `emailToken` (only when `googleHosted` and immediate; anything else is refused as the issuer's
      error): a linked login, silent.
@@ -969,7 +972,7 @@ binds the issuer, and nothing partner-facing names the directory (source and con
 `POST /v1/sessions` then `POST /v1/derive` with counter 1. Used today by `apps/smoke`'s direct page (Google's implicit
 flow, `scope=openid` only, D271; partner origin, `pk_test_`, dev env only: `apps/api/src/origins.ts:68`). The vault keeps it as a `loginFlow: 'split'`
 constructor option (`packages/web/src/vault/login.ts` `split()`), not wired to any build or env flag, until the ship
-gate decides.
+gate decides. A sign-in with no wallet yet never takes it, whatever the option: `/v1/sessions` opens no new wallet.
 
 `/v1/sessions` (`handleAppEndpoint`, `handlers.ts:251`): gate → shape (`scopeId` from the client is refused; the app's
 D1 scope is used) → RS256 + claims → claim allow-list, always (`400 token_has_pii`, nothing relayed; D271) → nonce
@@ -4475,6 +4478,47 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
   wallet of it is known, and the issuer needs no read of NEAR there.
 - **When something is missing**, a new wallet or a link waits and everybody else signs in: the issuer down, the binding gone, an
   answer after 2 s. When the API's D1 is down nobody signs in, as before.
+
+### One wallet per person: the sign-in (`packages/web/src/vault/one-wallet.ts`, `vault/login.ts`, `auth/email-page.ts`; built, off)
+
+What the vault and the sign-in window do while `GET /v1/app` says `oneWallet: true`. Off, the requests, their order and
+every screen are as before; the only new request is the head start (`google-seen`, in the table of connections above), which nothing waits for.
+
+1. **Side by side.** A Google sign-in that NEAR shows no wallet for sends its login at once, with `ahead: true`, while
+   google-match runs. An app without email sign-in asks google-match too then (instead of only google-record). Who has a
+   wallet signs in as before, with no added wait: neither the login nor the window waits for anything new.
+2. **Only the login's answer opens a wallet.** google-match's `check: 'clear'` lets the window leave early, no more. Until
+   that or the login's success, a new person's window stays, because it may have to ask something.
+3. **The API's refusals** (`api.md`, `POST /v1/login`; nothing was sent to NEAR, so the same session and token go on):
+
+   | Answer | What happens |
+   |---|---|
+   | `other_sign_in_has_wallet`, email | google-match's answer: a link that joins the wallet, with the screens of step 4 above; in an app without email, "This email already has a wallet" |
+   | `other_sign_in_has_wallet`, Google | "Sign in with Google", in the same window |
+   | `other_sign_in_in_use` | "Continue with Google" or "Continue with email", in the same window |
+   | `google_address_needed` | google-match stores the address, and the login is sent once more, never twice. Google hasn't confirmed the address: the window says so |
+   | `google_wallet_unknown` | "Used Google here before?" **No**: sent again with `noGoogleHere`. **Yes**: Google in the same window; without Google in the app, Passport Home |
+   | `match_first` | waits for google-match, then sent without `ahead` |
+   | `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
+
+   A method the app doesn't offer is never named with a button: the window says that this email can't sign in here yet. The
+   partner's page never learns the reason: once the check has said something about the person's other sign-in, an error
+   about links, methods or the email step reaches it as the plain `login_cancelled` (`api_unavailable` when the window had
+   already left), any other failure of the check as `api_unavailable` with no reason (`forPage`). `google_address_needed`
+   and `match_first` say nothing about another sign-in: only their own failure is made plain. An app without email login
+   hears `loginProgress` `chain` once per attempt and never `linking`.
+4. **An app without email** never shows an email sign-in. "Link and continue" calls google-match again with
+   `confirmed: true`, which may answer with a code to type; **No** goes back to the sign-in choices, with no wallet. Where
+   the two can't be joined, the window points to Passport Home (`/home`).
+5. **The other sign-in, in the same window**, runs on a leg of its own (core `passkeySwitchLeg`: a new first slot and
+   follow-up key, the same relay key, session and time limit), as after a passkey window's "Use another way". At most 3
+   changes and 6 refusals per sign-in. After one change more the vault waits for that leg's answer, then the window says
+   to start again from the app. A sign-in left this way, or failed, has its google-match stopped, and no google-record
+   follows it.
+6. **A passkey's sign-up with an email backup** can be asked "Used Google here before?" about the backup. **No** sends it
+   again; **Yes**, or a wallet found, ends the sign-up (the window says why, the page gets `login_cancelled`): it never
+   goes on without the backup.
+7. **Pages from before this** refuse the new notices as unreadable and end the sign-in; no wallet opens.
 
 ### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)
 

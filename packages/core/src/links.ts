@@ -411,8 +411,9 @@ export function followSlot(followKey: Uint8Array, n: number): { readKey: Bytes; 
 export const RELAY_SWITCH_DOMAIN = 'hana-id/relay-switch/v1';
 
 /**
- * The other-method leg of a passkey sign-in ("Use another way" after a check), after the window answered the vault's
- * `passkey_check` in follow-up slot `atSlot` with `{choice: 'other'}`. The leg is run as a fresh
+ * The other-method leg of a sign-in: a passkey's ("Use another way" after a check), after the window answered the vault's
+ * `passkey_check` in follow-up slot `atSlot` with `{choice: 'other'}`; or a first Google or email sign-in's that goes on
+ * with another method (`use_other`, `google_before`, `link_ask`). The leg is run as a fresh
  * sign-in by Google or email: a first slot of its own (`readKey`, its relay `id`) for the token, and a follow-up key of
  * its own (`followKey`: token_first's slot 1, notices from 2, every slot unused), under the login's relay key. Both are
  * `HMAC-SHA256` of a base `HMAC-SHA256(login followKey, "hana-id/relay-switch/v1" ‖ u8 atSlot)`, with `"slot"` and

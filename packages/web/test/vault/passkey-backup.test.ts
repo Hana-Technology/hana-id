@@ -694,6 +694,39 @@ describe('the backup at sign-up (email only, D1038)', () => {
     }
   });
 
+  it('one wallet per person: the check may ask "Used Google here before?" of the backup; "No" sends it once more, "Yes" and "has a wallet" end the sign-up; the window stays until then', async () => {
+    const JSON_HEADERS = { 'content-type': 'application/json' };
+    for (const c of ['no', 'yes', 'has_wallet', 'pending', 'off'] as const) {
+      const b = v7Browser();
+      if (c !== 'off') b.backend.app = { ...b.backend.app, oneWallet: true };
+      const bodies: Record<string, unknown>[] = [];
+      b.backend.overrides.set('/v1/login', async (call) => {
+        bodies.push(call.body as Record<string, unknown>);
+        const code = c === 'has_wallet' ? 'other_sign_in_has_wallet' : c === 'pending' ? 'link_pending' : 'google_wallet_unknown';
+        if (c !== 'off' && bodies.length === 1) return new Response(JSON.stringify({ error: code, code, method: 'google', requestId: 'rq' }), { status: 409, headers: JSON_HEADERS });
+        return null as never;
+      });
+      const d = esDevice();
+      const { t, run, pending } = await opened(b);
+      await signUp(t, run, await signIn(d, run, { form: 'registering' }), await backupToken(t, run, nonceOf(run, d)));
+      const first = await notice(t, run, 2);
+      if (c === 'off') expect(first.t).toBe('leave');
+      else if (c === 'has_wallet') expect(first).toEqual({ t: 'stop', code: 'link_refused' });
+      else if (c === 'pending') expect(first).toEqual({ t: 'stop', code: 'link_pending' });
+      else {
+        expect(first).toEqual({ t: 'google_before', backup: true });
+        await reply(t, run, 2, { choice: c });
+        expect((await notice(t, run, 4)).t).toBe(c === 'no' ? 'done' : 'stop');
+      }
+      const { error } = await pending;
+      expect(error === undefined, c).toBe(c === 'no' || c === 'off');
+      // The window has the reason (above); the partner's page hears a plain cancel.
+      if (error) expect(error).toEqual({ code: 'login_cancelled', message: 'The sign-in was cancelled' });
+      expect(bodies.map((x) => x.noGoogleHere), c).toEqual(c === 'no' ? [undefined, true] : [undefined]);
+      expect(bodies.every((x) => typeof x.linkJwt === 'string' && x.ahead === undefined)).toBe(true);
+    }
+  });
+
   it('never where it wasn’t offered (no mark), nor beside an ordinary answer', async () => {
     const b = v7Browser(() => undefined);
     const d = esDevice();

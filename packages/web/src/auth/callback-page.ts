@@ -95,6 +95,8 @@ export interface CallbackPageDeps {
   navigation?: () => CallbackNavigation | null;
   /** token_first's tokeninfo call (auth/google.ts accessTokenSub); tests stub it. */
   tokenInfo?: (accessToken: string, clientId: string) => Promise<AccessTokenSub>;
+  /** The head start (auth/google-seen.ts), in an env with an email issuer; none: nothing is sent. Never waited for. */
+  googleSeen?: (accessToken: string) => void;
   /** env.vaultOrigin: where the D347 signals (`google`, `relayed`) go; none, no signal. */
   vaultOrigin?: string;
   /** D400: the timers of the wait for the vault's ack (auth/vault-signal.ts); tests fake them. */
@@ -255,6 +257,8 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
   d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Signing in'), d.h('p', { class: 'muted' }, 'Finishing sign-in…')));
   // Batch 8b: a login of an app with email (its entry has the follow-up key) has more legs than one.
   const followKey = taken.followKey ?? null;
+  // The head start, before anything else is asked: whichever request brought Google's access token, in both orders.
+  if (followKey && fragment.kind === 'access') deps.googleSeen?.(fragment.accessToken);
   const home = taken.home ?? fragment.state;
   // D1057: a returning browser's silent email request: no explainer, whatever Google answered.
   if (followKey && taken.signinFirst && taken.leg === 'access') return signinFirstAccess(deps, fragment, taken, scriptStart);

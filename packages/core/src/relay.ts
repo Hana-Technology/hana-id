@@ -56,9 +56,11 @@ export type RelayPayload =
 /**
  * A window's choice: `keep` and `remove` (a member's notice, a waiting passkey removal's `keep`); `other` only as the
  * answer to a passkey's `passkey_check` ("Use another way": the sign-in goes on with Google or email in a fresh leg,
- * `passkeySwitchLeg`). The vault refuses each anywhere else.
+ * `passkeySwitchLeg`) or to `use_other` (the same, with the method it names); `link` and `no` to `link_ask`; `yes` and
+ * `no` to `google_before`. The vault refuses each anywhere else.
  */
-export type MemberChoice = 'keep' | 'remove' | 'other';
+export type MemberChoice = 'keep' | 'remove' | 'other' | 'link' | 'yes' | 'no';
+const CHOICES: readonly string[] = ['keep', 'remove', 'other', 'link', 'yes', 'no'];
 
 /** A claim name the popup may name beside `{error: 'token_has_pii'}` (the first claim outside the allow-list). */
 export const RELAY_CLAIM_NAME = /^[A-Za-z0-9_.:-]{1,64}$/u;
@@ -233,7 +235,7 @@ export function isRelayPayload(v: unknown): v is RelayPayload {
   if (keys.length !== 1) return false;
   if (keys[0] === 'accessToken') return isAccessToken(v.accessToken);
   if (keys[0] === 'error') return typeof v.error === 'string' && GOOGLE_ERROR.test(v.error);
-  if (keys[0] === 'choice') return v.choice === 'keep' || v.choice === 'remove' || v.choice === 'other';
+  if (keys[0] === 'choice') return typeof v.choice === 'string' && CHOICES.includes(v.choice);
   return false;
 }
 
@@ -391,6 +393,20 @@ export interface PasskeyChangeProve {
  *   `passkey_removal` (`action: 'keep'`), answered `{choice: 'keep'}` (go on signing in, after `late` too: the
  *   backup itself still opens the wallet) or `{error}`.
  *
+ * Three notices belong to a first sign-in here, when the API didn't open a new wallet because the person's other
+ * sign-in may already have one (Google and email with the same address open the same wallet):
+ * - `link_ask`: only in an app without email login, a Google sign-in whose address already opens a wallet by email. The
+ *   window asks "Link and continue" (`{choice: 'link'}`) or "No" (`{choice: 'no'}`, then the sign-in choices in a fresh
+ *   leg, `passkeySwitchLeg`). With `challenge` the person has already said yes and the address needs a code first: the
+ *   window sends it and answers with the code's token (`as: 'link'`). `canLink: false`: the two can't be joined here, so
+ *   the window points to Passport Home; no answer is read.
+ * - `use_other`: the sign-in goes on with `method`, in a fresh leg the window opens after `{choice: 'other'}`. `why`:
+ *   that method was just used here (`in_use`), or already opens a wallet for this address (`has_wallet`; only Google,
+ *   and `root: 'passkey'` when that wallet was made with a passkey).
+ * - `google_before`: "Used Google here before?". `{choice: 'yes'}` goes on with Google in a fresh leg (an app without
+ *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in. `backup`:
+ *   asked of the backup a passkey's sign-up chose, where a "yes" opens no leg either: the vault's next notice is its end.
+ *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
  * need the window. `banners` are the wallet's link banners as the vault read them then, without any action (no proof
@@ -421,7 +437,10 @@ export type FollowNotice =
   | { t: 'removal_waiting'; effectiveAtMs: number; waitMs: number; self?: true; prove?: FollowProve }
   // A backup's sign-in to a wallet made with a passkey where the NEAR providers don't agree whether the passkey's
   // removal waits (or one didn't answer) and none shows one to date: said, with Continue only (`{choice: 'keep'}`).
-  | { t: 'removal_unchecked' };
+  | { t: 'removal_unchecked' }
+  | { t: 'link_ask'; canLink: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } }
+  | { t: 'use_other'; method: 'google' | 'email'; why: 'in_use' | 'has_wallet'; root?: 'passkey' }
+  | { t: 'google_before'; backup?: true };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -626,6 +645,10 @@ function isRemovalChange(v: unknown): v is PasskeyRemovalChange {
   return isObj(v.by) && Object.keys(v.by).length === 2 && isHex64(v.by.ik) && v.by.ik !== v.rootIk && (v.by.provider === 'google' || v.by.provider === 'email');
 }
 
+/** A code google-match prepared: its challenge, when it ends, and the masked address (`a…@domain`). */
+const isCodeChallenge = (v: Record<string, unknown>): boolean =>
+  typeof v.challengeId === 'string' && /^[A-Za-z0-9_-]{16,128}$/u.test(v.challengeId) && isMsValue(v.expiresAtMs) && isShortText(v.to, 260);
+
 const isBanner = (v: unknown): v is LinkBanner =>
   isObj(v) &&
   Object.keys(v).every((k) => ['provider', 'status', 'effectiveAtMs', 'fresh', 'action'].includes(k)) &&
@@ -642,7 +665,7 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
   const only = (...allowed: string[]) => keys.every((k) => allowed.includes(k));
   switch (v.t) {
     case 'link_code':
-      return only('t', 'challengeId', 'expiresAtMs', 'to') && typeof v.challengeId === 'string' && /^[A-Za-z0-9_-]{16,128}$/u.test(v.challengeId) && isMsValue(v.expiresAtMs) && isShortText(v.to, 260);
+      return only('t', 'challengeId', 'expiresAtMs', 'to') && isCodeChallenge(v);
     case 'use_email':
       return only('t', 'reason') && (v.reason === 'provider_taken' || v.reason === 'account_full' || v.reason === 'unavailable');
     case 'email_consent':
@@ -723,6 +746,22 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
       );
     case 'removal_unchecked':
       return only('t');
+    case 'google_before':
+      return only('t', 'backup') && (v.backup === undefined || v.backup === true);
+    case 'link_ask':
+      // A code only where the two can be joined.
+      return (
+        only('t', 'canLink', 'challenge') &&
+        typeof v.canLink === 'boolean' &&
+        (v.challenge === undefined || (v.canLink && isObj(v.challenge) && Object.keys(v.challenge).length === 3 && isCodeChallenge(v.challenge)))
+      );
+    case 'use_other':
+      return (
+        only('t', 'method', 'why', 'root') &&
+        isProvider(v.method) &&
+        (v.why === 'in_use' || (v.why === 'has_wallet' && v.method === 'google')) &&
+        (v.root === undefined || (v.root === 'passkey' && v.why === 'has_wallet'))
+      );
     case 'removal_waiting':
       // A backup's notice: dated, with its wait; the proof (when a stop can be offered) is a `link_change` one only.
       return (

@@ -156,7 +156,7 @@ import { COPY_WARNING_NOTICE, CopyWarnings } from './copy-warning.ts';
 import { EarlyPage, type EarlyObserver } from './early-signin.ts';
 import { type EarlyWriteDeps, EarlyWriter } from './early-write.ts';
 import type { EarlyPagePort } from './early-addresses.ts';
-import { earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
+import { earlyCloseOn, earlySwitches, lateMatchOn, oneWalletOn } from './early-wire.ts';
 import { EARLY_LOGIN_STAGES, type LoginContext, type LoginMode, type LoginRequest, type LoginStage, type LoginSuccess, PendingLink, PendingLogin, type PopupWatch, type RootPins, isOwnLoginPath, pathOwner, serverDetail } from './login.ts';
 import { isPasskeyLoginPath, passkeyRemovalOf, passkeyWalletsOpen, readPasskeyAccount, sdkTakesPasskey } from './passkey.ts';
 import { type IssuerApi, issuerApi } from './issuer.ts';
@@ -1079,6 +1079,8 @@ export class Vault {
   private earlyCloseRead: { on: boolean; seq: number } | null = null;
   /** D995: sign-in step 4's switch as the newest-sent GET /v1/app answer says it (`lateMatchOn`); null before any answer. */
   private lateMatchRead: { on: boolean; seq: number } | null = null;
+  /** The check before a new wallet as the newest-sent GET /v1/app answer says it (`oneWalletOn`); null before any answer. */
+  private oneWalletRead: { on: boolean; seq: number } | null = null;
   /** D990: the one re-read a sign-in's start may run (`reReadForSignin`), while it runs; never the saved answer. */
   private signinReRead: Promise<AppConfig> | null = null;
   /**
@@ -1616,6 +1618,7 @@ export class Vault {
       if (this.earlyCloseRead === null || seq > this.earlyCloseRead.seq) this.earlyCloseRead = { on: earlyCloseOn(app), seq };
       // D995: sign-in step 4's switch, likewise (a sign-in reads it when Google's token arrives, `lateMatchNow`).
       if (this.lateMatchRead === null || seq > this.lateMatchRead.seq) this.lateMatchRead = { on: lateMatchOn(app), seq };
+      if (this.oneWalletRead === null || seq > this.oneWalletRead.seq) this.oneWalletRead = { on: oneWalletOn(app), seq };
       // The saved answer, likewise: otherwise it and the newest settled one could part for good (the sign-in's re-read
       // would then stop).
       if (this.appSettled === null || seq > this.appSettled.seq) this.appSettled = { p, at, sent, seq };
@@ -2647,6 +2650,7 @@ export class Vault {
       appRtt: (app) => this.appRtts.get(app),
       earlyCloseNow: () => this.earlyCloseRead?.on ?? null,
       lateMatchNow: () => this.lateMatchRead?.on ?? null,
+      oneWalletNow: () => this.oneWalletRead?.on ?? null,
       otherApps: () => this.otherAppsForWindow(),
       parentWindow: this.host.parent,
       progress,

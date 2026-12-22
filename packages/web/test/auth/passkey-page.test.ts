@@ -332,7 +332,7 @@ describe('sign in (6.3 A, B)', () => {
     s.click('continue-passkey');
     await s.answerIn(1);
     await s.says(2, { t: 'leave', banners: [], backup: { deviceBound: true } });
-    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]));
+    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${s.p.relayId}`]));
     expect(s.win.closed).toBe(false);
     expect(takeLogin(s.win.sessionStorage, s.p.relayId, NOW)!.next).toBe(2);
 
@@ -366,7 +366,7 @@ describe('sign in (6.3 A, B)', () => {
     await s.answerIn(1);
     await s.says(2, { t: 'leave', banners: [{ provider: 'google', status: 'active', effectiveAtMs: NOW - 86_400_000, fresh: false }] });
     await vi.waitFor(() => expect(s.win.location.assigned).toHaveLength(1));
-    expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${s.p.relayId}`]);
     const entry = takeLogin(s.win.sessionStorage, s.p.relayId, NOW)!;
     expect(entry.next).toBe(2);
     expect(entry.clientId).toBe(CLIENT_ID);
@@ -896,7 +896,7 @@ describe('“Use another way” after a check (D1035, the Tech Lead’s decision
     await vi.waitFor(() => expect(document.getElementById('continue-google')).not.toBeNull());
     expect(Array.from(document.querySelectorAll('.providers button')).map((b) => b.id)).toEqual(['continue-google', 'continue-email']);
     s.click('continue-email');
-    expect(s.win.location.assigned).toEqual([`/login/email#${leg.id}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${leg.id}`]);
     const ctx = readEmailContext(s.win.sessionStorage, leg.id, NOW)!.context;
     expect(ctx.methods).toEqual(['google', 'email']);
     expect(ctx.nonce).toBe(s.p.nonce);
@@ -921,7 +921,7 @@ describe('“Use another way” after a check (D1035, the Tech Lead’s decision
     const cb = new FakeWindow('/login/callback', '', `#error=access_denied&state=${leg.id}`);
     cb.opener = s.win.opener;
     expect(await runCallbackPage({ win: cb, api: s.relay.api as never, now: () => NOW, authOrigin: PK_ENV.authOrigin })).toBe('cancelled');
-    expect(cb.location.assigned).toEqual([`/login/email#${leg.id}`]);
+    expect(cb.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${leg.id}`]);
     const parked = Object.entries(window.sessionStorage);
     resetDom();
     for (const [k, v] of parked) window.sessionStorage.setItem(k, v);
@@ -1144,7 +1144,7 @@ describe('the backup at sign-up (D1038)', () => {
     await created(s);
     const made = s.device.passkeys[0]!;
     s.click('signup-backup-email');
-    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`/login/email#${s.p.relayId}`]));
+    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${s.p.relayId}`]));
     // Nothing relayed yet; the login's entry is kept for the sign-up; the context names the purpose and the passkey.
     expect(s.relay.api.writeRelay).not.toHaveBeenCalled();
     expect(peekLogin(s.win.sessionStorage, s.p.relayId, NOW)).not.toBeNull();

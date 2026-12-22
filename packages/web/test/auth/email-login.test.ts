@@ -156,7 +156,7 @@ describe('/login method chooser', () => {
     s.win.message(params, ENV.vaultOrigin, s.vault);
     await s.page.done;
     click('continue-email');
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
     const raw = s.win.sessionStorage.getItem(EMAIL_ENTRY_PREFIX + params.relayId) as string;
     expect(raw).not.toContain('relayKey');
     const ctx = readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context;
@@ -221,7 +221,7 @@ describe('/login method chooser', () => {
     const pe = authParams({ methods: ['google', 'email'], method: 'email' });
     e.win.message(pe, ENV.vaultOrigin, e.vault);
     await e.page.done;
-    expect(e.win.location.assigned).toEqual([`${EMAIL_PATH}#${pe.relayId}`]);
+    expect(e.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${pe.relayId}`]);
     resetDom();
     const g = loginSetup();
     g.win.message(authParams({ methods: ['google', 'email'], method: 'google' }), ENV.vaultOrigin, g.vault);

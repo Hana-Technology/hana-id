@@ -176,8 +176,10 @@ const sui = createSodaxSuiProvider(hana, { network: 'testnet', grpcUrl: 'https:/
 ## What you can test with a test key
 
 **Sodax has no testnet**: its hub is Sonic mainnet and every Sodax chain is a mainnet. During the pilot your app has a
-test key (`pk_test_…`), whose keys come from the NEAR testnet MPC, and its vault refuses anything a mainnet would
-accept (`4100`, `data.reason: 'mainnet_not_allowed'`), so no Sodax transaction can be signed yet. With a test key:
+test key (`pk_test_…`), whose keys come from the NEAR testnet MPC. The Sodax pilot's app can sign real Sodax swaps, up to
+$9.99 each, fee included, once Journear has switched on the sandbox mainnet demo for it (`hana.mainnetDemo` is then not
+null). For every other test app the vault refuses anything a mainnet would accept (`4100`,
+`data.reason: 'mainnet_not_allowed'`). Without the mainnet demo:
 
 - Sodax quotes and intent building (`createIntent({ raw: true })`) work: read-only calls against mainnet.
 - The adapters' signing, sending and receipts work with ordinary testnet transactions (Stellar testnet, Base Sepolia,
@@ -187,9 +189,7 @@ accept (`4100`, `data.reason: 'mainnet_not_allowed'`), so no Sodax transaction c
 
 Build the transaction before the click (`createIntent({ raw: true })` when the user enters the amount), then call
 `evmProvider.sendTransaction(tx)` in the click: `sodax.swaps.swap()` awaits allowance and simulation first, which costs
-the click its popup. Real Sodax swaps through Journear Passport wait for its mainnet launch (live keys). Journear's own
-sandbox mainnet demo runs under a Journear-internal exception that isn't available to partner apps. In that demo,
-with SDK 0.10.0 or later and where Journear has Sonic on (`hana.mainnetDemo.evmChains` has 146), it also signs swaps
+the click its popup. In the mainnet demo, with SDK 0.10.0 or later and where Journear has Sonic on (`hana.mainnetDemo.evmChains` has 146), your app can also sign swaps
 that start on Sonic (`createIntent` straight on Sodax's Intents contract) and the USDC and USDT bridges to and from
 Sonic (`bridge.approve` to the user's own Sodax wallet on Sonic for the exact amount, then `bridge.createBridgeIntent`;
 one move per request).

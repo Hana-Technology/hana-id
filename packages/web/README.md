@@ -280,10 +280,11 @@ may not work.
 
 A `pk_test_…` app signs only for test networks: any Stellar network but the public one, and the EVM testnets in
 `TEST_EVM_CHAINS` (Sepolia, Base Sepolia, Arbitrum Sepolia, OP Sepolia, Sonic testnets, BNB testnet, Amoy, Fuji,
-Holesky, Hoodi, local 31337/1337), and NEAR testnet. Anything a mainnet would accept is refused with `4100`
-(`data.reason: 'mainnet_not_allowed'`) before any popup. Raw signing is never available to test apps.
+Holesky, Hoodi, local 31337/1337), and NEAR testnet. Unless your app has the mainnet demo (below), anything a mainnet
+would accept is refused with `4100` (`data.reason: 'mainnet_not_allowed'`) before any popup. Raw signing is never available to test apps.
 
-Journear's own sandbox mainnet demo (not available to partner apps) shows on the client as `hana.mainnetDemo` (its rules
+The sandbox mainnet demo lets a test app sign real transactions of up to $9.99 each, fee included. It is off unless
+Journear switched it on for your app, as for the Sodax pilot. It shows on the client as `hana.mainnetDemo` (its rules
 and the prices it values with, `null` when off or not known yet) and `hana.mainnetDemoKnown` (true once `hana.ready`
 resolved, so a null then means off); `mainnetDemoChanged` tells you when either changes. See the partner guide's
 section 12. `evmChains` includes Sonic mainnet (146) only where Journear has Sonic on, with SDK 0.10.0 or later.

@@ -56,7 +56,7 @@ import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequ
 import { type FollowEntry, addLoginTimings, storeLoginEntry, takeLogin } from './login-storage.ts';
 import { SIGNIN_FIRST_FOR_RETURNING, isReturning, markerStorage } from './signin-first.ts';
 import { appLogo } from './logo.ts';
-import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed } from './page-window.ts';
+import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, ownPage } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon } from './ui.ts';
@@ -529,7 +529,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       };
       const toEmail = (proof: EmailContext['proof'] = null) => {
         if (!storeContext(proof)) return;
-        const target = `${EMAIL_PATH}#${rid}`;
+        const target = ownPage(win, `${EMAIL_PATH}#${rid}`);
         state = { stage: 'redirecting', mode, url: target };
         finish(state);
         win.location.assign(target);
@@ -624,7 +624,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
             };
             if (!storeContext({ purpose: 'signup_backup', commitment }, { id: base64UrlEncode(made.id), alg: made.alg, key: base64UrlEncode(made.key), deviceBound, passkeyExpiresAtMs: s.passkeyExpiresAtMs })) return false;
             passkeyFollow?.fill(0);
-            void signals.leave(() => win.location.assign(`${EMAIL_PATH}#${relayId}`));
+            void signals.leave(() => win.location.assign(ownPage(win, `${EMAIL_PATH}#${relayId}`)));
             return true;
           },
           handOff: ({ relayKey, followKey, next, ahead }) => {
@@ -636,7 +636,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
               fail('storage_unavailable', 'Sign-in stopped', STORAGE_BLOCKED);
               return false;
             }
-            void signals.leave(() => win.location.assign(`${EMAIL_PATH}#${relayId}`));
+            void signals.leave(() => win.location.assign(ownPage(win, `${EMAIL_PATH}#${relayId}`)));
             return true;
           },
           other: ({ relayKey, followKey, atSlot }) => {

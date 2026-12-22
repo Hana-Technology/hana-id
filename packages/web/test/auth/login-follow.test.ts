@@ -107,7 +107,7 @@ describe('/login with the follow-up channel (batch 8b)', () => {
     const p = params({ methods: ['google', 'email'], followKey: crypto.getRandomValues(new Uint8Array(32)), task: { kind: 'link', provider: 'email', prove: { method: 'email', purpose: 'link_new', commitment } } });
     s.win.message(p, ENV.vaultOrigin, s.vault);
     await s.page.done;
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${p.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${p.relayId}`]);
     expect(readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context.proof).toEqual({ purpose: 'link_new', commitment });
   });
 
@@ -164,7 +164,7 @@ describe('/login with the follow-up channel (batch 8b)', () => {
         ['backup-cancel', 'Cancel'],
       ]);
       (document.getElementById('backup-email') as HTMLButtonElement).click();
-      expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${p.relayId}`]);
+      expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${p.relayId}`]);
       const c = readEmailContext(s.win.sessionStorage, p.relayId, NOW)?.context;
       expect(c?.proof).toEqual({ purpose: 'link_new', commitment });
       expect(c?.backup).toEqual({ provider: 'email', at: 0 });

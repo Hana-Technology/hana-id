@@ -87,7 +87,8 @@ const { demo, known } = useMainnetDemo();                     // Journear's sand
 - NEAR (0.4.0) has no hook yet: `useWallet` and `useHana().exportKey` take `'stellar'` and `'evm'` only. The account
   is `useHana().addresses?.near`; sign and relay with `useHana().client?.near` and export with
   `client.exportKey('near')` (the partner guide's section 8).
-- `useMainnetDemo()` returns `{ demo, known }` for Journear's own sandbox mainnet demo (not available to partner apps):
+- `useMainnetDemo()` returns `{ demo, known }` for the sandbox mainnet demo (off unless Journear switched it on
+  for your app, as for the Sodax pilot):
   `demo` is `hana.mainnetDemo` (its rules and the prices it values with, `demo.prices.assets.ETH.usd` …) or null, and
   `known` is false until the client is ready, so `known && !demo` means off and `!known` means not known yet.
 - `useProfile()` returns `{ profile, refresh, error }`: `profile` is `hana.profile` (the name in the current

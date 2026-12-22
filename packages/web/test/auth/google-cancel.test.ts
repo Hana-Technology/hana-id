@@ -160,7 +160,7 @@ describe('/login/callback: a cancel on token_first’s Google screen goes back, 
     expect(await c.out).toBe('cancelled');
     // The vault hears nothing: its wait goes on.
     expect(c.a.writeRelay).not.toHaveBeenCalled();
-    expect(c.win.location.assigned).toEqual([`/login/email#${l.relayId}`]);
+    expect(c.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${l.relayId}`]);
     expect(c.win.closed).toBe(false);
     expect(entryOf(l.relayId)).toMatchObject({ x: 1, bk: 'c', tf: 1, n: l.nonce, c: CLIENT_ID, f: Buffer.from(l.followKey).toString('base64url') });
     // No hint: slot 1 holds nothing yet, so Google again is the first request again.
@@ -176,7 +176,7 @@ describe('/login/callback: a cancel on token_first’s Google screen goes back, 
     const c = callback(`#error=access_denied&state=${attempt}`);
     expect(await c.out).toBe('cancelled');
     expect(c.a.writeRelay).not.toHaveBeenCalled();
-    expect(c.win.location.assigned).toEqual([`/login/email#${l.relayId}`]);
+    expect(c.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${l.relayId}`]);
     const parked = entryOf(l.relayId);
     expect(parked).toMatchObject({ x: 1, bk: 'b', ob: LINK });
     // The choice made before the cancel isn't kept: the user picks again on case B's screen.
@@ -278,7 +278,7 @@ describe('a fresh attempt after a cancel: its own OAuth state, the login’s slo
     expect(await second.out).toBe('relayed');
     expect(second.a.writeRelay.mock.calls.map((c) => c[0])).toEqual([l.relayId]);
     expect(await decrypt(l, l.relayId, second.a)).toEqual({ idToken: token, access: 'follow' });
-    expect(second.win.location.assigned).toEqual([`/login/email#${l.relayId}`]);
+    expect(second.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${l.relayId}`]);
     expect(entryOf(l.relayId)).toMatchObject({ next: 2, home: l.relayId });
     const replay = callback(`#error=access_denied&state=${attempt}`);
     expect(await replay.out).toBe('refused');

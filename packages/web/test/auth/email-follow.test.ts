@@ -1520,7 +1520,7 @@ describe('D881: a banner’s Remove asks first, and a Remove or Cancel ends on w
     await s.vaultSays(4, { t: 'done', banners: [] });
     await vi.waitFor(() => expect(back.stage).toBe('link_changed'));
     click('link-change-close');
-    expect(s.win.location.assigned).toEqual([`${SHARE_PATH}?from=login`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${SHARE_PATH}?from=login`]);
     expect(s.win.closed).toBe(false);
   });
 
@@ -1544,7 +1544,7 @@ describe('D881: a banner’s Remove asks first, and a Remove or Cancel ends on w
     expect(s.win.closed).toBe(false);
     markEmailShare(window.sessionStorage, s.relayId, NOW);
     click('link-change-close');
-    expect(s.win.location.assigned).toEqual([`${SHARE_PATH}?from=login`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${SHARE_PATH}?from=login`]);
   });
 
   it('an email root’s check that can’t send a code (email unavailable): nothing changed, and why', async () => {

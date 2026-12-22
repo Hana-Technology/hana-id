@@ -101,6 +101,13 @@ const sansId = (b: Record<string, unknown>) => {
   const { requestId: _r, ...rest } = b;
   return rest;
 };
+/**
+ * An answer as text to search for a short word, with the three generated values left out: the request id (8 random
+ * base36 characters here), each row's app id (base58) and `asOf` (a time in ms). Random letters and digits spell a
+ * short pattern by chance: "0x" and a hex digit about once in 500 answers in a base36 request id, "usd" about once in
+ * 1,700 in a base58 app id. What they hold is checked by the tests of the answer's shape.
+ */
+const fixedText = (b: Record<string, unknown>) => JSON.stringify(b, (k, v: unknown) => (k === 'requestId' || k === 'appId' || k === 'asOf' ? undefined : v));
 const appIds = (b: Record<string, unknown>) => (b.rows as { appId: string }[]).map((r) => r.appId);
 /** A row's approvals block when the vault frame reported none for its period. */
 const NO_APPROVALS = { reportedByBrowser: true, rows: [] };
@@ -267,7 +274,8 @@ describe('the reach (H1), held in the read itself', () => {
     await usage(net.a1, '2026-11-10', { failures: { rate_limited: 2, other: 1 } });
     const r = await get(net.k, `/v1/platform/usage${RANGE}`);
     expect(r.status).toBe(200);
-    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /\bG[A-Z2-7]{55}\b/u, /@/u, /"uid"/u, /scope/iu, net.a1.scope, net.org]) expect(r.text).not.toMatch(bad);
+    for (const bad of [/\bG[A-Z2-7]{55}\b/u, /0x[0-9a-fA-F]{40}/u, /@/u, /"uid"/u, net.a1.scope, net.org]) expect(r.text).not.toMatch(bad);
+    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /scope/iu]) expect(fixedText(r.body)).not.toMatch(bad);
   });
 });
 
@@ -481,7 +489,8 @@ describe('phase 3 (D1144): the browser-counted approvals', () => {
     await usage(net.a1, '2026-11-10');
     await activity(net.a1, '2026-11-10', [['evm', 'personal_sign', 'approved', 1]]);
     const r = await get(net.k, `/v1/platform/usage${RANGE}`);
-    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /@/u, /session/iu, /share/iu, /scope/iu, net.org]) expect(r.text).not.toMatch(bad);
+    for (const bad of [/0x[0-9a-fA-F]{40}/u, /@/u, net.org]) expect(r.text).not.toMatch(bad);
+    for (const bad of [/u1_/u, /hu_/u, /0x[0-9a-f]/iu, /session/iu, /share/iu, /scope/iu]) expect(fixedText(r.body)).not.toMatch(bad);
     const block = (r.body.rows as { approvals: { rows: Record<string, unknown>[] } }[])[0]!.approvals;
     expect(Object.keys(block).sort()).toEqual(['reportedByBrowser', 'rows']);
     expect(Object.keys(block.rows[0]!).sort()).toEqual(['approved', 'auto', 'chain', 'kind', 'rejected', 'shown']);
@@ -580,7 +589,7 @@ describe('phase 4 (D1158): the real-money pilot’s signatures, by chain, no amo
     const block = rowsOf(r.body)[0]!.pilotSignatures;
     expect(Object.keys(block).sort()).toEqual(['reportedByBrowser', 'rows']);
     for (const row of block.rows) expect(Object.keys(row).sort()).toEqual(['chain', 'n']);
-    for (const bad of [/usd/iu, /amount/iu, /micros/iu, /address/iu, /network/iu, /hu_/u, /0x[0-9a-f]/iu, /pubnet|8453|42161/u, /request/iu]) expect(JSON.stringify(sansId(r.body))).not.toMatch(bad);
+    for (const bad of [/usd/iu, /amount/iu, /micros/iu, /address/iu, /network/iu, /hu_/u, /0x[0-9a-f]/iu, /pubnet|8453|42161/u, /request/iu]) expect(fixedText(r.body)).not.toMatch(bad);
     // A member the reader doesn't name (written past the migration's CHECK, as a later column might carry one): the
     // answer is refused, never sent with it.
     await env.DB.prepare("UPDATE app_usage_days SET pilot_json = '{}' WHERE app_id = ?1").bind(net.a1.id).run();

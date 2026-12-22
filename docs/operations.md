@@ -15462,8 +15462,8 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
   hand): gitleaks over the full history and the rule self-test; dependency advisories; `cargo test --locked` + `cargo
   near build non-reproducible-wasm` for `hana-signer`, `hana-guestbook` and `hana-stamps`; the EVM delegate (`forge
   fmt --check`, `forge test`, `node scripts/generate.mjs --check` in `contracts/evm-delegate`, Foundry 1.5.1 from its
-  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r test`
-  (this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
+  release tarball, checksum-verified, D841, D857); `pnpm install --frozen-lockfile`, `pnpm -r typecheck`, `pnpm -r --no-bail test`
+  (every package's tests whatever fails, below; this includes `@hana-id/react`'s suite on React 18, `packages/react/react18`, and, with Foundry installed in the
   job, the EVM deploy tests on anvil, D849), then the anvil lane (`pnpm --filter @hana-id/api run test:anvil`,
   required, D868: [The anvil lane](#the-anvil-lane-the-relay-on-a-real-local-node-d868-tests-only)); the Playwright suite (`apps/e2e`, `--forbid-only`, one job per browser side by side, D1203); sandbox e2e
   (`contracts/integration-tests`, then the API's `test:sandbox` on the same binary, required); the SDK pack check
@@ -15530,6 +15530,29 @@ publish job when GitHub asks (the required reviewer). Read the log (the version 
   a wait on the screen alone can end with the read not yet counted. And the change's time is set when the page's
   first read is answered (300 ms after it), not when the test starts, so a slow start can't use the lead up
   (`apps/console/web/test/ux.test.tsx`, `c10.test.tsx`, `email.test.tsx`).
+- **The TypeScript job runs every package's tests, whatever fails** (2026-12-22): `pnpm -r --no-bail test`. Without
+  `--no-bail` pnpm stopped the other packages part-way when the first one failed, so a run showed one failure and hid
+  the rest (run 50926539523: one chance failure in `packages/email`, and most packages' tests never finished). With
+  it pnpm runs every package, lists each failed one under "Summary: N fails, M passes" at the end of the step's log,
+  and exits non-zero (checked with pnpm 11.3.0 on a four-package workspace with two failing packages: exit 1, all four
+  ran; exit 0 when all pass). The tests and the two anvil lanes also run after a failed step before them (`if: ${{
+  !cancelled() && steps.install.outcome == 'success' }}`: not after a failed install, not in a cancelled run), and a
+  failed step still fails the job: no `continue-on-error`. So a failed run now takes as long as a green one (the test
+  step 22 to 27 min, the job 26 to 32 min on 2026-12-21, under its 45-minute limit). Locally `pnpm -r test` still
+  stops at the first failed package; add `--no-bail` to see them all. `scripts/test/workflows.test.ts` holds the
+  step's shape.
+- **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
+  whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
+  short: three letters turn up in 55 characters of base64url about once in 5,000 runs (`packages/email`'s sealed
+  blob and "ada", run 50926539523), "0x" and a hex digit in an 8-character base36 request id about once in 500. Look
+  for the whole value (the full address, in the decoded bytes when the text is an encoding), for the value standing
+  alone (`(?<![\w-])hu_[0-9a-z]{26}(?![\w-])`, never a bare `hu_`, `0x` or `lr1_`), in the field names, or in the
+  text with the generated values left out; and keep the check able to fail (it must still catch the real leak).
+- **The e2e stack's servers leave idle connections to the client** (2026-12-22, `apps/e2e/src/server/http.ts`
+  `serve`, `keepAliveTimeout = 0`): Node closes an idle connection after 5 s by default, and a request sent on it in
+  the moment after a busy spell longer than that fails with ECONNRESET (run 50935261778: `apps/e2e/test/stack.test.ts`
+  got 502 `near_unavailable` from the API's read of the mocked chain, about 5 s after the read before it; `apps/e2e/README.md`
+  "Idle connections").
 - **CI: ready, switched on by the Tech Lead** (D857, amending D387). The workflow was disabled in GitHub on 2026-11-05
   to save billed minutes while the repository was private (D387). The repository is public now, and `ci.yml` is set
   up to cost nothing; until the Tech Lead enables it, it stays `disabled_manually` and runs nothing, and `pnpm verify`

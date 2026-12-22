@@ -4724,9 +4724,10 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
-  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
-  fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (6.81
+  million on Sepolia, whose reads also ask for the slot number; 8.8 million on an Arbitrum chain; the engine's whole
+  round in one request: a cap between about 23.5 and 30.2 million, on Sepolia
+  23.6 and 30.4, fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
   three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
@@ -4743,8 +4744,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
-- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way, in a simulated block like the
-  engine's. A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way (the engine's own,
+  `SLOT_READER_CODE`), in a simulated block like the engine's. On Sepolia the engine reads it in every run too, so a
+  provider that fails here gives no preview at all (`unavailable (malformed)` in the lines below). A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
   where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
   fails), and `slot number: ok, not on this chain (its blocks have none,
   and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic
@@ -5209,7 +5211,9 @@ is a probe-only candidate too (below, "Sonic testnet"), for the Sodax showcase; 
 
 OP Sepolia (11155420) is in core's `PREVIEW_CANDIDATE_CHAINS` (`limits.ts`, with its 2 s block time and its
 `maxTxGas` from `MAX_TX_GAS`, D1102; a new chain needs its own `MAX_TX_GAS` entry, with the chain's per-transaction
-limit and its source in a comment, before it can be a candidate): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
+limit and its source in a comment, before it can be a candidate; it gets the `slotNumbers` mark only once its upgrade
+with slot numbers (EIP-7843) is live and the probe's `slot number` line shows one on both endpoints, because a marked
+chain whose blocks have none gives no previews at all): the probe may try it, nothing else runs there. It is not in `PREVIEW_CHAINS`, the manifest's list (`PREVIEW_TEST_EVM_CHAIN_IDS`)
 or `PERMIT2_CODE_HASHES`, so no manifest, build or deploy can switch it on. A chain without Permit2 is left out
 altogether. In order, each step a person's:
 
@@ -6209,7 +6213,7 @@ for both.
 | `why-member-word` | the link was made again since this browser remembered it | expected once; the next sign-in goes ahead |
 | `why-member-notice` | the remembered wording does not fit the link as NEAR now describes it | expected once; the next sign-in goes ahead or waits by the email check's answer |
 | `why-member-retiring` | the wallet's first sign-in method is being removed, or was | expected while that lasts |
-| `why-word-unwritten` | the browser's store could not be written (blocked storage, a stuck IndexedDB), or another tab signed in at the same moment | once with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
+| `why-word-unwritten` | the browser's store could not be written, or not within 1 s (blocked storage, a stuck IndexedDB, a very busy device), or another tab signed in at the same moment | the sign-in only waits for the email check, about 1 s later than one that waits from the start. Once on a busy device or with two tabs: expected; repeated: check the browser's site-data settings for the vault's origin |
 | `why-member-root`, `why-account-unread`, `why-account-malformed`, `why-account-mismatch`, `why-account-disagree` | the two providers' answers about the linked wallet differ, are missing or are not what the account's own answer says | a provider is stale or wrong: report it if it repeats |
 | `why-pin-unknown` | the browser's store could not be read (blocked storage, a stuck IndexedDB) | check the browser's site-data settings for the vault's origin |
 | `why-not-own` | NEAR says the account is a member of another wallet, or has a link waiting | expected for a linked account |
@@ -15437,6 +15441,54 @@ Warm stage split: create = checks 0.2 s + relay 2.2 s (chain ~0.6 s); derive = r
 sandbox with the mock MPC, not yet on testnet: ≈ 20.5 Tgas in the signer's receipt and 22–23 Tgas in all with a
 Google token (`docs/contract-interface.md` "Gas of the email login calls" and "Upgrades"; 100 Tgas attached).
 
+### The email issuer's step times
+
+Where a slow Google sign-in's email check spends its time. Run this, then sign in:
+
+```sh
+corepack pnpm --dir apps/email-issuer exec wrangler tail <emailIssuer.cloudflare.workerName> --format json --search google-match
+```
+
+**A tail event can carry the user's IP address: read it on the screen, don't save or share the output.** The line
+itself holds no address, person or token, so it is what to copy. `--search google-record` and
+`--search /v1/email/verify` show the other two requests that carry times. The `request` line, with made-up numbers:
+
+```json
+{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":1057,"phases":{"limit":44,"app":45,"scope":238,"keys":60,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
+```
+
+| Look at | Means |
+|---|---|
+| `latencyMs` against the browser's `matchRtt` | the difference is what the issuer never sees: the network, a preflight, and the Worker starting |
+| `limit` | the per-IP limiter object: tens of ms awake, more when it was asleep or new |
+| `app` | the lookup in the API (a service binding and one D1 read), the API Worker's start included |
+| `scope`, `config` | NEAR `get_scope` and `get_config`; about 0 when the instance read them in the last 60 s. `config` adds up two reads when a link is possible: the second is always fresh |
+| `keys` | Google's public keys; about 0 when the instance holds them (1 hour) |
+| `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
+| `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
+| `sign` | only when a token was made: in practice its D1 write |
+| `firstInInstance` true | the first timed request of this Worker instance: usually nothing was cached yet |
+| `scopeCached` false | `get_scope` was read from NEAR |
+| `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
+
+**What overlaps in `google-match`.** The order is `limit`, `app`, `scope`, `config`, `keys`, then the larger of
+`tokeninfo` and `userinfo`, then the larger of `hint` and `identities`, then a second `config` and `sign` for a link.
+Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
+when the app allows Journear's shared Google clients (otherwise it runs beside what follows, and is missing from the
+line if it had not finished). In `google-record`, `config` always runs beside `scope`.
+
+**What the numbers can't show.** Inside a Worker the clock stands still while code runs and moves only when an answer
+from outside arrives. So:
+
+- Our own computing (checking a signature, signing, hashing) reads 0 where it happens. It is counted in the next step
+  that waits for something, and is lost when nothing waits after it.
+- A step that needed nothing from outside reads 0: "held", not "not done".
+- The Worker's own start is before the clock begins. `firstInInstance` hints at it but doesn't measure it.
+- Waits with no name are only in `latencyMs`: reading the request's body, a link ticket, preparing a code for an
+  address Google doesn't host and, in `verify`, the challenge and mailbox objects (most of its trips).
+
+Nothing is switched on: the fields are there from the first issuer deploy that carries them.
+
 ## Common failures
 
 | Symptom | Cause | Fix |
@@ -16492,6 +16544,13 @@ login on your machine and no token.
     A test that means "this read fails" fails every try the product makes of it: since D995 item 17 a failed banners
     read is made once more, and a test that failed only the first got `leave` on a slow run (2026-12-10,
     `window-leaves.test.ts`).
+    An e2e test that says a Google sign-in goes ahead of google-match loads its page with a patient vault
+    (`patientVault` in `instant-signin-steps.ts`): there the vault's 1 s limit on this browser's store and its 300 ms
+    grace for the two NEAR providers are 60 s, because running out of either makes the sign-in wait, which is right for
+    a user and says nothing about the order the test checks. A test whose next sign-in needs the linked sign-in's
+    remembered word waits until the store has it (`waitWordRemembered`): it is written after login() resolved and after
+    the wallet's record (2026-12-22, `signin-no-email-wait.spec.ts`: a store write over 1 s at a load of 97). The
+    limits themselves are tested on the vault's own suite (`member-ahead.test.ts`, `match-not-awaited.test.ts`).
   - **One retry for a failing test (D985).** A test that fails gets one more try. A test that passes on it doesn't fail
     the run, but the step's result says `pass (N passed only on a retry)` and the run ends with a block every line of
     which starts with `!!!`, headed `PASSED ONLY ON A RETRY`, naming each such test and its step. Each one is a flaky

@@ -2847,9 +2847,11 @@ describe('H10: email users (D463)', () => {
     // Both methods offered.
     expect(document.getElementById('home-sign-in')?.textContent).toBe('Continue with Google');
     expect(document.getElementById('home-sign-in-email')?.textContent).toBe('Continue with email');
-    // Email first and the main button: every app's user has an email address, not every app has Google.
+    // Two equal buttons, Google then email: the same look, neither the main one, and none focused for the person.
     const buttons = [...document.querySelectorAll('button[id^="home-sign-in"]')];
-    expect(buttons.map((b) => [b.id, b.classList.contains('primary')])).toEqual([['home-sign-in-email', true], ['home-sign-in', false]]);
+    expect(buttons.map((b) => [b.id, b.className])).toEqual([['home-sign-in', 'jp-provider'], ['home-sign-in-email', 'jp-provider']]);
+    expect(buttons).not.toContain(document.activeElement);
+    expect(document.getElementById('home-signed-out-how')?.textContent).toContain('Sign in the way you do in those apps.');
     await h.toAppByEmail('User@Example.com');
     expect(h.win.opened).toEqual([]);
     expect(issuer.starts).toHaveLength(1);

@@ -203,7 +203,7 @@ test('key export signs in again by email and shows this wallet’s key', async (
   await namesNoGoogle(win);
 });
 
-test('Passport Home offers email first, lists the app, and opens the same wallet for its move', async ({ page, context }) => {
+test('Passport Home offers Google and email as equals, lists the app, and opens the same wallet for its move', async ({ page, context }) => {
   test.setTimeout(120_000);
   const app = await emailOnly({ name: 'Email Only App' });
   await openPartner(page, app);
@@ -213,9 +213,16 @@ test('Passport Home offers email first, lists the app, and opens the same wallet
 
   const home = await context.newPage();
   await home.goto(`${AUTH_ORIGIN}/home`);
-  // Email first, for everyone; Google stays, for the apps that have it.
-  await expect(home.locator('button[id^="home-sign-in"]').first()).toHaveText('Continue with email');
-  await expect(home.locator('#home-sign-in')).toHaveText('Continue with Google');
+  // Google and email, for everyone: the page serves every app. The same size and colours, email directly below.
+  const look = (id: string) =>
+    home.locator(id).evaluate((el) => {
+      const { width, height } = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return { width, height, background: s.backgroundColor, border: s.border, color: s.color, font: s.font, shadow: s.boxShadow };
+    });
+  await expect(home.locator('button[id^="home-sign-in"]').nth(0)).toHaveText('Continue with Google');
+  await expect(home.locator('button[id^="home-sign-in"]').nth(1)).toHaveText('Continue with email');
+  expect(await look('#home-sign-in')).toEqual(await look('#home-sign-in-email'));
   await home.getByRole('button', { name: 'Continue with email' }).click();
   await home.fill('#home-email-address', to);
   let before = (await codes(to)).length;

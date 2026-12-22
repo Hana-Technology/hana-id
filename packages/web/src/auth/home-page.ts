@@ -2258,8 +2258,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
   function renderSignedOut(): void {
     const google = homeGoogleRoute(config) !== null;
     const email = emailOpen();
-    // The login modal pattern: one primary provider, first. Email, since this page serves every app and every app's
-    // user has an email address; then Google (an app may not have it, others do), and a passkey last (6-6).
+    // Google, then email, as equals: the page serves apps with either, so neither is the main one while both are here.
+    // One of them alone is the main button. A passkey comes last (6-6).
     const provider = (label: string, run: () => void, id: string, primary: boolean, ic: 'google' | 'mail' | 'key'): HTMLButtonElement => {
       const b = d.h('button', { class: primary ? 'jp-provider primary' : 'jp-provider', attrs: { type: 'button', id } }, icon(d, ic), label, icon(d, 'chev-r', 'chev'));
       b.addEventListener('click', (e) => {
@@ -2272,8 +2272,8 @@ export function startHomePage(deps: HomePageDeps): HomePage {
     const passkey = passkeyOpen();
     const webAuthn = passkey && homeHasWebAuthn(win);
     const buttons = [
-      email ? provider('Continue with email', beginEmailSignIn, 'home-sign-in-email', true, 'mail') : null,
       google ? provider('Continue with Google', beginSignIn, 'home-sign-in', !email, 'google') : null,
+      email ? provider('Continue with email', beginEmailSignIn, 'home-sign-in-email', !google, 'mail') : null,
       webAuthn ? provider(HOME_PASSKEY_TEXT.button, beginPasskeySignIn, 'home-sign-in-passkey', !google && !email, 'key') : null,
     ].filter((b): b is HTMLButtonElement => b !== null);
     const passkeyLine = passkey ? d.h('p', { class: 'muted', attrs: { id: webAuthn ? 'home-passkey-lost' : 'home-no-passkeys' } }, webAuthn ? HOME_PASSKEY_TEXT.lost : HOME_PASSKEY_TEXT.noWebAuthn) : null;

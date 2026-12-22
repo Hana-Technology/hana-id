@@ -3016,7 +3016,9 @@ Nothing here derives a key: that's H3. Layouts live in `packages/core/src/home.t
 page and the API, with Node vectors in `packages/core/test/vectors/home-v1.json`.
 
 **Hana Home: email and the exit client (H10, D463, D490, D491, D616–D627; live on sandbox-dev since 2026-11-10).** `/home` offers each sign-in
-method `GET /v1/home/config` says is open. *Google*: the shared client while one is in force, else the exit client, whose
+method `GET /v1/home/config` says is open: "Continue with Google" and directly below it "Continue with email", two equal
+buttons, neither the main one (the page serves every app, with Google or without; one of them alone is the main button).
+*Google*: the shared client while one is in force, else the exit client, whose
 answer Google sends to `{authOrigin}/home/callback` (that client's only redirect URI); the child `/login?mode=home` names
 the exit client with `exit: true` in its message, stores its entry marked for `/home/callback` with the client and nonce,
 and `/home/callback` relays only that client's ID token for that nonce to the login relay. *Email*: no child window; the

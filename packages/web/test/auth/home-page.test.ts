@@ -630,7 +630,7 @@ describe('your apps', () => {
     expect(document.querySelector('.home-toasts')?.closest('#app')).toBeNull();
   });
 
-  it('D765: the empty list is the system’s empty state; the signed-out screen offers Google as the one primary provider', async () => {
+  it('D765: the empty list is the system’s empty state; the signed-out screen without email login offers Google as the one primary provider', async () => {
     const h = await ready();
     expect(document.getElementById('home-sign-in')?.className).toBe('jp-provider primary');
     expect(document.getElementById('home-title')?.textContent).toBe('Passport Home');

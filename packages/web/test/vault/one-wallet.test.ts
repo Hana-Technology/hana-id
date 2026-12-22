@@ -277,6 +277,25 @@ describe('a returning person waits for nothing more with the check on', () => {
     expect(seen[1]!.keys).not.toContain('ahead');
   });
 
+  it('one who waits for google-match today (a NEAR provider is down) still does: no login before its answer, and no `ahead`', async () => {
+    for (const on of [false, true]) {
+      let match!: (v: Record<string, unknown>) => void;
+      const b = browser({ on });
+      b.backend.opened.add(hex(G));
+      b.backend.rpcDown.add(RPC_FALLBACK);
+      b.backend.googleMatch = () => new Promise((r) => (match = r));
+      const t = await tab(b);
+      const { leg, pending } = await start(t);
+      await leg.google();
+      await until(() => match !== undefined, 'the match');
+      await sleepReal(150);
+      expect(logins(b), `on: ${on}`).toEqual([]);
+      match(base);
+      expect((await pending).error).toBeUndefined();
+      expect(logins(b).map((x) => x.ahead)).toEqual([undefined]);
+    }
+  });
+
   it('without email login: the login, then the record, never google-match', async () => {
     const b = browser({ emailOff: true });
     b.backend.opened.add(hex(G));

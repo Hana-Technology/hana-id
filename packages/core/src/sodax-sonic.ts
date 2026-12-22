@@ -66,7 +66,7 @@ export interface SodaxSonicAsset {
 const WS = Object.freeze({ symbol: 'wS', decimals: 18 });
 /** USDC: Circle's (its USDC contract addresses page, row "Sonic"). */
 const USDC = Object.freeze({ symbol: 'USDC', decimals: 6 });
-/** USDT, bridged (Sonic Labs' page says "Bridged"; who issues it is not established). To be priced as USDT. */
+/** USDT, bridged: Sonic Labs' page ("USDT (Bridged)") is its source, by the Tech Lead's decision; the page names no issuer. Priced as USDT. */
 const USDT = Object.freeze({ symbol: 'USDT', decimals: 6 });
 /** WETH, bridged ("Wrapped Ether on Sonic", minted by Sonic Labs' Gateway bridge). To be priced as ETH. */
 const WETH = Object.freeze({ symbol: 'WETH', decimals: 18 });

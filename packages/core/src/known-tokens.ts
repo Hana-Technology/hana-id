@@ -8,6 +8,8 @@
 // One named exception, until a person checks it: Solana mainnet USDC (SODAX_TYPES_UNCHECKED). And one standing exception,
 // the Tech Lead's: a token used only in Sodax routes that no issuer's page lists may cite Sodax's published package
 // (@sodax/types) as its source, once the Tech Lead has checked it (SODAX_TYPES_SPOKE_USDT: Base's and Arbitrum's USDT).
+// And two rows whose source is their network's own page, not an issuer's, accepted by the Tech Lead: Sonic's USDT and
+// WETH, from Sonic Labs' contract addresses page.
 // Decimals are the issuer's where it states them; otherwise the token standard's and the source says which.
 // test/known-tokens.test.ts checks every entry's shape and source, that the Stellar asset contracts are the ones the
 // listed assets derive to, and that every token of the mainnet demo (MAINNET_DEMO, still the source of the demo's
@@ -135,8 +137,8 @@ const TEST_USDC = stellarAsset('USDC', CIRCLE_USDC);
 const TEST_EURC = stellarAsset('EURC', CIRCLE_EURC);
 
 /**
- * The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_UNCHECKED and the
- * Sodax-route exception (SODAX_TYPES_SPOKE_USDT).
+ * The reviewed list. Seeded conservatively: only what the issuers' own pages list, but for SODAX_TYPES_UNCHECKED, the
+ * Sodax-route exception (SODAX_TYPES_SPOKE_USDT) and Sonic's USDT and WETH (Sonic Labs' page).
  */
 export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
   evm: Object.freeze({
@@ -160,13 +162,13 @@ export const KNOWN_TOKENS: KnownTokenList = Object.freeze({
     // Sonic mainnet, checked by the Tech Lead 2026-12-22. Each was also read from the chain by two providers
     // (test/fixtures/sodax-sonic-chain-reads.json: the same symbol and decimals).
     146: Object.freeze({
-      // wS: Sonic Labs' page (Sonic Labs issues it).
+      // wS: Sonic Labs' page (Sonic Labs issues it). The Tech Lead looked at its verified code on sonicscan.
       '0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38': signedOff('wS', 'Wrapped Sonic', 18, [SONIC_LABS_CONTRACTS]),
       // USDC: Circle's page, row "Sonic". An upgradeable Circle proxy (FiatTokenProxy): its admin can replace its code.
       '0x29219dd400f2Bf60E5a23d13Be72B486D4038894': Object.freeze({ ...usdc(), read: READ_SONIC_SIGNOFF }),
-      // USDT: Sonic Labs' page, "USDT (Bridged)".
+      // USDT: Sonic Labs' page, "USDT (Bridged)"; no page names an issuer, and the Tech Lead accepts this one as the source.
       '0x6047828dc181963ba44974801FF68e538dA5eaF9': signedOff('USDT', 'Tether USD', 6, [SONIC_LABS_CONTRACTS]),
-      // WETH ("Wrapped Ether on Sonic"): Sonic Labs' page; its minter is Sonic Labs' Gateway bridge.
+      // WETH ("Wrapped Ether on Sonic"): Sonic Labs' page, accepted the same way; its minter is Sonic Labs' Gateway bridge.
       '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b': signedOff('WETH', 'Wrapped Ether', 18, [SONIC_LABS_CONTRACTS]),
     }),
     // Test networks.

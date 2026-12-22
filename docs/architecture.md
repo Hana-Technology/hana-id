@@ -4889,7 +4889,7 @@ the shared reader's payout on Sonic reads a listing's `hub` member ("Sodax on So
   match another network's output. Unpriced: S and USDT get prices, and WETH ETH's, in the prices piece.
 - **The token rows.** Each of the four tokens has a row in `known-tokens.ts` `KNOWN_TOKENS.evm[146]`, moved there from
   `KNOWN_TOKENS_AWAITING_TECH_LEAD` by the Tech Lead's check of 2026-12-22 (wS, USDT and WETH from Sonic Labs' page,
-  USDC from Circle's): `knownToken` and the preview's `listedTokens(146)` see all four. While a row awaits, no reader
+  accepted as the source for USDT and WETH though it names no issuer, D1220; USDC from Circle's): `knownToken` and the preview's `listedTokens(146)` see all four. While a row awaits, no reader
   of the list sees it. A row moves into
   `KNOWN_TOKENS` in the reviewed change that records the Tech Lead's check, or is deleted if it fails; each row and
   each `SODAX_SONIC_TOKENS` entry stands alone, so dropping USDT or WETH touches nothing else. The demo counts a row as

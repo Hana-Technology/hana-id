@@ -76,7 +76,7 @@ export interface SodaxSonicBridgeToken {
 /**
  * The Sonic tokens a bridge from Sonic may move, one per bridge vault (sodax-networks.ts SODAX_BRIDGE_VAULTS): each
  * vault's member on Sonic. Sonic's USDC (as SODAX_SONIC_USDC) and Sonic's USDT (Tether's published code, an OpenZeppelin
- * ERC-20 whose `transferFrom` and `approve` revert on failure; bridged, who issues it is not established; its vault
+ * ERC-20 whose `transferFrom` and `approve` revert on failure; bridged, its source Sonic Labs' page, which names no issuer; its vault
  * `tokenInfo` is recorded in test/fixtures/sodax-usdt-vault-reads.json). A token is read only for a listing whose `hub`
  * member lists it, and USDT only for a listing that reads the USDT vault at all.
  */

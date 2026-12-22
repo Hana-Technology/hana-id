@@ -5098,7 +5098,8 @@ into one). Off,
   visible bound, amber otherwise. A user who approves without opening them relies on that line alone. A Soroban contract creation lists every call its authorizations hold and is red when it has any or runs a constructor; a NEAR function-call key states its fee allowance. A token gets a symbol and decimals only from Journear's reviewed list
   (`known-tokens.ts`, D860: issuer-published ids only, each with its source and date; one standing exception, the Tech
   Lead's: a token used only in Sodax routes that no issuer's page lists may cite Sodax's published package
-  (`@sodax/types`) once the Tech Lead has checked it, today Base's and Arbitrum's USDT only, tested; the mainnet demo's
+  (`@sodax/types`) once the Tech Lead has checked it, today Base's and Arbitrum's USDT only, tested; and two rows, Sonic's USDT and WETH,
+  whose source is Sonic Labs' own page though it names no issuer, accepted by the Tech Lead (D1220); the mainnet demo's
   tokens on it, tested; a row not yet checked waits in `KNOWN_TOKENS_AWAITING_TECH_LEAD`, which no lookup answers for:
   empty since the Tech Lead's check of 2026-12-22 listed Sonic mainnet's wS, USDC, USDT and WETH and Base's and
   Arbitrum's USDT), matched exactly per network (EVM addresses in any letter case), never from a contract's own claim; a
@@ -9485,8 +9486,8 @@ agreeing (values in `scripts/lib/reviewed-programs-record.ts`, `docs/operations.
   later fails closed, as the exact calls would no longer add up and the route reverts whole. Exact amounts mean the route spends exactly what it pulls and leaves nothing in the
   router wallet. USDC, and USDT for a listing whose `hub` member lists Sonic's USDT (the USDT bridge piece: `MAINNET_DEMO_WITH_SONIC` does since the Tech Lead's check of 2026-12-22 listed it; the partner cards' listing has no `hub` member), each
   through its own vault: S, wS and WETH are not bridged. Sonic's USDT is pinned by address only too (Tether's
-  published code, an OpenZeppelin ERC-20 that reverts on failure, read from its verified source; who issues it is not
-  established). **Upgradeable tokens, pinned by address only.** Three of Sonic mainnet's four listed tokens are proxies
+  published code, an OpenZeppelin ERC-20 that reverts on failure, read from its verified source; listed from Sonic
+  Labs' page, which names no issuer, by the Tech Lead's decision). **Upgradeable tokens, pinned by address only.** Three of Sonic mainnet's four listed tokens are proxies
   whose code their admin or owner can replace, and Journear pins none of their code (no watch record), only the
   address (`known-tokens.ts`, `SODAX_SONIC_TOKENS`): USDC is Circle's FiatTokenProxy (older slots: implementation
   `0x229e64252e2901a424600e22c28a722404d92dcc`, admin `0xfa2a429e094a927c4401c80a1be6f9ce6f4896e6`, owner

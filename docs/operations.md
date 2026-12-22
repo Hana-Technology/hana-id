@@ -16207,7 +16207,8 @@ login on your machine and no token.
   the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
   passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
   after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
-  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `pnpm verify` runs its packages the same way. A plain local `pnpm -r test` still stops at the first failed package;
+  add `--no-bail` to see them all.
   `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
@@ -16401,6 +16402,20 @@ login on your machine and no token.
     the repository's is enough here. Not checked: the exact label of the read-only token option in today's UI.
   - `actionlint` 1.7.12 with shellcheck 0.11.0 passes `ci.yml` (one info-level note on `publish-sdk.yml`'s
     intentional word splitting of the npm flags).
+- **A long check starts only on a green GitHub run (D1236).** The long checks are the merge check (`pnpm verify` on a
+  batch of PRs) and the release check (`pnpm verify --full`).
+  - **Before one starts**, GitHub's CI must be green on the exact commit: each PR's last commit for a merge check, the
+    release branch's for a release check. The coordinator's scripts (kept outside this repository) ask GitHub and refuse
+    otherwise. Going on without it (GitHub down) takes a written reason, which is kept with the result. `pnpm verify`
+    itself doesn't ask GitHub.
+  - **Builders use GitHub for full runs**: locally the typecheck and the tests they are working on, then push, wait for
+    green on that commit, and hand in the PR.
+  - **Every long check's result and cause is kept**, one line each; a failed check's cause is written down before the
+    next long check starts.
+  - **A failing check finishes what is running** and starts nothing new (the order below), so one run shows more.
+  - **Turned down**: a short check first (a failure gets cheaper, not rarer; it adds minutes to every pass, and it has to
+    guess which browser tests a change needs), and skipping steps whose files didn't change (it saves 2 to 4 minutes, and
+    one file missing from a hand-kept list would let an old pass cover a changed contract).
 - **The local gate: `pnpm verify`** (D413, `scripts/verify.mjs`), from the root of the checkout being checked:
 
   | Command | Runs | When |
@@ -16542,9 +16557,15 @@ login on your machine and no token.
     when the pack check ends (the pack check's `build:lib` rewrites `@hana-id/web`'s generated envs and `dist/` while a
     stack's build bundles them). Playwright beside the sandbox nodes is safe since D942 because nothing builds there
     any more: in 2026-11 Firefox's linking spec timed out beside the sandbox step while it compiled on every core
-    (D423's amendment); the nodes themselves use under a core. The run stops at the first failure: running steps are
-    stopped, nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp
-    dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    (D423's amendment); the nodes themselves use under a core. **When a step fails** (since 2026-12-22, D1236), what
+    failed in it is printed at once and nothing new starts, but the steps already running go on to their end and report:
+    each may fail too, and one that passes is a pass as ever (`--resume` can carry it). Before, they were stopped, and one
+    failure hid the next. pnpm's runs over several packages (the typecheck, the unit tests, the docs packages) go through
+    every package (`--no-bail`). At the end come the last lines of each failed log (of each failed package, when there
+    were several) and, last, one list headed `FAILED: N steps`: every failed step with its failing tests and its log. The
+    exit code is 1 and no pass is recorded, whatever passed beside the failure. A run that passes is unchanged. A failed
+    run can take minutes longer (a failure beside the browsers waits for them): Ctrl-C ends it, and then `--resume` is
+    refused, as after any interrupted run. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
     steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
     with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
     from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
@@ -16640,10 +16661,8 @@ login on your machine and no token.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as
-      that attempt ends, so a run that verify had to stop, or that died, still says which tests had failed by then
-      (Playwright writes its JSON report only at the end). verify stops a step with SIGINT first, on which Playwright
-      ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s later, or
-      as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
+      that attempt ends, so a run that died still says which tests had failed by then (Playwright writes its JSON report
+      only at the end). The traces and screenshots of each failed attempt (of a test that
       passed on its retry or failed twice) are copied beside the step's log (`<step>.log.evidence/`) as soon as the
       run ends, before the next run of that stack empties `test-results`; the `!!!` block and a failed step's tail say
       where. That log folder is verify's own, made in the OS temp folder for each run (`hana-verify-*`, printed as
@@ -16676,14 +16695,15 @@ login on your machine and no token.
       tests run inside one): verify gives them to the commands that retry, for that command only.
   - **Resuming a failed `--full` (D985): `corepack pnpm verify --full --resume`.** A `--full` run on a clean tree keeps
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
-    and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its
+    and at its end what failed: each failed step with its
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
-    list; else the step's log), the log's path and the traces kept. While a run goes, the record says it hasn't
+    list; else the step's log), the log's path and the traces kept. The vitest records name every failure only when each
+    package pnpm says failed has a failed test in them (one that crashed has none). While a run goes, the record says it hasn't
     finished: a run ended by Ctrl-C, a crash or a kill leaves that mark, which refuses the next resume (what failed in
     it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
     every step by itself. After a failure that wasn't the code's (a flaky test that failed
     twice, the machine, the network), `--full --resume` on the same commit runs only the steps without a pass that
-    still counts (the failed and stopped ones, the ones never reached) and the lockfile, the secrets scan and the
+    still counts (the failed ones, the ones never reached) and the lockfile, the secrets scan and the
     advisories, and prints a `carry` line for each step it takes over and a line for each earlier failure. When every
     step then has a pass, it records the full pass for `deploy:env`, saying `assembled from N runs, the oldest part from
     <time>` and how many failures of the earlier runs it passed; the record lists each, and `deploy:env`'s plan prints
@@ -16693,7 +16713,7 @@ login on your machine and no token.
     check passed in one go: a test that failed once and passed on the next run is in the list, not hidden, and is a
     flaky test to fix as one that passed on its retry is. A failure that may hide a security regression is never
     resumed past: when a never-retried test failed (a race test, a timing-dependent security check), a step holding
-    such tests failed without its failures all named, a stopped Playwright step left no result that can be read, an
+    such tests failed without its failures all named, an
     earlier run didn't finish, or the checkout changed during a run, `--resume` carries nothing, runs every step as a
     plain `--full` does, and says why; the run that fails says so too. Such a failure stays in the tree's record,
     whatever runs next and on any commit of that tree (an amend keeps the tree), until one run passes every step by

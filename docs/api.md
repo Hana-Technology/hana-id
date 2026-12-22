@@ -4940,7 +4940,7 @@ and the run's `cron` `budget` log line:
    `markSecurityEventNotified`; `changesSince(feed.app_changes.seq)` and `StaffRpc.auditSince(feed.audit_log.seq)` →
    one digest per org to its contacts (the alias when it has none), the cursor in `ops.state` moved only past
    accepted rows. A `settings.changed` row with `loginMethods` also gets its own mail to the alias and the org's contacts
-   (`login_methods_changed:<seq>`, `getApp` for the app's name, D444 as amended); a row that changes nothing else then
+   (`login_methods_changed:<seq>`, `getApp` for the app's name, D444 as amended; for `email` alone it says Google sign-in was turned off); a row that changes nothing else then
    leaves the digest. A cursor with no row yet is first set to the source's latest seq without sending anything (D344;
    pages of 500, at most 10 a run, the place kept in `<key>.init` until the end is reached). Skipped: proposals and announcements (the blocking notice covers them), the notices' own audit rows,
    the console's link-cancel row.

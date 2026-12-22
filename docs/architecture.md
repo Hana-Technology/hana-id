@@ -59,7 +59,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `registerSodaxSuiWallet` in `@hana-id/sodax/sui`: Journear Passport in Sui wallet lists (Wallet Standard, Sodax's `@mysten/dapp-kit`), testnet only, plain and token sends only; `hana.sui.publicKey` (D1130, D1133, part 2 of the Solana and Sui providers) | `feat/sodax-sui-wallet` | Code done, not merged |
 | `createSodaxSolanaProvider` and `createSodaxSuiProvider`: Sodax's `ISolanaWalletProvider` and `ISuiWalletProvider` for apps that call `@sodax/sdk` themselves, devnet and testnet only, plain and token sends only; core `compileSolanaMessage`, `solanaSignedBy`, `solanaTransactionId`, `suiTransactionSignedBy` (D1130, D1133, parts 3 and 4 of the Solana and Sui providers) | `feat/sodax-solsui-raw-providers` | Code done, not merged |
 | `admin app:settings` | `develop` | Code done |
-| `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
+| `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` signs in on the page itself through `POST /v1/login`, into wallets that exist only, with Google's implicit flow, `scope=openid` only (D271, D1231) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
 | `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Its Release box's COOP check (`src/release.ts`) runs the COOP canary in the same slot (fixed argv, own process group, 5-minute limit) and notes a pass for a clean commit in `.secrets/<env>/coop-passed.json`; its SDK tag and tarballs (`src/sdk-release.ts`) tag the deployed develop commit `sdk-v<x>` after the deploy's checks and a fresh COOP pass on it (fixed push argv, never `--force`, origin's push URL checked) and build the four tarballs with `SHA256SUMS` and `PROVENANCE.json` from the tag in a temporary worktree (a staging folder renamed into place) into `~/Documents/hana-id-releases/sdk-<x>/`. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent; its Propose, Approve and Execute (`runSigningStep`, on only with `--sign`, sandbox envs only through the console's own gate `src/sign-gate.ts`) run `contractPropose`, `contractApprove` and `contractExecute` asked for the transaction's code, one send per code, an unclear send checked by hash on both providers. The Release box's read-only panel (`src/release-panel.ts`) shows `origin/next` against `origin/develop`, the held PRs (GitHub label `hold`, D1187), the newest release PR's state and the recorded `verify --full` passes, through git reads and three fixed `gh` reads (host and repo pinned, a fork's PR skipped, refused while `GH_HOST`, `GH_REPO` or `GH_ENTERPRISE_TOKEN` is set); no Merge button | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-coop-check`, `feat/console-contract-build-check`, `feat/console-council-signing`, `feat/console-sdk-tag`, `feat/console-release-panel` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "The COOP check", "The SDK tag and tarballs from the console", "Build and Check from the console", "Propose, Approve and Execute from the console", "The Release panel") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
@@ -4428,12 +4428,38 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
   `REMOVAL_ALARM` (manifest `removalAlarm`, `@hana-id/env/removal-alarm`). Alert only. Phase 2 (a contract counter
   read by the watchdog, layout v8) is planned, not built.
 - The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
-  direction, API to the issuer's default entrypoint, for the one notice request. `gen` writes it whenever the manifest
-  has both the `passkey` block and `emailIssuer` (D1069), or with `gen --issuer-binding` (`operations.md`).
+  direction, API to the issuer's default entrypoint, for the notice request and, since D1231, the check before a new
+  wallet ("One wallet per person" below). `gen` writes it whenever the manifest has `emailIssuer` (`operations.md`).
 - A code for a removal is an ordinary `link_change` code: the same challenge, limits and token, with two more
   values of `action`.
 - Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of
   the chain's `root_retiring` events.
+
+### One wallet per person: the API's side (D1231; `apps/api/src/one-wallet.ts`; built, off)
+
+A person signs in with Google, later with the email code of the same address, and must land in the same wallet. The
+email issuer knows which Google account and which address belong together (its side: D1230); NEAR knows which sign-in has a
+wallet; only the API knows what it sent. So before the API relays the first sign-in of a wallet, it asks:
+
+```
+POST /v1/login ─ every other check ─┬─ the app's quota
+                                    └─ issuer: wallet-check {marks, joins, markId} ─▶ mark written, or refused
+   both yes ─▶ relay ─▶ wallet-result has_wallet | not_sent | (nothing: end unknown)
+hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
+```
+
+- **Two at the same moment.** The mark is written before the relay, in one transaction with the look for the other
+  sign-in's mark: of two, one is refused. A mark is taken back only by its own attempt, and only when nothing was sent.
+- **Who isn't asked.** A sign-in NEAR confirms a wallet for: no call, no wait, whatever the state. The switch is read
+  beside the chain reads and waited for only where it is needed.
+- **The doors beside `/v1/login`.** `/v1/sessions`, an unused session at `/v1/derive`, and Passport Home open wallets that
+  exist and never a new one, in every state. What is made straight on the contract without the API is out of reach.
+- **The switch** is one row in the API's D1, read fresh for each new wallet (20 s at most between read and use), and
+  changed by staff only. Turning it on closes the door for a minute, hands the issuer the sign-ins that went out
+  unchecked, and then opens it (`operations.md` "One wallet per person"). A scope made while it is on is `complete`: every
+  wallet of it is known, and the issuer needs no read of NEAR there.
+- **When something is missing**, a new wallet waits and everybody else signs in: the issuer down, the binding gone, an
+  answer after 2 s. When the API's D1 is down nobody signs in, as before.
 
 ### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)
 

@@ -2583,10 +2583,9 @@ do not:
   the app's. What is left is the caller's own: the address's link-change window, and for a passkey proof the
   address's block after refused proofs and the address's open-relay slots, which protect the relayer and which a
   backup's token or another network is not held by. `api.md` has the full table.
-- **The notice's binding follows the passkey switch** (D1069, amending D1021): `gen` writes the API's `EMAIL_ISSUER`
-  binding whenever the manifest has both the `passkey` block and `emailIssuer`, so a plain `deploy:env` or
-  `deploy:all` no longer drops it and leaves every removal silent (`no_issuer_binding`). Removals are reachable only
-  with the switch on, and the block needs `emailIssuer` (D1062), so no passkey env is without it
+- **The API's binding to the issuer is always there** (D1231, widening D1069): `gen` writes `EMAIL_ISSUER` whenever the
+  manifest has `emailIssuer`, so a plain `deploy:env` or `deploy:all` can't drop it. Without it every removal would be
+  silent (`no_issuer_binding`), and no new Google or email wallet could open while the check decides
   (`apps/api/scripts/gen-wrangler.ts` `issuerBindingOf`; `gen-wrangler.test.ts`).
 - **A notice at issue never silences the real one** (review of PR 332, finding 2). Notices are told apart by the
   request's own time on chain, not by the epoch: a code asked for and left unused sends its notice, and the removal
@@ -5787,6 +5786,19 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   the popup's consent screen instead ("Sign in with email instead", "Try Google again"), then `login_cancelled`
   with `email_consent_declined` / `google_account_mismatch` (D264). A popup that can't store its next leg writes
   `storage_unavailable` to the slot the vault waits on, so the vault stops at once.
+- **One wallet per person, at the API** (D1231; `apps/api/src/one-wallet.ts`; built, off). The issuer's side is D1230.
+  Held: nothing is relayed for a new Google or email wallet without a certain yes (no binding, no answer in 2 s, an answer
+  outside the contract, an unreadable switch: refused). `not_sent` is said only when no try on any relayer key let a
+  transaction out; a failed write in the relayer after its send, or giving up before a second try, never counts as that.
+  The clean-up waits for the check's own answer and survives a caller that hangs up. `/v1/sessions`, an unused session
+  at `/v1/derive` and Passport Home open no new wallet, in any state. An app with email off takes an email token only as
+  the link beside a Google session token, and only while the check decides; the scope's email client, the link's nonce
+  and the contract still judge it. No `sub`, address, mark id or token in a log, an alert or an error.
+  **Personal data:** `one_wallet_unchecked` holds sign-in pseudonyms (`sub`) of people who opened a wallet unchecked, 400
+  days at most after they were handed over; the counts name apps and scopes only.
+  **Limits accepted:** a wallet or a link made straight on the contract isn't checked (the hourly job raises
+  `unmarked_wallet` for the first, once the directory has seen it); two wallets opened while the switch is off stay two;
+  a lost `wallet-result` or an unknown end keeps the person's other sign-in waiting until this one's token has ended.
 - **Google's verified email stays off chain and off the partner page** (D25, D254, D270): the ID token that goes on
   chain is always from an openid-only request; the access token for the `email` scope rides in an encrypted
   follow-up slot to the vault, and goes only to the issuer's google-match (CORS `vaultOrigin`) or google-record,

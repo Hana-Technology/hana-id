@@ -344,6 +344,10 @@ as Passport Home does). One D1 statement on every read (no cache; phase `otherAp
 the field out (log `other_apps_unavailable`), which the vault takes as no answer. Never on a partner page's read or the
 export window's: the partner page must not learn which apps share its users' wallets.
 
+`oneWallet` (D1231), only for `Origin: VAULT_ORIGIN` and only `true`: the check before a new wallet decides in this env
+(the switch is `on`; `POST /v1/login` "The check before a new wallet"), so the vault may send a Google sign-in with
+`ahead` instead of waiting for `google-match`. Absent in every other state and when the switch can't be read.
+
 `partnerLabels` (D894), only for `Origin: VAULT_ORIGIN` and only when the API's `PARTNER_LABELS` var is `"on"` (manifest
 `partnerLabels.enabled`; off in every deployed env, so the field is absent there): the partner label documents in force
 for this app now: each entry of the app's org and scope that lists this app, its newest version in force (announced
@@ -532,6 +536,9 @@ The scope is always the app's (D1). Checks after the gate and shape (`400 bad_re
    start together and `get_scope` of the app's scope starts once `get_config` names the client a shared one; they are
    judged in that order, as when one waited for the other. An early read that had already failed when the old code
    would have started it is read again then; one failing later is the answer (never slower to fail than before).
+4b. The sign-in already has a wallet in the scope (D1231): its own (`get_identity().opened`) or, as an active member,
+   its account's. Else `409 wallet_not_open`: a new wallet opens on `POST /v1/login` only, where it is checked against the
+   person's other sign-in. Not readable, or links not open on chain: `502 near_unavailable`. In every state of the switch.
 5. The app's relay quota (`429 rate_limited` + `retry-after`), counted only here.
 
 → `200 {"result": {"path", "scope_id", "expires_at_ms", "max_uses", "used"}, "nearTx", "requestId", "supportId"?}`.
@@ -582,6 +589,10 @@ Body `{sessionPublicKey: number[32], counter: integer ≥ 1, signature: number[6
 
    A counter ahead of `used + 1` is relayed (earlier ones may be in flight).
 4. `503 paused` (G) while the contract is paused (`derive_key` panics `Paused`); see the governance gate above.
+4b. A session that has never derived (`used = 0`) on a Google or email path (D1231): the path's root must have a wallet in
+   the scope (`get_identity().opened`), else `409 wallet_not_open`; not readable, or a path that doesn't parse for the
+   scope: `502 near_unavailable`. Such a session was made straight on the contract, past the check of `/v1/login`. A
+   session that has derived is not asked about, so a failed key step can be repeated; nor is a passkey's.
 5. Only with `BLS_PRECHECK = "1"`: pairing check `e(pk1, −g2) · e(g1, pk2) = 1` (`400 invalid_app_key`).
 6. The app's relay quota (`429 rate_limited` + `retry-after`), counted only here.
 
@@ -605,7 +616,10 @@ signature over counter 1 of the CKD payload), `pk1`, `pk2`, and for email login'
 never relayed, not in the nonce or the CKD payload; from any other page `400 bad_request`; an API before D759 refuses
 `"near"`, one before D1099 or with the env's Solana switch off `"solana"`, one before D1103 or with the env's Sui
 switch off `"sui"`, which is why the export window sends each only when `GET /v1/app` lists it in
-`walletChains`). Any other field: `400 bad_request`.
+`walletChains`). Two more for the check before a new wallet (D1231, below), each `true` or absent and never relayed:
+`noGoogleHere` (an email sign-in only: its person answered that they never used Google here) and `ahead` (a Google
+sign-in only: the page didn't wait for `google-match`). `POST /v1/home/login` takes neither. Any other field:
+`400 bad_request`.
 Without `linkJwt` the relayed arguments are batch B's exactly; with it, `link_jwt` and `link_immediate` are added, the
 signature must be over the **linked CKD payload** `"hana-id-ckd-link-v1:" ‖ sha256(linkJwt) ‖ u8(linkImmediate) ‖
 pk1 ‖ ":" ‖ pk2`, and the gas is 250 Tgas. `jwt` is a Google or an email token ("Email tokens" below).
@@ -630,6 +644,42 @@ refuses one anyway, nothing relayed);
 `AUTH_ORIGIN` (a key export) the export limit comes right after the nonce check: `429 rate_limited` with
 `retry-after` once 3 exports of that user path in that app were counted this hour, `503 rate_limiter_unavailable` if
 the limiter can't be reached; nothing is relayed in either case.
+
+**The check before a new wallet (D1231; `src/one-wallet.ts`; off until staff switch it on, `operations.md` "One wallet per
+person").** A person who opened a wallet with Google and comes back by email, or the other way round, must not get a second
+one. It concerns a Google or email sign-in that NEAR doesn't confirm a wallet for, and every login that carries a link (a
+passkey sign-up's backup too). Anybody else is never asked about and never waits, in any state. It runs last, beside the
+app's quota: both are waited for, and the relay starts only if both said yes. The switch (`one_wallet`, below) says how:
+
+| State | A new wallet |
+|---|---|
+| `off` | written to `one_wallet_unchecked`, then relayed; not written: refused |
+| `report` | the email issuer marks it and says what it would have refused (counted `would:<reason>`); no answer: as `off` |
+| `closing` | refused, `503 wallet_check_unavailable`; lasts about a minute while `on` copies the list |
+| `on` | relayed only on the issuer's yes |
+
+The issuer is asked over the binding `EMAIL_ISSUER` (`POST /v1/email/wallet-check`, contract in
+`packages/console-core/src/one-wallet.ts`): the sign-ins, the account they join, each token's end, a random mark id. It
+has 2 s. No binding, no answer in time or an answer outside the contract is a no. After the relay the API reports
+`has_wallet` (success, or `ckd_failed`: the session is committed) or `not_sent` (`/v1/email/wallet-result`, tried twice);
+for any other end it says nothing, and the mark keeps the person's other sign-in waiting until this one's token has ended.
+`not_sent` needs certainty: this request never reached the relay, or no try on any relayer key let a transaction out
+(`neverSent`, `relayer-pool.ts`). It is sent only after the check itself has answered, and the whole of it runs on in
+`waitUntil` when the caller has gone. Refusals, with nothing relayed, so the same body may be sent again:
+
+| Status | Code | Extra | When |
+|---|---|---|---|
+| 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` for an account made with a passkey | the other sign-in with this address has a wallet here |
+| 409 | `other_sign_in_in_use` | `method` | the other sign-in was used here a moment ago and its end isn't known |
+| 409 | `google_address_needed` | — | the issuer doesn't know this Google account's address yet |
+| 409 | `google_wallet_unknown` | — | an email sign-in where some Google wallet's address isn't known; `noGoogleHere` goes past it |
+| 409 | `link_pending` | — | the other sign-in waits to be linked |
+| 409 | `match_first` | — | `ahead` while the state isn't `on`, for an app with email on: wait for `google-match`, then send without it |
+| 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer |
+
+While the state is `on`, an app with email **off** also takes an email token as `linkJwt`, only beside a Google session
+token: the person was just told that their address has a wallet here and chose to link. An email token as `jwt`, or beside
+a passkey, is still `403 login_method_disabled`.
 
 **A passkey proof as `jwt` (D972; `src/passkey/`; piece 5 of `passkey-spec.md`, first part; built, behind a
 switch, used by no page yet).** Here, and at no other endpoint, `jwt` may be a passkey proof's text: `passkey:`
@@ -2458,12 +2508,12 @@ hold; beside each other: the client is admitted for the scope (an exit client in
 `checkClientScope`'s own-client or shared-client rule: `scope_mismatch`, `shared_login_disabled`, `unregistered_client`,
 `unknown_scope`), the session key is free (409 `session_exists`), governance (503 `paused`, `issuer_key_pending`), the
 standing (409 `link_pending`; a standing the chain didn't confirm is 502 `near_unavailable`, D522; **404 `home_no_wallet`** when
-the chain shows the identity has never opened a wallet in this scope and links are open: "no wallet for this sign-in in that
-app", D544, nothing counted or relayed, because a derive marks it `opened` for good and it could then never be linked); the session key's
+the chain doesn't show a wallet of this identity in the scope (`opened`, or an active member): "no wallet for this sign-in in that
+app", D544; since D1231 also where links aren't open, so `opened` isn't known, nothing counted or relayed, because a derive marks it `opened` for good and it could then never be linked); the session key's
 signature (401 `invalid_signature`); the app key's shape (400 `invalid_app_key`); the directory read that sorts known users
 (503 `home_directory_unavailable` with `Retry-After`, nothing counted); then every limit (429 `rate_limited`:
 3/hour per wallet (`scope`, `sha256(path)`), 10/hour and 20/UTC day per `(provider, sub)`; 429 `home_busy` with
-`Retry-After` at the env's daily ceiling (where links aren't open, an identity not otherwise known is held to 20% of it, D540), manifest `homeDerivesPerDay` (var `HOME_DERIVES_PER_DAY`), default 500, 0 turns Home derives off; a limiter or D1 failure refuses, 503
+`Retry-After` at the env's daily ceiling (a passkey is held to 20% of it, D540), manifest `homeDerivesPerDay` (var `HOME_DERIVES_PER_DAY`), default 500, 0 turns Home derives off; a limiter or D1 failure refuses, 503
 `rate_limiter_unavailable`). A request refused by any of these relays nothing and spends no limit. Then
 `create_session_and_derive` through the `home` relayer pool. Answers as `/v1/login`: `200 {result: {big_y, big_c}, session:
 {scope_id, expires_at_ms, max_uses, used: 1}, nearTx, supportId?}`; a failure as `loginFailure` (`session_exists`,
@@ -3209,12 +3259,13 @@ four methods, each one strict object in (`@hana-id/console-core` `issuer-apps.ts
 | `scopeHasEmailApp` | `{scopeId}` (`[a-z0-9]{1,64}`) | `{ok: true, hasEmailApp}`: an active, undeleted app of the scope with email on (at most 50 apps read) |
 | `isGoogleClient` | `{clientId}` (`[!-~]{1,255}`) | `{ok: true, known}`: an undeleted app set it as its own Google client (`apps.google_web_client_id`, a suspended app's too); which app is never said |
 
-`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId, signupBackupOn}`: `active`
+`IssuerApp` is `{id, name, scopeId, active, emailOn, perMinute, perDay, googleWebClientId, signupBackupOn, oneWallet?}`: `active`
 needs no suspension bit, the legacy `status` active and (by key) the key's prefix naming the scope's environment;
 `emailOn` needs `login_methods` to list `email` (false for every app before migration 0010); `signupBackupOn` (D1034)
 needs the API's `PASSKEYS` to be exactly `"on"` and `login_methods` to list `passkey` (where `POST /v1/login` would
 take a passkey sign-up). The issuer reads a missing `signupBackupOn` (an API from before it) as false, and any value
-but a boolean as a malformed answer (`503 api_unavailable`). A bad input is
+but a boolean as a malformed answer (`503 api_unavailable`). `oneWallet` (D1231) is `{on, complete}`: the check before a new
+wallet decides, and every wallet of the scope is known to it; absent before migration 0062. A bad input is
 `{ok: false, code: "bad_request"}`, a D1 error `{ok: false, code: "internal"}`; only those are logged (`event: "rpc"`,
 `method: "issuer.<name>"`, never the key, app or scope). The issuer fails the request closed on any non-`ok` answer
 (`503 api_unavailable`, below).
@@ -3992,6 +4043,12 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `sessions_floor` (0050, D1077) | `signer` TEXT PK (the contract account), `floor_ms` (≥ 0: the highest `sessions_valid_from_ms` read; only ever raised), `checked_at` (the last good read, API clock), `swept_ms` (≥ 0, default 0: the floor the sweep last finished for). One row per signer, written by the minute's cron, staff's refresh and a stale request's own read | 0050 |
 | `app_usage_days` (0054, D1132) | (`app_id` `app_…`, `period` a UTC day `YYYY-MM-DD` or month `YYYY-MM`) PK, `org_id`, `scope_id` (the app's, when written), nine counts (`sign_ins`, `wallet_opens`, `unlocks`, `sign_outs`, `new_users`, `active_users`, `identity_tokens`, `rejected`, `errors`: integers 0 to 10^12), `failures_json` (a JSON object of code → count, ≤ 2,048 characters: the 30 largest codes, the rest under `other`), `computed_at` (API clock of the run that wrote the figures), `final` 0/1; index `period`. The per-app usage roll-up's copy of the ledger (`usage/rollup.ts`, the hourly cron), for platform-made live apps of orgs whose switch is on; a day final from D + 3, a month from the 4th of the next. Triggers: a final row is never updated or replaced (`_final_kept`, `_no_replace`), `app_id`, `org_id` and `period` never change (`_keys_fixed`), a delete only of a day or month older than 25 months, or of an app deleted 30 days ago, by the database's clock (`_no_early_delete`); purged monthly by `AdminRpc.purgeUsageDays`. Read by the platform usage report ("Platform usage report" above), never by billing. Counts only: no uid, User ID, address or token | 0054 |
 | `usage_rollup_state` (0054, D1132) | `id` = 1 PK, `ok_at` (the last good roll-up run's time, or NULL), `failing_since` (the first failure since it, or NULL), `last_code` (`[a-z0-9_]`, ≤ 64: the last failure's code, lower-cased), `created_at` (the row's creation: the migration inserts it, so a stretch before any good run starts there), `updated_at`. Written by each run; the stale notice and the :15 check read it | 0054 |
+| `one_wallet` (0062, D1231) | the switch: `id` = 1 PK, `state` `off`/`report`/`closing`/`on` (starts `off`), `changed_at`, `changed_by`, `ready_at` (the first `on` since the last reset, or NULL). Can't be deleted; no row, or a failed read, opens no new wallet. Changed by `admin <env> one-wallet:*` only |
+| `one_wallet_changes` (0062) | one line per change: `at`, `action`, `from_state`, `to_state`, `scope_id`, `actor`, `reason`, `request_id`. Append only (triggers) |
+| `one_wallet_scopes` (0062) | `scope_id` PK, `at`, `how` `created` (written with the scope while the state is `on`) or `staff`: every wallet of the scope is known to the check. No row: older, so NEAR is read too |
+| `one_wallet_unchecked` (0062) | the sign-ins relayed without a check: `mark_id` PK, `scope_id`, `provider`, `sub`, `at`, `token_end_ms`, `copied_at`. Deleted if the attempt certainly sent nothing; 400 days after its copy otherwise |
+| `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new`, `refused:<reason>`, `would:<reason>`) or a scope (`unknown`). 400 days |
+| `one_wallet_import` (0062) | `id` = 1 PK, the last directory row sent (`scope_id`, `identity_key`) and its time (`pass_done_at`) |
 | `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `judge_next` (0/1: read, its judging waits for the next run's budget), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
 | `vault_consents` (H4) | `consent_id` BLOB(16) PK, `app_id` (cascade), `share_id` BLOB(16) or NULL in `'none'` mode (no foreign key: a consent whose share row is pruned reads `revoked`), `session_pk` BLOB(32), `path_hash` = sha256(path), `partner_origin`, `policy_id` BLOB(32), `label` (the policy's, ≤ 80 chars, text only), `granted_at`, `expires_at`, `revoked_at`, `revoked_by` `device`/`home`/`share`; partial UNIQUE (`session_pk`) where not revoked (one active consent per session key); indexes `path_hash`, `expires_at`, partial `revoked_at`. No `sub`, address, key or token | 0017 |
@@ -4003,7 +4060,7 @@ the API at one). Each run is one invocation with the free plan's 50 outside call
 hour's minutes (D1141; `cron-schedule.ts`) and no minute's worst case passes 40 (docs/operations.md "The API cron's
 call budget"): the issuer keys at :00, :15, :30 and :45 (`isQuarterHourRun`); the NEAR relay's billing and EVM
 sponsorship's relay check at :01, :16, :31 and :46 (`isBillingRun`); the usage ledger's partitions and copies at :01
-(`isUsageRun`); the owner pool's allowance and the relay funds at :05 (`isSafetyRun`); "the same hourly run" below is
+(`isUsageRun`); the one-wallet job at :31 (`isOneWalletRun`); the owner pool's allowance and the relay funds at :05 (`isSafetyRun`); "the same hourly run" below is
 minute 10 (`isHourlyRun`); the late outcomes every minute but the issuer and billing ones (`isLateOutcomesRun`). None
 runs more often than before; they all need the one-minute trigger (a run from any other schedule logs
 `cron_trigger_unexpected`, error). A call the platform refuses (`fetch()` itself throws "Too many subrequests": the
@@ -4024,6 +4081,11 @@ billed without its block's time. One `api_cron_budget` line a run gives each job
 share, use and refusals and the jobs that left work (operations.md "The API cron's call budget"). Requests never pass
 a budget. Independent jobs (one failing doesn't skip the others):
 
+- **The one-wallet job, at :31** (`one-wallet-job.ts`, D1231). Unless the switch is `off`, sends the wallet directory's
+  active Google and email sign-ins to the email issuer (`/v1/email/wallet-import`), oldest first, at most 5 calls of 200, the
+  place kept in `one_wallet_import`; after the first pass only what is new, and a waiting link once it has started. Counts
+  the attempts with no known end (`unknown`), raises `one_wallet` security events (`operations.md` "One wallet per
+  person"), and drops counts and handed-over list entries after 400 days. It logs `one_wallet_import`.
 - **The owner's "end every session" time, every minute** (`vault/floor.ts` `refreshSessionsFloor`, D1077). Reads
   `get_config().sessions_valid_from_ms` from every RPC endpoint of the env (`NEAR_RPC` and its fallbacks) on its own,
   in parallel (8 s each), and keeps the highest good read: an answer of the right shape (a non-negative integer),
@@ -4394,7 +4456,7 @@ one, `method`, `code`: a claimed relay moving to the next key, D455), `jwks_sync
 `connection` or `pg_<SQLSTATE>`, `attempt`), `usage_write_rejected` (`code` `invalid_event` with `problems`, or
 `pg_22023`), `usage_uid_unavailable` (`code` `missing_key` / `bad_key` / `bad_path`), `usage_org_unavailable`,
 `identity_usage_sync` (`synced`) / `identity_usage_sync_failed`, `usage_partitions_failed` (`code`), the usage roll-up's (D1132) `usage_rollup` (`rollup`: `{apps, slices, rows, written, finalized}`), `usage_rollup_failed` (`code`: `connection`, `pg_<SQLSTATE>`, `d1_unavailable`, `bad_row`, `state_unwritten`, `stale_unwritten`), `usage_rollup_check` (warn, `code` `d1_unavailable`) and `usage_rollup_stale` (warn, `code`, `hours`), `owner_token_release_failed`, `gas_override_ignored`, `auto_approve_policy_invalid`
-(`problems`), the identity token's (I) `identity_unavailable` (`code`: `no_identity_config`, `bad_public_keys`,
+(`problems`), the check before a new wallet's (D1231) `wallet_check_failed` (error, `code` `no_issuer_binding` / `issuer_<status>` / `bad_answer` / `issuer_unreachable` / `timeout`), `wallet_result_failed` (warn), `wallet_check_cleanup_failed` (error), `one_wallet_count_failed` (warn), `one_wallet_import`, `one_wallet_alert` (warn, `code` the reason) and `one_wallet_job` (error), none with a sign-in or a mark id, and `walletCheck` on `/v1/login` lines (`open`, `listed` or the reason it was refused), the identity token's (I) `identity_unavailable` (`code`: `no_identity_config`, `bad_public_keys`,
 `active_kid_not_published`, `no_sub_key`, `bad_sub_key`), `identity_signer_unavailable` / `identity_sign_failed`
 (`code`: `no_signing_key_for_active_kid`, `signing_key_unusable`, `self_verify_failed`, `unknown_signer_kind`, `signer_kind_missing` (a KMS key ARN without `IDENTITY_SIGNER`), and for
 the KMS signer `no_kms_key_arn`, `no_aws_credentials`, `kms_bad_key_arn`, `kms_bad_credentials_format`, `kms_timeout`,

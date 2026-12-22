@@ -123,3 +123,14 @@ export function ChainOwnerGate({ chain, org, scopeId, cant, doIt, journear }: { 
     </Why>
   );
 }
+
+/**
+ * What an owner reads before the last Google sign-in goes, from the server's `googleRemovalWarning` alone: one sentence,
+ * or null for none (and for an older server, which doesn't say).
+ */
+export const googleRemovalText = (warning: unknown): string | null =>
+  warning === 'stops_all_sign_in'
+    ? 'This stops all sign-in, email too.'
+    : warning === 'locks_out_google_users'
+      ? 'People who use Google to sign in will be locked out. Turning it back on can take 24 hours.'
+      : null;

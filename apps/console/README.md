@@ -127,7 +127,10 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   re-reads once when the next waiting on-chain change unlocks ("Ready: any owner can click Execute"), so its
   **Execute** appears without a reload (D713). Its header says what a change does in plain words: it waits a set
   period, any on-chain owner can cancel it meanwhile, then any owner clicks **Execute**; "at once" changes take effect
-  straight away.
+  straight away. Before the last Google sign-in goes (its one Google client removed, or shared login turned off), the
+  confirm step and the review page show the server's one warning (`googleRemovalWarning`, docs/api.md): "This stops all
+  sign-in, email too." or "People who use Google to sign in will be locked out. Turning it back on can take 24 hours.".
+  It never blocks; without the field nothing extra shows. Its long buttons take a second line on a phone (`.btn-wrap`).
 - **An email-only app** (`settings.loginMethods` is `email`; `isEmailOnly`, `pages/Apps.tsx`; D1228): its pages say
   nothing about Google for its users. The Overview says "How users sign in: Email only" in place of the Google client,
   **Login & sessions** has no Google web client, and the Wallet settings page (its answer's `emailOnly`: the contract

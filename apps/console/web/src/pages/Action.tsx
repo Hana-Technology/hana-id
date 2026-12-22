@@ -11,6 +11,7 @@ import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
 import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHeader, Panel, WriteNote } from '../ui.tsx';
 import { identityEmailLabel } from './app/Sessions.tsx';
+import { googleRemovalText } from './app/ChainOwner.tsx';
 import { ConsentPreview } from './Consent.tsx';
 import { type DiffLine, DiffList, afterEmail, AccountLines } from '../labels/Diff.tsx';
 import { useIds } from '../route-ids.tsx';
@@ -274,6 +275,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
           )}
           {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}</Callout>}
           {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.</Callout>}
+          {googleRemovalText(d.googleRemovalWarning) && <Callout tone="warn">{googleRemovalText(d.googleRemovalWarning)}</Callout>}
         </>
       );
     case 'member.invite':

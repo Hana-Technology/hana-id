@@ -51,18 +51,18 @@ const request = (chainId: number, extra: Record<string, unknown>, over: Record<s
 const INTENT_ABI = parseAbi([
   'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
 ]);
-/** The SDK's own S → Base USDC swap (core's built fixture), remade for ME: 10 S (about $1.50 at S's ceiling). */
-/** The demo's book with S's price live (at its ceiling): an S swap is refused while S is on the fixed table. */
-const S_LIVE_PRICES = (() => {
+/** The demo's book with every price live (at its ceiling): a Sonic swap is refused while either side's is fixed. */
+const LIVE_PRICES = (() => {
   const b = fixedMainnetDemoPrices();
-  return { atMs: T0, assets: { ...b.assets, S: { usdMicros: b.assets.S.usdMicros, source: 'live' } } };
+  return { atMs: T0, assets: Object.fromEntries(Object.entries(b.assets).map(([k, v]) => [k, { usdMicros: v.usdMicros, source: 'live' }])) };
 })();
-const SONIC_ON_S_LIVE = { ...SONIC_ON, demoPrices: S_LIVE_PRICES } as const;
+const SONIC_ON_LIVE = { ...SONIC_ON, demoPrices: LIVE_PRICES } as const;
+/** The SDK's own S → Base USDC swap (core's built fixture), remade for ME: 10 S (about $1.50 at S's ceiling), at least 1.50 USDC out. */
 const sonicSwap = (): Record<string, string> => {
   const built = (BUILT as unknown as { swaps: { name: string; tx: { data: Hex } }[] }).swaps.find((x) => x.name === 'Sonic S → Base USDC')!;
   const intent = decodeFunctionData({ abi: INTENT_ABI, data: built.tx.data }).args[0];
   const amount = 10n * 10n ** 18n;
-  const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
+  const data = encodeFunctionData({ abi: INTENT_ABI, functionName: 'createIntent', args: [{ ...intent, creator: sodaxSonicRouterWallet(ME) as Hex, inputAmount: amount, minOutputAmount: 1_500_000n, srcAddress: ME.toLowerCase() as Hex, dstAddress: ME.toLowerCase() as Hex }] });
   return { to: INTENTS, value: `0x${amount.toString(16)}`, data, gas: '0x493e0' };
 };
 
@@ -139,7 +139,7 @@ describe('Sonic in the window: only with the vault’s switch and the build’s 
   it('a swap through the intents contract under the switch, in a build whose block names 146: the demo’s banner, and the mainnet source asked for 146', async () => {
     const mainnet = scripted({ kind: 'reverted', baseBlock: 1000n, why: 'insufficient_funds' });
     start(WITH_SONIC, { mainnet });
-    send(request(146, SONIC_ON_S_LIVE, sonicSwap()));
+    send(request(146, SONIC_ON_LIVE, sonicSwap()));
     expect(pageText()).toContain('Real money, test system');
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
@@ -244,7 +244,7 @@ describe('the demo’s amber line when a run can’t be done (M1, answer A), App
 
   it('on Sonic too, under the switch', async () => {
     start(WITH_SONIC, { mainnet: scripted({ kind: 'unavailable', why: 'network' }) });
-    send(request(146, SONIC_ON_S_LIVE, sonicSwap()));
+    send(request(146, SONIC_ON_LIVE, sonicSwap()));
     await vi.advanceTimersByTimeAsync(0);
     expect(slotText()).toContain(AMBER);
     arm();

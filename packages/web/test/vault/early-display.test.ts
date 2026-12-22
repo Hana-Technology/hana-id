@@ -428,11 +428,15 @@ describe('never retried (D985): the opt-in’s answer (`hana_unconfirmedAddresse
     expect(await ask(t2)).toEqual({ enabled: false });
   });
 
-  it('a failed re-read before the send counts as off: nothing sent', async () => {
+  it.each([
+    ['503', () => new Response('{}', { status: 503 })],
+    // The app lost its Google client while the page was open: the sign-in under way keeps the answer it started from.
+    ['409 no_google_client', () => apiError(409, 'no_google_client')],
+  ])('a failed re-read (%s) before the send counts as off: nothing sent', async (_, answer) => {
     const { b } = world({ app: BOTH });
     const { t } = await tab(b, { ask: true });
     t.browser.timers.advance(10_001);
-    t.browser.backend.overrides.set('/v1/app', () => new Response('{}', { status: 503 }));
+    t.browser.backend.overrides.set('/v1/app', answer);
     const { pending } = await startLogin(t);
     await pending;
     expect(pageEvents(t)).toEqual([]);

@@ -875,6 +875,20 @@ describe('/export', () => {
     expect(page.errorCode).toBe('config_mismatch');
   });
 
+  it('an app with no Google client (409 no_google_client): says so, not that Journear isn’t reachable', async () => {
+    const win = new FakeWindow('/export');
+    const vault = remoteWindow();
+    win.opener = asWindow(vault);
+    const getApp = vi.fn(async () => {
+      throw new ApiError(409, 'no_google_client', 'refused', null, null);
+    });
+    const page = startExportPage({ win, env: ENV, api: { getApp } as unknown as AuthApi, near: {} as NearReader });
+    win.message({ v: 1, t: 'hana:export-context', pk: PK, appName: 'A', parentOrigin: PARTNER, scopeId: SCOPE, signer: ENV.signer, keyIndex: 0, chain: 'evm', address: addressFor('evm') }, ENV.vaultOrigin, vault);
+    await vi.waitFor(() => expect(page.state).toBe('error'));
+    expect(page.errorCode).toBe('no_google_client');
+    expect(pageText()).toContain('This app has no Google sign-in set up yet.');
+  });
+
   it('refuses (config_mismatch) a Sui export in a build with the Sui switch off', async () => {
     const win = new FakeWindow('/export');
     const vault = remoteWindow();

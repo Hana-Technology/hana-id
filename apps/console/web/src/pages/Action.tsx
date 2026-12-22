@@ -3,6 +3,7 @@
 // a "Confirm with Google" button while it is pending, and its outcome after the callback sends the browser back here.
 // The confirmation is a Google sign-in whose nonce commits to this one action, so it can't be used for anything else.
 import type { MeAnswer } from '@hana-id/console-core';
+import { STOPS_ALL_SIGN_IN } from '@hana-id/console-core/google-left';
 import { Link } from 'react-router';
 import { confirmWithGoogle, apiPath } from '../api.ts';
 import { relative, sessionSpan, useApi, useNow, useWrite, when } from '../lib.tsx';
@@ -49,6 +50,13 @@ const GUARDED = new Set(['origin.add', 'policy.set', 'raw_sign.on']);
 
 type O = { origin: string; display: string; idn: boolean; frameOnly?: boolean };
 const str = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v));
+
+/** Shown unless the server said Google sign-in is left (an action it built without saying counts as not known). */
+const StopsAllSignIn = () => (
+  <p>
+    <strong>{STOPS_ALL_SIGN_IN}</strong>
+  </p>
+);
 
 function OwnerChange({ change }: { change: Record<string, unknown> }) {
   if (change.kind === 'AddClient' && change.provider === 'email') return <p>Add Journear’s email client <span className="mono">{str(change.aud)}</span> to these wallet settings: users of the apps sharing them can then sign in with email.</p>;
@@ -272,8 +280,8 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
               <OwnerChange change={d.change as Record<string, unknown>} />
             </>
           )}
-          {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}</Callout>}
-          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.</Callout>}
+          {d.method === 'remove_client' && <Callout tone="warn">{d.provider === 'email' ? 'Remove Journear’s email client from these wallet settings, at once: users of the apps sharing them stop being able to sign in with email.' : `Remove the Google client ${str(d.aud)} from these wallet settings, at once.`}{d.provider !== 'email' && d.googleLeft !== true && <StopsAllSignIn />}</Callout>}
+          {d.method === 'disable_shared_login' && <Callout tone="warn">Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.{d.googleLeft !== true && <StopsAllSignIn />}</Callout>}
         </>
       );
     case 'member.invite':

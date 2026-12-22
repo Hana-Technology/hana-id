@@ -56,8 +56,8 @@ export interface AppConfig {
   share?: unknown;
   /**
    * Email login: the sign-in methods the app offers and its scope can serve, in the order google, email, passkey. Older
-   * APIs omit it (Google only). An app with email but no Google (`google: null`) is refused by isAppConfig until the
-   * vault supports it. `passkey` only where the API's `PASSKEYS` switch is on, the app lists it and its scope's
+   * APIs omit it (Google only). Google is always among them: without it the API answers `409 no_google_client`
+   * whatever else is on, and isAppConfig refuses an older API's `google: null`. `passkey` only where the API's `PASSKEYS` switch is on, the app lists it and its scope's
    * passkey client (`passkey:<scopeId>`) is in force; nothing in the pages offers it yet, so a vault reads it and
    * passes nothing about it on.
    */

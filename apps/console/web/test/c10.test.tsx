@@ -527,6 +527,57 @@ describe('the scope page', () => {
     expect(reads).toBe(2);
   });
 
+  const STOPS_ALL = 'This stops all sign-in, email too.';
+  const A = { provider: 'google', aud: '111-a.apps.googleusercontent.com' };
+  const B = { provider: 'google', aud: '222-b.apps.googleusercontent.com' };
+  const EMAIL = { provider: 'email', aud: 'email:s1' };
+  const settings = async (allowShared: boolean, clients: { provider: string; aud: string }[]) => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: org() };
+    routes['/api/orgs/org_a/scopes/s1'] = { body: { ...SCOPE, scope: { ...SCOPE.scope, allowShared, clients } } };
+    at('/orgs/org_a/scopes/s1');
+    await screen.findByRole('heading', { name: 'Changes waiting to take effect' });
+  };
+  const removeOf = (aud: string) => within(screen.getByText(aud).closest('li')!).getByRole('button', { name: 'Remove' });
+
+  it('warns before the click that takes the last Google sign-in away, and still lets it through', async () => {
+    routes['/api/orgs/org_a/actions'] = { body: { id: 'act_888888888888', kind: 'owner_action', decoded: {}, expiresAt: Date.now() + 300_000 } };
+    // Shared login off with only the email client left.
+    await settings(true, [EMAIL]);
+    expect(screen.queryByText(STOPS_ALL)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Turn shared login off' }));
+    expect(screen.getByText(STOPS_ALL)).toBeTruthy();
+    expect(calls.filter((c) => c.url.includes('/actions'))).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn it off at once (confirm with Google)' }));
+    await waitFor(() => expect(bodyOf('/api/orgs/org_a/actions')).toMatchObject({ params: { scopeId: 's1', method: 'disable_shared_login' } }));
+    cleanup();
+    // The only Google client removed while shared login is off.
+    await settings(false, [A, EMAIL]);
+    fireEvent.click(removeOf(A.aud));
+    expect(screen.getByText(STOPS_ALL)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove at once (confirm with Google)' })).toHaveProperty('disabled', false);
+  });
+
+  it('does not warn while Google sign-in is left, or when the email client is removed', async () => {
+    const quiet = () => {
+      expect(screen.getByRole('button', { name: /at once \(confirm with Google\)$/u })).toBeTruthy();
+      expect(screen.queryByText(STOPS_ALL)).toBeNull();
+      cleanup();
+    };
+    await settings(true, [A, EMAIL]);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn shared login off' }));
+    quiet();
+    await settings(true, [A, EMAIL]);
+    fireEvent.click(removeOf(A.aud));
+    quiet();
+    await settings(false, [A, B, EMAIL]);
+    fireEvent.click(removeOf(A.aud));
+    quiet();
+    await settings(false, [A, EMAIL]);
+    fireEvent.click(removeOf(EMAIL.aud));
+    quiet();
+  });
+
   // D955: one name for the page, one plain word for a scope; the ID a labelled value; no "scope", "timelock",
   // "contract" or "nonce" in anything a partner reads here.
   const JARGON = /\bscopes?\b|timelock|contract|nonce|SetOwners|relayed/iu;
@@ -738,6 +789,29 @@ describe('D955: the wallet settings page by one name, from every page that links
     routes[`/api/actions/${id}`] = { body: { id, kind: 'owner_action', status: 'pending', decoded, expiresAt: Date.now() + 60_000 } };
     return at(`/actions/${id}`);
   };
+  it('the review page warns when no Google sign-in is left, or when the action doesn’t say; not when one is', async () => {
+    const STOPS_ALL = 'This stops all sign-in, email too.';
+    const off = { scopeId: 's1', actionNonce: 3, method: 'disable_shared_login', immediate: true };
+    const remove = { scopeId: 's1', actionNonce: 3, method: 'remove_client', provider: 'google', aud: '111-a.apps.googleusercontent.com', immediate: true };
+    const cases: [Record<string, unknown>, boolean][] = [
+      [{ ...off, googleLeft: false }, true],
+      [{ ...remove, googleLeft: false }, true],
+      [off, true],
+      [remove, true],
+      [{ ...off, googleLeft: true }, false],
+      [{ ...remove, googleLeft: true }, false],
+      [{ ...remove, provider: 'email', aud: 'email:s1', googleLeft: true }, false],
+      [{ ...remove, provider: 'email', aud: 'email:s1' }, false],
+      [{ scopeId: 's1', actionNonce: 3, method: 'propose_change', change: { kind: 'SetAllowShared' } }, false],
+    ];
+    for (const [i, [decoded, warned]] of cases.entries()) {
+      ownerAction(`act_ssssssssssss${i + 1}`, decoded);
+      // A warning, not a block: the confirm button is there either way.
+      expect(await screen.findByRole('button', { name: 'Confirm with Google' })).toHaveProperty('disabled', false);
+      expect(screen.queryByText(STOPS_ALL) !== null, JSON.stringify(decoded)).toBe(warned);
+      cleanup();
+    }
+  });
   const ACTION_JARGON = /\bscopes?\b|timelock|contract|nonce|relay|method/iu;
 
   it('the review page of a wallet settings change: its title, the ID as a labelled value, what it does and when, in plain words', async () => {
@@ -759,7 +833,7 @@ describe('D955: the wallet settings page by one name, from every page that links
     expect(screen.getByText('At once, when you confirm.')).toBeTruthy();
     cleanup();
     ownerAction('act_777777777777', { scopeId: 's1', actionNonce: 3, method: 'disable_shared_login', immediate: true });
-    expect(await screen.findByText('Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.')).toBeTruthy();
+    expect(await screen.findByText(/^Turn shared login off, at once: users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more\./u)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Back to wallet settings/u }).getAttribute('href')).toBe('/orgs/org_a/scopes/s1');
     expect(document.querySelector('main')!.textContent).not.toMatch(ACTION_JARGON);
   });

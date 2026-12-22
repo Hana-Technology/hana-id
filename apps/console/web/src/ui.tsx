@@ -439,7 +439,7 @@ export function Snippet({ code, label }: { code: string; label: string }) {
  * The confirm button takes the focus; Escape or "Keep" goes back. The second button is the danger one, unless the
  * action undoes nothing (`tone="primary"`, a rotation).
  */
-export function ConfirmButton({ label, confirm, detail, busy, onConfirm, tone = 'danger' }: { label: string; confirm: string; detail?: string; busy?: boolean; onConfirm: () => void; tone?: 'danger' | 'primary' }) {
+export function ConfirmButton({ label, confirm, detail, busy, onConfirm, tone = 'danger' }: { label: string; confirm: string; detail?: ReactNode; busy?: boolean; onConfirm: () => void; tone?: 'danger' | 'primary' }) {
   const [asking, setAsking] = useState(false);
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => {

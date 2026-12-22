@@ -383,7 +383,7 @@ describe('GET /v1/app: the sign-in methods', () => {
     expect(off).not.toHaveProperty('email');
   });
 
-  it('email on but no email client on chain: Google only; nothing available: no_login_method', async () => {
+  it('email on but no email client on chain: Google only; nothing available: no_google_client', async () => {
     const app = await seedApp();
     const aud = newAud();
     chain({ [aud]: app.scope });
@@ -391,12 +391,48 @@ describe('GET /v1/app: the sign-in methods', () => {
     expect((await body(await get(app))).loginMethods).toEqual(['google']);
     await setLoginMethods(app.id, 'email');
     const none = await get(app);
-    expect([none.status, (await body(none)).code]).toEqual([409, 'no_login_method']);
+    expect([none.status, (await body(none)).code]).toEqual([409, 'no_google_client']);
   });
 
-  it('email only, with its client: google null', async () => {
+  const NEEDS_GOOGLE = 'This app needs a Google client, even if users only see email.';
+
+  it('email only, with its client: 409 no_google_client, with the developer’s sentence', async () => {
     const { app } = await setup('email');
-    expect(await body(await get(app))).toMatchObject({ google: null, loginMethods: ['email'], email: { aud: emailAud(app.scope) } });
+    const res = await get(app);
+    expect(res.status).toBe(409);
+    expect(await body(res)).toMatchObject({ code: 'no_google_client', error: NEEDS_GOOGLE });
+  });
+
+  it('Google and email on, then Google goes (last client removed, shared login off, or the app’s own client gone): 409 no_google_client, never email alone', async () => {
+    const { app, aud, near } = await setup();
+    expect((await get(app)).status).toBe(200);
+    const email = ['email', emailAud(app.scope)];
+    const scope = (clients: unknown[], allow_shared: boolean) => {
+      clearViewCaches();
+      near.views.get_scope = (a) => ({ id: a.scope_id, owners: [], clients, pending: [], action_nonce: 0, allow_shared });
+    };
+    const refused = async () => {
+      const res = await get(app);
+      const b = await body(res);
+      expect([res.status, b.code, b.error]).toEqual([409, 'no_google_client', NEEDS_GOOGLE]);
+      expect(b).not.toHaveProperty('google');
+    };
+    scope([email], false);
+    await refused();
+    // Shared login still on, but Journear has no shared client in force.
+    scope([email], true);
+    await refused();
+    // The app names its own client and that one is gone: another client of the scope is never used instead.
+    await env.DB.prepare('UPDATE apps SET google_web_client_id = ?1 WHERE id = ?2').bind(newAud(), app.id).run();
+    scope([['google', aud], email], false);
+    await refused();
+    // A NEAR read that fails says so, and is never taken for a missing client.
+    clearViewCaches();
+    near.views.get_scope = () => {
+      throw new Error('scope view down');
+    };
+    const down = await get(app);
+    expect([down.status, (await body(down)).code]).toEqual([502, 'near_unavailable']);
   });
 
   it('D1 refuses an unknown method', async () => {

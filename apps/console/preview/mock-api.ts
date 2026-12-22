@@ -66,7 +66,7 @@ function demoAction(id: string, now: number): ActionRecord | undefined {
     case 'act_demoinvitation':
       return { id, kind: 'member.invite', status: 'pending', decoded: { email: 'noor.haddad@examplelabs.example', role: 'owner', ownerWait: true }, expiresAt };
     case 'act_demoowneraction':
-      return { id, kind: 'owner_action', status: 'pending', decoded: { scopeId: 'slumenlive', actionNonce: 6, method: 'remove_client', provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com', immediate: true }, expiresAt };
+      return { id, kind: 'owner_action', status: 'pending', decoded: { scopeId: 'slumenlive', actionNonce: 6, method: 'remove_client', provider: 'google', aud: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com', immediate: true, googleLeft: true }, expiresAt };
     case 'act_demoaddoriginok':
       return { id, kind: 'origin.add', status: 'ok', decoded: originDecoded, expiresAt: now - 60_000, outcome: { status: 'ok', version: 8, changeId: 'gc_Ch4kq81Ns' } };
     case 'act_demoremoveerror':

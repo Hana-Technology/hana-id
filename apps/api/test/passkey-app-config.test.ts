@@ -122,19 +122,20 @@ describe('GET /v1/app: a passkey among the sign-in methods (P5-a)', () => {
     expect([gone.status, (await body(gone)).code]).toEqual([409, 'no_google_client']);
   });
 
-  it('with email on and Google unavailable: email alone, as without the passkey (google null); nothing at all: no_login_method', async () => {
+  it('with email on and Google unavailable: 409 no_google_client, with or without the passkey or the email client', async () => {
     const a = await seedApp();
     withEmail(withPasskeyClient(chain({})), [a.scope]);
     await setLoginMethods(a.id, 'google,email');
-    const without = await body(await get(a, { passkeys: true }));
-    expect(without).toMatchObject({ google: null, loginMethods: ['email'] });
+    const without = await get(a, { passkeys: true });
+    const refusal = await body(without);
+    expect([without.status, refusal.code]).toEqual([409, 'no_google_client']);
     await setLoginMethods(a.id, 'google,email,passkey');
-    expect(stable(await body(await get(a, { passkeys: true })))).toEqual(stable(without));
+    expect(stable(await body(await get(a, { passkeys: true })))).toEqual(stable(refusal));
     // No email client either: nothing to offer, with or without the passkey.
     const b = await seedApp();
     withPasskeyClient(chain({}));
     await setLoginMethods(b.id, 'google,email,passkey');
     const none = await get(b, { passkeys: true });
-    expect([none.status, (await body(none)).code]).toEqual([409, 'no_login_method']);
+    expect([none.status, (await body(none)).code]).toEqual([409, 'no_google_client']);
   });
 });

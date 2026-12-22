@@ -157,8 +157,25 @@ describe('the scope’s email client as an owner action (D447)', () => {
     const { m, app } = await ownerWithApp({ clients: [['google', 'c.apps.googleusercontent.com']] });
     await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['google', 'c.apps.googleusercontent.com'], ['email', emailAud(app.scope)]] });
     const a = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'remove_client', aud: emailAud(app.scope) });
-    expect(a.decoded).toMatchObject({ method: 'remove_client', provider: 'email', aud: emailAud(app.scope), immediate: true });
+    expect(a.decoded).toMatchObject({ method: 'remove_client', provider: 'email', aud: emailAud(app.scope), immediate: true, googleLeft: true });
     await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]], allow_shared: false });
     expect((await postAs(m, `/api/orgs/${m.org}/actions`, { kind: 'owner_action', params: { scopeId: app.scope, method: 'remove_client', aud: emailAud(app.scope) } })).status).toBe(409);
+  });
+
+  it('an at-once change says whether Google sign-in is left, from the chain as read; taking it away is never refused', async () => {
+    const GOOGLE = 'c.apps.googleusercontent.com';
+    const { m, app } = await ownerWithApp({ clients: [['google', GOOGLE]] });
+    const email: [string, string] = ['email', emailAud(app.scope)];
+    const left = async (clients: [string, string][], allow_shared: boolean, params: Record<string, unknown>) => {
+      await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients, allow_shared });
+      return (await createAction(m, 'owner_action', { scopeId: app.scope, ...params })).decoded.googleLeft;
+    };
+    const off = { method: 'disable_shared_login' };
+    const remove = { method: 'remove_client', aud: GOOGLE };
+    expect(await left([email], true, off)).toBe(false);
+    expect(await left([['google', GOOGLE], email], true, off)).toBe(true);
+    expect(await left([['google', GOOGLE], email], false, remove)).toBe(false);
+    expect(await left([['google', GOOGLE], email], true, remove)).toBe(true);
+    expect(await left([['google', GOOGLE], ['google', 'd.apps.googleusercontent.com'], email], false, remove)).toBe(true);
   });
 });

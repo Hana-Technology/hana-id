@@ -262,11 +262,15 @@ describe('login (vault side)', () => {
     });
   });
 
-  it('409 no_google_client gives no_google_client', async () => {
+  it('409 no_google_client gives no_google_client, whichever method the page asked for, email included', async () => {
     const browser = new Browser();
     browser.backend.overrides.set('/v1/app', () => apiError(409, 'no_google_client'));
     const t = await tab(browser);
     expect((await t.request('hana_login')).error?.code).toBe('no_google_client');
+    for (const method of ['google', 'email']) {
+      expect((await t.request('hana_login', { method })).error).toMatchObject({ code: 'no_google_client', message: 'This app has no usable Google client' });
+    }
+    expect(browser.backend.count('/v1/login')).toBe(0);
   });
 
   describe('the relayed token', () => {

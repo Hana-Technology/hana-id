@@ -136,7 +136,7 @@ email keys (`EMAIL_ISS`, `EMAIL_PUBLIC_KEYS`) and the on-chain signer policy, an
 `login_methods` lists `email` (`403 login_method_disabled`; `docs/api.md` "Email tokens"). `google` is `own` with the scope's first Google client (or the app's `google_web_client_id`, set
 with `admin app:settings --google-web-client`; `409 no_google_client` if it is no longer one of the scope's
 clients), else `shared` with the first shared client
-in force when the scope has `allow_shared`, else `409 no_google_client` (`409 scope_not_registered` when the scope is
+in force when the scope has `allow_shared`, else `409 no_google_client`, whatever else the app has on, email included (`409 scope_not_registered` when the scope is
 not on chain, `502 near_unavailable` when the registry can't be read).
 
 Relay errors: `422 contract_rejected` (contract panic text in `error`), `502 near_rejected` (the node refused the tx

@@ -126,7 +126,9 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   re-reads once when the next waiting on-chain change unlocks ("Ready: any owner can click Execute"), so its
   **Execute** appears without a reload (D713). Its header says what a change does in plain words: it waits a set
   period, any on-chain owner can cancel it meanwhile, then any owner clicks **Execute**; "at once" changes take effect
-  straight away.
+  straight away. Removing a Google client or turning shared login off warns "This stops all sign-in, email too.", here
+  before the click and again on the action page, when no Google client and no shared login would be left
+  (`googleLeft`, `packages/console-core/src/google-left.ts`), or when the action doesn't say. It never blocks.
 - **Audit**: each row keeps its action code under the title; its details read as words (times as dates, a null field
   as "none", yes or no, lists and objects as plain text, a value holding a separator quoted, keys in words), with no
   key hidden (D703 as amended by D704). The titles and the details' words are `@hana-id/console-core/audit-words`,

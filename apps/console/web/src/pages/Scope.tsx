@@ -5,6 +5,7 @@
 // origins, and the pasted token is accepted only after the warning that it becomes public on chain. A pending change is
 // judged on the server's clock, and the page re-reads once when the next one unlocks (D701, D713). Partners read it as
 // the "wallet settings page" (D955): no "scope", "contract" or "timelock" in what it says; the ID is a labelled value.
+import { type GoogleRemoval, STOPS_ALL_SIGN_IN, googleLeft } from '@hana-id/console-core/google-left';
 import { useMemo, useState } from 'react';
 import { postJson, apiPath, withQuery } from '../api.ts';
 import { relative, useApi, useNow, useOrg, useStepUp, useWrite, when } from '../lib.tsx';
@@ -134,6 +135,15 @@ export function ScopePage() {
   const owner = ctx?.role === 'owner' && !ctx.frozen;
   const can = owner && youAreOnChainOwner;
   const act = (params: Record<string, unknown>) => void step.start('owner_action', { scopeId: s.id, ...params });
+  /** A removal's own line, and the warning when it takes the last Google sign-in away (it stays possible: a defence). */
+  const detail = (text: string, change: GoogleRemoval) =>
+    (change.method === 'remove_client' && change.provider !== 'google') || googleLeft(s, change) ? (
+      text
+    ) : (
+      <>
+        {text} <strong>{STOPS_ALL_SIGN_IN}</strong>
+      </>
+    );
   const now = Date.now() + offset;
   const limit = tooManyOwners(s.owners, drift.missingOnChain.length);
   const limitToSet = tooManyToSet(s.owners, drift.missingOnChain.length);
@@ -184,13 +194,13 @@ export function ScopePage() {
             {s.clients.map((c) => (
               <li key={`${c.provider}:${c.aud}`} className="row-between">
                 <span className="mono small">{c.aud}</span>
-                {can && <ConfirmButton label="Remove" confirm="Remove at once (confirm with Google)" detail="Users of this client can’t sign in any more." busy={step.busy} onConfirm={() => act({ method: 'remove_client', aud: c.aud })} />}
+                {can && <ConfirmButton label="Remove" confirm="Remove at once (confirm with Google)" detail={detail('Users of this client can’t sign in any more.', { method: 'remove_client', provider: c.provider, aud: c.aud })} busy={step.busy} onConfirm={() => act({ method: 'remove_client', aud: c.aud })} />}
               </li>
             ))}
             {s.clients.length === 0 && <li className="muted">None of its own.</li>}
           </ul>
           <p>Shared login (Journear’s shared Google clients): {s.allowShared ? 'on' : 'off'}</p>
-          {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail="Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more." busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
+          {can && s.allowShared && s.clients.length > 0 && <ConfirmButton label="Turn shared login off" confirm="Turn it off at once (confirm with Google)" detail={detail('Users can’t sign in through Journear’s shared clients to the apps sharing these wallet settings any more.', { method: 'disable_shared_login' })} busy={step.busy} onConfirm={() => act({ method: 'disable_shared_login' })} />}
           {can && s.allowShared && s.clients.length === 0 && <Why>Shared login can’t be turned off while there is no Google client of your own: users would have no way to sign in.</Why>}
           {can && !s.allowShared && (
             <button type="button" className="jp-btn jp-btn-secondary" disabled={step.busy} onClick={() => act({ method: 'propose_change', change: { kind: 'SetAllowShared' } })}>

@@ -169,8 +169,8 @@ describe('GET /v1/app (batch B)', () => {
     clearViewCaches();
     await env.DB.prepare("UPDATE apps SET login_methods = 'email' WHERE id = ?1").bind(app.id).run();
     const email = await get(appHeaders(app));
-    expect(email.status).toBe(200);
-    expect(await body(email)).toMatchObject({ google: null, loginMethods: ['email'], email: { aud: `email:${app.scope}` } });
+    // An app without Google in its row never needs `get_config`: its failure isn't the answer.
+    expect([email.status, (await body(email)).code]).toEqual([409, 'no_google_client']);
   });
 
   it('a shared get_config read that never settles is dropped after CONFIG_READ_STALE_MS: the next read still answers', async () => {

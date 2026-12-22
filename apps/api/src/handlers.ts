@@ -378,12 +378,11 @@ export async function appQuota(env: Env, ctx: Ctx, app: App): Promise<Response |
  *
  * Email login (docs/email-login-spec.md "API changes"): `loginMethods` is what the app's D1 `login_methods` enables
  * and the scope's on-chain clients can serve, in the order google, email; `email: {aud}` (the scope's email client)
- * when email is among them. A Google-only app (every app until build plan batch 8) answers exactly as before, with
- * `loginMethods: ['google']` added, and its 409 `no_google_client`; an app with email on answers 409
- * `no_login_method` when neither method is available, and `google: null` when only email is. `passkey` comes last,
- * and only with this env's `PASSKEYS` on, `passkey` in the app's `login_methods` (migration 0048), the scope's
- * `("passkey", "passkey:<scope_id>")` client in force and Google available (passkey-spec.md piece 6, P5-a): with any
- * of them missing the answer is exactly what it was without passkeys.
+ * when email is among them. Every app needs Google, even one whose users only see email: when it isn't available the
+ * answer is 409 `no_google_client`, whatever else is on. `passkey` comes last, and only with this env's `PASSKEYS` on,
+ * `passkey` in the app's `login_methods` (migration 0048), the scope's `("passkey", "passkey:<scope_id>")` client in
+ * force and Google available (passkey-spec.md piece 6, P5-a): with any of them missing the answer is exactly what it
+ * was without passkeys.
  */
 export async function handleAppConfig(request: Request, env: Env, requestId: string, exec?: ExecutionContext): Promise<Response> {
   const ctx = newCtx(env, requestId, APP_CONFIG_ENDPOINT, request);
@@ -496,10 +495,6 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
   const [settings, methods, identityEmail, mainnetDemo] = settingsDone.value;
   const autoApprovePolicy: AppSettings['autoApprovePolicy'] = settings?.autoApprovePolicy ?? null;
   const rawSign: AppSettings['rawSign'] = settings?.rawSign ?? 'off';
-  // A Google-only app keeps batch B's answers and errors exactly. A passkey in the app's row doesn't count here: it never
-  // makes an app available on its own (below), so 'google,passkey' answers the 409s 'google' does.
-  const tokenMethods = methods.filter((m) => m !== 'passkey');
-  const googleOnly = tokenMethods.length === 1 && tokenMethods[0] === 'google';
   try {
     if (!chainDone.ok) throw chainDone.error;
     const { scope, config } = chainDone.value;
@@ -507,24 +502,23 @@ export async function handleAppConfig(request: Request, env: Env, requestId: str
     let google: { clientId: string; mode: 'own' | 'shared' } | null = null;
     if (methods.includes('google')) {
       const own = scope.clients.find(([p, aud]) => p === 'google' && (web === null || aud === web));
-      if (web !== null && !own && googleOnly) return reject(ctx, 409, 'no_google_client', 'The app’s Google web client is no longer one of its scope’s clients');
       if (own) google = { clientId: own[1], mode: 'own' };
       else if (web === null && scope.allow_shared) {
         if (config && !config.ok) throw config.error;
         const shared = config ? effectiveSharedClients(config.value).find(([p]) => p === 'google') : undefined;
         if (shared) google = { clientId: shared[1], mode: 'shared' };
       }
-      if (!google && googleOnly) return reject(ctx, 409, 'no_google_client', 'The app has no Google client and shared login is not available');
     }
+    // Google is needed whatever else is on: the wallet page and its windows can't run without a Google client.
+    if (!google) return reject(ctx, 409, 'no_google_client', 'This app needs a Google client, even if users only see email.');
     // The scope's email client (`email:<scope_id>`, a scope client: an email `aud` is never shared, D123 Q4).
     const emailClient = methods.includes('email') ? scope.clients.find(([p]) => p === 'email') : undefined;
     // A passkey (passkey-spec.md piece 6, P5-a) only with all three: this env's `PASSKEYS` switch, the app's D1 row, and
     // the scope's own passkey client in force on chain (`passkey:<scope_id>`, the only shape the contract lets in). It
     // never makes an app available on its own (an app with a passkey and no Google is not offered yet, the design's
-    // question 7), so it changes neither of the 409s above or below. Only Journear's vault and pages read this answer.
-    const passkey = google !== null && methods.includes('passkey') && passkeysOn(env) && scope.clients.some(([p, aud]) => p === PASSKEY_PROVIDER && aud === passkeyAud(app.scope_id));
-    const loginMethods: LoginMethod[] = [...(google ? (['google'] as const) : []), ...(emailClient ? (['email'] as const) : []), ...(passkey ? (['passkey'] as const) : [])];
-    if (loginMethods.length === 0) return reject(ctx, 409, 'no_login_method', 'The app has no sign-in method available');
+    // question 7), so it doesn't change the 409 above. Only Journear's vault and pages read this answer.
+    const passkey = methods.includes('passkey') && passkeysOn(env) && scope.clients.some(([p, aud]) => p === PASSKEY_PROVIDER && aud === passkeyAud(app.scope_id));
+    const loginMethods: LoginMethod[] = ['google', ...(emailClient ? (['email'] as const) : []), ...(passkey ? (['passkey'] as const) : [])];
     return done(ctx, 200, {
       name: app.name,
       scopeId: app.scope_id,

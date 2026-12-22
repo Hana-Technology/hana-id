@@ -40,6 +40,7 @@ import {
   LABEL_STORE_LIMITS,
   labelChangeDigest,
   labelIdInput,
+  googleLeft,
   newId,
   nonceOf,
   LOCALHOST_WILDCARD,
@@ -517,6 +518,8 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
   const owners: OwnerSet = await orgOwnerSet(env, c.orgId, now);
   const args: Record<string, unknown> = { scope_id: p.scopeId };
   let decoded: Record<string, unknown> = {};
+  // What the action page warns from: whether Google sign-in is left after an at-once change.
+  const routes = { allowShared: scope.allow_shared, clients: scope.clients.map(([provider, aud]) => ({ provider, aud })) };
   switch (p.method) {
     case 'propose_change': {
       const ch = p.change ?? no('bad_request', 'propose_change needs a change');
@@ -577,13 +580,13 @@ async function buildOwnerAction(env: Env, c: OrgCaller, ctx: RpcCtx, p: z.infer<
       if (scope.clients.length <= 1 && !scope.allow_shared) no('conflict', 'The last client can’t be removed while shared login is off');
       args.provider = provider;
       args.aud = aud;
-      decoded = { method: p.method, provider, aud, immediate: true };
+      decoded = { method: p.method, provider, aud, immediate: true, googleLeft: googleLeft(routes, { method: p.method, provider, aud }) };
       break;
     }
     case 'disable_shared_login': {
       if (!scope.allow_shared) no('conflict', 'Shared login is already off');
       if (scope.clients.length === 0) no('conflict', 'Shared login must stay on while there is no Google client of your own');
-      decoded = { method: p.method, immediate: true };
+      decoded = { method: p.method, immediate: true, googleLeft: googleLeft(routes, { method: p.method }) };
       break;
     }
   }

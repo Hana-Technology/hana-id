@@ -6,9 +6,9 @@
 //   web              the SDK pack check runs
 //   e2e              the Playwright suite runs (e2eChanged: only a change that can reach its stack)
 //   evm              the EVM delegate job (forge fmt, forge test, the artifacts check; D841) runs
-//   playwright_browsers  the Playwright projects for this event, a JSON list: one CI job per browser, side by side
+//   playwright_browsers  the Playwright projects for this event, a JSON list: CI runs each in four jobs (D1224)
 //
-// gitleaks, the dependency advisories and the TypeScript job are not gated: they run on every push and PR (the
+// gitleaks, the dependency advisories and the TypeScript jobs are not gated: they run on every push and PR (the
 // TypeScript tests read docs/ and contracts/, so no path is safe to skip there).
 //
 //   node scripts/ci-changes.mjs                 (CI: reads CI_EVENT, CI_REF, CI_BASE; writes $GITHUB_OUTPUT)
@@ -124,8 +124,8 @@ export function classify(files, e2e = checkoutReach()) {
 }
 
 /** The Playwright projects per event: Chromium on a PR; all three on a push (after a merge into `next`, `develop` or
- * `main`) and on a manual run (D857, replacing D383's nightly WebKit and Firefox run). CI's `playwright` job runs one
- * job per entry, in parallel (`strategy.matrix.browser`, 2026-12-21: one job for all three took longer than its
+ * `main`) and on a manual run (D857, replacing D383's nightly WebKit and Firefox run). CI's `playwright` job runs four
+ * jobs per entry (a quarter of the suite each, D1224), in parallel (`strategy.matrix.browser`, 2026-12-21: one job for all three took longer than its
  * 40-minute limit on a 4-vCPU runner). */
 export const PLAYWRIGHT_BROWSERS = Object.freeze(['chromium', 'firefox', 'webkit']);
 

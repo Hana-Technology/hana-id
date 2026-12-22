@@ -438,6 +438,12 @@ restricted key with Mail Send only, held by its Worker and one `.secrets/<env>/`
 - **Relayer allowlists** per pool in the Worker and in the object; gas only from `gas.ts`; receiver always
   `SIGNER_ACCOUNT`. The session pool also relays the three link methods (batch 6); no pool relays an owner,
   governance or updater method (`GOVERNANCE_METHODS`, tested).
+- **A Google token needs `google` in the app's `login_methods`** (`403 login_method_disabled`; `login-token.ts`, D1228), on
+  every API route that takes one for an app (`/v1/sessions`, `/v1/login`, the wallet lookup
+  within 30 s of the change, an added link), even where the scope still takes Google on chain. Removing a link or a passkey
+  is not held to it. The email issuer's `google-match` and `google-record` don't check the list for Google; a sign-in still
+  has to pass the API's check.
+  A direct contract caller isn't bound by it.
 - **Email tokens** (batch 6, `email-token.ts`, D231): checked against the manifest's email keys (never fetched, so a
   compromised issuer Worker can't change what the API accepts) and the on-chain signer policy (`get_self_issued`:
   every kid a listed signer's active key, `required` distinct signers), in the issuer's exact serialization, with
@@ -1723,9 +1729,22 @@ actor only, its input can't even name a platform actor), and staff never confirm
   event redelivered after its key was purged (7 days, against SendGrid's 24-hour retry window) would count again.
 - Turning email login on or off is in force at once for a scope whose client already exists (D444, accepted). The out-of-band signal
   is a mail of its own (D444 as amended 2026-11-09) to the alias and the org's security contacts from the admin Worker's 5-minute feed:
-  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in). It rides the feed's cursor, so
+  what changed, which app, and how to undo it (any owner, the app's Email login page, no fresh sign-in; with several apps on
+  one wallet, whose methods change together, the partner suspends the app or asks Journear). It rides the feed's cursor, so
   it is at-least-once and within the run's call budget; it gives notice and adds no delay. It covers `settings.changed` rows with
   `loginMethods`, whoever wrote them (a console owner or Hana staff), since the row is written by the API.
+- **An email-only app has Google really off (D1228).** It can become one only on a scope the contract takes no Google
+  sign-in for (read uncached at that moment: no Google client, shared login off, none waiting), so Google is refused by the
+  contract and not only hidden. It is refused once anything shows that anyone signed in on the scope, since a sign-in isn't
+  recorded with its method everywhere: a person who used Google would lose their way to that wallet. Adding Google back is
+  refused by the API until the env's `addGoogleToEmailOnly` is on, in the settings and in the owner actions it relays,
+  because a person would get a second wallet. Those owner actions are refused as soon as one app on the scope is email only,
+  whatever the others offer, and no app goes email only beside one that offers Google. **"Google can't be turned off once
+  used" holds for the app's setting, not for the wallet settings**: an on-chain owner can still remove the last Google client
+  or turn shared login off at any time, the safety action for a misused client. The API doesn't refuse it; the console's
+  answer names the one warning that is true (docs/api.md, `googleRemovalWarning`). Residual: a scope's on-chain owner can call the contract directly and add a
+  Google client or shared login after the timelock; the app still offers email only (`GET /v1/app`), and the change notices
+  go out as for any scope change.
 - `ConsoleIssuerRpc` is bound only by the console Worker (a gen test checks every Worker's bindings) and has no route. Its
   `clientProof` keeps the staff route's checks and audits every mint (`email_admin_audit`, `partner-console`), 20 per scope a day;
   a proof binds one scope and action nonce, and only an on-chain owner's token can use it (the contract checks it). A
@@ -5690,8 +5709,18 @@ into one). Off,
   pairing check against the pinned CKD key still guards the result.
 - **Email is accepted only where it was offered**: a JWS JSON token in a login whose auth-params didn't offer email
   (a Google-only app, an env without `emailIssuer`) is `token_invalid`; the `email_*` relay errors (D245) count only
-  in such a login, and are Google's answer otherwise. So are the follow-up fields of the relay payload
+  in such a login, and are Google's answer otherwise (or refused as `token_invalid` in an app without Google). So are the follow-up fields of the relay payload
   (`accessToken`, `access`, `caseB`, `as`): refused in a login that didn't offer email.
+- **Google is accepted only where the app has it**: an app without Google (`google: null`, `login_methods` email alone)
+  takes no Google token anywhere on our pages. The vault (`TokenCheck.google`) and the export window refuse one before
+  Google's keys are asked for; the sign-in window has no client, so it can't build a Google address; `login` and
+  `linkAccount` with Google are refused before the window is told anything. **A missing client is never read as "no
+  Google"**: the API answers `409 no_google_client` for an app that lists Google and lost its client, and `isAppConfig`
+  and `hana:auth-params` refuse every answer or message where the client and the list disagree. The person's email would
+  still open only their own wallet, but the app would have lost its Google sign-in without a word. This rests on the API being this build
+  or later (docs/operations.md, "Pages that open an app without Google"). Tests:
+  `packages/core/test/login-methods-google.test.ts`, `packages/web/test/vault/email-only.test.ts`,
+  `packages/web/test/auth/login-page-email-only.test.ts`, `apps/e2e/tests/email-only.spec.ts`.
 - **The path is the contract's, read on the vault's own RPC** (batch 7, D249 superseded): `get_identity` of the
   signed-in identity, its `key` checked against the identity key the vault computes (`packages/core/src/links.ts`
   `pathIdentity`); own → its own path, active member → its account root's, pending → refused (`link_pending`), a
@@ -5972,7 +6001,7 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   its outcome and whether the sign-in finished), so the outcome still shows after the Google proof's round trip;
   never the relay key, a typed address, a code or a token. Anyone with script on `authOrigin` could edit that marker,
   which only changes which words the window shows for the vault's next notice (the vault and the contract decide what
-  is changed). A step that can't go on tells the vault at once (`email_unavailable`), and the page stops at the
+  is changed). A step that can't go on tells the vault at once (`email_unavailable`, `email_other_wallet`), and the page stops at the
   vault's deadline, so no relay key outlives the login.
 - **Device tickets on `authOrigin`**: `localStorage` `hana.dt.<b64url(sha256(trimmed lowercased address))>`, at
   most 5, 30 days. A ticket only lets its owner's code mail past the shared limits (D198); it can't sign anyone in.

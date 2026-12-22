@@ -115,8 +115,9 @@ owners of the organisation, and registering one is a council action, so the pane
 lists the organisation's owners who have accepted (each with their Google account, the digits-only `sub` the
 contract stores) as checkboxes, none ticked (an on-chain owner stays one after leaving the organisation, and the panel
 says so, D657; at most 5), and everyone who can't be one yet with why (an owner invite not accepted, an owner in the
-grant period, a disabled owner). A new scope always gets Journear's shared login: there is no client-id field, and the
-partner adds their own client with its proof from their console (D656). It checks the choices as the contract and
+grant period, a disabled owner). Staff choose how its users sign in: Google through Journear's shared login (the
+default), or, in an env with email sign-in, **Email only** (`--email-only`: our email client and nothing else, D1228). There
+is no client-id field, and the partner adds their own client with its proof from their console (D656). It checks the choices as the contract and
 "Create an app" would and shows two commands for the env, the dry run and the one with `--yes` (`GET /api/me`
 `scopeRegistration`, from the `SCOPE_REGISTRATION` var): both council votes in one run on a dev env on testnet
 (`--member`/`--approve-with`), the member chosen by radio button elsewhere, the owner's key for an account owner; each
@@ -155,7 +156,7 @@ user's key exports (`key_exported`, recorded by the API at the export window's s
 signatures (reported by the vault, bound to the user's session; the network named by chain: `EVM chain 8453`, `Stellar
 public network`, `Solana mainnet`, `Sui mainnet`, with the whole address), from `user_events`, at most 20 of each kind, kept 24
 months (the Retention screen's monthly job; an erasure removes them at once; D433), so an empty list says "in the last 24
-months". The app page's **Signing settings** card has the
+months". The app page's **Signing settings** card says how the app's users sign in (Google, Google and email, or Email only), and has the
 mainnet demo switch in a dev testnet env, for a test app only (`POST /api/apps/:app/mainnet-demo`). Its rows put the
 buttons beside the text on a wide screen and below it at phone width (760 px and under; D922); the page's tables
 (Allowed origins, Guarded changes, Publishable keys) scroll sideways inside their card instead.

@@ -217,7 +217,7 @@ export function startVaultPage(deps: VaultPageDeps): void {
       ['Name', app.name ?? '—'],
       ['scope_id', code(app.scopeId)],
       ['Signer (API)', h('span', signerOk ? {} : { class: 'fail' }, code(app.signer), signerOk ? '' : ` ≠ ${env.signer}: the vault will refuse (config_mismatch)`)],
-      ['Google client', h('span', {}, `${app.google.mode}: `, code(app.google.clientId))],
+      ['Google client', app.google ? h('span', {}, `${app.google.mode}: `, code(app.google.clientId)) : 'none (the app has no Google)'],
     ]);
   }
 
@@ -328,8 +328,8 @@ export function startVaultPage(deps: VaultPageDeps): void {
       apiUrl: env.manifestApiUrl,
       pkPrefix: pkPrefix(publishableKey ?? ''),
       scopeId: app?.scopeId ?? null,
-      clientMode: app?.google.mode ?? null,
-      clientId: app?.google.clientId ?? null,
+      clientMode: app?.google?.mode ?? null,
+      clientId: app?.google?.clientId ?? null,
       account,
       kind,
       keyIndex: 0,
@@ -454,7 +454,7 @@ export function startVaultPage(deps: VaultPageDeps): void {
       const config = await api.app();
       if (publishableKey !== pk) return null;
       app = config;
-      logEvent(`GET /v1/app: ${config.name ?? 'app'}, scope ${config.scopeId}, ${config.google.mode} client [request ${config.requestId}]`);
+      logEvent(`GET /v1/app: ${config.name ?? 'app'}, scope ${config.scopeId}, ${config.google ? `${config.google.mode} client` : 'no Google'} [request ${config.requestId}]`);
       if (config.signer !== env.signer) logEvent(`The API's signer ${config.signer} is not this env's ${env.signer}: the vault will refuse to log in`, 'error');
       return config;
     } catch (e) {

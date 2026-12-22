@@ -11,7 +11,7 @@ import { postJson, apiPath } from '../../api.ts';
 import { clockTime, useApi, useStepUp, useWrite } from '../../lib.tsx';
 import { useToast } from '../../toast.tsx';
 import { Badge, Callout, ConfirmButton, Empty, ErrorNote, IconMail, Loading, Panel, Stats, StepUpHint, Why, WriteNote } from '../../ui.tsx';
-import { clockOffset, useApp, useReloadAt } from '../Apps.tsx';
+import { clockOffset, isEmailOnly, useApp, useReloadAt } from '../Apps.tsx';
 import { useIds } from '../../route-ids.tsx';
 import { ON_CHAIN_OWNER, SETTINGS_ARE, SETTINGS_PAGE } from './ChainOwner.tsx';
 
@@ -70,6 +70,7 @@ export function EmailLogin() {
   const { org } = useIds('org');
   const ctl = useApp();
   const { app, owner, frozen } = ctl;
+  const emailOnly = isEmailOnly(app);
   const r = useApi<AppEmailAnswer>(apiPath`/api/orgs/${org}/apps/${app.id}/email`);
   // Both steps' confirmations come back to this tab (D711).
   const step = useStepUp(org, { page: 'email', appId: app.id });
@@ -99,7 +100,7 @@ export function EmailLogin() {
   const state = !a.emailOn ? 'off' : !scope ? 'unknown' : scope.clientOnChain ? 'on' : scope.pending ? (scope.pending.executable ? 'ready' : 'waiting') : 'almost';
   const label =
     state === 'on' ? (
-      <Badge tone="ok">On</Badge>
+      <Badge tone="ok">{emailOnly ? 'Email only' : 'On'}</Badge>
     ) : state === 'off' ? (
       <Badge tone="neutral">Off</Badge>
     ) : state === 'waiting' ? (
@@ -116,7 +117,7 @@ export function EmailLogin() {
 
   return (
     <div className="stack">
-      <Panel title="Email login" description="Let users sign in with a code sent to their email, as well as with Google.">
+      <Panel title="Email login" description={`Let users sign in with a code sent to their email${emailOnly ? '' : ', as well as with Google'}.`}>
         <dl className="facts">
           <dt>Status</dt>
           <dd>{label}</dd>
@@ -131,7 +132,7 @@ export function EmailLogin() {
               </span>
               <div className="check-body">
                 <p className="check-title">Turn email login on for this app</p>
-                <p>This app’s own setting, in force as soon as you confirm it with a fresh Google sign-in. Users see email next to Google once step 2 is done too.</p>
+                <p>{emailOnly ? 'This app’s own setting.' : 'This app’s own setting, in force as soon as you confirm it with a fresh Google sign-in. Users see email next to Google once step 2 is done too.'}</p>
                 {!a.emailOn &&
                   (!owner ? (
                     <Why>Only owners can turn email login on.</Why>
@@ -220,7 +221,8 @@ export function EmailLogin() {
           </ol>
         )}
         {state === 'on' && <p>Users of this app can sign in with a code sent to their email. You see a user’s email address only if they share it with your app (Login &amp; sessions).</p>}
-        {a.emailOn && (
+        {/* Its only way to sign in: the server refuses to turn it off. */}
+        {a.emailOn && !emailOnly && (
           <div className="form-actions">
             {!owner ? (
               <Why>Only owners can turn email login off.</Why>

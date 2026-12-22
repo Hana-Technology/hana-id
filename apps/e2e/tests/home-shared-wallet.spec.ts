@@ -58,5 +58,5 @@ test('an ordinary wallet: no such line, the usual Support ID words', async ({ pa
   await expect(home.getByRole('heading', { level: 1, name: 'Wallet details' })).toBeFocused();
   await expect(home.locator('#home-shared-seen')).toHaveCount(0);
   await expect(home.getByRole('heading', { level: 2, name: 'Support ID', exact: true })).toBeVisible();
-  await expect(home.locator('#home-support-line')).toHaveText('Give this to the app’s support team if you need help. It doesn’t reveal your email or your Google account.');
+  await expect(home.locator('#home-support-line')).toHaveText('Give this to the app’s support team if you need help. It doesn’t reveal who you are.');
 });

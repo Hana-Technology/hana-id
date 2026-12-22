@@ -244,7 +244,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     pairWasInForce = proved.pairInForce;
     token = proved.token;
   } else {
-    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { appId: app.id, exec, keysAhead }));
+    const verified = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.jwt, now, { app, exec, keysAhead }));
     if (!verified.ok) return loginTokenRefusal(ctx, verified);
     token = verified.token;
   }
@@ -263,7 +263,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // issuer. A passkey sign-up's backup (D1030) may be a Google token too: any issuer the scope lists, as the
     // contract's `signup_link` takes (an email token only for an app with email on, as for every email token).
     if (gate.caller.page === 'auth') return reject(ctx, 400, 'bad_request', 'An export does not carry a link');
-    const linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { appId: app.id, exec }));
+    const linked = await timed(ctx, 'tokenCheck', verifyLoginToken(env, req.linkJwt, now, { app, exec }));
     if (!linked.ok) return loginTokenRefusal(ctx, linked);
     if (!passkey && !linked.token.email) return reject(ctx, 400, 'bad_request', 'linkJwt must be an email token');
     link = linked.token;

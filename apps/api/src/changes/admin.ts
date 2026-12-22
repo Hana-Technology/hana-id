@@ -3,7 +3,7 @@
 // never ConsoleRpc), and the feeds the admin Worker reads (scopes, the change ledger, security events, the relayer
 // pools' public keys).
 import { KeyPair } from '@near-js/crypto';
-import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, type Environment, LEGACY_ORG_ID, SHARED_SCOPE_POLICY_IN_THE_WAY, SHARED_SCOPE_TEST_ONLY, newId, newPublishableKey } from '@hana-id/console-core';
+import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, type Environment, LEGACY_ORG_ID, SHARED_SCOPE_POLICY_IN_THE_WAY, SHARED_SCOPE_TEST_ONLY, newAppSignIn, newId, newPublishableKey, scopeLoginMethods, scopeLoginMethodsSql } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
 import { POOLS, type Pool, parseRelayerKeys, poolsSharingAKey } from '../relayer-config.ts';
 import { getApp } from './apps.ts';
@@ -13,6 +13,7 @@ import type { HotDb } from './db.ts';
 import { checkOriginRules, normaliseAll, requireChangeConfig, staffWaits } from './origins.ts';
 import { appName } from './settings.ts';
 import { sessionTtlMaxMs } from '../vault/settings.ts';
+import { addGoogleOn } from '../login-methods.ts';
 import { type Q, q, raw } from './sql.ts';
 import { APP_CHANGE_COLUMNS, type AppChangeRow, type SecurityEventRow, appChangeView, scopeView, securityEventView } from './views.ts';
 
@@ -26,12 +27,14 @@ interface ScopeRead {
   environment: Environment | null;
   assigned_at: number | null;
   app_user_ids: number | null;
+  /** The `login_methods` of the scope's apps (not deleted), a JSON array. */
+  sign_in: string;
 }
 
 const readScope = (db: HotDb, w: Writer, scopeId: string, orgId: string) =>
   db.first<ScopeRead>(
     q`SELECT ${replayRow(w.requestId)} AS replay, (SELECT COUNT(*) FROM org_security_contacts WHERE org_id = ${orgId}) AS contacts,
-             s.scope_id, s.org_id, s.environment, s.assigned_at, s.app_user_ids
+             s.scope_id, s.org_id, s.environment, s.assigned_at, s.app_user_ids, ${raw(scopeLoginMethodsSql('s.scope_id'))} AS sign_in
         FROM (SELECT 1) LEFT JOIN scopes s ON s.scope_id = ${scopeId}`,
   );
 
@@ -47,6 +50,10 @@ const readScope = (db: HotDb, w: Writer, scopeId: string, orgId: string) =>
  * row inserted with the mark, and a `scope.app_user_ids` ledger row beside `app.created`), so a network's scope can be
  * marked before its first partner app. A test scope only (`env_mismatch`); on an existing scope it must already be
  * marked (`conflict`: mark it with setScopeAppUserIds, which checks its apps' policies).
+ *
+ * The app's ways to sign in are worked out, never asked for (console-core `newAppSignIn`): those of the scope's other
+ * apps, and for a scope's first app what the scope takes on chain. So an app on a scope registered email only offers
+ * email alone from its first minute.
  */
 export async function createApp(
   db: HotDb,
@@ -71,7 +78,9 @@ export async function createApp(
   const mark = i.appUserIds === true;
   if (mark && i.environment !== 'test') refuse('env_mismatch', SHARED_SCOPE_TEST_ONLY);
   if (mark && !createScope && s!.app_user_ids !== 1) refuse('conflict', 'The scope exists and isn’t marked as shared: mark it from one of its apps first (that checks their auto-approve policies)');
-  await requireOwnersInOrg(env, i.scopeId, i.orgOwnerSubs);
+  const onChain = await requireOwnersInOrg(env, i.scopeId, i.orgOwnerSubs);
+  const signIn = newAppSignIn({ others: scopeLoginMethods(s!.sign_in), scopeId: i.scopeId, scope: onChain });
+  const methods = signIn.ok ? signIn.methods : refuse('conflict', signIn.problem);
 
   const appId = newId('app');
   const keyId = newId('key');
@@ -91,9 +100,11 @@ export async function createApp(
   const stmts: Q[] = [
     commitOn(
       w,
-      { kind: 'app.created', detail: { name, plan: DEFAULT_PLAN, environment: i.environment, keyId, scopeCreated: createScope, waiver, origins: changes, userIds, ...(mark ? { appUserIds: true } : {}) } },
+      { kind: 'app.created', detail: { name, plan: DEFAULT_PLAN, environment: i.environment, keyId, scopeCreated: createScope, waiver, origins: changes, userIds, ...(mark ? { appUserIds: true } : {}), ...(methods === 'google' ? {} : { loginMethods: methods }) } },
       { orgId: i.orgId, appId, scopeId: i.scopeId },
-      q`${scopeHolds} AND EXISTS (SELECT 1 FROM org_security_contacts WHERE org_id = ${i.orgId})`,
+      // The scope's other apps still offer what this one was given.
+      q`${scopeHolds} AND EXISTS (SELECT 1 FROM org_security_contacts WHERE org_id = ${i.orgId})
+        AND (SELECT json_group_array(login_methods) FROM (SELECT login_methods FROM apps WHERE scope_id = ${i.scopeId} AND deleted_at IS NULL ORDER BY id)) = ${s!.sign_in}`,
     ),
   ];
   if (createScope) {
@@ -115,8 +126,8 @@ export async function createApp(
     // and 0030's trigger refuses a mode that contradicts the mark (fail closed).
     // D967: the session limits are named here (DEFAULT_SESSION_TTL_MS, DEFAULT_IDLE_TTL_MS), never left to the columns'
     // DEFAULTs (migration 0003's 12 h and 2 h).
-    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, user_ids)
-      SELECT ${appId}, ${name}, ${i.scopeId}, ${i.orgId}, ${publishableKey}, 'active', ${DEFAULT_PLAN}, ${w.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS},
+    q`INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan, created_at, origins_version, session_ttl_ms, idle_ttl_ms, login_methods, user_ids)
+      SELECT ${appId}, ${name}, ${i.scopeId}, ${i.orgId}, ${publishableKey}, 'active', ${DEFAULT_PLAN}, ${w.now}, ${changes.length ? 1 : 0}, ${DEFAULT_SESSION_TTL_MS}, ${DEFAULT_IDLE_TTL_MS}, ${methods},
              (SELECT CASE s.app_user_ids WHEN 1 THEN 'app' WHEN 0 THEN 'scope' END FROM scopes s WHERE s.scope_id = ${i.scopeId})
        WHERE ${when}`,
     q`INSERT INTO app_keys (id, app_id, key, created_by, created_at) SELECT ${keyId}, ${appId}, ${publishableKey}, ${actorId(w.actor)}, ${w.now} WHERE ${when}`,
@@ -133,7 +144,7 @@ export async function createApp(
     );
   }
   await runWrite(db, w, stmts);
-  return { app: await getApp(db, appId, i.orgId, w.now, env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(env) }), publishableKey, createdScope: createScope };
+  return { app: await getApp(db, appId, i.orgId, w.now, env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(env), canAddGoogle: addGoogleOn(env) }), publishableKey, createdScope: createScope };
 }
 
 /**

@@ -6,3 +6,4 @@
 - `docs/architecture.md`: "The staff mainnet demo's mainnets" and the USDT bridge's demo tokens: on in sandbox-dev's manifest alone (not merged, not deployed)
 - `docs/mainnet-demo-and-key-export-spec.md`: the three Sonic "Current state" blocks against the same switch and token list (not merged, not deployed)
 - `envs/README.md`: `evm.mainnet.preview` is in sandbox-dev's manifest alone (not merged, not deployed)
+- `docs/sodax-sdk-integration.md`: the USDT bridge paragraph: on with sandbox-dev's Sonic switch alone (not merged, not deployed)

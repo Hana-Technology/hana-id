@@ -11,7 +11,7 @@ const newSub = (): string => `1${Array.from(crypto.getRandomValues(new Uint8Arra
 const gmail = (info: TestInfo): string => `e2eow${info.project.name}${rand()}@gmail.com`;
 const outside = (info: TestInfo): string => `e2e-ow-${info.project.name}-${rand()}@mail-e2e.example.com`;
 /** An app of the test's own scope with the check on. */
-const app = (spec: Partial<AppSpec> = {}): Promise<App> => newApp({ scopeId: `ow_${rand()}`, loginMethods: 'google,email', oneWallet: 'complete', ...spec });
+const app = (spec: Partial<AppSpec> = {}): Promise<App> => newApp({ scopeId: `ow${rand()}`, loginMethods: 'google,email', oneWallet: 'complete', ...spec });
 
 const codes = async (to: string): Promise<string[]> =>
   ((await (await fetch(`${ISSUER_URL}/__e2e/outbox?to=${encodeURIComponent(to)}`)).json()) as { kind: string; text: string }[]).filter((m) => m.kind === 'code').map((m) => /\b(\d{6})\b/u.exec(m.text)![1]!);
@@ -68,7 +68,7 @@ function logins(page: Page): { sent: Record<string, unknown>[]; codes: (string |
 test('Google first, then email with the same address: the window goes on with Google, one wallet', async ({ page, google: stub }, info) => {
   const to = gmail(info);
   stub.accounts = [{ sub: newSub(), label: 'OW', email: to, emailVerified: true }];
-  await openPartner(page, await app());
+  expect(await openPartner(page, await app())).toBe('ok');
   const log = logins(page);
   const popup = await google(page, 'google');
   await closeOf(popup);
@@ -88,7 +88,7 @@ test('Google first, then email with the same address: the window goes on with Go
 test('email first, then Google with the same address: Google joins the email wallet', async ({ page, google: stub }, info) => {
   const to = gmail(info);
   stub.accounts = [{ sub: newSub(), label: 'OW', email: to, emailVerified: true }];
-  await openPartner(page, await app());
+  expect(await openPartner(page, await app())).toBe('ok');
   const popup = await open(page, 'email', 'email');
   await emailCode(popup, to);
   const first = await wallet(page, 'email');
@@ -105,7 +105,7 @@ test('both windows at once: the later one is asked to use the other sign-in, and
   const to = gmail(info);
   stub.accounts = [{ sub: newSub(), label: 'OW', email: to, emailVerified: true }];
   const a = await app();
-  await openPartner(page, a);
+  expect(await openPartner(page, a)).toBe('ok');
   // The email sign-in stops right before its login is sent; meanwhile Google signs in and opens the wallet.
   let go!: () => void;
   const held = new Promise<void>((r) => (go = r));
@@ -122,7 +122,7 @@ test('both windows at once: the later one is asked to use the other sign-in, and
   await expect.poll(() => waiting).toBe(true);
 
   const other = await page.context().newPage();
-  await openPartner(other, a);
+  expect(await openPartner(other, a)).toBe('ok');
   const gp = await google(other, 'google');
   await closeOf(gp);
   const first = await okValue<Wallet>(other, 'google');
@@ -142,7 +142,7 @@ test('the head start lost on the way: a new person still gets their wallet, with
     lost += 1;
     await route.abort();
   });
-  await openPartner(page, await app());
+  expect(await openPartner(page, await app())).toBe('ok');
   const popup = await google(page, 'google');
   await closeOf(popup);
   expect((await okValue<Wallet>(page, 'google')).evm).toMatch(/^0x/u);
@@ -152,7 +152,7 @@ test('the head start lost on the way: a new person still gets their wallet, with
 test('the issuer unreachable for the pages: no wallet is opened for a new person', async ({ page, google: stub }, info) => {
   stub.accounts = [{ sub: newSub(), label: 'OW', email: gmail(info), emailVerified: true }];
   await page.context().route(`${ISSUER_URL}/v1/email/google-*`, (route) => route.abort());
-  await openPartner(page, await app());
+  expect(await openPartner(page, await app())).toBe('ok');
   const log = logins(page);
   await google(page, 'google');
   expect((await errorOf(page, 'google')).code).not.toBeNull();
@@ -162,7 +162,7 @@ test('the issuer unreachable for the pages: no wallet is opened for a new person
 });
 
 test('an app without Google, on a scope older than the check: the question; "No" opens the wallet, "Yes" shows the way to Passport Home', async ({ page }, info) => {
-  await openPartner(page, await app({ loginMethods: 'email', noGoogleOnScope: true, oneWallet: 'older' }));
+  expect(await openPartner(page, await app({ loginMethods: 'email', noGoogleOnScope: true, oneWallet: 'older' }))).toBe('ok');
   const log = logins(page);
   const popup = await open(page, 'no', 'email');
   await emailCode(popup, outside(info));
@@ -183,14 +183,14 @@ test('an app without Google, on a scope older than the check: the question; "No"
 test('an app without email, beside one with it: Google is linked to the email wallet, and email sign-in is never offered', async ({ page, google: stub }, info) => {
   const to = gmail(info);
   stub.accounts = [{ sub: newSub(), label: 'OW', email: to, emailVerified: true }];
-  const scopeId = `ow_${rand()}`;
-  await openPartner(page, await app({ scopeId }));
+  const scopeId = `ow${rand()}`;
+  expect(await openPartner(page, await app({ scopeId }))).toBe('ok');
   const popup = await open(page, 'email', 'email');
   await emailCode(popup, to);
   const first = await wallet(page, 'email');
 
   const other = await page.context().newPage();
-  await openPartner(other, await app({ scopeId, loginMethods: 'google' }));
+  expect(await openPartner(other, await app({ scopeId, loginMethods: 'google' }))).toBe('ok');
   const popupP = other.waitForEvent('popup');
   await clickAction(other, 'google', 'login');
   const gp = await popupP;
@@ -207,7 +207,7 @@ test('an app without email, beside one with it: Google is linked to the email wa
 test('the check off, as today: no question, nothing new in the login, the match asked before it', async ({ page, google: stub, requests }, info) => {
   const to = gmail(info);
   stub.accounts = [{ sub: newSub(), label: 'OW', email: to, emailVerified: true }];
-  await openPartner(page, await newApp({ scopeId: `ow_${rand()}`, loginMethods: 'google,email' }));
+  expect(await openPartner(page, await newApp({ scopeId: `ow${rand()}`, loginMethods: 'google,email' }))).toBe('ok');
   const log = logins(page);
   const popup = await google(page, 'google');
   await closeOf(popup);

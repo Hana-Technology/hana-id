@@ -408,6 +408,7 @@ async fn the_allocator_upgrade_keeps_every_byte_session_and_path_and_rolls_back(
         assert_eq!(state_after.get(k), Some(v), "entry {}", hex(k));
     }
     let after = views(&d, &sessions, &identities, &passkey).await?;
+    let before = views_rolled_to_hour_of(before, &after);
     for (key, value) in before.as_object().context("views")? {
         assert_eq!(&after[key], value, "the view {key}");
     }

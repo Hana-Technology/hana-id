@@ -75,7 +75,7 @@ describe('publish-sdk.yml (OPER-4)', () => {
 describe('publishGate', () => {
   const tag = 'refs/tags/sdk-v0.10.0';
   const reviewers = [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'lead' } }] }];
-  const environment = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }, protection_rules: reviewers };
+  const environment = { deployment_branch_policy: { protected_branches: false, custom_branch_policies: true }, protection_rules: reviewers, can_admins_bypass: false };
   const tagsOnly = { branch_policies: [{ name: RELEASE_TAG_RULE, type: 'tag' }] };
   const ruleset = {
     name: 'SDK release tags',
@@ -108,6 +108,14 @@ describe('publishGate', () => {
       const out = gate({ environment: { ...environment, protection_rules } });
       expect(out.ready, JSON.stringify(protection_rules)).toBe(false);
       expect(out.error, JSON.stringify(protection_rules)).toContain('must have a required reviewer');
+    }
+  });
+
+  it('fails while administrators can bypass the environment\'s rules, or when GitHub does not say', () => {
+    for (const can_admins_bypass of [true, undefined, null]) {
+      const out = gate({ environment: { ...environment, can_admins_bypass } });
+      expect(out.ready, String(can_admins_bypass)).toBe(false);
+      expect(out.error, String(can_admins_bypass)).toContain('must not let administrators bypass its protection rules');
     }
   });
 

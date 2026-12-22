@@ -7,10 +7,10 @@
 //
 // The controls are GitHub settings, not this file: a tag ruleset that lets only admins create, move or delete
 // `sdk-v*` tags; the `npm-publish` environment, which starts the publish job only on an `sdk-v*` tag and only after a
-// required reviewer approves it. This gate runs from the tag's own checkout, so a tag pushed by someone who bypassed
-// those settings could carry a gate that says yes: it only catches a setup that lost one of them, and it fails closed
-// (anything unreadable is a failure once the environment exists). Node's standard library only: the job runs it
-// before any install.
+// required reviewer approves it, for administrators too. This gate runs from the tag's own checkout, so a tag pushed by
+// someone who bypassed those settings could carry a gate that says yes: it only catches a setup that lost one of them,
+// and it fails closed (anything unreadable is a failure once the environment exists). Node's standard library only: the
+// job runs it before any install.
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +38,7 @@ function coversReleaseTags(ruleset) {
  * Problems with the tag rulesets: together the active tag rulesets covering `sdk-v*` must hold creation, update and
  * deletion. A ruleset's bypass list is returned only to someone who can edit it, which this job's token can't be: when
  * present, every entry must be the repository admin role (5) or an organisation admin; when absent it can't be checked
- * here (release day step 1 checks it). The job's own token must not be able to bypass.
+ * here (the npm set-up checks it by hand). The job's own token must not be able to bypass.
  * @param {unknown} rulesets each GET …/rulesets/{id} for the repository's tag rulesets; null when unreadable.
  * @returns {string[]}
  */
@@ -78,6 +78,8 @@ export function publishGate({ repoToken, ref, environment, branchPolicies, rules
   const protection = /** @type {{ protection_rules?: { type?: string, reviewers?: unknown[] }[] }} */ (environment).protection_rules;
   const reviewed = Array.isArray(protection) && protection.some((r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0);
   if (!reviewed) return { ready: false, version, error: `The ${PUBLISH_ENVIRONMENT} environment must have a required reviewer (${SETUP}).` };
+  // GitHub returns this to any reader of a public repository, so a missing value is not a pass.
+  if (/** @type {{ can_admins_bypass?: boolean }} */ (environment).can_admins_bypass !== false) return { ready: false, version, error: `The ${PUBLISH_ENVIRONMENT} environment must not let administrators bypass its protection rules (${SETUP}).` };
   const rulesetProblems = tagRulesetProblems(rulesets);
   if (rulesetProblems.length) return { ready: false, version, error: `Release tags must be protected by a tag ruleset (admins only): ${rulesetProblems.join('; ')} (${SETUP}).` };
   return { ready: true, version };

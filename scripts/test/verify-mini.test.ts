@@ -297,7 +297,7 @@ describe('verify:mini: a run that leaves no record', { timeout: SLOW }, () => {
     expect(cloneRecords(m)).toEqual([]);
   };
 
-  it('a failed check: its lines are shown and its logs and traces copied here, byte for byte', async () => {
+  it('a failed check: every failure is shown, and its logs and traces copied here, byte for byte', async () => {
     const m = mini();
     m.mode('fail');
     const r = await run(m);
@@ -305,9 +305,12 @@ describe('verify:mini: a run that leaves no record', { timeout: SLOW }, () => {
     nothing(m, r);
     expect(r.files).toEqual([]);
     expect(r.said).toContain('  FAIL   Playwright (firefox) (1.0s)');
+    // The steps still running at the first failure go on, and may fail too; verify's own list of all of them comes through.
+    expect(r.said).toContain('  FAIL   Playwright (webkit) (2.0s)');
+    expect(r.said).toMatch(/\nFAILED: 2 steps\n {2}FAIL {3}Playwright \(firefox\)\n {11}a\.spec\.ts > one\n.*\n {2}FAIL {3}Playwright \(webkit\)\n {11}b\.spec\.ts > two\n/u);
     expect(r.said).toContain('FAILED on the Mac mini');
-    const dir = /copied from the Mac mini: (\S+)/u.exec(r.said)![1]!;
-    expect(listFiles(dir).map((f) => f.name)).toEqual(['e2e-firefox.log', join('e2e-firefox.log.evidence', '001-a_test-trace.zip'), 'reviewed-near.log']);
+    const dir = /copied from the Mac mini [^:]*: (\S+)/u.exec(r.said)![1]!;
+    expect(listFiles(dir).map((f) => f.name)).toEqual(['e2e-firefox.log', join('e2e-firefox.log.evidence', '001-a_test-trace.zip'), 'e2e-webkit.log', 'reviewed-near.log']);
     expect([...readFileSync(join(dir, 'e2e-firefox.log.evidence', '001-a_test-trace.zip'))]).toEqual([0, 255, 10, 13, 128]);
     expect(statSync(join(dir, 'e2e-firefox.log')).mode & 0o077).toBe(0);
     expect(m.runs()).toEqual([]);
@@ -552,8 +555,9 @@ describe('verify:mini: a busy Mini', { timeout: SLOW }, () => {
     other.stdin!.end();
     const lock = await got;
     expect(tryLock()).toBe(75);
-    lock.release!();
-    await until(() => tryLock() === 0);
+    // Free as soon as the release is done, not some time after.
+    await lock.release!();
+    expect(tryLock()).toBe(0);
   });
 });
 

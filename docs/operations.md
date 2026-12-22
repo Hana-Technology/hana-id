@@ -16819,7 +16819,7 @@ can't change. So running it again on that tag fails the same way.
     | It says | Exit | Meaning |
     |---|---|---|
     | `FULL PASS on the Mac mini, recorded for deploy:env on this laptop` | 0 | Deploy as usual |
-    | `FAILED on the Mac mini` (or `STOPPED`, `COULD NOT RUN`) | 1 | No record. The logs, traces and screenshots are copied to the folder it names |
+    | `FAILED on the Mac mini` (or `STOPPED`, `COULD NOT RUN`) | 1 | No record. verify's list of every failed step and test is shown; the logs, traces and screenshots are copied to the folder it names |
     | `THE MAC MINI'S PASS IS NOT ACCEPTED: …` | 3 | It passed there, but its record did not pass the laptop's checks. No record |
     | `the run on the Mac mini died before it ended` | 3 | The Mini restarted, or the run was killed. No record |
     | `THE MAC MINI CAN'T BE REACHED` | 5 | Nothing ran. It offers the laptop run and never starts it by itself |

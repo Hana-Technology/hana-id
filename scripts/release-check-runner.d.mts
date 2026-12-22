@@ -50,7 +50,7 @@ export function takeLock(o: {
   signal?: AbortSignal;
   queued?: number;
   env?: NodeJS.ProcessEnv;
-}): Promise<{ release?: () => void; stopped?: true; gaveUp?: string }>;
+}): Promise<{ release?: () => Promise<void>; stopped?: true; gaveUp?: string }>;
 export function runCheck(o: {
   dir: string;
   home: string;

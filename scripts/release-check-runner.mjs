@@ -199,9 +199,9 @@ export const missingBrowsers = (dryRun) =>
 
 /**
  * The machine's lock, held by a child of lockf that ends when this process does, however it ends. A few seconds a try:
- * the marker is renewed between two.
+ * the marker is renewed between two. `release` resolves once the lock is free.
  *
- * @returns {Promise<{ release: () => void } | { stopped: true } | { gaveUp: string }>}
+ * @returns {Promise<{ release: () => Promise<void> } | { stopped: true } | { gaveUp: string }>}
  */
 export async function takeLock({ home, dir, waitMs, lockTry = 5, say, signal, queued = Date.now(), env = process.env }) {
   const marker = join(home, WAITING_FILE);
@@ -215,6 +215,14 @@ export async function takeLock({ home, dir, waitMs, lockTry = 5, say, signal, qu
     touch(marker);
     const child = spawn('lockf', ['-k', '-s', '-t', String(lockTry), join(home, LOCK_FILE), '/bin/sh', '-c', 'echo held; exec cat >/dev/null'], { cwd: dir, env, stdio: ['pipe', 'pipe', 'ignore'] });
     child.stdin.on('error', () => {});
+    const gone = new Promise((res) => {
+      child.once('error', () => res());
+      child.once('close', () => res());
+    });
+    const release = () => {
+      child.stdin.end();
+      return gone;
+    };
     const got = await new Promise((res) => {
       child.stdout.once('data', () => res('held'));
       child.once('error', (e) => res(`lockf did not start: ${e.message}`));
@@ -224,11 +232,11 @@ export async function takeLock({ home, dir, waitMs, lockTry = 5, say, signal, qu
       // Another release check that waits puts the marker back within seconds.
       rmSync(marker, { force: true });
       if (signal?.aborted) {
-        child.stdin.end();
+        await release();
         return { stopped: true };
       }
       say(`the Mac mini is free (waited ${fmt(Date.now() - queued)})`);
-      return { release: () => child.stdin.end() };
+      return { release };
     }
     if (got !== 75) throw new Error(typeof got === 'string' ? got : `lockf failed (exit ${got})`);
     const waited = Date.now() - queued;
@@ -356,6 +364,8 @@ export async function runCheck({ dir, home, commit, tree, waitMs, cargoFolder, s
   } catch (e) {
     end = stopped() ? ended('stopped', 'stopped') : ended('error', e.message);
   }
+  // Before the run is seen as over: whoever starts the next one then finds the machine free.
+  await lock?.release?.();
   // A stop that came as it ended still leaves no pass.
   if (end.outcome === 'passed' && stopped()) end = ended('stopped', 'stopped as it ended', { exitCode: end.exitCode });
   let files = [];
@@ -370,7 +380,6 @@ export async function runCheck({ dir, home, commit, tree, waitMs, cargoFolder, s
   if (end.outcome !== 'passed') say(`${end.outcome}: ${end.message}`);
   closeSync(log);
   save({ ...end, phase: 'done', endedAt: iso() });
-  lock?.release?.();
   clearInterval(beat);
   signal?.removeEventListener('abort', endCurrent);
   return state;

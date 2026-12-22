@@ -406,7 +406,7 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, home 
   if (['failed', 'stopped', 'error', 'busy'].includes(outcome)) {
     const why = plain(result.message ?? '').slice(0, 2000);
     const evidence = outcome === 'busy' ? null : await copyEvidence({ steady, runId: run.runId, tmp, log });
-    if (evidence) log(`\nThe logs, traces and screenshots, copied from the Mac mini: ${evidence}`);
+    if (evidence) log(`\nThe logs, traces and screenshots, copied from the Mac mini (a log named above is here under the same file name): ${evidence}`);
     forget();
     await clean();
     if (outcome === 'busy') {

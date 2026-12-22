@@ -8,7 +8,7 @@ import { REPO_DIR, readState, type RunState } from '../release-check-runner.mjs'
 import { testTempDir } from './temp.ts';
 
 export const git = (cwd: string, ...args: string[]): string => {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' } });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
@@ -51,10 +51,16 @@ if (mode === 'hang' || mode === 'hang-then-pass') {
   if (mode === 'slow') for (let i = 0; i < 20; i++) { console.log('  pass   step ' + i + ' \\u2713 (1.0s)'); await new Promise((r) => setTimeout(r, 100)); }
   if (mode === 'escape') console.log('  pass   \\u001b[2J\\u001b]0;title\\u0007gitleaks');
   if (mode === 'fail') {
+    // Two steps fail side by side: verify lets both end, then lists every failure last.
     console.log('  FAIL   Playwright (firefox) (1.0s)');
+    console.log('  …      nothing new starts; still running, to their end (15m00s at most): e2e-webkit');
+    console.log('  FAIL   Playwright (webkit) (2.0s)');
+    console.log('  pass   Playwright (chromium) (3.0s)');
     writeFileSync(join(logs, 'e2e-firefox.log'), 'the failing test\\n');
+    writeFileSync(join(logs, 'e2e-webkit.log'), 'another failing test\\n');
     mkdirSync(join(logs, 'e2e-firefox.log.evidence'));
     writeFileSync(join(logs, 'e2e-firefox.log.evidence', '001-a test-trace.zip'), Buffer.from([0, 255, 10, 13, 128]));
+    process.on('exit', () => console.log('\\nFAILED: 2 steps\\n  FAIL   Playwright (firefox)\\n           a.spec.ts > one\\n           log: ' + join(logs, 'e2e-firefox.log') + '\\n  FAIL   Playwright (webkit)\\n           b.spec.ts > two\\n           log: ' + join(logs, 'e2e-webkit.log')));
     end(1);
   }
   if (mode === 'fail-with-record') { record(); end(1); }

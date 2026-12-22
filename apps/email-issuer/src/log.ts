@@ -3,7 +3,23 @@
 // time; never the email, code, `sub` or the token"). `appId` and `scopeId` are Hana's own ids; `jti` and `kid` are
 // public. A log-capture test greps every line of every flow for the address, the code, the `sub` and the tokens.
 
-export interface LogFields {
+/** The timed steps of a request (timing.ts), the only names `phases` can hold; docs/api.md says what each one waits for. */
+export const STEPS = ['limit', 'app', 'scope', 'keys', 'tokeninfo', 'userinfo', 'hint', 'identities', 'config', 'sign'] as const;
+export type Step = (typeof STEPS)[number];
+
+/** Durations in whole milliseconds and yes/no answers, on the `request` line of google-match, google-record and verify. */
+export interface TimingFields {
+  latencyMs?: number | undefined;
+  phases?: Partial<Record<Step, number>> | undefined;
+  /** The first of those requests this Worker instance served: none of its caches held anything. */
+  firstInInstance?: boolean | undefined;
+  /** Every `get_scope` of the request was answered from the instance's 60 s cache. */
+  scopeCached?: boolean | undefined;
+  /** A NEAR provider failed and the next one was asked. */
+  rpcFailover?: boolean | undefined;
+}
+
+export interface LogFields extends TimingFields {
   event: string;
   requestId?: string;
   endpoint?: string;
@@ -22,12 +38,27 @@ export interface LogFields {
   limit?: string;
   /** Provider HTTP status (SendGrid, Google, KMS, NEAR RPC). */
   providerStatus?: number;
-  latencyMs?: number;
   count?: number;
 }
 
+const ms = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
+const yesNo = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
+
+/** The timing fields as they may be written, whatever reached `log`: named steps only, whole milliseconds, true or false. */
+function timingFields(f: LogFields): TimingFields {
+  const given: unknown = f.phases;
+  let phases: Partial<Record<Step, number>> | undefined;
+  if (typeof given === 'object' && given !== null) {
+    for (const step of STEPS) {
+      const v = Object.hasOwn(given, step) ? ms((given as Record<string, unknown>)[step]) : undefined;
+      if (v !== undefined) (phases ??= {})[step] = v;
+    }
+  }
+  return { latencyMs: ms(f.latencyMs), phases, firstInInstance: yesNo(f.firstInInstance), scopeCached: yesNo(f.scopeCached), rpcFailover: yesNo(f.rpcFailover) };
+}
+
 export function log(fields: LogFields, level: 'info' | 'warn' | 'error' = 'info'): void {
-  const line = JSON.stringify({ level, ts: new Date().toISOString(), service: 'email-issuer', ...fields });
+  const line = JSON.stringify({ level, ts: new Date().toISOString(), service: 'email-issuer', ...fields, ...timingFields(fields) });
   if (level === 'error') console.error(line);
   else if (level === 'warn') console.warn(line);
   else console.log(line);

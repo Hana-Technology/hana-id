@@ -485,7 +485,22 @@ describe('an older scope, where a wallet may have no mark', () => {
     expect(await crowd(3)).toEqual({ answer: opened('first'), calls: 16 + 20 });
     // 28 calls are made, and 32 more would be too many.
     expect(await crowd(6)).toEqual({ answer: refusal('unavailable'), calls: 28 });
-    expect(MAX_NEAR_CALLS).toBeLessThanOrEqual(40);
+    expect(MAX_NEAR_CALLS).toBeLessThanOrEqual(42);
+  });
+
+  it('a login with its link: its own two sign-ins don’t count among the eight others, also where a token’s end must be proved', async () => {
+    const h = await harness();
+    blocksAt(h, h.clock.now);
+    for (const [others, answer] of [[8, opened('joined')], [9, refusal('unavailable')]] as const) {
+      const { scope, g, e } = await pair(h);
+      h.chain.open(scope, 'google', g);
+      const more = Array.from({ length: others }, newGoogle);
+      for (const o of more) await confirm(o, e, 1);
+      await putMark(scope, `google:${more[0]!}`, { at_ms: 1, token_end_ms: 1 });
+      h.chain.standingReads.length = 0;
+      expect(await ask(h, scope, [['google', g], ['email', e]], { complete: false, joins: { provider: 'google', sub: g } }), String(others)).toEqual(answer);
+      expect(h.chain.standingReads.map((r) => standingsCalls(r.signIns.length, r.atBlock))).toEqual(others === 8 ? [MAX_NEAR_CALLS] : []);
+    }
   });
 
   it('a wallet we know of that NEAR doesn’t show, among many: read at a block at once where two reads would be too many calls', async () => {

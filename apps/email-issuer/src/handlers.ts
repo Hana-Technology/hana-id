@@ -88,7 +88,7 @@ const PARTNER_PROOF_LIMITS: Limit[] = [{ name: 'partner-proof:1d', windowMs: 86_
 /** The `sub` of a staff client proof (client-proof.ts): not an `e1.` sub, so it can never be an email user's identity. */
 export { CLIENT_PROOF_SUB } from './client-proof.ts';
 /** Google accounts of one address that verify reads on NEAR (`judgeGoogleAccounts`). */
-export const MAX_GOOGLE_ACCOUNTS = 16;
+export const MAX_GOOGLE_ACCOUNTS = 10;
 /** A wallet-import body: 200 sign-ins of at most 255 characters each, with their scopes. */
 const MAX_IMPORT_BODY = 128 * 1024;
 /** A bounce suppresses for 30 days; a complaint until a staff unsuppress (M3). */
@@ -856,9 +856,10 @@ export async function handleResend(request: Request, ctx: Ctx): Promise<Response
 
 /**
  * These Google accounts, the latest first, judged with the address; `opens`: it opens a wallet here, or waits to be
- * linked. Two calls each and two for the address, and a request may make 50 outside calls, so only the latest sixteen are
- * read: a request that ran out of calls would keep the owner of an email wallet out for good. Nobody gets a second wallet
- * through the rest: the check right before a login is sent looks at every account, and refuses if it can't read them all.
+ * linked. Two calls each and two for the address, every one made again when the first NEAR provider is down, and a request
+ * may make 50 outside calls: so only the latest ten are read, 44 calls at worst. A request that ran out of calls would keep
+ * the owner of an email wallet out for good. Nobody gets a second wallet through the rest: the check right before a login
+ * is sent looks at every account, and refuses if it can't read them all.
  */
 async function judgeGoogleAccounts({ deps, times }: Ctx, scopeId: string, known: readonly string[], emailSubValue: string): Promise<{ googleSub: string; judged: Judgement; opens: boolean }[]> {
   if (known.length === 0) return [];

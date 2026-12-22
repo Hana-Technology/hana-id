@@ -11,10 +11,11 @@
   3. **A mark goes only on proof.** Its own attempt takes it back if it sent nothing. Any other mark is replaced only when
      the final block of **both** NEAR providers is later than its token's end and, read at that block, shows no wallet, no
      account with members and no waiting link. Our own clock can only say "not yet". An account record without members
-     (a link proposed and cancelled before any wallet opened) is as empty as none: only a new token could use it, and
-     that one leaves its own mark.
-  4. **No certain answer, no new wallet**: NEAR unreadable, the providers disagree, more than 8 other sign-ins, more
-     than 40 calls to NEAR (the Workers free plan fails a request's 51st outside call), or more than 1.8 s.
+     (a link proposed and cancelled before any wallet opened) is as empty as none: only a new token could use it. A
+     login with one leaves its own mark. `/v1/link` leaves none for the account's side, so the linking piece must refuse
+     `/v1/link` when the account's side has no wallet. **Not built yet**, and needed before the check is on.
+  4. **No certain answer, no new wallet**: NEAR unreadable, the providers disagree, more than 8 other sign-ins (a
+     login's own link doesn't count), more than 42 calls to NEAR (the Workers free plan fails a request's 51st outside call), or more than 1.8 s.
   5. **"Every wallet of this scope has a mark"** lives in the API's database and comes with each check. The email
      service never guesses it; without it, every sign-in known at the address is read on NEAR.
   6. **While the check is not on (off, report or closing), every sign-in ends as before.** An email login goes by
@@ -50,7 +51,7 @@
   - With the check on, an app without email login can be told of a match. No token, code or mail comes before its person says "Link and
     continue".
   - A sign-up's backup address that has a Google wallet gets no token, only while the check is on.
-  - `verify` reads the latest 16 Google accounts of an address. The login's own check looks at all of them.
+  - `verify` reads the latest 10 Google accounts of an address: 44 calls with the first NEAR provider down. The login's own check looks at all of them.
 - **Two refusals that never end by themselves.** Staff have no command for either; a wrong "nothing there" would open a
   second wallet.
   - An address at which more than 8 Google accounts were ever seen: no new email wallet there. Addresses are never deleted,

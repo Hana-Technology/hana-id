@@ -27,13 +27,14 @@ export const ADDRESS_FRESH_MS = 15 * 60_000;
 /** A late address (the window sends it beside the login): looked for this often, for this long. */
 const ADDRESS_WAIT_MS = 1000;
 const ADDRESS_POLL_MS = 150;
-/** More other sign-ins than this can't be read in time: no certain answer. */
+/** More other sign-ins than this can't be read in time: no certain answer. The request's own two don't count. */
 export const MAX_OTHERS = 8;
 /**
- * NEAR calls one check may make. The Workers free plan lets a request make 50 outside calls and fails every one after
- * that, so a check that would need more stops before them, with no certain answer.
+ * NEAR calls one check may make: enough to read a login with its link and `MAX_OTHERS` others once, at a block. The Workers
+ * free plan lets a request make 50 outside calls and fails every one after that, so a check that would need more stops
+ * before them, with no certain answer. Its NEAR calls are the only outside calls it makes, and none is made twice.
  */
-export const MAX_NEAR_CALLS = 40;
+export const MAX_NEAR_CALLS = 42;
 /** A mark whose result is still unknown after this counts as "NEAR never told us". */
 const UNKNOWN_AFTER_MS = 2 * 60_000;
 
@@ -363,8 +364,8 @@ const splitSignIn = (s: string): SignIn => {
 async function judgeOthers(deps: Deps, req: WalletCheckRequest, others: readonly Map<string, Mark[]>[], calls: { left: number }, signal: AbortSignal): Promise<Verdict> {
   const now = deps.now();
   const all = new Set(others.flatMap((o) => [...o.keys()]));
-  if (all.size > MAX_OTHERS) return { kind: 'refused', answer: refused('unavailable') };
   const inRequest = new Set(req.marks.map(signInOf));
+  if ([...all].filter((k) => !inRequest.has(k)).length > MAX_OTHERS) return { kind: 'refused', answer: refused('unavailable') };
   const signIns = new Set([...inRequest, ...all]).size;
   const once = async (atBlock: boolean): Promise<Verdict | 'unproved'> => {
     calls.left -= standingsCalls(signIns, atBlock);
@@ -453,7 +454,8 @@ function judgeOne(c: { own: Side; them: Side; marks: readonly Mark[]; joinsKey: 
   if (c.finalMs === null) return 'unproved';
   if (c.finalMs <= end) return 'in_use';
   // An account record without members and without a wallet (a link proposed, then cancelled) is as empty as none: only a
-  // new token of that sign-in could make something of it, and that one would leave a mark of its own.
+  // new token of that sign-in could make something of it. A login with one leaves a mark of its own; adding a sign-in to the
+  // account (`/v1/link`) leaves none for the account's side, so the API must refuse that while this side has no wallet.
   return root === c.joinsKey ? 'joined' : 'replaced';
 }
 

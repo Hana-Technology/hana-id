@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { sha256 } from '../src/bytes.ts';
 import { autoLinkPreimage, identityKey, nonceOf, sessionPreimage } from '../src/layouts.ts';
+import { NearChain } from '../src/chain.ts';
 import { rememberScope, rememberedScope } from '../src/early-scope.ts';
 import { IP_MATCH_LIMITS } from '../src/limits.ts';
 import { ask, refusal } from './one-wallet-helpers.ts';
@@ -695,21 +696,34 @@ describe('the four cases', () => {
     expect((await match(h, app, accounts[9]!, { linkTicket: again.linkTicket! })).body.emailToken).toBeDefined();
   });
 
-  it('with the check on, at most sixteen accounts of an address are read, the latest: the rest is the check’s own to refuse, and a request never runs out of calls', async () => {
+  it('with the check on, at most ten accounts of an address are read, the latest: the rest is the check’s own to refuse, and with the first NEAR provider down a request still has calls left', async () => {
     const h = await harness();
     const app = await seedApp(h);
     setOneWallet(h, { on: true, complete: true });
     const email = `many${uid()}@corp.example`;
     const eSub = await sub(h, email);
-    const accounts = Array.from({ length: 17 }, (_, i) => `7${i}${uid().replace(/\D/gu, '')}`);
+    const accounts = Array.from({ length: 11 }, (_, i) => `7${i}${uid().replace(/\D/gu, '')}`);
     for (const [i, g] of accounts.entries()) await putAddress(g, eSub, h.clock.now - (i + 1) * DAY);
-    h.chain.open(app.scope, 'google', accounts[16]!);
-    h.chain.calls.length = 0;
+    h.chain.open(app.scope, 'google', accounts[10]!);
+    // The real client over two providers, the first one down.
+    const known = { get_identity: h.chain.identity.bind(h.chain), get_account: h.chain.account.bind(h.chain) };
+    const asked: string[] = [];
+    const near = new NearChain(['https://down.test', 'https://up.test'], env.SIGNER_ACCOUNT, (async (url: string, init: RequestInit) => {
+      asked.push(url);
+      if (url === 'https://down.test') return new Response('', { status: 503 });
+      const { params } = JSON.parse(init.body as string) as { params: { method_name: keyof typeof known; args_base64: string } };
+      const a = JSON.parse(atob(params.args_base64)) as { scope_id: string; provider: string; sub: string };
+      const view = await known[params.method_name](a.scope_id, a.provider, a.sub);
+      const answer = view && 'accountEpoch' in view ? { ...view, account_epoch: view.accountEpoch } : view;
+      return Response.json({ result: { result: [...new TextEncoder().encode(JSON.stringify(answer))] } });
+    }) as unknown as typeof fetch);
+    h.chain.identity = near.identity.bind(near);
+    h.chain.account = near.account.bind(near);
     expect((await emailLogin(h, app, email)).googleWallet).toBe(false);
-    // Two for the address, two for each account.
-    expect(h.chain.calls.filter((c) => c === 'get_identity' || c === 'get_account')).toHaveLength(34);
+    // Two for the address and two for each of ten accounts, each asked of both providers: 6 of the plan's 50 are left.
+    expect([asked.length, asked.filter((u) => u === 'https://up.test').length]).toEqual([44, 22]);
     expect(await ask(h, app.scope, ['email', eSub], { complete: false })).toEqual(refusal('unavailable'));
-    h.chain.open(app.scope, 'google', accounts[15]!);
+    h.chain.open(app.scope, 'google', accounts[9]!);
     expect((await emailLogin(h, app, email)).googleWallet).toBe(true);
   });
 

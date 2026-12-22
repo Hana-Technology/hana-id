@@ -93,12 +93,6 @@ export function chargedGas(family: ChainFamily, used: bigint, gasLimit: bigint):
   return family === 'sonic' ? used + (gasLimit - used) / SONIC_UNUSED_GAS_DIVISOR : used;
 }
 
-/**
- * Ethereum's slot, in seconds. Where the simulated block is one slot after the base block, its slot number (EIP-7843) is
- * the base block's + 1, missed slots or not: each block's time is its slot's.
- */
-export const ETHEREUM_SLOT_SECONDS = 12;
-
 /** A chain the engine may run on: its block time, the most gas one transaction may ask for there, its family. */
 export interface PreviewChain {
   /** The chain's block time: the simulated block's timestamp is the base block's plus this. */
@@ -107,6 +101,12 @@ export interface PreviewChain {
   readonly maxTxGas: bigint;
   /** How its simulated block looks from inside the EVM. */
   readonly family: ChainFamily;
+  /**
+   * The chain's blocks have a slot number (EIP-7843) and `blockSeconds` is one slot: the simulated block's is then the
+   * base block's + 1, missed slots or not, since a block's time is its slot's. Set by hand for each chain, never worked
+   * out from the block time (a Sonic run is 12 s on too, and has no slots). Absent: the rule doesn't apply.
+   */
+  readonly slotNumbers?: true;
 }
 
 /** A chain's frozen profile; throws when the chain has no MAX_TX_GAS, or is a Sonic chain with another block time. */
@@ -124,7 +124,7 @@ export const previewChain = (blockSeconds: number, id: number, family: ChainFami
  * demo's (PREVIEW_MAINNET_DEMO_CHAINS), each only for a caller that asks for it by name.
  */
 export const PREVIEW_CHAINS: Readonly<Record<number, PreviewChain>> = Object.freeze({
-  11155111: previewChain(12, 11155111), // Ethereum Sepolia
+  11155111: Object.freeze({ ...previewChain(12, 11155111), slotNumbers: true as const }), // Ethereum Sepolia
   // Base Sepolia: blocks come about 0.2 s apart, not 2 s (4,000 blocks spanned 800 s on both of its providers on
   // 2026-12-21, and 3 to 5 blocks in a row share one whole-second timestamp: the next block's is the base block's or one
   // more). The simulated block's +2 s is kept as it is live; it deserves the same look as Base mainnet's 1 s below.

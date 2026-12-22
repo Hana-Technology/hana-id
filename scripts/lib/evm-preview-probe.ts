@@ -22,8 +22,8 @@
 // what the engine counts). Then one with no fee sending PROBE_SEND_WEI from the burn address to PROBE_RECIPIENT, when the
 // burn address holds that much: exactly that must leave, whatever logs the provider or the chain adds for it. And, per
 // endpoint, one more `eth_simulateV1` in the gas checks' shape: SLOTNUM (EIP-7843), read by code placed by a state
-// override, must be the base block's slot + 1 where the chain's blocks carry a slot number, and must fail where they
-// don't. On every chain: `eth_blockNumber` of both endpoints a few times (the gap between them, for
+// override, must be the base block's slot + 1 where the chain's blocks carry a slot number (core's
+// `PreviewChain.slotNumbers`: they must on Sepolia), and must fail as an unknown opcode where they don't. On every chain: `eth_blockNumber` of both endpoints a few times (the gap between them, for
 // information), and the first endpoint's latest block and the one CADENCE_BLOCKS before it (the block cadence, for
 // information). On an Arbitrum chain also an `eth_call` of ArbGasInfo's `getL1BaseFeeEstimate()` (the L1 data price:
 // zero means the fee runs could not exercise the L1 data fee, and the probe says so). On a Sonic chain (limits.ts
@@ -69,7 +69,8 @@ export const EVM_PREVIEW_PROBE_USAGE = `Usage: evm-preview-probe.ts --chain <id>
   mainnet demo chain (8453 Base mainnet, 146 Sonic mainnet; read-only, as everywhere): each alone, then both
   together. Any other mainnet is refused.
   Simulates only (nothing is signed or sent) zero-value calls from the burn address 0x…dEaD to itself (no fee, the base
-  fee, a tip, some data), and a send of 1 wei from it to 0x1111…1111.
+  fee, a tip, some data), a send of 1 wei from it to 0x1111…1111, calls from it to test code placed in the simulation,
+  and up to 4 recent real transfers again, each from its own sender at its own value.
   Checks that each endpoint answers CORS for --origin (the env's authOrigin: the approval window calls from there).
   Exits 1 when an endpoint or the pair can't give an estimate. --record writes every request and answer to <dir>.`;
 
@@ -356,6 +357,13 @@ export function gasCapParams(base: GasCapBase, blockSeconds: number, calls: read
   return [{ blockStateCalls: [{ blockOverrides: block, stateOverrides: overrides, calls: sent }], traceTransfers: true, validation: true, returnFullTransactions: false }, hexQ(base.number)];
 }
 
+/**
+ * A failed call's message that says the opcode isn't there: `invalid opcode: SLOTNUM` (Geth's, Sonic's, Nitro's) and
+ * `EVM error: NotActivated` or `OpcodeNotFound` (reth's), as every public endpoint of docs/operations.md's pairs without
+ * slot numbers that was read on 2026-12-22 gave, each with another text (`out of gas …`) for a call out of gas.
+ */
+const UNKNOWN_OPCODE = /\binvalid opcode\b|\bNotActivated\b|\bOpcodeNotFound\b/u;
+
 /** The slot-number case's `eth_simulateV1` params on block `base`: the gas-cap case's block, one call, to SLOT_CODE. */
 export function slotParams(base: GasCapBase, blockSeconds: number, family: ChainFamily = 'ethereum'): unknown[] {
   const [payload, block] = gasCapParams(base, blockSeconds, [{ code: 'left', gas: 100_000n }], family) as [{ blockStateCalls: [{ stateOverrides: object; calls: [object] }] }, string];
@@ -369,15 +377,21 @@ export function slotParams(base: GasCapBase, blockSeconds: number, family: Chain
  * `slotNumber` (undefined where the chain's blocks have none). `has`: whether the chain has it, as this endpoint shows
  * it (null: the answer doesn't say). A pass: both have it and the opcode reads the base block's + 1 (the engine's step
  * is one slot, and a block's time is its slot's, missed slots or not); or neither has it (the block has no slot number
- * and the call fails, as on a chain without the upgrade). Everything else fails.
+ * and the call fails because the opcode isn't there: UNKNOWN_OPCODE; running out of gas, say, shows nothing about it).
+ * Everything else fails. `expected`: the chain is known to have it (`PreviewChain.slotNumbers`), so a block without one
+ * fails. `local`: a node on the loopback, where anvil's one error for every failed call counts as an unknown opcode.
  */
-export function describeSlotNumber(baseSlot: unknown, answer: Answer): { ok: boolean; line: string; has: boolean | null } {
-  const calls = (answer.result as { calls?: { status?: unknown; returnData?: unknown }[] }[] | undefined)?.[0]?.calls;
+export function describeSlotNumber(baseSlot: unknown, answer: Answer, { expected = false, local = false }: { expected?: boolean; local?: boolean } = {}): { ok: boolean; line: string; has: boolean | null } {
+  const calls = (answer.result as { calls?: { status?: unknown; returnData?: unknown; error?: { code?: unknown; message?: unknown } | null }[] }[] | undefined)?.[0]?.calls;
   const c = Array.isArray(calls) && calls.length === 1 ? calls[0] : undefined;
   if (answer.error !== undefined) return { ok: false, has: null, line: `slot number: the simulation was refused (${JSON.stringify(answer.error).slice(0, 160)})` };
   const read = c?.status === '0x1' && typeof c.returnData === 'string' && /^0x[0-9a-fA-F]{64}$/u.test(c.returnData) ? BigInt(c.returnData) : null;
   if (read === null && c?.status !== '0x0') return { ok: false, has: null, line: 'slot number: the simulation answered in an unexpected shape' };
   if (baseSlot === undefined || baseSlot === null) {
+    if (expected) return { ok: false, has: read !== null, line: "slot number: the latest block has none, but this chain's blocks do: this provider leaves it out, or doesn't run the chain's current rules" };
+    const why = typeof c?.error?.message === 'string' ? c.error.message : '';
+    const unknown = UNKNOWN_OPCODE.test(why) || (local && c?.error?.code === -3200 && why === 'execution failed');
+    if (read === null && !unknown) return { ok: false, has: null, line: `slot number: the latest block has none, and SLOTNUM failed in a simulated block for another reason than an unknown opcode (${JSON.stringify(c?.error ?? null).slice(0, 160)}): this doesn't show that the chain has none` };
     if (read === null) return { ok: true, has: false, line: 'slot number: ok, not on this chain (its blocks have none, and SLOTNUM fails in a simulated block)' };
     return { ok: false, has: true, line: `slot number: SLOTNUM reads ${read} in a simulated block, but the latest block has no slot number to check it against: run the probe again later (the chain may be upgrading)` };
   }
@@ -629,11 +643,12 @@ export async function corsCheck(url: string, origin: string, fetchImpl: typeof f
   return problems.length === 0 ? { ok: true, line: `CORS ok for ${origin}`, record } : { ok: false, line: `CORS: ${problems.join('; ')}: the window can't call it`, record };
 }
 
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 /** `https://host[:port]` or `http://` on the loopback, nothing after it. */
 function isBareOrigin(v: string): boolean {
   try {
     const u = new URL(v);
-    return u.origin === v && (u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)));
+    return u.origin === v && (u.protocol === 'https:' || (u.protocol === 'http:' && LOOPBACK.includes(u.hostname)));
   } catch {
     return false;
   }
@@ -742,7 +757,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   // D1102's gas-cap case, per endpoint: a call asking for the chain's MAX_TX_GAS must get all of it and start as a real
   // send would (the engine refuses a transaction asking for more), and the engine's whole round must fit in one
   // request's gas. Then real plain transfers replayed: the provider's intrinsic gas must be the chain's.
-  const { maxTxGas, blockSeconds, family } = (candidate ? PREVIEW_CANDIDATE_CHAINS : mainnetDemo ? PREVIEW_MAINNET_DEMO_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
+  const { maxTxGas, blockSeconds, family, slotNumbers } = (candidate ? PREVIEW_CANDIDATE_CHAINS : mainnetDemo ? PREVIEW_MAINNET_DEMO_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
   const arbitrum = family === 'arbitrum';
   // A full read on this chain (more on Arbitrum: ArbSys and the L1 data fee).
   const fullRead = maxReaderGas(family);
@@ -755,10 +770,10 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   // can then still replay it. A refusal is retried twice: some providers balance requests over nodes that differ in
   // what they allow. A request that fails outright counts as a refusal (replayed nothing).
   const replayed = new Map<string, { r: ReplayTx; answer: Answer }[]>(o.rpcs.map((u) => [u, []]));
-  const replayOn = async (url: string, r: ReplayTx): Promise<Answer> => {
+  const simulateRetried = async (url: string, params: unknown[]): Promise<Answer> => {
     const once = async (): Promise<Answer> => {
       try {
-        return JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_simulateV1', params: replayParams(r) }), signal())) as Answer;
+        return JSON.parse(await plain(url).send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_simulateV1', params }), signal())) as Answer;
       } catch (e) {
         return { error: { message: (e as Error).message } };
       }
@@ -815,7 +830,7 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
         const r: ReplayTx = { block: { number: b.number, timestamp: b.timestamp, gasLimit: b.gasLimit, miner: b.miner, ...baseFee }, parent: hexQ(BigInt(b.number) - 1n), tx: { hash: t.hash, from, to, value: t.value, gas: t.gas, nonce: t.nonce, maxFeePerGas: t.maxFeePerGas as string, maxPriorityFeePerGas: t.maxPriorityFeePerGas as string }, gasUsed: l2Gas };
         if (receipt.status !== '0x1' || !keepReplay(replays, r, family)) continue;
         replays.push(r);
-        await Promise.all(o.rpcs.map(async (url) => replayed.get(url)?.push({ r, answer: await replayOn(url, r) })));
+        await Promise.all(o.rpcs.map(async (url) => replayed.get(url)?.push({ r, answer: await simulateRetried(url, replayParams(r)) })));
       }
     }
   } catch (e) {
@@ -864,21 +879,13 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
     const d = describeReplay(replayed.get(url) ?? [], overhead, family);
     o.log(`${origin}: ${d.line}`);
     if (!d.ok) failures++;
-    // The slot number a contract reads. No base block read: said above, already a failure.
+    // The slot number a contract reads, sent again when refused, as a replay is. No base block read: said above, already
+    // a failure.
     if (base !== null) {
-      try {
-        const params = slotParams(base, blockSeconds, family);
-        let answer = await simulate(params);
-        // A refusal (a rate limit) is sent again, as a replay is.
-        for (let k = 0; k < REPLAY_RETRIES && answer.error !== undefined; k++) answer = await simulate(params);
-        const s = describeSlotNumber(baseSlot, answer);
-        o.log(`${origin}: ${s.line}`);
-        if (!s.ok) failures++;
-        slots.push(s.has);
-      } catch (e) {
-        o.log(`${origin}: slot number: the check failed (${(e as Error).message})`);
-        failures++;
-      }
+      const s = describeSlotNumber(baseSlot, await simulateRetried(url, slotParams(base, blockSeconds, family)), { expected: slotNumbers === true, local: LOOPBACK.includes(new URL(url).hostname) });
+      o.log(`${origin}: ${s.line}`);
+      if (!s.ok) failures++;
+      slots.push(s.has);
     }
   }
   if (slots.includes(true) && slots.includes(false)) {

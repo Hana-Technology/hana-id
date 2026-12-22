@@ -3,10 +3,11 @@
 // (fake-node.ts) and the real answers the other tests replay; no network.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS } from '../../src/evm-preview/limits.ts';
 import { parseHeader, parseSimulation } from '../../src/evm-preview/parse.ts';
 import { previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun } from '../../src/evm-preview/types.ts';
-import { CHAIN, type FakeEndpoint, USER, fakeEndpoint, seededRandom, txOf, world } from './fake-node.ts';
+import { CHAIN, type FakeEndpoint, SONIC_CHAIN, USER, fakeEndpoint, seededRandom, sonicWorld, txOf, world } from './fake-node.ts';
 
 const SEPOLIA = 11155111;
 const SLOT = 11_848_260n;
@@ -21,8 +22,9 @@ const slots = (base: unknown, sim: unknown): FakeEndpoint['tamper'] => (a, body)
   return a;
 };
 const run = (a: FakeEndpoint['tamper'], b: FakeEndpoint['tamper'] = a, chainId = SEPOLIA): Promise<PreviewRun> => {
-  const w = world({ chainId, change: { native: -5n } });
-  return previewSource({ chainId, endpoints: [fakeEndpoint('a', w, a), fakeEndpoint('b', w, b)], randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId, from: USER, tx: { ...txOf(), chainId: BigInt(chainId) } }, new AbortController().signal);
+  const sonic = chainId === SONIC_CHAIN;
+  const w = (sonic ? sonicWorld : world)({ chainId, change: { native: -5n } });
+  return previewSource({ chainId, probeCandidate: sonic, endpoints: [fakeEndpoint('a', w, a), fakeEndpoint('b', w, b)], randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId, from: USER, tx: { ...txOf(), chainId: BigInt(chainId) } }, new AbortController().signal);
 };
 const refused = { kind: 'unavailable', why: 'malformed' };
 
@@ -84,8 +86,18 @@ describe('the simulated block\'s slot number', () => {
     }
   });
 
-  it('a chain whose blocks aren\'t Ethereum\'s 12 s slots isn\'t held to it', async () => {
-    expect(await run(slots(q(SLOT), q(SLOT)), undefined, CHAIN)).toEqual(await run(undefined, undefined, CHAIN));
+  it('only Sepolia is marked as having slot numbers', () => {
+    const marked = [PREVIEW_CHAINS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS].flatMap((t) => Object.entries(t).filter(([, p]) => p.slotNumbers !== undefined).map(([id]) => Number(id)));
+    expect(marked).toEqual([SEPOLIA]);
+    expect(PREVIEW_CHAINS[SEPOLIA]).toMatchObject({ slotNumbers: true, blockSeconds: 12 });
+    expect(Object.isFrozen(PREVIEW_CHAINS[SEPOLIA])).toBe(true);
+  });
+
+  it.each([['Base Sepolia', CHAIN], ['Sonic, whose simulated block is 12 s on too', SONIC_CHAIN]])('another chain isn\'t held to the + 1: %s; two different numbers for one block are stale there too', async (_, chain) => {
+    const without = await run(undefined, undefined, chain);
+    expect(without.kind).toBe('ok');
+    for (const sim of [undefined, '0x0', q(SLOT), q(SLOT + 1n)]) expect(await run(slots(q(SLOT), sim), undefined, chain)).toEqual(without);
+    expect(await run(slots(q(SLOT), q(SLOT)), slots(q(SLOT + 1n), q(SLOT)), chain)).toEqual({ kind: 'unavailable', why: 'stale' });
   });
 
   it('real Sepolia answers (reth, Nethermind and dRPC\'s): every simulated block is the slot after its base block', () => {

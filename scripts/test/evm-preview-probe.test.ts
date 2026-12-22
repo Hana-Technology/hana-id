@@ -157,6 +157,18 @@ describe('evm-preview-probe: arguments', () => {
     const fails = { result: [{ calls: [{ status: '0x0', returnData: '0x', error: { code: -32015, message: 'invalid opcode: SLOTNUM' } }] }] };
     expect(describeSlotNumber('0xb4ca45', reads(0xb4ca46n))).toEqual({ ok: true, has: true, line: "slot number: ok, SLOTNUM reads 11848262 in a simulated block, the base block's + 1" });
     for (const none of [undefined, null]) expect(describeSlotNumber(none, fails)).toMatchObject({ ok: true, has: false, line: expect.stringContaining('ok, not on this chain') });
+    // The unknown opcode's texts the public endpoints gave; any other reason (out of gas, none) shows nothing about the chain.
+    const failed = (error?: object) => ({ result: [{ calls: [{ status: '0x0', returnData: '0x', ...(error ? { error } : {}) }] }] });
+    for (const message of ['EVM error: NotActivated', 'EVM error: OpcodeNotFound', 'invalid opcode: opcode 0x4b not defined']) expect(describeSlotNumber(undefined, failed({ code: -32015, message }))).toMatchObject({ ok: true, has: false });
+    for (const error of [{ code: -32015, message: 'out of gas' }, { code: -32015, message: 'out of gas: gas required exceeds: 21001' }, { code: 3, message: 'execution reverted' }, { code: -3200, message: 'execution failed' }, { code: 1 }, undefined]) {
+      expect(describeSlotNumber(undefined, failed(error))).toMatchObject({ ok: false, has: null, line: expect.stringContaining('another reason than an unknown opcode') });
+    }
+    // anvil has one text for every failed call: taken for it only from a node on the loopback, and only that text.
+    expect(describeSlotNumber(undefined, failed({ code: -3200, message: 'execution failed' }), { local: true })).toMatchObject({ ok: true, has: false });
+    expect(describeSlotNumber(undefined, failed({ code: -32015, message: 'out of gas' }), { local: true }).ok).toBe(false);
+    // Where the chain is known to have it (Sepolia), a block without one is never "not on this chain".
+    for (const answer of [fails, reads(5n)]) for (const none of [undefined, null]) expect(describeSlotNumber(none, answer, { expected: true, local: true })).toMatchObject({ ok: false, line: expect.stringContaining("this chain's blocks do") });
+    expect(describeSlotNumber('0xb4ca45', reads(0xb4ca46n), { expected: true }).ok).toBe(true);
     // Zero, the base block's own, or two on.
     for (const n of [0n, 0xb4ca45n, 0xb4ca47n]) expect(describeSlotNumber('0xb4ca45', reads(n))).toMatchObject({ ok: false, has: true, line: expect.stringContaining('a contract could tell this run from a real send') });
     // The chain has it and the simulation doesn't, or the other way round.
@@ -1005,6 +1017,37 @@ describe.skipIf(FOUNDRY_MISSING !== null && process.env.HANA_ANVIL_REQUIRED !== 
     const once: string[] = [];
     expect(await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => once.push(l), fetchImpl: refusing(1), permit2Hashes: {} })).toBe(0);
     expect(once).toContain(`${new URL(b.url).origin}: intrinsic gas: ok, 2 real transfer(s) replayed, each charged exactly as on the chain (21000, 21000)`);
+  });
+
+  it('the slot number check sends a refused answer again twice, an HTTP 429 or a failed request as an error answer; after a third it fails, named', async () => {
+    const tried = async (refusals: number, refuse: () => Response) => {
+      const lines: string[] = [];
+      const left = new Map([a.url, b.url].map((u) => [new URL(u).origin, refusals]));
+      const fetchImpl: typeof fetch = async (url, init) => {
+        const at = new URL(String(url)).origin;
+        if (typeof init?.body === 'string' && init.body.includes(SLOT_ADDRESS)) {
+          const n = left.get(at) as number;
+          left.set(at, n - 1);
+          if (n > 0) return refuse();
+        }
+        return fetch(url, init);
+      };
+      const exit = await evmPreviewProbe({ gapIntervalMs: 10, chainId: BASE_SEPOLIA, rpcs: [a.url, b.url], origin: ORIGIN, log: (l) => lines.push(l), permit2Hashes: {}, fetchImpl });
+      return { exit, lines: lines.filter((l) => l.includes('slot number:')) };
+    };
+    const kinds: (() => Response)[] = [
+      () => new Response('{"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"rate limit"}}'),
+      () => new Response('too many requests', { status: 429 }),
+      () => { throw new TypeError('fetch failed'); },
+    ];
+    for (const refuse of kinds) {
+      const twice = await tried(2, refuse);
+      expect(twice.exit, twice.lines.join('\n')).toBe(0);
+      expect(twice.lines.filter((l) => l.includes('slot number: ok, not on this chain'))).toHaveLength(2);
+      const thrice = await tried(3, refuse);
+      expect(thrice.exit).toBe(1);
+      expect(thrice.lines.filter((l) => l.includes('slot number: the simulation was refused ('))).toHaveLength(2);
+    }
   });
 
   it('a slot number on one endpoint only, a wrong one, and a coin send that loses more: each fails the probe, named', async () => {

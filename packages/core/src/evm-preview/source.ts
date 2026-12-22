@@ -239,7 +239,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   const random = opts.randomBytes ?? defaultRandom;
   const listed = listedTokens(opts.chainId, opts.tokens);
   const profile = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : candidate(opts.chainId) ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_MAINNET_DEMO_CHAINS)[opts.chainId] as PreviewChain;
-  const { blockSeconds, maxTxGas, family } = profile;
+  const { blockSeconds, maxTxGas, family, slotNumbers = false } = profile;
   // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee, limits.ts).
   const maxRead = maxReaderGas(family);
   // No call of a round asks for more than the chain's limit, and a whole round (the user's call at that limit, both
@@ -299,7 +299,7 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const ours = [...readers, helper];
     const taken = new Set([user, tx.to.toLowerCase(), ha.miner, feeRecipient]);
     if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base, blockSeconds, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
+    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base, blockSeconds, slotNumbers, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };

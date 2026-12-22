@@ -19,7 +19,7 @@ import {
   unmeasuredChange,
   unreadableItems,
 } from './discover.ts';
-import { chargedGas, ETHEREUM_SLOT_SECONDS } from './limits.ts';
+import { chargedGas } from './limits.ts';
 import { Malformed, type RpcError, type SimBlock, type SimLog } from './parse.ts';
 import { type ReadQuery, type Reading, parseReading } from './reader.ts';
 import { effectiveGasPrice, type RoundPlan, simulatedBlock } from './request.ts';
@@ -179,13 +179,14 @@ export function readRound(
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
   }
-  // SLOTNUM (EIP-7843) can't be overridden, and the shared reader can't ask for it (it would fail on a chain without it).
-  // Where the base block has a slot number (either provider's word: source.ts), the simulated block must have the next
-  // slot's: a node that left it out, at zero or at the base block's is refused. This is the block the provider returned,
-  // not proof of what a contract read; the provider probe reads the opcode itself. A base block without one (a chain
+  // SLOTNUM (EIP-7843) can't be overridden, and the reader doesn't read it yet (it would have to be a nested call of
+  // capped gas, which may fail on a chain without the opcode). On a chain marked as having slot numbers (limits.ts),
+  // where the base block has one (either provider's word: source.ts), the simulated block must have the next slot's: a
+  // node that left it out, at zero or at the base block's is refused. This is the block the provider returned, not
+  // proof of what a contract read; the provider probe reads the opcode itself. A base block without one (a chain
   // without the upgrade, or the last block before it): nothing to compare with.
   const slot = plan.base.slotNumber;
-  if (plan.family === 'ethereum' && plan.blockSeconds === ETHEREUM_SLOT_SECONDS && slot !== undefined && sim.slotNumber !== slot + 1n) {
+  if (plan.slotNumbers === true && slot !== undefined && sim.slotNumber !== slot + 1n) {
     malformed('simulated slot number');
   }
   const [first, user, last] = sim.calls;

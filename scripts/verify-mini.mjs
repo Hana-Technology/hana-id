@@ -352,7 +352,9 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, home 
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${pendingPath}.tmp`, `${JSON.stringify(run)}\n`);
     renameSync(`${pendingPath}.tmp`, pendingPath);
-    const started = await steady(() => remoteCommand(run.runId, ['start', commit, tree, String(o.wait)]));
+    // Where this laptop's Rust packages are: the contracts' bytes hold that path (useCargoFolder in the runner).
+    const cargo = Buffer.from(env.CARGO_HOME || join(home, '.cargo')).toString('hex');
+    const started = await steady(() => remoteCommand(run.runId, ['start', commit, tree, String(o.wait), cargo]));
     if (started.code === SSH_FAILED) return lost();
     if (started.code !== 0) {
       forget();

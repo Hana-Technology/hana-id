@@ -20,6 +20,7 @@ export interface RunState {
 }
 export const RESULT_KIND: string;
 export const RESULT_VERSION: number;
+export const CHECK_DIR: string;
 export const REPO_DIR: string;
 export const LOCK_FILE: string;
 export const WAITING_FILE: string;
@@ -38,6 +39,7 @@ export function runAlive(dir: string, state: RunState, now?: number): boolean;
 export function quietSkips(logDir: string): string[];
 export function logDirOf(text: string): string | null;
 export function listFiles(root: string): { name: string; size: number }[];
+export function useCargoFolder(home: string, to: string, env?: NodeJS.ProcessEnv): void;
 export function missingBrowsers(dryRun: string): string[];
 export function takeLock(o: {
   home: string;
@@ -55,6 +57,7 @@ export function runCheck(o: {
   commit: string;
   tree: string;
   waitMs: number;
+  cargoFolder: string;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
   lockTry?: number;

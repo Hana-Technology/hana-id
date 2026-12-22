@@ -24,6 +24,9 @@
   - **No `--resume` on the Mini**: every run there runs every step.
   - **A clone of its own** on the Mini, cleaned of everything but installed packages and Rust's build folders, and a
     small fixed environment, in which the Sodax SDK is required.
+  - **The Mini's contract builds name the laptop's cargo folder.** Found in the first trial: a contract's bytes hold the
+    path of the builder's cargo folder, so the reviewed NEAR rebuild failed there under another user name. With the path
+    rewritten the hash is the deployed one; it is still compared, so nothing else can pass.
 - **Why.** The full check takes the laptop for about 20 minutes, and its load has made timing tests fail. The Mini is
   there, idle for part of the day, and has the tools.
 - **Rejected.** Copying the record file as it is (its text and times would be the Mini's word alone). Running the check

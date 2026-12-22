@@ -3,8 +3,9 @@
 // every run, into a folder of that run's own (`~/hana-release-check/<run id>/`), so the Mini needs nothing set up for
 // it and a run is never read by another version of it. No dependencies beyond Node's standard library.
 //
-//   repo                                   makes the check's own clone (`~/src/hana-id-release`) if it isn't there
-//   start <commit> <tree> <wait minutes>   checks the tools, then starts `run` as a process of its own: the run goes on
+//   repo                                   makes the check's own clone (REPO_DIR) if it isn't there
+//   start <commit> <tree> <wait minutes> <the laptop's cargo folder, in hex>
+//                                          checks the tools, then starts `run` as a process of its own: the run goes on
 //                                          when the connection that started it is gone
 //   run …                                  waits for the machine's lock, checks out the commit in the clone, installs,
 //                                          runs `verify --full`, and writes how it ended to state.json
@@ -18,14 +19,16 @@
 // before. Its `outcome` is `passed` only when verify exited 0, nothing asked the run to stop, and verify itself wrote
 // its full-pass record during this run. The laptop checks all of it again and writes its own record.
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const RESULT_KIND = 'hana release check';
 export const RESULT_VERSION = 1;
-/** Under the home folder: the clone the check runs in, the lock and the marker, and the Sodax SDK's installed copy. */
-export const REPO_DIR = join('src', 'hana-id-release');
+/** Under the home folder: the check's own folder and the clone in it, the lock and the marker, and the Sodax SDK's
+ * installed copy. */
+export const CHECK_DIR = join('src', 'hana-id-release-check');
+export const REPO_DIR = join(CHECK_DIR, 'repo');
 export const LOCK_FILE = 'heavy.lock';
 export const WAITING_FILE = 'release.waiting';
 export const SODAX_DIR = join('src', 'hana-id-sample-partner');
@@ -162,6 +165,27 @@ export function listFiles(root) {
   return out;
 }
 
+/**
+ * Makes the clone's contract builds write `to` (the laptop's cargo folder) where this machine's cargo folder stands. A
+ * contract's bytes hold the path of every crate that can panic, `/Users/<name>/.cargo/registry/…`, so the same source
+ * built under another user name has another code hash, and the reviewed NEAR rebuild compares code hashes with the
+ * deployed ones, which were built on the laptop. The hash must still match: this can't make other code pass.
+ *
+ * The settings are files beside the clone, not in it: cargo reads `.cargo/config.toml` of every folder above the crate,
+ * so they reach this clone's builds only, and the checkout stays as the commit has it. A wrapper, not `rustflags`:
+ * cargo-near sets RUSTFLAGS itself, and cargo then reads no other.
+ */
+export function useCargoFolder(home, to, env = process.env) {
+  const from = env.CARGO_HOME || join(home, '.cargo');
+  for (const p of [from, to]) if (!/^\/[A-Za-z0-9/._-]+$/u.test(p)) throw new Error('a cargo folder with other characters than letters, digits, / . _ and -');
+  const dir = join(home, CHECK_DIR);
+  mkdirSync(join(dir, '.cargo'), { recursive: true, mode: 0o700 });
+  const wrapper = join(dir, 'rustc-wrapper');
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *wasm32-unknown-unknown*) exec "$@" '--remap-path-prefix=${from}=${to}' ;; esac\nexec "$@"\n`);
+  chmodSync(wrapper, 0o700);
+  writeFileSync(join(dir, '.cargo', 'config.toml'), `[build]\nrustc-wrapper = ${JSON.stringify(wrapper)}\n`);
+}
+
 /** The browser folders that `playwright install --dry-run` names and that aren't here. */
 export const missingBrowsers = (dryRun) =>
   [...new Set([...dryRun.matchAll(/^\s*Install location:\s+(\/.+?)\s*$/gmu)].map((m) => m[1]))].filter((p) => !existsSync(p));
@@ -212,10 +236,10 @@ export async function takeLock({ home, dir, waitMs, lockTry = 5, say, signal, qu
 /**
  * The run itself. `signal` asks it to stop. Returns the final state, which it has written.
  *
- * @param {{ dir: string, home: string, commit: string, tree: string, waitMs: number, signal?: AbortSignal,
- *   env?: NodeJS.ProcessEnv, lockTry?: number, limitMs?: number }} o
+ * @param {{ dir: string, home: string, commit: string, tree: string, waitMs: number, cargoFolder: string,
+ *   signal?: AbortSignal, env?: NodeJS.ProcessEnv, lockTry?: number, limitMs?: number }} o cargoFolder: the laptop's
  */
-export async function runCheck({ dir, home, commit, tree, waitMs, signal, env = process.env, lockTry, limitMs = RUN_LIMIT_MS }) {
+export async function runCheck({ dir, home, commit, tree, waitMs, cargoFolder, signal, env = process.env, lockTry, limitMs = RUN_LIMIT_MS }) {
   const repo = join(home, REPO_DIR);
   const logPath = join(dir, 'run.log');
   const log = openSync(logPath, 'a');
@@ -267,6 +291,7 @@ export async function runCheck({ dir, home, commit, tree, waitMs, signal, env = 
     if (lock.stopped) return ended('stopped', 'stopped while it waited');
     if (lock.gaveUp) return ended('busy', lock.gaveUp);
     save({ phase: 'preparing', gotLockAt: iso() });
+    useCargoFolder(home, cargoFolder, env);
 
     // The clone is this check's own. Everything but the installed packages and Rust's build folders goes, ignored files
     // too: what an earlier commit left can't take part in this one's check.
@@ -396,12 +421,12 @@ async function main() {
     return EXIT.ok;
   }
   if (cmd === 'start' || cmd === 'run') {
-    const [commit, tree, wait] = args;
-    if (![commit, tree].every((h) => /^[0-9a-f]{40}$/u.test(h ?? '')) || number(wait) === null) return EXIT.usage;
+    const [commit, tree, wait, cargo] = args;
+    if (![commit, tree].every((h) => /^[0-9a-f]{40}$/u.test(h ?? '')) || number(wait) === null || !/^(?:[0-9a-f]{2})+$/u.test(cargo ?? '')) return EXIT.usage;
     if (cmd === 'run') {
       const stop = new AbortController();
       for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => stop.abort());
-      const state = await runCheck({ dir, home, commit, tree, waitMs: number(wait) * 60_000, signal: stop.signal });
+      const state = await runCheck({ dir, home, commit, tree, waitMs: number(wait) * 60_000, cargoFolder: Buffer.from(cargo, 'hex').toString('utf8'), signal: stop.signal });
       return state.outcome === 'passed' ? EXIT.ok : EXIT.failed;
     }
     // Asked again after a dropped connection: the run is there already.
@@ -413,7 +438,7 @@ async function main() {
     }
     const out = openSync(join(dir, 'runner.out'), 'a');
     // detached: a session of its own, so the end of the ssh session doesn't end it.
-    spawn(process.execPath, [self, 'run', commit, tree, wait], { cwd: dir, detached: true, stdio: ['ignore', out, out] }).unref();
+    spawn(process.execPath, [self, 'run', commit, tree, wait, cargo], { cwd: dir, detached: true, stdio: ['ignore', out, out] }).unref();
     for (let i = 0; i < 100; i++) {
       if (readState(dir)) return EXIT.ok;
       await sleep(100);

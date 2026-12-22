@@ -5,12 +5,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   DEAD_ANYWAY_MS, DEAD_MS, EXIT, KEEP_RUNS_MS, LOCK_FILE, REPO_DIR, RESULT_KIND, RESULT_VERSION, WAITING_FILE,
-  follow, listFiles, logDirOf, missingBrowsers, missingTools, pruneRuns, quietSkips, readState, runAlive, runCheck, takeLock, verifyEnv, writeState, type RunState,
+  CHECK_DIR, follow, listFiles, logDirOf, missingBrowsers, missingTools, pruneRuns, quietSkips, readState, runAlive, runCheck, takeLock, useCargoFolder, verifyEnv, writeState, type RunState,
 } from '../release-check-runner.mjs';
 import { CLOCK_SKEW_MS, HOST_FILE, PICK_UP_MS, SSH_OPTIONS, acceptResult, evidencePath, main, miniHost, parseArgs, plain, readPending, remoteCommand, sendCommand, shower, sshEnv } from '../verify-mini.mjs';
 import { STAMP_FOLDER, newParts, readStamp, stampProblem, writeParts } from '../verify-stamp.mjs';
@@ -109,7 +109,7 @@ describe('verify:mini: what it sends and shows', () => {
   it('nothing in the public repository says where the Mini is', () => {
     for (const f of ['verify-mini.mjs', 'release-check-runner.mjs']) {
       const text = readFileSync(join(repoRoot, 'scripts', f), 'utf8');
-      expect(text, f).not.toMatch(/\/Users\/|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.local\b|ssh [a-z]+-mini\b/u);
+      expect(text, f).not.toMatch(/\/Users\/[a-z]|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.local\b|ssh [a-z]+-mini\b/u);
     }
   });
 
@@ -433,6 +433,21 @@ describe('verify:mini: the connection', { timeout: SLOW }, () => {
     expect(m.commands().filter((c) => c.includes(' repo'))).toHaveLength(1);
   });
 
+  it('a start asked twice is one run', async () => {
+    const m = mini();
+    m.hold();
+    const going = run(m);
+    await until(() => m.runs()[0]?.state?.phase === 'waiting');
+    const [r0] = m.runs();
+    const start = m.commands().find((c) => c.includes(' start '))!;
+    const again = spawnSync(m.ssh, ['mini', start], { encoding: 'utf8' });
+    expect(again.status).toBe(0);
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(m.runs()[0]!.state!.pid).toBe(r0!.state!.pid);
+    m.free();
+    expect((await going).code).toBe(0);
+  });
+
   it('is gone for good: no record; the same command then picks up the pass that finished meanwhile', async () => {
     const m = mini();
     m.flag('gone-at-follow');
@@ -523,18 +538,35 @@ describe('release-check-runner: its parts', { timeout: SLOW }, () => {
     m.mode('hang-then-pass');
     const { commit, tree } = laptop(m);
     const repo = join(m.home, REPO_DIR);
-    mkdirSync(join(m.home, 'src'));
+    mkdirSync(dirname(repo), { recursive: true });
     git(m.base, 'clone', '-q', m.laptop, repo);
     const dir = join(m.home, 'hana-release-check', RUN);
     mkdirSync(dir, { recursive: true });
-    const s = await runCheck({ dir, home: m.home, commit, tree, waitMs: 0, env: m.env, limitMs: 1_500 });
+    const s = await runCheck({ dir, home: m.home, commit, tree, waitMs: 0, cargoFolder: '/laptop/.cargo', env: m.env, limitMs: 1_500 });
     expect(s).toMatchObject({ phase: 'done', outcome: 'stopped', record: null });
     expect(s.message).toMatch(/ran longer than/u);
     expect(readState(dir)).toEqual(s);
     expect(cloneRecords(m)).toEqual([]);
     // Another tree than the commit's: not checked at all.
-    const other = await runCheck({ dir, home: m.home, commit, tree: TREE, waitMs: 0, env: m.env });
+    const other = await runCheck({ dir, home: m.home, commit, tree: TREE, waitMs: 0, cargoFolder: '/laptop/.cargo', env: m.env });
     expect(other).toMatchObject({ outcome: 'error', record: null, message: 'the checkout is not the commit and tree that were sent' });
+  });
+
+  it("contract builds in the clone, and only those, name the laptop's cargo folder", async () => {
+    const home = testTempDir('cargo-');
+    useCargoFolder(home, '/laptop/.cargo', {});
+    const dir = join(home, CHECK_DIR);
+    expect(readFileSync(join(dir, '.cargo', 'config.toml'), 'utf8')).toBe(`[build]\nrustc-wrapper = ${JSON.stringify(join(dir, 'rustc-wrapper'))}\n`);
+    const rustc = (...args: string[]) => spawnSync(join(dir, 'rustc-wrapper'), ['/bin/echo', ...args], { encoding: 'utf8' }).stdout.trim();
+    expect(rustc('a b', '--target', 'wasm32-unknown-unknown')).toBe(`a b --target wasm32-unknown-unknown --remap-path-prefix=${home}/.cargo=/laptop/.cargo`);
+    expect(rustc('--crate-name', 'x')).toBe('--crate-name x');
+    useCargoFolder(home, '/laptop/.cargo', { CARGO_HOME: '/elsewhere' });
+    expect(rustc('wasm32-unknown-unknown')).toContain('=/elsewhere=/laptop/.cargo');
+    for (const bad of ["/a'b", '/a b', 'a', '/a\nb', '/a=$(x)']) expect(() => useCargoFolder(home, bad, {}), bad).toThrow();
+    const m = mini();
+    expect((await run(m, [], { env: { CARGO_HOME: '/laptop/cargo' } })).code).toBe(0);
+    expect(readFileSync(join(m.home, 'cargo-config'), 'utf8')).toContain('rustc-wrapper');
+    expect(readFileSync(join(m.home, CHECK_DIR, 'rustc-wrapper'), 'utf8')).toContain(`${m.home}/.cargo=/laptop/cargo'`);
   });
 
   it('a run is alive by its sign of life, then by its process, and never past ten minutes without one', () => {

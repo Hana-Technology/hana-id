@@ -16644,8 +16644,15 @@ login on your machine and no token.
     agents' runs execute the code of branches not reviewed yet, as the same user. gitleaks there reads the history of the
     commit sent, not the laptop's other branches (nothing but that history is deployed). There is no `--resume`: after a
     failure every step runs again. The check's process is `scripts/release-check-runner.mjs`, sent with every run; it
-    works in a clone of its own (`~/src/hana-id-release`), emptied before each run of all but installed packages and
-    Rust's build folders, and stops a run after 90 minutes.
+    works in a clone of its own (`~/src/hana-id-release-check/repo`), emptied before each run of all but installed
+    packages and Rust's build folders, and stops a run after 90 minutes.
+
+    **Contract hashes and the user name.** A contract's bytes hold the path of the builder's cargo folder
+    (`/Users/<name>/.cargo/registry/…`, in its panic messages), so the same source built under another user name has
+    another code hash. The reviewed NEAR rebuild compares with deploys built on the laptop, so in this clone the
+    compiler writes the laptop's cargo folder in place of the Mini's (`useCargoFolder`; files beside the clone, not in
+    the checkout). The hash must still match the deployed one, so this can't let other code through. Anyone else who
+    rebuilds a deployed contract to compare it needs the same (measured 2026-12-22 on the guestbook contract).
   - **Playwright's workers are sized as each stack starts** (since 2026-12-21; D985 read the load average once, at
     planning, and loads of 16 to 25 dropped every run to 2 workers: 16.5 minutes against 4.4 on 8, with the same
     failure rate). Just before a browser's step starts, verify takes a 1.5 s CPU sample (`busyCores`) and subtracts

@@ -22,6 +22,8 @@ import { join } from 'node:path';
 const mode = existsSync(join(homedir(), 'verify-mode')) ? readFileSync(join(homedir(), 'verify-mode'), 'utf8').trim() : 'pass';
 writeFileSync(join(homedir(), 'verify-env.json'), JSON.stringify(process.env));
 writeFileSync(join(homedir(), 'verify-args.json'), JSON.stringify(process.argv.slice(2)));
+const near = join(process.cwd(), '..', '.cargo', 'config.toml');
+if (existsSync(near)) writeFileSync(join(homedir(), 'cargo-config'), readFileSync(near, 'utf8'));
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
 const commit = git('rev-parse', 'HEAD');
 const tree = git('rev-parse', 'HEAD^{tree}');

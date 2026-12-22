@@ -1,15 +1,17 @@
 // The slot number (EIP-7843, SLOTNUM): where either provider's base block has one, the simulated block each returns must
-// carry the next slot's. Where neither has one, the run is what it always was. Scripted nodes
-// (fake-node.ts) and the real answers the other tests replay; no network.
+// carry the next slot's, and a contract must read it there, before and after the user's call. Where neither has one, the
+// run is what it always was, and so is its request. Scripted nodes (fake-node.ts) and real answers; no network.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS } from '../../src/evm-preview/limits.ts';
+import { MAX_READER_GAS, PREVIEW_CANDIDATE_CHAINS, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, maxReaderGas, providerGasCap, readerGas, roundFitsProviders } from '../../src/evm-preview/limits.ts';
 import { parseHeader, parseSimulation } from '../../src/evm-preview/parse.ts';
-import { previewSource } from '../../src/evm-preview/source.ts';
+import { SLOT_READER_CODE, parseReading, readerInput } from '../../src/evm-preview/reader.ts';
+import { listedTokens, previewSource } from '../../src/evm-preview/source.ts';
 import type { PreviewRun } from '../../src/evm-preview/types.ts';
-import { CHAIN, type FakeEndpoint, SONIC_CHAIN, USER, fakeEndpoint, seededRandom, sonicWorld, txOf, world } from './fake-node.ts';
+import { CHAIN, type FakeEndpoint, SONIC_CHAIN, UNLISTED, USER, type World, fakeEndpoint, seededRandom, sonicWorld, transferLog, txOf, world } from './fake-node.ts';
 
 const SEPOLIA = 11155111;
+const DEAD = '0x000000000000000000000000000000000000dead';
 const SLOT = 11_848_260n;
 const q = (n: bigint) => `0x${n.toString(16)}`;
 
@@ -21,9 +23,10 @@ const slots = (base: unknown, sim: unknown): FakeEndpoint['tamper'] => (a, body)
   if (v !== undefined) block.slotNumber = v;
   return a;
 };
+/** By default a contract reads the right slot, so that a refusal below is about the block. */
 const run = (a: FakeEndpoint['tamper'], b: FakeEndpoint['tamper'] = a, chainId = SEPOLIA): Promise<PreviewRun> => {
   const sonic = chainId === SONIC_CHAIN;
-  const w = (sonic ? sonicWorld : world)({ chainId, change: { native: -5n } });
+  const w = (sonic ? sonicWorld : world)({ chainId, change: { native: -5n }, slotnum: { before: SLOT + 1n, after: SLOT + 1n } });
   return previewSource({ chainId, probeCandidate: sonic, endpoints: [fakeEndpoint('a', w, a), fakeEndpoint('b', w, b)], randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId, from: USER, tx: { ...txOf(), chainId: BigInt(chainId) } }, new AbortController().signal);
 };
 const refused = { kind: 'unavailable', why: 'malformed' };
@@ -115,5 +118,136 @@ describe('the simulated block\'s slot number', () => {
       }
     }
     expect([...seen].sort()).toEqual(['https://ethereum-sepolia-rpc.publicnode.com', 'https://rpc.sepolia.ethpandaops.io', 'https://sepolia.drpc.org']);
+  });
+});
+
+describe('the slot number a contract reads', () => {
+  const good = slots(q(SLOT), q(SLOT + 1n));
+  const reads = (before: bigint | null, after = before, over: Partial<World> = {}): World => world({ chainId: SEPOLIA, change: { native: -5n }, slotnum: { before, after }, ...over });
+  const right = (over: Partial<World> = {}) => reads(SLOT + 1n, SLOT + 1n, over);
+  const start = (a: World, b: World, tamper: FakeEndpoint['tamper'], chainId = SEPOLIA) => {
+    const eps = [fakeEndpoint('a', a, tamper), fakeEndpoint('b', b, tamper)] as const;
+    const result = previewSource({ chainId, endpoints: [...eps], randomBytes: seededRandom(), harmlessNotes: {} }).run({ chainId, from: USER, tx: { ...txOf(), chainId: BigInt(chainId) } }, new AbortController().signal);
+    return { eps, result };
+  };
+  const go = (a: World, b: World = a, tamper = good): Promise<PreviewRun> => start(a, b, tamper).result;
+  type Sim = { blockStateCalls: { stateOverrides: Record<string, { code?: string }>; calls: { gas: string; input: string }[] }[] };
+  /** The simulation requests of a run, with their ids and random addresses as they are. */
+  const sims = (ep: FakeEndpoint) => ep.bodies.map((b) => JSON.parse(b) as { method: string; params: [Sim, string] }).filter((b) => b.method === 'eth_simulateV1').map((b) => b.params[0].blockStateCalls[0]!);
+
+  it('the next slot, before and after: the same run as without slot numbers', async () => {
+    const without = await go(right(), right(), undefined);
+    expect(without.kind).toBe('ok');
+    expect(await go(right())).toEqual(without);
+  });
+
+  it.each<[string, bigint | null]>([
+    ['zero', 0n],
+    ['the base block\'s own', SLOT],
+    ['two slots on', SLOT + 2n],
+    ['nothing: the opcode is missing', null],
+  ])('anything else is refused though the returned block is right, from both providers or one, before or after: %s', async (_, v) => {
+    for (const bad of [reads(v), reads(v, SLOT + 1n), reads(SLOT + 1n, v)]) {
+      expect(await go(bad)).toEqual(refused);
+      expect(await go(right(), bad)).toEqual(refused);
+      expect(await go(bad, right())).toEqual(refused);
+    }
+  });
+
+  it('it holds in the second round, and for a call that would fail', async () => {
+    const logs = { user: { kind: 'ok' as const, gasUsed: 50_000n, logs: [transferLog(UNLISTED, UNLISTED, USER, 7n)] }, change: { native: -5n, [UNLISTED]: 7n } };
+    const two = start(right(logs), right(logs), good);
+    expect((await two.result).kind).toBe('ok');
+    expect(sims(two.eps[0])).toHaveLength(2);
+    // Right in round 1, wrong in round 2 (after the user's call).
+    const late = (a: Parameters<NonNullable<FakeEndpoint['tamper']>>[0], body: string) => {
+      const out = good!(a, body) as typeof a;
+      if (body.includes(UNLISTED.slice(2)) && body.includes('eth_simulateV1')) {
+        const calls = (out.result as { calls: { returnData: string }[] }[])[0]!.calls;
+        calls[2]!.returnData = calls[2]!.returnData.replace(SLOT_WORD, (SLOT + 2n).toString(16).padStart(64, '0'));
+      }
+      return out;
+    };
+    const SLOT_WORD = (SLOT + 1n).toString(16).padStart(64, '0');
+    expect(await go(right(logs), right(logs), late)).toEqual(refused);
+    const fails = { user: { kind: 'revert' as const, gasUsed: 30_000n, returnData: '0x', message: 'execution reverted' } };
+    expect(await go(right(fails))).toMatchObject({ kind: 'reverted' });
+    expect(await go(reads(0n, 0n, fails))).toEqual(refused);
+  });
+
+  it('one more query and one more placed contract, last in each read; nothing else in the request changes', async () => {
+    const withSlot = start(right(), right(), good);
+    const without = start(right(), right(), undefined);
+    await Promise.all([withSlot.result, without.result]);
+    const [a] = sims(withSlot.eps[0]);
+    const [b] = sims(without.eps[0]);
+    const added = Object.keys(a!.stateOverrides).filter((k) => !(k in b!.stateOverrides));
+    expect(added).toHaveLength(1);
+    expect(a!.stateOverrides[added[0]!]).toEqual({ code: '0x4b60005260206000f3' });
+    expect(Object.keys(b!.stateOverrides)).toHaveLength(4);
+    const n = listedTokens(SEPOLIA).length;
+    const word = (v: number) => v.toString(16).padStart(64, '0');
+    const query = [added[0]!.slice(2).padStart(64, '0'), word(0), word(4), word(32), word(0), word(0), word(0)].join('');
+    for (const i of [0, 2]) {
+      expect(a!.calls[i]!.input).toBe(b!.calls[i]!.input + query);
+      expect([BigInt(a!.calls[i]!.gas), BigInt(b!.calls[i]!.gas)]).toEqual([readerGas(n + 1), readerGas(n)]);
+    }
+    expect(a!.calls[1]).toEqual(b!.calls[1]);
+  });
+
+  it('a chain without the mark never asks: the same request, byte for byte, whatever slot its blocks say', async () => {
+    const w = () => world({ change: { native: -5n } });
+    const plain = start(w(), w(), undefined, CHAIN);
+    const slotted = start(w(), w(), good, CHAIN);
+    expect((await plain.result).kind).toBe('ok');
+    expect(await slotted.result).toEqual(await plain.result);
+    expect(slotted.eps.map((e) => e.bodies)).toEqual(plain.eps.map((e) => e.bodies));
+    expect(sims(plain.eps[0]).some((s) => JSON.stringify(s).includes(SLOT_READER_CODE))).toBe(false);
+  });
+
+  it('a marked chain whose base block has none (the last block before the upgrade): not asked, and a missing opcode is no matter', async () => {
+    const old = start(reads(null), reads(null), undefined);
+    expect((await old.result).kind).toBe('ok');
+    expect(JSON.stringify(old.eps.map((e) => e.bodies))).not.toContain(SLOT_READER_CODE);
+  });
+
+  it('real Sepolia answers (reth and Nethermind): every read of the engine\'s own rounds gives the next slot', async () => {
+    type Rec = { url: string; request: { method: string; params: unknown[] }; answer: string };
+    const { records } = JSON.parse(readFileSync(new URL('./recordings-sepolia-slot.json', import.meta.url), 'utf8')) as { records: Rec[] };
+    const result = <T>(r: Rec) => (JSON.parse(r.answer) as { result: T }).result;
+    const bases = new Map(records.filter((r) => r.request.method === 'eth_getBlockByNumber').map((r) => parseHeader(result(r))).map((h) => [q(h.number), h]));
+    const seen: string[] = [];
+    for (const r of records.filter((x) => x.request.method === 'eth_simulateV1')) {
+      const [sim, on] = r.request.params as [Sim, string];
+      const slot = (bases.get(on)?.slotNumber as bigint) + 1n;
+      const reader = Object.entries(sim.blockStateCalls[0]!.stateOverrides).find(([, o]) => o.code === SLOT_READER_CODE)![0];
+      const queries = [...listedTokens(SEPOLIA).map((token) => ({ kind: 'balance' as const, token })), { kind: 'slot' as const, reader }];
+      const calls = result<{ calls: { returnData: string }[] }[]>(r)[0]!.calls;
+      for (const i of [0, 2]) {
+        expect(sim.blockStateCalls[0]!.calls[i]!.input).toBe(readerInput(DEAD, queries));
+        expect(parseReading(calls[i]!.returnData, queries)?.answers.at(-1), r.url).toEqual([slot]);
+      }
+      seen.push(new URL(r.url).host);
+    }
+    expect(seen.sort()).toEqual(['ethereum-sepolia-rpc.publicnode.com', 'ethereum-sepolia-rpc.publicnode.com', 'rpc.sepolia.ethpandaops.io', 'rpc.sepolia.ethpandaops.io']);
+  });
+
+  it('its code, its query and its gas: 9 bytes; 110,000 gas more a read on Sepolia, a round still under every cap', () => {
+    expect(SLOT_READER_CODE).toBe('0x4b60005260206000f3');
+    const query = { kind: 'slot' as const, reader: UNLISTED };
+    expect(readerInput(USER, [query])).toHaveLength(2 + 64 * 8);
+    // One word, or a failed read (whatever it left behind).
+    const answer = (words: bigint[]) => `0x${[...Array<bigint>(10).fill(1n), ...words].map((x) => x.toString(16).padStart(64, '0')).join('')}`;
+    expect(parseReading(answer([1n, SLOT, 0n, 0n]), [query])?.answers).toEqual([[SLOT]]);
+    expect(parseReading(answer([0n, SLOT, 0n, 0n]), [query])?.answers).toEqual([null]);
+    expect(maxReaderGas('ethereum')).toBe(MAX_READER_GAS);
+    expect(maxReaderGas('ethereum', true)).toBe(6_810_000n);
+    const p = PREVIEW_CHAINS[SEPOLIA]!;
+    expect(roundFitsProviders(SEPOLIA, p)).toBe(true);
+    expect(p.maxTxGas + 2n * 6_810_000n).toBe(30_397_216n);
+    // The extra query counts in the room check: a limit that leaves room for the plain reads only is refused.
+    const edge = providerGasCap(SEPOLIA) - 2n * 6_810_000n;
+    expect(roundFitsProviders(SEPOLIA, { ...p, maxTxGas: edge })).toBe(true);
+    expect(roundFitsProviders(SEPOLIA, { ...p, maxTxGas: edge + 1n })).toBe(false);
   });
 });

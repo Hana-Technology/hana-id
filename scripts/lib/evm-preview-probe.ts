@@ -54,7 +54,7 @@ import { join } from 'node:path';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { DecodedEip1559Tx } from '@hana-id/core/decode';
-import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxBlockGap, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
+import { ARBITRUM_SEQUENCER, type ChainFamily, chargedGas, type HarmlessNote, MAX_BLOCK_GAP, MAX_READER_GAS, PERMIT2_ADDRESS, PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD, PREVIEW_CANDIDATE_CHAINS, harmlessNotesOn, PREVIEW_CHAINS, PREVIEW_MAINNET_DEMO_CHAINS, type PreviewChain, type PreviewRun, SLOT_READER_CODE, SONIC_SIMULATED_BLOCK_SECONDS, SONIC_UNUSED_GAS_DIVISOR, type PreviewTransport, fetchTransport, isEndpointUrl, isPreviewCandidateChain, isPreviewChain, isPreviewMainnetDemoChain, maxBlockGap, maxReaderGas, previewSource } from '@hana-id/core/evm-preview';
 import { CliError, parseCli } from './cli.ts';
 
 /**
@@ -270,8 +270,8 @@ export const GAS_LEFT_CODE = '0x5a60005260206000f3';
 export const GAS_LEFT_EXECUTION = 17n;
 /** The gas-cap case's first call's code: INVALID, which uses up all the gas it was given (as a full read could). */
 export const GAS_BURN_CODE = '0xfe';
-/** The slot-number case's code: returns SLOTNUM (SLOTNUM PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN); fails where the opcode isn't. */
-export const SLOT_CODE = '0x4b60005260206000f3';
+/** The slot-number case's code, the engine's own: returns SLOTNUM (SLOTNUM PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN); fails where the opcode isn't. */
+export const SLOT_CODE = SLOT_READER_CODE;
 /** Where the gas-cap case places them (state overrides in the simulation only; nothing there on any real chain). */
 export const GAS_LEFT_ADDRESS = '0x0000000000000000000000000000000006a5ca01';
 export const GAS_BURN_ADDRESS = '0x0000000000000000000000000000000006a5ca02';
@@ -759,8 +759,8 @@ export async function evmPreviewProbe(o: ProbeOptions): Promise<number> {
   // request's gas. Then real plain transfers replayed: the provider's intrinsic gas must be the chain's.
   const { maxTxGas, blockSeconds, family, slotNumbers } = (candidate ? PREVIEW_CANDIDATE_CHAINS : mainnetDemo ? PREVIEW_MAINNET_DEMO_CHAINS : PREVIEW_CHAINS)[o.chainId] as PreviewChain;
   const arbitrum = family === 'arbitrum';
-  // A full read on this chain (more on Arbitrum: ArbSys and the L1 data fee).
-  const fullRead = maxReaderGas(family);
+  // A full read on this chain (more on Arbitrum: ArbSys and the L1 data fee; and where the slot number is read).
+  const fullRead = maxReaderGas(family, slotNumbers);
   type RawBlock = ReplayTx['block'] & { transactions: { hash: string; type: string; from: string; to: string | null; input: string; value: string; gas: string; nonce: string; maxFeePerGas?: string; maxPriorityFeePerGas?: string; accessList?: unknown[]; authorizationList?: unknown[] }[] };
   const replays: ReplayTx[] = [];
   // For information: the largest gas limit among the transactions of the blocks read (beside the engine's limit).

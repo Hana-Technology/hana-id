@@ -140,6 +140,21 @@ describe('evm-preview-probe: arguments', () => {
     expect(describeSendRun({ ...base, kind: 'partial' }).ok).toBe(false);
   });
 
+  it('the full read it burns on Sepolia counts the slot query the engine\'s reads there have; elsewhere not', async () => {
+    for (const [chainId, slotNumber, read] of [[11155111, '0x7', 6_810_000n], [BASE_SEPOLIA, undefined, 6_700_000n]] as const) {
+      const gases = new Set<string>();
+      const block = { number: '0x10', hash: `0x${'ab'.repeat(32)}`, timestamp: '0x65000000', gasLimit: '0x3938700', miner: BURN_ADDRESS, baseFeePerGas: '0x0', transactions: [], slotNumber };
+      const fetchImpl: typeof fetch = async (_url, init) => {
+        const req = JSON.parse(String(init?.body ?? '{}')) as { id?: number; method?: string; params?: [{ blockStateCalls: { calls: { to: string; gas: string }[] }[] }] };
+        if (req.method === 'eth_simulateV1') for (const c of req.params?.[0].blockStateCalls[0]?.calls ?? []) if (c.to === GAS_BURN_ADDRESS) gases.add(c.gas);
+        const result = req.method === 'eth_chainId' ? `0x${chainId.toString(16)}` : req.method === 'eth_blockNumber' ? '0x10' : req.method === 'eth_getBlockByNumber' ? block : undefined;
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id: req.id, ...(result === undefined ? { error: { code: -32601, message: 'no' } } : { result }) }), { headers: { 'content-type': 'application/json' } });
+      };
+      await evmPreviewProbe({ gapIntervalMs: 1, chainId, rpcs: ['https://a.example', 'https://b.example'], origin: ORIGIN, log: () => {}, fetchImpl });
+      expect(gases).toEqual(new Set([`0x${read.toString(16)}`]));
+    }
+  });
+
   it('the slot number: SLOTNUM read in the engine’s block shape; the base block’s + 1 where the chain has it, no such opcode where it doesn’t; anything else fails', () => {
     const base = { number: 100n, timestamp: 1_000n, gasLimit: 60_000_000n, miner: `0x${'22'.repeat(20)}` };
     const [payload, at] = slotParams(base, 12) as [{ blockStateCalls: { blockOverrides: Record<string, string>; stateOverrides: Record<string, unknown>; calls: Record<string, string>[] }[] }, string];

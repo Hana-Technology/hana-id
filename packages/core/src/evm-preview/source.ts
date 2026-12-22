@@ -130,7 +130,7 @@ export class Endpoint {
     items: readonly ItemQuery[] = [],
     unnominated: ReadonlySet<string> = new Set(tokens),
   ): Promise<RoundOutcome> {
-    const queries = roundQueries(tokens, permissions, items);
+    const queries = roundQueries(tokens, permissions, items, plan.slotReader);
     const answer = await this.call((id) => roundBody(id, plan, queries), signal, true);
     if ('error' in answer) return classifyError(answer.error, plan.user);
     return readRound(parseSimulation(answer.result, roundGasLimits(plan, queries)), plan, tokens, soft, permissions, items, unnominated);
@@ -240,8 +240,9 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
   const listed = listedTokens(opts.chainId, opts.tokens);
   const profile = (isPreviewChain(opts.chainId) ? PREVIEW_CHAINS : candidate(opts.chainId) ? PREVIEW_CANDIDATE_CHAINS : PREVIEW_MAINNET_DEMO_CHAINS)[opts.chainId] as PreviewChain;
   const { blockSeconds, maxTxGas, family, slotNumbers = false } = profile;
-  // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee, limits.ts).
-  const maxRead = maxReaderGas(family);
+  // Each read at its largest on this chain (more on Arbitrum: ArbSys and the L1 data fee; and where the slot number is
+  // read: limits.ts).
+  const maxRead = maxReaderGas(family, slotNumbers);
   // No call of a round asks for more than the chain's limit, and a whole round (the user's call at that limit, both
   // reads at their largest) fits in the lowest provider gas cap seen on the chain (limits.ts providerGasCap: on Sonic
   // testnet a pool of 31,000,000 a request, counted on the gas charged, and at most 31,000,000 a call; on Sonic mainnet
@@ -277,8 +278,8 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
 
     const tx = req.tx as DecodedEvmTx & { readonly to: string };
     // Room for both reads at their largest (every cap full: 6.7 million gas each, 13.4 million together, since phase 4;
-    // 8.8 million each on Arbitrum) beside the user's call. The app chose the gas limit, and both providers reported
-    // this block: the transaction's own doing (phase 5). On Base mainnet the block's 40,000,000 is the round's real
+    // 8.8 million each on Arbitrum, 6.81 million on Sepolia with the slot number) beside the user's call. The app chose
+    // the gas limit, and both providers reported this block: the transaction's own doing (phase 5). On Base mainnet the block's 40,000,000 is the round's real
     // bound (a provider refuses a round over it with an error rather than capping it), so it is checked here first.
     if (tx.gasLimit + 2n * maxRead > ha.gasLimit) return { kind: 'unavailable', why: 'unsupported', cause: 'transaction' };
     const user = req.from.toLowerCase();
@@ -294,12 +295,14 @@ export function previewSource(opts: PreviewSourceOptions): PreviewSource {
     const readers = [fresh(20), fresh(20)] as const;
     const helper = fresh(20);
     const prevRandao = fresh(32);
-    // The three random addresses can't be the user, the callee, the fee recipient or each other (a 2^-160 chance,
+    // Where the slot number is read. Drawn last, and only when it is: every other run is the same without it.
+    const slotReader = slotNumbers && slotNumber !== undefined ? fresh(20) : undefined;
+    // These random addresses can't be the user, the callee, the fee recipient or each other (a 2^-160 chance,
     // refused anyway).
-    const ours = [...readers, helper];
+    const ours = [...readers, helper, ...(slotReader === undefined ? [] : [slotReader])];
     const taken = new Set([user, tx.to.toLowerCase(), ha.miner, feeRecipient]);
     if (ours.some((a) => taken.has(a)) || new Set(ours).size !== ours.length) return { kind: 'unavailable', why: 'unsupported' };
-    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base, blockSeconds, slotNumbers, prevRandao, readers, helper, notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
+    const plan: RoundPlan = { chainId: req.chainId, family, user, tx, base, blockSeconds, slotNumbers, prevRandao, readers, helper, ...(slotReader === undefined ? {} : { slotReader }), notes: harmlessNotesOn(req.chainId, opts.harmlessNotes) };
 
     // 3. Round 1: the coin and the listed tokens.
     if (listed.length > MAX_TOKENS) return { kind: 'too_many', baseBlock: n };

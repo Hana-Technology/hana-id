@@ -4711,9 +4711,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   provider charged it (15,002 on Sepolia, whose current fork charges a value-0 call 15,000; 21,002 on Base and OP
   Sepolia). Fails: `saw <n>: this provider lowers a call's gas without saying so`, `started with <n>, not <m> …: a
   contract could tell this run from a real send`, and the two endpoints' overheads differing;
-- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (8.8
-  million on an Arbitrum chain; the engine's whole round in one request: a cap between about 23.5 and 30.2 million
-  fails here, named);
+- **gas pool**: a full read burnt, a call at `maxTxGas` burnt, then a read that must get all its 6.7 million (6.81
+  million on Sepolia, whose reads also ask for the slot number; 8.8 million on an Arbitrum chain; the engine's whole
+  round in one request: a cap between about 23.5 and 30.2 million, 30.4 on Sepolia, fails here, named);
 - **intrinsic gas**: up to 3 real plain transfers, from their own senders at their own value (a fourth when the first
   three all cost a plain transfer's gas; type 2, no data, to an address without code, not touched by an
   earlier transaction of their block) from up to 300 blocks read newest first (when the chain has moved more than 24
@@ -4730,8 +4730,9 @@ code placed by a state override (one that uses up the gas it is given, one that 
   its receipt has `gasUsedForL1`; its replay runs at a zero base fee (Nitro then charges no L1 data gas) and must cost
   the receipt's gas less `gasUsedForL1`. PublicNode's Arbitrum Sepolia endpoint keeps only recent state and refused
   every replay on 2026-12-16 (`not checked`, a fail for that endpoint). Re-run the probe after each network upgrade;
-- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way, in a simulated block like the
-  engine's. A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
+- **slot number** (since 2026-12-22): SLOTNUM (EIP-7843) read by code placed the same way (the engine's own,
+  `SLOT_READER_CODE`), in a simulated block like the engine's. On Sepolia the engine reads it in every run too, so a
+  provider that fails here gives no preview at all (`unavailable (malformed)` in the lines below). A pass is `slot number: ok, SLOTNUM reads <n> in a simulated block, the base block's + 1` for both endpoints
   where the chain's blocks have a slot number (Sepolia, marked `slotNumbers` in `limits.ts`: there a block without one
   fails), and `slot number: ok, not on this chain (its blocks have none,
   and SLOTNUM fails in a simulated block)` for both where they don't (every other chain the probe takes, Base and Sonic

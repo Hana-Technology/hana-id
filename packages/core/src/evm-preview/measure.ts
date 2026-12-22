@@ -143,11 +143,15 @@ function permissionChange(q: PermissionQuery, before: PermissionAfter, after: Pe
   return { kind: 'permit2_allowance', token: checksum(q.token), spender: checksum(q.spender), before: before as Permit2Allowance, after: after as Permit2Allowance };
 }
 
-/** The reader's queries for a round: each token's balance, then each permission, then each item (phase 4). */
-export const roundQueries = (tokens: readonly string[], permissions: readonly PermissionQuery[] = [], items: readonly ItemQuery[] = []): ReadQuery[] => [
+/**
+ * The reader's queries for a round: each token's balance, then each permission, then each item (phase 4), and last the
+ * slot number, where the plan has a contract to read it (request.ts `RoundPlan.slotReader`).
+ */
+export const roundQueries = (tokens: readonly string[], permissions: readonly PermissionQuery[] = [], items: readonly ItemQuery[] = [], slotReader?: string): ReadQuery[] => [
   ...tokens.map((token): ReadQuery => ({ kind: 'balance', token })),
   ...permissions,
   ...items,
+  ...(slotReader === undefined ? [] : [{ kind: 'slot' as const, reader: slotReader }]),
 ];
 
 /**
@@ -179,26 +183,28 @@ export function readRound(
   if (sim.number !== b.number || sim.timestamp !== b.timestamp || sim.gasLimit !== b.gasLimit || sim.baseFee !== b.baseFee || sim.miner !== b.feeRecipient) {
     malformed('simulated block');
   }
-  // SLOTNUM (EIP-7843) can't be overridden, and the reader doesn't read it yet (it would have to be a nested call of
-  // capped gas, which may fail on a chain without the opcode). On a chain marked as having slot numbers (limits.ts),
-  // where the base block has one (either provider's word: source.ts), the simulated block must have the next slot's: a
-  // node that left it out, at zero or at the base block's is refused. This is the block the provider returned, not
-  // proof of what a contract read; the provider probe reads the opcode itself. A base block without one (a chain
-  // without the upgrade, or the last block before it): nothing to compare with.
-  const slot = plan.base.slotNumber;
-  if (plan.slotNumbers === true && slot !== undefined && sim.slotNumber !== slot + 1n) {
-    malformed('simulated slot number');
-  }
+  // SLOTNUM (EIP-7843) can't be overridden. On a chain marked as having slot numbers (limits.ts), where the base block
+  // has one (either provider's word: source.ts), the simulated block must have the next slot's: a node that left it out,
+  // at zero or at the base block's is refused, here in the block the provider returned and below in what a contract
+  // read. A base block without one (the last block before the upgrade, or both providers leaving it out): nothing to
+  // compare with.
+  const slot = plan.slotNumbers === true && plan.base.slotNumber !== undefined ? plan.base.slotNumber + 1n : null;
+  if (slot !== null && sim.slotNumber !== slot) malformed('simulated slot number');
   const [first, user, last] = sim.calls;
   if (!first || !user || !last) return malformed('calls');
   // The reads can't fail, log or be refused: they are ours.
   if (!first.ok || !last.ok || first.logs.length > 0 || last.logs.length > 0) malformed('reader call');
-  const queries = roundQueries(tokens, permissions, items);
+  const queries = roundQueries(tokens, permissions, items, plan.slotReader);
   const before = parseReading(first.returnData, queries, plan.family);
   const after = parseReading(last.returnData, queries, plan.family);
   if (!before || !after) return malformed('reader output');
   if (checkReading(before, plan) === 'chain' || checkReading(after, plan) === 'chain') return { kind: 'unavailable', why: 'chain' };
   if (before.blobBaseFee !== after.blobBaseFee) malformed('reader: blob base fee changed');
+  // The last query, before and after the user's call. A failed one (the opcode missing) or none asked is refused too.
+  if (slot !== null) {
+    const slotAt = tokens.length + permissions.length + items.length;
+    if (before.answers[slotAt]?.[0] !== slot || after.answers[slotAt]?.[0] !== slot) malformed('reader: slot number');
+  }
 
   if (!user.ok) {
     const outOfGas = /out of gas/iu.test(user.errorMessage ?? '') || (user.gasUsed === plan.tx.gasLimit && user.returnData === '0x');

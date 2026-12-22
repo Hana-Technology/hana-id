@@ -79,6 +79,11 @@ export interface World {
    * time + 12, whatever is sent). For the test of a provider that starts honouring it.
    */
   honoursTime?: boolean;
+  /**
+   * What SLOTNUM (EIP-7843) reads in a contract the simulated block runs, before and after the user's call. Missing, or
+   * null on a side: the node has no such opcode, so the call that uses it fails (and only that call).
+   */
+  slotnum?: { before: bigint | null; after: bigint | null };
   /** Changes a reading's 10 header words (64 hex each, no `0x`) before they are sent: one test, one lie. */
   readingWords?: (words: string[], after: boolean) => void;
 }
@@ -225,7 +230,7 @@ export function answer(world: World, body: string): Json {
   const [payload, baseTag] = req.params as [{ blockStateCalls: { blockOverrides: Record<string, string>; calls: Record<string, string>[] }[] }, string];
   const base = world.headers.get(BigInt(baseTag));
   if (!base) return error(-32000, 'header not found');
-  const block = payload.blockStateCalls[0] as { blockOverrides: Record<string, string>; calls: Record<string, string>[] };
+  const block = payload.blockStateCalls[0] as { blockOverrides: Record<string, string>; stateOverrides: Record<string, { code?: string }>; calls: Record<string, string>[] };
   const o = block.blockOverrides;
   const baseFee = BigInt(o.baseFeePerGas as string);
   const [r0, user, r2] = block.calls as [Record<string, string>, Record<string, string>, Record<string, string>];
@@ -235,6 +240,8 @@ export function answer(world: World, body: string): Json {
   const queries = Array.from({ length: words.length / 7 }, (_, k) => {
     const [contract, selector, , , a1, a2, a3] = words.slice(7 * k, 7 * k + 7);
     const sel = (selector ?? '').slice(0, 8);
+    // The engine's own contract, placed by this request: SLOTNUM PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN.
+    if (block.stateOverrides[addr(contract)]?.code === '0x4b60005260206000f3') return { kind: 'slot' as const };
     if (sel === '70a08231') return { kind: 'balance' as const, token: addr(contract) };
     // Phase 4: ownerOf(id), balanceOf(user, id), getApproved(id).
     if (sel === '6352211e') return { kind: 'perm' as const, key: itemReadKey('owner', addr(contract), BigInt(`0x${a1}`)), n: 1 };
@@ -284,6 +291,10 @@ export function answer(world: World, body: string): Json {
     [
       ...headerWords(after),
       ...queries.flatMap((qy) => {
+        if (qy.kind === 'slot') {
+          const v = (after ? world.slotnum?.after : world.slotnum?.before) ?? null;
+          return v === null ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(v), w(0n), w(0n)];
+        }
         if (qy.kind === 'balance') return qy.token === SYSTEM || world.unreadable.has(qy.token) ? [w(0n), w(0n), w(0n), w(0n)] : [w(1n), w(bal(qy.token, after)), w(0n), w(0n)];
         const p = world.perms.get(qy.key);
         if (!p) return [w(0n), w(0n), w(0n), w(0n)];

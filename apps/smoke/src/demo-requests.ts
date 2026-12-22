@@ -54,14 +54,18 @@ export interface DemoEvmTx {
 
 const word = (hex: string): string => hex.padStart(64, '0');
 
-/** A Sepolia `approve(spender, 1)` on the demo token: 60 000 gas at 2 gwei (fee 0.00012 ETH, under the policy's cap). */
+/**
+ * A Sepolia `approve(spender, 1)` on the demo token: 200 000 gas at 2 gwei (fee 0.0004 ETH, under the policy's cap).
+ * Sepolia charges far more for a new storage slot since its Glamsterdam upgrade (EIP-8037): a first approve there
+ * needed 139 776 gas on 2026-12-22, and with less the window rightly says the transaction would fail.
+ */
 export function demoEvmApprove(spender: string): DemoEvmTx {
   if (!/^0x[0-9a-fA-F]{40}$/u.test(spender)) throw new Error('spender must be a 0x address');
   return {
     type: '0x2',
     chainId: `0x${DEMO_EVM_CHAIN_ID.toString(16)}`,
     nonce: '0x0',
-    gas: `0x${(60_000).toString(16)}`,
+    gas: `0x${(200_000).toString(16)}`,
     maxFeePerGas: `0x${(2_000_000_000).toString(16)}`,
     maxPriorityFeePerGas: `0x${(1_000_000_000).toString(16)}`,
     to: DEMO_EVM_USDC,

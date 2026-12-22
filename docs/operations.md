@@ -15812,24 +15812,18 @@ D1195 point 1 and D1202.
    tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
    rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
    lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
-   `sdk-v0.10.0`. **0.10.0 is held for Sonic (D1202, `HELD_SDK_VERSIONS` in `scripts/lib/sdk-version.ts`) until Sonic is deployed
-   and its hand tests pass; the PR that says it is released then lifts the hold, and is deployed by itself before the tag
-   ("Sonic switch-on on sandbox-dev", steps 8 to 10).** The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
+   `sdk-v0.10.0`. The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
    <version> is held: …"; tested in `apps/deploy-console/test/release.test.ts`), checked against the list as the
    console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step. A tarball built from a commit before the Sonic price
    and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
    naming 146. Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
-   - **If the bump was merged before its release** (0.10.0 is held until Sonic is switched on and its hand tests pass), the PR that
-     releases it, before the deploy the tag is cut on (the READMEs ship in the tarballs), removes the "isn't released
-     yet" note above the install block in the four `packages/*/README.md`, and sets `RELEASED_SDK_VERSION`
-     (`scripts/lib/docs-records.mjs`), the install lines and the "coming" line under "Current release" in
-     `docs/integration.md` to that version; the docs tests fail until all of it agrees.
-   - **0.10.0 only: the READMEs name npm.** npm shows the README inside the tarball, so before the tag the "Install"
-     section of the four `packages/*/README.md` drops "The packages aren't on a registry yet …" and the tarball line
-     for the same packages by name (`npm install @hana-id/core @hana-id/web`), and the README half of the
-     install-line check in `packages/core/test/integration-doc.test.ts` changes with it.
+   - **If the bump was merged before its release**, the PR that
+     releases it, before the deploy the tag is cut on, sets `RELEASED_SDK_VERSION` (`scripts/lib/docs-records.mjs`), the
+     install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
+     of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
+     (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
 2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
@@ -16050,12 +16044,12 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 
 9. **Docs** (done 2026-12-22). These lines say that only an empty `0.0.0` is on npm:
    - this file, "Releasing the SDK packages": its first paragraph and "Publishing to npm";
-   - `docs/integration.md` section 2;
    - `docs/system-overview.md`, what would bite a partner pilot;
    - `docs/roadmap.md`, the "SDK publishing" row;
    - `docs/mainnet-readiness.md` 4.17;
-   - `docs/sodax-sdk-integration.md`: the "Our SDK on npm" row and "**npm.**";
-   - `docs/partner-start-here.md`, the pnpm note under "Your first sign-in".
+   - `docs/sodax-sdk-integration.md`: the "Our SDK on npm" row and "**npm.**".
+
+   The partner guide and `docs/partner-start-here.md` install by name from npm since 0.10.0 was called released.
 
 ### Publish a version to npm
 

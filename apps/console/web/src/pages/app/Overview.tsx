@@ -135,8 +135,8 @@ export function Overview() {
             </p>
           </Step>
           <Step n={3} title="Install the SDK" state="code">
-            <p>Install the tarballs Journear sent you (guide, section 2), with the version in their file names:</p>
-            <Snippet label="install command" code="npm install ./hana-id-core-<version>.tgz ./hana-id-web-<version>.tgz" />
+            <p>Install the packages from npm:</p>
+            <Snippet label="install command" code="npm install @hana-id/core @hana-id/web" />
           </Step>
           <Step n={4} title="Create the client and log in from a click" state="code">
             <p>Guide, sections 3 and 4. {a.environment === 'test' ? 'This is a test app: use test networks only (section 12).' : ''}</p>

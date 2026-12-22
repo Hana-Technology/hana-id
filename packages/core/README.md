@@ -11,15 +11,14 @@ are built from it.
 
 Partner apps don't need to import it to integrate; install it with the other `@hana-id` packages (they depend on it).
 
+> **Testnet only** for now. Don't keep real funds in these wallets.
+
 ## Install
 
-The packages aren't on a registry yet. Journear sends you the tarballs with their SHA-256 checksums: check them, then
-install them together:
-
-> **0.10.0 isn't released yet.** The current release is 0.9.0: use 0.9.0 in the file names below.
+Use the same version of every `@hana-id` package.
 
 ```sh
-npm install ./hana-id-core-0.10.0.tgz ./hana-id-web-0.10.0.tgz
+npm install @hana-id/core @hana-id/web
 ```
 
 ESM only, with TypeScript declarations.
@@ -83,6 +82,11 @@ import { supportIdFromSub } from '@hana-id/core/support-id';
 
 supportIdFromSub('u1_ASNFZ4mrze8BI0VniavN7w'); // 'HANA-04HM-ASW9'; a TypeError for anything that isn't a sub
 ```
+
+## Licence
+
+Business Source License 1.1. Free to build and test with on test networks. For real-money use, talk to Hana Tech Pty Ltd.
+The LICENSE file has the exact terms.
 
 ## Third-party code
 

@@ -37,10 +37,7 @@ Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.9.0.
-SDK 0.10.0 is coming, not out yet. It adds Solana and Sui mainnet requests (Journear's own demo only; your app's are
-still refused), `sodaxData` for Sodax deposits from Solana, and SOL and SUI demo prices, and it removes six old Sodax
-names ([0.10.0 notes](#release-notes)).
+Last verified against code with every change. Current release: SDK 0.10.0.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -172,8 +169,8 @@ until it is renamed.
    in it. An on-chain owner stays one even after leaving your organisation in the portal: removing them takes another
    on-chain owner's proposal and the contract's timelock ([below](#on-chain-owners)), so name only people who should
    hold that.
-3. You receive the app's **publishable key** and **app id** (also in the portal, below) and the SDK's tarballs with
-   their checksums ([section 2](#2-install)).
+3. You receive the app's **publishable key** and **app id** (also in the portal, below). Install the SDK from npm
+   ([section 2](#2-install)).
 4. An on-chain owner adds any further origins and, if you want them, an auto-approve policy and your own Google client
    in the portal.
 
@@ -298,18 +295,27 @@ origin, removing the policy, turning raw signing off, suspending, revoking a key
 
 ## 2. Install
 
-Only an empty `0.0.0` of each package, with no code, is on npm (`@hana-id/*` is the reserved scope). Journear sends you the four tarballs of one
-release with their SHA-256 checksums: check them (`shasum -a 256 *.tgz`), then install them together with npm, pnpm
-or yarn. Install every package you use, `@hana-id/core` included, from its tarball, never from a registry:
+Install the SDK from npm. Use the same version of every `@hana-id` package.
+
+Always:
 
 ```sh
-npm install ./hana-id-core-0.9.0.tgz ./hana-id-web-0.9.0.tgz            # always
-npm install ./hana-id-react-0.9.0.tgz                                     # React apps
-npm install ./hana-id-sodax-0.9.0.tgz @sodax/types@2.4.0                  # Sodax adapters
+npm install @hana-id/core @hana-id/web
 ```
 
-Commit the tarballs to your repository (or a private artifact store) and depend on them by path
-(`"@hana-id/web": "file:vendor/hana-id-web-0.9.0.tgz"`), so every install gets the same bytes.
+React apps:
+
+```sh
+npm install @hana-id/react
+```
+
+Sodax:
+
+```sh
+npm install @hana-id/sodax @sodax/types@2.4.0
+```
+
+Commit your lockfile.
 
 | Package | What | Peer dependencies (tested) |
 |---|---|---|
@@ -322,7 +328,7 @@ They are ESM with TypeScript declarations; the JavaScript isn't minified, and ha
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
 `/decode` declarations reference Node's `Buffer` through `@stellar/stellar-base`: if you import those, add
 `@types/node` or keep `skipLibCheck`. Each package carries a README with these steps. Each release is checked by
-installing the tarballs into a fresh project outside Journear's repository, type-checking and importing them there.
+installing the packages into a fresh project outside Journear's repository, type-checking and importing them there.
 
 **Environments are built in.** `@hana-id/web` contains the configuration of every Journear Passport deployment it was released
 for (Journear Passport origins, NEAR accounts, RPC, pinned MPC key; all public values), and you pick one by name with
@@ -332,11 +338,9 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.10.0** (after 0.9.0, **not yet published**: until Journear sends you its tarballs, stay on 0.9.0; same
-environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
+**0.10.0** (after 0.9.0; same environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
 other code written for 0.9.0 builds and works as it is, unless it lists every network `hana.solana.signTransaction`,
-`hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Replace all
-the tarballs you use together (they depend on each other at `^0.10.0`).
+`hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Update all the `@hana-id` packages you use together.
 
 In short: Sonic swaps and bridges, and the approval preview on Sonic and Base, for a test app Journear has switched the
 sandbox mainnet demo on for ([section 12](#12-test-and-live-keys)); Solana and Sui mainnet signatures in Journear's own
@@ -402,8 +406,8 @@ demo only. For any other app a mainnet request is still refused.
 
 **Upgrading from 0.9.0 to 0.10.0:**
 
-1. Replace the four tarballs (or the ones you use) together, check them against the new `SHA256SUMS`, reinstall, and
-   clear your bundler's cache (Vite: delete `node_modules/.vite`, or start once with `npm run dev -- --force`).
+1. Move every `@hana-id` package you use to 0.10.0, then clear your bundler's cache (Vite: delete
+   `node_modules/.vite`, or start once with `npm run dev -- --force`).
 2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
 3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.
 
@@ -891,7 +895,7 @@ USDC bridge from those three networks completes with your test key.
 1. Get a **test app** on `sandbox-dev`: Journear sets it up. Send Journear each exact origin your app runs on
    (`https://app.example.com`, staging, previews) plus `http://localhost:<port>` for development. You get the publishable
    key `pk_test_…` from the app's page.
-2. Install the tarballs above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
+2. Install the packages above (web, core, react if you use React, sodax and the `@sodax/types` your `@sodax/sdk` uses).
 3. Allow `https://hana-id-vault-sandbox-dev.tingtc.workers.dev` in your CSP `frame-src`, and your RPCs in
    `connect-src` ([section 5](#5-your-page-origins-csp-popups)).
 4. Create the client with `environment: 'sandbox-dev'`, and bind the adapters to test networks for the parts you can

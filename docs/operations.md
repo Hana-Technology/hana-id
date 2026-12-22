@@ -15382,14 +15382,17 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    - **Check** (read-only):
 
      ```sh
-     gh api repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies   # one policy: "sdk-v*", "tag"
-     gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '.protection_rules'    # required_reviewers, the Tech Lead
+     cd ~/Documents/hana-id
+     gh api repos/Hana-Technology/hana-id/environments/npm-publish/deployment-branch-policies
+     gh api repos/Hana-Technology/hana-id/environments/npm-publish --jq '.protection_rules'
      gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.target == "tag") | {id, name, enforcement}'
-     # one: "SDK release tags", "active"
-     gh api repos/Hana-Technology/hana-id/rulesets/<its id> --jq '{conditions, rules, bypass_actors}'
-     # include ["refs/tags/sdk-v*"]; creation, update, deletion; bypass only {actor_id: 5, actor_type: "RepositoryRole"}
-     gh secret list; gh secret list --env npm-publish; gh secret list --org Hana-Technology     # no NPM_TOKEN anywhere
+     gh api repos/Hana-Technology/hana-id/rulesets/$(gh api repos/Hana-Technology/hana-id/rulesets --jq '.[] | select(.name == "SDK release tags") | .id') --jq '{conditions, rules, bypass_actors}'
+     gh secret list; gh secret list --env npm-publish; gh secret list --org Hana-Technology
      ```
+
+     In order: one policy, `sdk-v*`, type `tag`; `required_reviewers` with the Tech Lead; one ruleset, `SDK release
+     tags`, `active`; include `refs/tags/sdk-v*`, the rules creation, update and deletion, and a bypass list of only
+     `actor_id` 5, `RepositoryRole`; no `NPM_TOKEN` in any list.
 
 2. **Make the four empty packages**, from a checkout of `next` (no install needed; the script only packs, it never
    publishes or logs in):
@@ -15409,9 +15412,11 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 
    ```sh
    npm login
-   npm whoami                 # the owner's npm user name
-   npm config get registry    # https://registry.npmjs.org/
+   npm whoami
+   npm config get registry
    ```
+
+   The last two print the owner's npm user name and `https://registry.npmjs.org/`.
 
 4. **Publish the four**, one at a time (npm asks for 2FA: the browser, or add `--otp <code>`):
 
@@ -15442,11 +15447,14 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 7. **Check, while still logged in** (npm can take a few minutes to show a new package):
 
    ```sh
-   npm access list packages @hana-id                     # the four, read-write
-   for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done           # 0.0.0, four times
-   for p in core web react sodax; do npm view @hana-id/$p@0.0.0 deprecated; done           # the message, four times
-   npm view @hana-id/core@0.0.0 license repository.url   # BUSL-1.1, git+https://github.com/Hana-Technology/hana-id.git
+   npm access list packages @hana-id
+   for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done
+   for p in core web react sodax; do npm view @hana-id/$p@0.0.0 deprecated; done
+   npm view @hana-id/core@0.0.0 license repository.url
    ```
+
+   In order: the four packages, read-write; `0.0.0` four times; step 5's message four times; `BUSL-1.1` and
+   `git+https://github.com/Hana-Technology/hana-id.git`.
 
 8. **Delete every token, then log out.** `npm token list`, then `npm token revoke <id>` for each one made for this; on
    npmjs.com, Access Tokens: the same. `npm logout` ends the login's own token. Nothing named `NPM_TOKEN` in GitHub
@@ -15492,12 +15500,15 @@ login on your machine and no token.
    delete the four links and make them again.
 5. **Publish.** Step 2 again with **Dry run** unticked, then approve as in step 3. If it stops half-way: "A half-finished
    publish", above.
-6. **Check** (no login needed):
+6. **Check** (no login needed; put this version in the first line):
 
    ```sh
-   for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done                  # <x>, four times
-   for p in core web react sodax; do npm view @hana-id/$p@<x> dist.attestations.provenance; done  # a predicateType, four times
+   X=0.10.0
+   for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done
+   for p in core web react sodax; do npm view @hana-id/$p@$X dist.attestations.provenance.predicateType; done
    ```
+
+   In order: the version, four times; `https://slsa.dev/provenance/v1`, four times (an empty line means no provenance).
 
    Each package page on npmjs.com shows `<x>`, not deprecated, with a green check mark by the version: it links to this
    run and the tag's commit. A GitHub pre-release tarball of the same version may have another hash than npm's

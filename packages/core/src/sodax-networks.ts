@@ -172,10 +172,11 @@ export interface SodaxSolanaProgramPin {
   readonly size: number;
 }
 
+// The same as the M6 plan's reading that morning.
 /**
  * Solana mainnet's upgrade pins (the upgrade check, solana/sodax-gate.ts): what the reviewed code and configuration of
  * the Solana row above were when Journear read them. Read 2026-12-18 about 10:00 UTC from PublicNode and the Solana
- * Foundation, agreeing at about slot 482,964,390 (recorded: test/fixtures/sodax-solana-gate-runs.json), and the same as the M6 plan's reading that morning:
+ * Foundation, agreeing at about slot 482,964,390 (recorded: test/fixtures/sodax-solana-gate-runs.json):
  * - the asset manager's code last deployed in slot 423,546,071, 531,720 bytes of code; the connection's in slot
  *   462,390,283, 288,680 bytes; both upgradeable by `5eJYXYhqxsTgBZmp7CJkoBQpRe2bEWnQZdT3iwaqh715` (vault 0 of Sodax's
  *   2-of-3 Squads multisig);
@@ -191,7 +192,8 @@ export const SODAX_SOLANA_UPGRADE_PINS = Object.freeze({
   config: Object.freeze({ size: 219, sha256: '343b38dc6eda14e8d302a410eae1eef5005794252019aed9ada65dfdce6ce8b9' }),
 });
 
-/** A network a swap or bridge may deliver to: every Sodax network (Solana was a payout-only network before piece M6b). */
+// Solana was a payout-only network before plan piece M6b.
+/** A network a swap or bridge may deliver to: every Sodax network (Solana included). */
 export type SodaxDestination = SodaxNetwork;
 /**
  * Sodax's hub, Sonic mainnet, as the network a swap pays out on (a payout on Sonic itself): not a spoke network, so not
@@ -213,9 +215,10 @@ export interface SodaxVaultMember {
 /** One member of Sodax's sodaUSDC vault: a network's USDC hub asset, and the decimals of USDC on that network. */
 export type SodaxUsdcVaultMember = SodaxVaultMember;
 
+// The later networks: plan piece F4.
 /**
  * The sodaUSDC vault's members the USDC bridge may move between (from @sodax/sdk 2.2.0's packaged config; the vault's
- * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee; Arbitrum's and piece F4's read 2026-12-16 UTC,
+ * `tokenInfo` on Sonic lists each, with no deposit or withdrawal fee; Arbitrum's and the later networks' read 2026-12-16 UTC,
  * both Sonic providers). A bridge moves from one listed member to another.
  */
 export const SODAX_USDC_VAULT_MEMBERS: readonly SodaxUsdcVaultMember[] = Object.freeze([

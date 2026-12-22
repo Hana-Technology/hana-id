@@ -118,11 +118,11 @@ describe('the Solana token list (D860 rules, D1113 point 4)', () => {
     for (const id of Object.keys(devnet)) expect(base58.decode(id)).toHaveLength(32);
   });
 
-  it('mainnet lists USDC only (M3c, not yet checked against Circle’s page); a devnet mint never answers for mainnet (EURC has one address on both)', () => {
+  it('mainnet lists USDC only (M3c, checked against Circle’s page, D1175); a devnet mint never answers for mainnet (EURC has one address on both)', () => {
     expect(Object.keys(KNOWN_TOKENS.solana.mainnet)).toEqual(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v']);
     expect(KNOWN_TOKENS.solana.mainnet.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v).toMatchObject({ symbol: 'USDC', decimals: 6, kind: 'token', read: '2026-12-17' });
     // Honest about its source: not Circle's address page until a person checks it there (the M3 plan, section 4 step 6).
-    expect(KNOWN_TOKENS.solana.mainnet.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v?.sources).toEqual(['https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo; not yet checked against Circle’s page by a person)', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
+    expect(KNOWN_TOKENS.solana.mainnet.EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v?.sources).toEqual(['https://www.npmjs.com/package/@sodax/types/v/2.4.0 (and the Sodax hub’s assetInfo)', 'https://developers.circle.com/gateway/concepts/non-usdc-assets']);
     expect(knownToken({ kind: 'solana', network: 'devnet' }, EURC.toBase58())?.symbol).toBe('EURC');
     expect(knownToken({ kind: 'solana', network: 'mainnet' }, EURC.toBase58())).toBeNull();
     expect(knownToken({ kind: 'solana', network: 'mainnet' }, USDC.toBase58())).toBeNull();

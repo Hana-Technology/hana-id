@@ -167,10 +167,11 @@ function notTheShape(tx: SuiTransactionData): Refusal<SuiTransactionRefusalReaso
 /** `T` is exactly SUI's own type. */
 const isSui = (t: SuiTypeTag | undefined): boolean => t !== undefined && t.kind === 'struct' && t.params.length === 0 && suiTypeText(t) === SUI_COIN_TYPE;
 
+// Sui phase 3.
 /**
- * Phase 3's rule: the transaction is exactly a token send from `me` (a canonical Sui address) in the one shape, or the
+ * The token rule: the transaction is exactly a token send from `me` (a canonical Sui address) in the one shape, or the
  * reason it isn't. The transaction must already have decoded (decodeSuiTransactionData). Pure: the same answer in the
- * vault, the approval window and the signer. The order of reasons: phase 1's sender, sponsor, gas and network first,
+ * vault, the approval window and the signer. The order of reasons: the plain-send rule's sender, sponsor, gas and network first,
  * then a token in the address balance, then the rest as the token reasons' list (an app sees the real fault), and last
  * a coin type only the other network lists (`sui_other_network`). `network` is required; `list` is for tests.
  */
@@ -254,7 +255,8 @@ export function suiTokenSend(tx: SuiTransactionData, me: string, network: SuiChe
   };
 }
 
-/** M5g: a whole-coin deposit's amount, bound to its coins (the vault reads it; the reader checks the binding). */
+// Plan piece M5g.
+/** A whole-coin deposit's amount, bound to its coins (the vault reads it; the reader checks the binding). */
 export type { SodaxSuiWholeCoinAmount } from '../sodax-deposit.ts';
 
 export interface SuiSodaxOptions extends Omit<SodaxSuiReadOptions, 'fees' | 'receivers'> {
@@ -273,11 +275,12 @@ export type SuiTransactionResult =
   | { readonly ok: true; readonly send: 'token'; readonly tokenSend: SuiTokenSend }
   | (Refusal<SuiTransactionRefusalReason> & { readonly unread?: SodaxUnread; readonly wholeCoin?: SodaxSuiWholeCoin });
 
+// The plain-send rule is phase 1's.
 /**
  * Only an explicit option on mainnet adds the Sodax reader. The demo and signer separately require a live
  * entry for the route it finds. Otherwise a transaction with a Move call, a coin object or an
  * address-balance withdrawal among its inputs is read by the token rule (which names what such a transaction is when
- * it isn't the one token shape); every other one by phase 1's plain-send rule, unchanged. `network` is required.
+ * it isn't the one token shape); every other one by the plain-send rule, unchanged. `network` is required.
  */
 export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork): Exclude<SuiTransactionResult, { send: 'sodax' }>;
 export function suiTransaction(tx: SuiTransactionData, me: string, network: SuiCheckNetwork, options?: SuiTransactionOptions): SuiTransactionResult;

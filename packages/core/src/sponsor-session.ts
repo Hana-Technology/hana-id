@@ -48,7 +48,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isByteList = (v: unknown, len: number): v is number[] => Array.isArray(v) && v.length === len && v.every((b) => Number.isInteger(b) && b >= 0 && b <= 255);
 const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
 
-/** True for a `sessionProof` of exactly the shape above (extra keys refused). */
+/** True for a `sessionProof` of exactly EvmSponsorSessionProof's shape (extra keys refused). */
 export function isEvmSponsorSessionProof(v: unknown): v is EvmSponsorSessionProof {
   if (!isObj(v)) return false;
   const keys = Object.keys(v);
@@ -88,8 +88,8 @@ function exact(o: Record<string, unknown>, required: readonly string[], optional
 }
 
 /**
- * The 32-byte hash of a prepare or send body (without its `sessionProof`), over the body's own values in a fixed order
- * (see the module comment). Throws TypeError for a body of another shape: an unknown or missing field, a value of the
+ * The 32-byte hash of a prepare or send body (without its `sessionProof`), over the body's own values in a fixed
+ * order. Throws TypeError for a body of another shape: an unknown or missing field, a value of the
  * wrong JSON type, more than 8 calls (the API refuses those bodies anyway).
  */
 export function evmSponsorRequestHash(method: EvmSponsorRequestMethod, body: Record<string, unknown>): Bytes {
@@ -133,7 +133,8 @@ export interface EvmSponsorRequestPayloadInput {
   walletProof: { address: string; signature: Uint8Array };
 }
 
-/** The identityMessage payload of a sponsor request (see the module comment). */
+// Layout in the module comment.
+/** The identityMessage payload of a sponsor request: the route, origin, chain, account, body hash and wallet proof. */
 export function evmSponsorRequestPayload(i: EvmSponsorRequestPayloadInput): Bytes {
   if (!(EVM_SPONSOR_REQUEST_METHODS as readonly string[]).includes(i.method)) throw new TypeError('Unknown sponsor request method');
   if (!Number.isSafeInteger(i.chainId) || i.chainId <= 0) throw new TypeError('chainId must be a positive safe integer');

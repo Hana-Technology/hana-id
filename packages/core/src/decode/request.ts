@@ -51,9 +51,10 @@ export type DecodedApproval =
   | ({ readonly kind: 'near_delegate' } & DecodedNearDelegate)
   | ({ readonly kind: 'near_message' } & DecodedNearMessage)
   | ({ readonly kind: 'evm_sponsored' } & DecodedSponsoredAction)
+  // `transfer`: phase 1; `tokenSend`: phase 3.
   /**
    * The two Solana transactions the popup shows, told apart by `send`: a plain SOL send from the user's address
-   * (phase 1, `transfer`), or a token send in the one shape (phase 3, `tokenSend`: solana/token.ts). A reader of one
+   * (`transfer`), or a token send in the one shape (`tokenSend`: solana/token.ts). A reader of one
    * must never read the other (a plain send's test run does not check a token send). A third, `sodax`, only with the
    * `sodaxSolana` option on mainnet: a Sodax swap or bridge read whole, with the details it was read from.
    */
@@ -75,8 +76,9 @@ export type DecodedApproval =
       readonly deposit: SuiSodaxDeposit;
       readonly tx: SuiTransactionData;
       readonly digest: string;
+      // Plan piece M5g.
       /**
-       * M5g: a deposit of whole coins, the amount it was read with (the option's `wholeCoin`, bound to exactly its coins),
+       * A deposit of whole coins, the amount it was read with (the option's `wholeCoin`, bound to exactly its coins),
        * so a later reading of the same request (readSodaxDeposit) reads it alike. The demo never takes it from here.
        */
       readonly wholeCoin?: SodaxSuiWholeCoinAmount;

@@ -266,7 +266,7 @@ p: It is public: ship it in your page. Your web addresses are what protect it. M
 a: Manage keys
 p: Install the SDK In your code
 span: In your code
-p: Install the tarballs Journear sent you (guide, section 2), with the version in their file names:
+p: Install the packages from npm:
 button: Copy
 p: Create the client and log in from a click In your code
 span: In your code
@@ -326,7 +326,7 @@ p: It is public: ship it in your page. Your web addresses are what protect it. M
 a: Manage keys
 p: Install the SDK In your code
 span: In your code
-p: Install the tarballs Journear sent you (guide, section 2), with the version in their file names:
+p: Install the packages from npm:
 button: Copy
 p: Create the client and log in from a click In your code
 span: In your code

@@ -137,9 +137,9 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
     expect(publish).toContain('SUMS: ${{ needs.build.outputs.sums }}');
     expect(publish).toContain('sha256sum -c --strict -');
     expect(publish).toContain('[ "$inner" = "@hana-id/$p@$VERSION" ]');
-    expect(publish).toContain('npm view "@hana-id/$p@$VERSION" dist.integrity');
+    expect(publish).toContain('npm_field "@hana-id/$p@$VERSION" dist.integrity');
     expect(publish).toContain('[ "$published" = "$integrity" ] || {');
-    expect(publish.indexOf('sha256sum -c')).toBeLessThan(publish.indexOf('npm publish "$t"'));
+    expect(publish.indexOf('sha256sum -c')).toBeLessThan(publish.indexOf('npm publish "packs/'));
   });
 
   it('gates the publish job on the tag, takes the version from it and checks every package against it', () => {
@@ -154,7 +154,7 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
 
   it('publishes publicly with provenance through OIDC, with no token', () => {
     expect(yml).toContain('NPM_ACCESS: public');
-    expect(yml).toContain('--provenance --access $NPM_ACCESS');
+    expect(yml).toContain('flags=(--provenance --access "$NPM_ACCESS" --tag "$DIST_TAG")');
     expect(yml).not.toContain('NODE_AUTH_TOKEN');
     expect(yml.match(/secrets\./gu)).toHaveLength(1); // the gate's check that no repository-wide NPM_TOKEN exists
   });

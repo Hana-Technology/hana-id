@@ -4,7 +4,9 @@
 // .codeHash). It carries what the source pin (core's REVIEWED_NEAR_CONTRACTS[*].files: lib.rs, Cargo.toml,
 // Cargo.lock, rust-toolchain.toml) can't hold: cargo-near's version and the host. Observed 2026-11-19 on two machines
 // (the reviewer's, and an Apple-silicon Mac), Rust 1.85.1 and cargo-near 0.22.0: both hashes reproduce exactly; a build
-// without `--no-abi` gives others. Other hosts are unverified.
+// without `--no-abi` gives others. So does a build under another user name (seen 2026-12-22): the bytes hold the path of
+// the cargo folder, `/Users/<name>/.cargo/registry/…`, which release-check-runner.mjs `useCargoFolder` rewrites for the
+// full check on another machine. Other hosts are unverified.
 //
 // It builds into its own target directory (`target/reviewed-rebuild`), so the contract lane's wasm isn't touched, with
 // the cargo and rustup variables of the calling process removed (as contracts/integration-tests does) so the crate's

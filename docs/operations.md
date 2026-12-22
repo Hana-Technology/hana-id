@@ -1983,6 +1983,7 @@ ids ("New environment").
 git fetch origin --tags
 git checkout develop && git pull --ff-only      # or the deploy tag: git checkout sandbox-dev-<yyyy-mm-dd>
 corepack pnpm verify --full                     # a pass on a clean tree is recorded for deploy:env
+corepack pnpm verify:mini                       # or this instead: the same check on the Mac mini, the laptop stays free
 corepack pnpm deploy:all sandbox-dev            # all of it in one command ("Simpler deploy" above), or step by step:
 corepack pnpm deploy:prepare sandbox-dev        # then deploy:migrate if it lists database changes ("Simpler deploy" above)
 corepack pnpm deploy:env sandbox-dev            # prints the plan, asks you to type the env name, then runs
@@ -2117,7 +2118,9 @@ from N runs (--resume), the oldest part from …`). The record also names every 
 and the plan prints each as `verify:   passed only on a retry: <step>: <test>`, and every failure of the earlier runs an
 assembled pass went past, printed as `verify:   failed in an earlier run, passed on resume: <step>: <test>`. `--skip-verify-check
 "<reason>"` deploys without it; the reason is printed as a warning before the question and again in the summary.
-**This is a guard against forgetting, not a security boundary**: anyone can write the file by hand.
+**This is a guard against forgetting, not a security boundary**: anyone can write the file by hand. A pass of the
+Mac mini's (`pnpm verify:mini`, "The full check on the Mac mini") is written here by the laptop after its own checks,
+with `"ranOn": "the Mac mini"` in the file; `deploy:env` reads it as any other.
 
 **The stamps site's key** is the manifest's `near.demoStampsPublishableKey` (sandbox-dev: Stamp Trail's, "Hosted
 stamps demo"): a public `pk_test_` key, so it belongs with the env's other public values; the schema takes nothing
@@ -5046,7 +5049,7 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
 
    - The `git diff --stat` line must list only that pull request's files. On a cherry-pick conflict, keep only that pull
      request's change.
-   - Run `verify --full` on the laptop that deploys: the deploy reads its record there.
+   - Run `verify --full` on the laptop that deploys, or `verify:mini` from it: the deploy reads its record there.
 
    Then the release PR into `develop`:
 
@@ -16271,7 +16274,7 @@ can't change. So running it again on that tag fails the same way.
   becomes a required check, CODEOWNERS must cover those two paths (it does today: `/.github/` and `/scripts/`). **D1200 (2026-12-21,
   amending D985): hosted CI goes back on.** The Tech Lead changed the three Actions settings and checked the $0 budget
   on 2026-12-21 (`go-live-after-freeze.md` 0.7 and 0.8), then enabled the workflow. D1200 also moves batch checks to the Mac mini over SSH (the
-  laptop as fallback; `verify --full` before a deploy stays on the laptop, where the deploy stamp is). The mini is fully
+  laptop as fallback; `verify --full` before a deploy can run there too, D1229, "The full check on the Mac mini" below). The mini is fully
   set up (Homebrew's `xz` for its near-sandbox lanes, 2026-12-21; a full check there took 14m17s against the laptop's
   28m10s), and batch checks run there; the laptop only when the mini can't be reached, and then the Tech Lead is told.
   D1211 (amending D1200) batches up to six reviewed PRs (or the oldest after 60 minutes), docs-only PRs riding along,
@@ -16796,6 +16799,68 @@ can't change. So running it again on that tag fails the same way.
     refuses a resume (above). A run that
     isn't `--full` keeps nothing; `--resume` without `--full` is a usage error. A changed tree (a fix) has a different
     hash and starts from nothing: `--resume` saves the steps that already passed only when nothing changed.
+  - **The full check on the Mac mini: `corepack pnpm verify:mini`** (D1229, `scripts/verify-mini.mjs`). The same
+    `verify --full`, on the same commit, on the Mini, so the laptop stays free; a full pass comes back as the record
+    `deploy:env` reads. From the checkout being deployed:
+
+    ```sh
+    corepack pnpm verify:mini             # checks HEAD; or name a commit: corepack pnpm verify:mini 3ea3d24e
+    corepack pnpm verify:mini --stop      # stops that commit's run on the Mini; nothing is recorded
+    ```
+
+    **Once, before the first use**: put the Mini's ssh name (what you type after `ssh`) on one line in
+    `~/.config/hana-id/mini-ssh`, or in `HANA_MINI_SSH`. It is never in this repository, which is public. The Mini
+    needs what the laptop needs (pnpm, gitleaks, Rust, cargo-near, cargo-audit, Foundry, the near-sandbox binary,
+    Playwright's three browsers), and the Sodax SDK in `~/src/hana-id-sample-partner`. A missing tool or browser is
+    named before the check starts, and so is a browser that doesn't start.
+
+    **After the Mini restarts, someone must log in on its own screen** (or by Screen Sharing), as the user the checks run
+    as, and stay logged in: WebKit doesn't start at the login window (2026-12-22). Merge checks without WebKit don't
+    show it.
+
+    **What you see**: the check's own lines as they come, then one line that says how it ended.
+
+    | It says | Exit | Meaning |
+    |---|---|---|
+    | `FULL PASS on the Mac mini, recorded for deploy:env on this laptop` | 0 | Deploy as usual |
+    | `FAILED on the Mac mini` (or `STOPPED`, `COULD NOT RUN`) | 1 | No record. verify's list of every failed step and test is shown; the logs, traces and screenshots are copied to the folder it names |
+    | `THE MAC MINI'S PASS IS NOT ACCEPTED: …` | 3 | It passed there, but its record did not pass the laptop's checks. No record |
+    | `the run on the Mac mini died before it ended` | 3 | The Mini restarted, or the run was killed. No record |
+    | `THE MAC MINI CAN'T BE REACHED` | 5 | Nothing ran. It offers the laptop run and never starts it by itself |
+    | `THE MAC MINI STAYED BUSY` | 75 | Nothing ran; it can be reached. Run it again later, or with a longer `--wait <minutes>` (60 by default) |
+
+    **A dropped connection or Ctrl-C ends the watching, not the run.** The run is a process of its own on the Mini.
+    After a drop the command connects again by itself for 10 minutes; after that, or after Ctrl-C, the same command
+    picks the run up where it is, also when it has finished meanwhile (for a day). `--stop` ends it.
+
+    **Its place in the queue.** The Mini runs one heavy job at a time (`~/heavy.lock`). A release check waits for the
+    running job, never stops it, and is next: while it waits it renews `~/release.waiting` every few seconds, and merge
+    checks and agents' runs hold back while that file is fresh. One older than two minutes is ignored.
+
+    **What makes a pass count.** The run has a random id made on the laptop. The laptop does not copy the Mini's
+    record: it checks each part (`acceptResult`) and writes its own. Refused: another run's, commit's or tree's; an exit
+    code that isn't 0; a failed or stopped run; a skipped step; a reviewed NEAR rebuild that skipped itself (another
+    cargo-near); a pass put together from several runs; a step that started before the commit was sent, or an end in the
+    future (5 minutes allowed for the clocks); a field it doesn't know. A never-retried failure of an earlier run on
+    this laptop at the same tree is named in the record, as after a laptop run.
+
+    **What crosses.** To the Mini: the commit, and the runner script. ssh gets none of this shell's variables but the
+    few it needs, and forwards no agent. From the Mini: the log (shown without control characters), an account of the
+    run, and the log files after a failure, saved under plain names in a new folder. Nothing from it is run here.
+
+    **What is weaker than a run on the laptop**: the record is as good as the Mini's account, where merge checks and
+    agents' runs execute the code of branches not reviewed yet, as the same user. gitleaks there reads the history of the
+    commit sent, not the laptop's other branches (nothing but that history is deployed). There is no `--resume`: after a
+    failure every step runs again. The check's process is `scripts/release-check-runner.mjs`, sent with every run; it
+    works in a clone of its own (`~/src/hana-id-release-check/repo`), emptied before each run of all but installed
+    packages and Rust's build folders, and stops a run after 90 minutes.
+
+    **Contract hashes and the user name.** A contract's bytes hold the path of the builder's cargo folder
+    (`/Users/<name>/.cargo/registry/…`, in its panic messages), so the same source built under another user name has
+    another code hash. The reviewed NEAR rebuild compares with deploys built on the laptop, so in this clone the
+    compiler writes the laptop's cargo folder in place of the Mini's (`useCargoFolder`; files beside the clone, not in
+    the checkout; the Rust build folders are emptied when it changes). The hash must still match the deployed one, so this can't let other code through. Anyone else who
+    rebuilds a deployed contract to compare it needs the same (measured 2026-12-22 on the guestbook contract).
   - **Playwright's workers are sized as each stack starts** (since 2026-12-21; D985 read the load average once, at
     planning, and loads of 16 to 25 dropped every run to 2 workers: 16.5 minutes against 4.4 on 8, with the same
     failure rate). Just before a browser's step starts, verify takes a 1.5 s CPU sample (`busyCores`) and subtracts

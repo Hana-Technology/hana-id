@@ -63,7 +63,7 @@ export function stampFile(dir: string, tree: string): string;
 export function stampRefusal(o: { mode: string; ok: boolean; before: CheckoutState | null; after: CheckoutState | null }): string | null;
 export function writeStamp(
   dir: string,
-  s: { commit: string; tree: string; finishedAt: string; ms: number; skipped?: string[]; runs?: number; oldestPassAt?: string | null; flaky?: string[]; earlierFailures?: string[] },
+  s: { commit: string; tree: string; finishedAt: string; ms: number; skipped?: string[]; runs?: number; oldestPassAt?: string | null; flaky?: string[]; earlierFailures?: string[]; ranOn?: string | null },
 ): string;
 export function readStamp(dir: string, tree: string): Stamp | null;
 /** A stamp as an older verify wrote it may lack runs, oldestPassAt, flaky and earlierFailures (readStamp fills them in). */

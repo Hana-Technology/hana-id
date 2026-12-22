@@ -99,6 +99,11 @@ export interface AppConfig {
    * vault reads it with its own check, and treats anything it refuses as no answer.
    */
   otherApps?: unknown;
+  /**
+   * Whether the API checks a person's other sign-in (Google or email, same address) before it opens a new wallet: `true`
+   * while it does, on the vault's own read only, else absent. Typed unknown on purpose: the vault takes only `true`.
+   */
+  oneWallet?: unknown;
   requestId: string;
 }
 
@@ -177,6 +182,13 @@ export interface LoginBody extends CreateSessionBody {
    * and `'solana'` and `'sui'` the same way.
    */
   exportChain?: 'stellar' | 'evm' | 'near' | 'solana' | 'sui';
+  /**
+   * For the API's check before a new wallet only, never relayed and not in anything signed. `noGoogleHere`: the person
+   * answered "No" to "Used Google here before?" (only with an email token, as `jwt` or as `linkJwt`). `ahead`: this
+   * Google sign-in was sent without waiting for google-match.
+   */
+  noGoogleHere?: true;
+  ahead?: true;
 }
 
 export { MAINNET_DEMO_EVENTS_ENDPOINT } from './demo-config.ts';

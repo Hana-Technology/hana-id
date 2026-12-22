@@ -44,7 +44,8 @@ export const SUI_OFF_MESSAGE = 'Not logged in, or Sui isn’t on in this Journea
 /** The words `hana.sui` uses for a network it doesn't take (web client/sui.ts). */
 export const NETWORKS_MESSAGE = "network must be 'testnet' or 'mainnet'";
 
-/** Developer-facing (the plan's list): a node of another network than `network` ("grpcUrl is not a Sui testnet node"). */
+// On the plan's list of developer-facing texts.
+/** Developer-facing: a node of another network than `network` ("grpcUrl is not a Sui testnet node"). */
 export const grpcWrongNetwork = (network: SodaxSuiNetwork): string => `grpcUrl is not a Sui ${network} node`;
 
 const isNetwork = (v: unknown): v is SodaxSuiNetwork => typeof v === 'string' && Object.hasOwn(SODAX_SUI_CHAINS, v);

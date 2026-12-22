@@ -465,9 +465,11 @@ export interface PortParamsMap {
   near_signDelegateAction: { network: NearNetwork; delegateAction: string };
   /** 1 to EVM_SPONSOR_MAX_CALLS calls on `chainId`, each value `0x0` (sponsored calls carry no value) with a function. */
   evm_sendSponsored: { chainId: number; calls: SponsoredCallRequest[] };
+  // Solana phase 1; mainnet since plan piece M3d.
   /**
    * `transaction`: base64 of a Solana wire transaction (signature slots, then a legacy or v0 message) whose fee payer
-   * and only signer is the user's address. `network`: `devnet`, the only one phase 1 signs for.
+   * and only signer is the user's address. `network`: `devnet`, or `mainnet`,
+   * which is signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
   /**
    * `sodaxData` (optional, sent only when the app gives it): the details of a Sodax deposit from Solana (the hub calls
@@ -475,9 +477,11 @@ export interface PortParamsMap {
    * only. The vault refuses it beside anything that isn't a call to Sodax's asset manager on mainnet.
    */
   solana_signTransaction: { network: SolanaNetwork; transaction: string; sodaxData?: SodaxDataHex };
+  // Sui phase 1; mainnet since plan piece M3e.
   /**
    * `transaction`: base64 of BCS `TransactionData` (unsigned, as `@mysten/sui` `tx.build()` makes it) whose sender
-   * and gas owner is the user's address. `network`: `testnet`, the only one phase 1 signs for.
+   * and gas owner is the user's address. `network`: `testnet`, or `mainnet`, which is
+   * signed only in Journear's staff mainnet demo (any other app: `mainnet_not_allowed`).
    */
   sui_signTransaction: { network: SuiNetwork; transaction: string };
   /**
@@ -1227,9 +1231,10 @@ export interface PortEventMap {
    * null once the session ended (logout, expiry, revocation, a newer login).
    */
   identityTokenChanged: IdentityTokenState;
+  // The spec's "Notices".
   /**
-   * A sign-in method of the logged-in wallet was added (pending or active), became active, or was removed (spec
-   * "Notices"): partners show pending ones with a way to cancel.
+   * A sign-in method of the logged-in wallet was added (pending or active), became active, or was removed:
+   * partners show pending ones with a way to cancel.
    */
   linkChanged: LinkChange;
   /**
@@ -1588,8 +1593,9 @@ export interface WindowMessageMap {
      * digest, the bytes and the Approve button are the same with it or without it. Only the reviewed program calls read it (with the window's switch `reviewedPrograms` on).
      */
     ownAddresses?: OwnAddresses;
+    // Plan piece M5g.
     /**
-     * M5g: a Sodax deposit from Sui that hands over whole coins, in the staff mainnet demo: the coins and their total as
+     * A Sodax deposit from Sui that hands over whole coins, in the staff mainnet demo: the coins and their total as
      * both of the vault's mainnet providers gave it (SuiWholeCoinField), so the window can read the deposit with its
      * amount, show it and value it against the cap. Only beside the wide `ownAddresses` (a window that said it takes
      * them), on a Sui transaction. The window's reader uses it only when its coins are exactly the deposit's (id,

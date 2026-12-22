@@ -23,7 +23,8 @@ export interface SodaxOwnAddressesOptions {
   readonly listing: SodaxAssetListing;
   /** The vault's server-corrected time, which a swap's deadline is checked against. */
   readonly nowMs: number;
-  /** M5g: a Sui deposit of whole coins, the amount the vault read for exactly its coins (both mainnet providers). */
+  // Plan piece M5g.
+  /** A Sui deposit of whole coins, the amount the vault read for exactly its coins (both mainnet providers). */
   readonly suiWholeCoin?: SodaxSuiWholeCoinAmount;
   /**
    * A Sodax deposit from Solana: the details the request carried (its `sodaxData`, converted once by the vault), checked

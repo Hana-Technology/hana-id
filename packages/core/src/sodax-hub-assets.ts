@@ -35,9 +35,10 @@ export interface SodaxHubAsset {
   readonly decimals: number;
 }
 
+// The later networks: plan piece F4.
 /**
  * Base's and Stellar's read 2026-11-09 from @sodax/sdk 2.2.0's packaged config (each token's `hubAsset`), as the mainnet
- * demo pins them; Arbitrum's and piece F4's from the chain (below).
+ * demo pins them; Arbitrum's and the later networks' from the chain.
  */
 export const SODAX_HUB_ASSETS: readonly SodaxHubAsset[] = Object.freeze([
   Object.freeze({ hubAsset: '0x70178089842Be7f8E4726b33F0D1569dB8021fAa', network: 'base', spoke: 'native', symbol: 'ETH', decimals: 18 }),
@@ -161,12 +162,13 @@ export function sodaxListingOf(table: readonly SodaxHubAsset[]): SodaxAssetListi
  */
 export const REVIEWED_SODAX_LISTING: SodaxAssetListing<ReviewedSodaxAsset, ReviewedSodaxAsset, ReviewedSodaxAsset> = sodaxListingOf(SODAX_HUB_ASSETS);
 
+// Open with the Tech Lead: the rate-limit program's single key.
 /**
  * Whether the reviewed list takes payouts on Solana: the one switch for every route that delivers on Solana. True:
  * Solana is a destination of every other network's entries (their upgrade-watch records name Solana's) and a card may
  * pay out there once Solana's own entry of that reading is live too (reviewed-programs.ts destinationCovered). False:
  * no entry delivers on Solana and no card ever pays out there, whatever is signed; a deposit made on Solana (Solana's
- * own entries) is unchanged. Open with the Tech Lead: Solana's rate-limit program, which can pause payouts to Solana,
+ * own entries) is unchanged. Solana's rate-limit program, which can pause payouts to Solana,
  * answers to one Sodax key, not the multisig (the upgrade watch compares it daily). Flipping it changes every other
  * entry's `code`, so an entry signed before the flip drops back to unsigned.
  */

@@ -89,7 +89,8 @@ export type SodaxSolanaProvider = ISolanaWalletProvider &
 
 type TokenBalance = Awaited<ReturnType<ISolanaWalletProvider['getTokenAccountBalance']>>;
 
-/** Developer-facing (the plan's list): a node of another network than `network`. */
+// On the plan's list of developer-facing texts.
+/** Developer-facing: a node of another network than `network`. */
 export const rpcWrongNetwork = (network: SodaxSolanaNetwork): string => `rpcUrl is not a Solana ${network} node`;
 /** Developer-facing: the provider was disposed. */
 const DISPOSED = 'This Journear Passport provider was disposed';

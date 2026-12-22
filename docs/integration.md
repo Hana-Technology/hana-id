@@ -308,7 +308,7 @@ Commit the tarballs to your repository (or a private artifact store) and depend 
 | `@hana-id/react` | `HanaProvider`, `useHana`, `useWallet` | `react` `^18 \|\| ^19` (18.3.1, 19.3.1) |
 | `@hana-id/sodax` | Optional Sodax wallet-provider adapters | `@sodax/types`: the version your `@sodax/sdk` depends on (`@sodax/sdk` 2.4.0 pins 2.4.0), so there is one copy; types only. Releases after 0.8.0 take `^2.4.0` and are tested with 2.4.0; releases after 0.2.0 up to 0.8.0 took `^2.2.0`, tested with 2.2.0, and 0.2.0 was typed against 2.1.0. 2.4.0 also adds Monad (chain 143), Tron, XRP Ledger, TON, Zcash and Cardano: Journear Passport supports none of them. On Monad its windows show a network they don't know; a test app's transactions and typed data for it are refused, and so is the 32-byte hash message (`personal_sign`) with which Sodax authorises withdrawals and borrows paid out on Monad (a live app needs raw signing on for it: [Raw signing](#raw-signing)). Releases after 0.8.0: `@mysten/sui` `^2.23.2` (2.23.2), optional, for `@hana-id/sodax/sui` only |
 
-They are ESM with TypeScript declarations and source maps. Use a bundler (Vite, webpack, esbuild, Next.js) or
+They are ESM with TypeScript declarations; the JavaScript isn't minified, and has no source maps from 0.10.0. Use a bundler (Vite, webpack, esbuild, Next.js) or
 TypeScript `moduleResolution` `bundler`, `node16` or `nodenext`. The `@hana-id/core/signers/stellar` and
 `/decode` declarations reference Node's `Buffer` through `@stellar/stellar-base`: if you import those, add
 `@types/node` or keep `skipLibCheck`. Each package carries a README with these steps. Each release is checked by

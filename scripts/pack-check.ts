@@ -2,9 +2,10 @@
 //
 //   1. `pnpm pack` each of @hana-id/core, web, react and sodax into a temp dir (prepack runs its `build:lib`), so
 //      `workspace:^` is rewritten and `publishConfig.exports` (dist/) replaces the workspace's src/ exports.
-//   2. Checks every tarball (lib/pack-check.ts): only dist JavaScript, declarations and source maps plus package.json
-//      and README.md; no tests, fixtures, sources, .secrets, env files, raw envs/*.json or page bundles; source maps
-//      with relative, inlined sources; no local absolute path and nothing shaped like a secret in any file; the packed
+//   2. Checks every tarball (lib/pack-check.ts): only dist JavaScript and declarations plus package.json, README.md
+//      and LICENSE; no tests, fixtures, sources, source maps, .secrets, env files, raw envs/*.json or page bundles; no
+//      internal wording in any file (the Tech Lead and staff names, decision and PR numbers, sign-offs, plan references) and no comment in the
+//      JavaScript but licence notices and bundler annotations; no local absolute path and nothing shaped like a secret in any file; the packed
 //      package.json's exports, version and @hana-id ranges; every bare import in a packed .js or .d.ts listed in the
 //      package's dependencies or peerDependencies; and that it can go to public npm (not private, public
 //      access, this repository at the package's directory for provenance, no workspace:/catalog: specifier left,
@@ -32,7 +33,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv } from '@hana-id/env';
-import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, fileListProblems, guideModule, localPathProblems, manifestProblems, publishableProblems, secretProblems, sourceMapProblems, typeCommentProblems } from './lib/pack-check.ts';
+import { GUIDE_PARTS, SDK_PACKAGES, bareImportProblems, docPathProblems, fileListProblems, guideModule, internalWordingProblems, localPathProblems, manifestProblems, publishableProblems, scriptCommentProblems, secretProblems, typeCommentProblems } from './lib/pack-check.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..');
@@ -124,7 +125,9 @@ try {
       problems.push(...secretProblems(pkg.name, f, text));
       problems.push(...bareImportProblems(pkg.name, f, text, manifest));
       problems.push(...typeCommentProblems(pkg.name, f, text));
-      if (f.endsWith('.map')) problems.push(...sourceMapProblems(pkg.name, f, JSON.parse(text)));
+      problems.push(...internalWordingProblems(pkg.name, f, text));
+      problems.push(...docPathProblems(pkg.name, f, text));
+      problems.push(...scriptCommentProblems(pkg.name, f, text));
     }
     tarballs[pkg.name] = tarball;
     subpaths[pkg.name] = Object.keys(manifest.exports as Record<string, unknown>);

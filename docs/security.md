@@ -1776,7 +1776,7 @@ provider's API and types the code, as a person would.
   council, owner or console contact, never used for a mainnet or production login. Its key is read-only and limited to
   that inbox; the helper calls only `GET /v0/inboxes/{inbox}/messages` (the one call the key allows), follows no
   redirect, and sends nothing but the key and the query (`limit`, `after`).
-- **The secret file**, `.secrets/<env>/live-smoke/mailbox.json`, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
+- **The secret file**, `.secrets/<env>/live-smoke/mailbox.json` of the main checkout, `{ "provider": "agentmail", "inbox", "apiKey" }`, is
   read at run time through one file handle, opened without following a symlink and non-blocking (a FIFO is refused, not
   waited on). It is refused unless it is a regular file of this user at mode 0600, at most 4 KiB, in a folder of this
   user that neither group nor others can write to. No error quotes its contents. `.secrets/` is gitignored and gitleaks

@@ -1,8 +1,13 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import type { SignInContext } from '../../signin-seam.ts';
 import { debugFlagsSet } from '../../run.ts';
-import { makeSignIn, verdictFor } from '../seam.ts';
+import { liveSmokeSecretsDir } from '../../profiles.ts';
+import { defaultMailboxPath, makeSignIn, verdictFor } from '../seam.ts';
 import { DEBUG_SWITCHES, signInCore } from '../signin.ts';
 import type { SignInFailure } from '../types.ts';
 import { AUTH, PAGE, SENDER, type World, world } from './fakes.ts';
@@ -29,6 +34,21 @@ const run = async (w: World, over: Partial<SignInContext> = {}, sender: string |
 };
 
 describe('the runner’s seam', () => {
+  it('a run from a linked worktree reads the main checkout’s inbox secret, beside the runner’s profiles', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'lss-worktree-')));
+    const [main, linked] = [join(base, 'main'), join(base, 'linked')];
+    // No inherited GIT_* (a hook's), so git acts on these folders only.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, env, stdio: 'pipe' });
+    git('init', '-q', main);
+    git('-C', main, '-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'x');
+    git('-C', main, 'worktree', 'add', '-q', '--detach', linked);
+    const want = join(main, '.secrets', 'sandbox-dev', 'live-smoke', 'mailbox.json');
+    expect(defaultMailboxPath('sandbox-dev', linked)).toBe(want);
+    expect(defaultMailboxPath('sandbox-dev', main)).toBe(want);
+    expect(defaultMailboxPath('sandbox-dev')).toBe(join(liveSmokeSecretsDir('sandbox-dev'), 'mailbox.json'));
+  });
+
   it('the helper refuses every debug switch the runner refuses, and the same set', async () => {
     expect([...DEBUG_SWITCHES].sort()).toEqual(['DEBUG', 'DEBUG_FILE', 'NODE_DEBUG', 'PWDEBUG']);
     for (const name of DEBUG_SWITCHES) {

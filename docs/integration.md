@@ -1668,7 +1668,7 @@ gives them a new, empty wallet. So turn email on before your first users.
 |---|---|---|
 | `google_error` | Google returned an error (`data.error`), or Journear Passport couldn't check Google's answer (`tokeninfo_unavailable`, `tokeninfo_client_mismatch`, `tokeninfo_invalid`, `google_account_mismatch`, `invalid_response`). The user cancelling Google's sign-in screen is not one: the popup goes back to its chooser, and closing it there is `login_cancelled`. `access_denied` remains only where Journear Passport has no screen to go back to (a login in an environment without Journear Passport's email service, or the fallback Google request a Google-only app makes when Google's tokeninfo can't be reached) | retry; with `access_denied`, the user declined |
 | `no_google_client` | Your scope has no usable Google client | ask Journear |
-| `login_cancelled` with `data.reason: 'email_consent_declined'` or `'google_account_mismatch'` | A new Google user refused Google's email permission (or chose another Google account there), then cancelled | offer email sign-in |
+| `login_cancelled` (`data.reason`: `email_consent_declined` or `google_account_mismatch`) | A new Google user refused Google's email permission (or chose another Google account there), then cancelled | offer email sign-in |
 
 A user who cancels Google's screen and then closes the Journear Passport popup is a plain `login_cancelled`.
 

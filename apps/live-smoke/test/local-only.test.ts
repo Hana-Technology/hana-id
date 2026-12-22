@@ -2,6 +2,7 @@
 // and no wrangler dependency, and no repo deploy script names it. A test fails the moment one appears.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { resolveConfig } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const PKG = join(import.meta.dirname, '..');
@@ -76,6 +77,18 @@ describe('dev env only: the vite config', () => {
     const c = await load();
     expect(JSON.parse(c.define.__HANA_LIVE_SMOKE__!).environment).toBe('sandbox-dev');
     expect(c.server).toEqual({ port: 5176, strictPort: true, host: 'localhost' });
+  });
+
+  it('a stray word after the dev command (a pasted `# comment`) is refused, not served as another folder', async () => {
+    delete process.env.VITEST;
+    process.env.HANA_LIVE_SMOKE_ENV = 'sandbox-dev';
+    process.env.HANA_LIVE_SMOKE_PUBLISHABLE_KEY = 'pk_test_LDdtACFeHCNnfAE7rjZJchv7C88kHEPu7';
+    const pkg = join(import.meta.dirname, '..');
+    const configFile = join(pkg, 'vite.config.ts');
+    await expect(resolveConfig({ configFile, root: join(pkg, '#') }, 'serve')).rejects.toThrow(/unexpected argument/u);
+    expect((await resolveConfig({ configFile, root: pkg }, 'serve')).server.port).toBe(5176);
+    // With `--config` the refusals run whatever folder Vite was given.
+    expect((JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts.dev).toMatch(/&& vite --config vite\.config\.ts$/u);
   });
 
   it('refuses an env with no manifest', async () => {

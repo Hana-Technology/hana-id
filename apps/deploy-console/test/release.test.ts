@@ -614,7 +614,8 @@ function sdkFixture(o: { versions?: Partial<Record<'core' | 'web' | 'react' | 's
 const planDeps = (f: Fixture, over: Partial<SdkDeps> = {}): SdkDeps => ({ git: f.git, write: f.write, secretsRoot: f.root, pushUrls: [f.bare], now: () => Date.now() + 5_000, ...over });
 const refusals = (r: ReturnType<typeof sdkTagPlan>): string[] => ('refusals' in r ? r.refusals : []);
 
-describe('the SDK tag: every check before it', () => {
+// Each test makes a git repository and its origin, about 15 git processes: the 30 s limit of the tests that start programs.
+describe('the SDK tag: every check before it', { timeout: 30_000 }, () => {
   it('passes on the deployed develop commit with a fresh COOP pass, the code bound to the tag and commit', () => {
     const f = sdkFixture();
     const r = sdkTagPlan(ENV, planDeps(f));
@@ -680,11 +681,18 @@ describe('the SDK tag: every check before it', () => {
     expect(refusals(sdkTagPlan(ENV, planDeps(f, { pushUrls: [f.bare, `${f.bare}/`] }))).join('\n')).toContain('origin has 2 push URLs');
   });
 
-  it('refuses without a COOP pass, with an expired one, or one from before the deploy tag', () => {
+  it('refuses without a COOP pass', () => {
     expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'none' }))))).toContain('Run the COOP check first.');
-    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'old' })))).join('\n')).toMatch(/Run the COOP check first: the last COOP pass .* is over 24 hours old/u);
-    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop: 'before-tag' })))).join('\n')).toMatch(/Run the COOP check first: the last pass .* is from before the deploy tag sandbox-dev-2026-12-18\./u);
-    // A pass for another commit.
+  });
+
+  it.each([
+    ['an expired one', 'old', /Run the COOP check first: the last COOP pass .* is over 24 hours old/u],
+    ['one from before the deploy tag', 'before-tag', /Run the COOP check first: the last pass .* is from before the deploy tag sandbox-dev-2026-12-18\./u],
+  ] as const)('refuses with a COOP pass that no longer counts: %s', (_name, coop, why) => {
+    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture({ coop })))).join('\n')).toMatch(why);
+  });
+
+  it('refuses with a COOP pass for another commit', () => {
     const f = sdkFixture();
     const pass = JSON.parse(readFileSync(join(f.root, '.secrets', ENV, COOP_PASS_FILE), 'utf8'));
     writeSecretJson(join(f.root, '.secrets', ENV, COOP_PASS_FILE), { ...pass, commit: 'd'.repeat(40) });
@@ -704,10 +712,14 @@ describe('the SDK tag: every check before it', () => {
     expect(HELD_SDK_VERSIONS).toEqual({ '0.10.0': 'it ships with Sonic swaps, which are not finished' });
     const held = sdkFixture({ versions: { core: '0.10.0', web: '0.10.0', react: '0.10.0', sodax: '0.10.0' } });
     expect(refusals(sdkTagPlan(ENV, planDeps(held)))).toEqual(['SDK 0.10.0 is held: it ships with Sonic swaps, which are not finished. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
-    // With the hold lifted the same commit passes; a hold on another version refuses that one only.
+    // With the hold lifted the same commit passes.
     expect(refusals(sdkTagPlan(ENV, planDeps(held, { heldVersions: {} })))).toEqual([]);
-    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture(), { heldVersions: { '0.9.0': 'a test hold' } })))).toEqual(['SDK 0.9.0 is held: a test hold. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
-    expect(refusals(sdkTagPlan(ENV, planDeps(sdkFixture())))).toEqual([]);
+  });
+
+  it('a hold on a version refuses that one only, naming why; the same commit passes without it', () => {
+    const f = sdkFixture();
+    expect(refusals(sdkTagPlan(ENV, planDeps(f, { heldVersions: { '0.9.0': 'a test hold' } })))).toEqual(['SDK 0.9.0 is held: a test hold. It is tagged only once its line is removed from HELD_SDK_VERSIONS (scripts/lib/sdk-version.ts).']);
+    expect(refusals(sdkTagPlan(ENV, planDeps(f)))).toEqual([]);
   });
 
   it('heldSdkVersionProblem: exact versions only, own keys only', () => {

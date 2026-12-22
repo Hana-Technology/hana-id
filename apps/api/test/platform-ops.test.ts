@@ -10,7 +10,7 @@
 // platform proposed; the widget's origin on two apps; and what the operations may import.
 import { DEFAULT_IDLE_TTL_MS, DEFAULT_SESSION_TTL_MS, PLATFORM_KEY_LIFETIME_MS, PLATFORM_OPS_LIMITS, PLATFORM_REQUEST_LIMITS, appNameLookalikeKey, namesLookAlike, newId, newPublishableKey } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { getAppByKey } from '../src/apps.ts';
 import { planApp } from '../src/changes/apps.ts';
 import { HotDb } from '../src/changes/db.ts';
@@ -882,8 +882,13 @@ describe('publishable keys', () => {
 // ---- idempotency (A9, L3) ----
 
 describe('idempotency (A9, L3)', () => {
-  it('for every write: a retry returns the first result (`replayed`) and writes nothing; another body `idempotency_conflict`; another credential `conflict`; after 7 days `already_applied`', async () => {
-    for (const op of WRITES) {
+  describe('for every write', () => {
+    // The clock past every "8 days later" below, for the tests after these.
+    afterAll(() => {
+      while (freshNow() < Date.now() + 20 * DAY);
+    });
+
+    it.each(WRITES)('a retry returns the first result (`replayed`) and writes nothing; another body `idempotency_conflict`; another credential `conflict`; after 7 days `already_applied`: $name', async (op) => {
       const net = await network();
       const k2 = await seedKey({ org: net.site, scopes: [net.s1, net.s2] });
       const s = await op.setup(net);
@@ -923,8 +928,7 @@ describe('idempotency (A9, L3)', () => {
       const lateOther = await post(k2, op.path(s), body, { idempotencyKey: key, now: now + 8 * DAY + 1000 });
       expect(lateOther.body.code, op.name).toBe('conflict');
       expect(await written(), op.name).toEqual(after);
-    }
-    while (freshNow() < Date.now() + 20 * DAY);
+    });
   });
 
   it('two orgs never share a request id for one Idempotency-Key; a refused write records nothing, so its key can be used again', async () => {

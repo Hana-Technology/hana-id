@@ -10,8 +10,8 @@ import { defaultChecks } from './checks/index.ts';
 import { parseArgs, USAGE } from './cli.ts';
 import { cooldownCheck, markStart, readLastStart } from './cooldown.ts';
 import { smokeOrigins } from './origins.ts';
-import { buildRunPage, RUN_PAGE_DIR } from './page-build.ts';
-import { startPageServer, type PageServer } from './page-server.ts';
+import { buildRunPage, RUN_PAGES_DIR } from './page-build.ts';
+import { openRunPage, type PageServer } from './page-server.ts';
 import { lastRunStamp, liveSmokeSecretsDir, privateDir, profileDir, profilesRoot, removeProfiles, REPO_ROOT } from './profiles.ts';
 import { summaryLine, writeReport } from './report.ts';
 import { runSmoke } from './run.ts';
@@ -67,9 +67,12 @@ async function main(): Promise<number> {
   }
   if (args.resetProfiles) return resetProfiles(args.env);
   console.log('Not while timed sign-ins are being measured: this run makes real sign-in and provider calls from this network.');
+  let checks;
   let origins;
   let budgetFile;
   try {
+    // First: a mistyped --check starts nothing and leaves the cool-down alone.
+    checks = defaultChecks().select(args.checks);
     origins = smokeOrigins(loadEnv(args.env));
     budgetFile = readBudgetFile();
   } catch (e) {
@@ -95,23 +98,22 @@ async function main(): Promise<number> {
   await warnIfVerifyRuns();
   let server: PageServer;
   try {
-    await buildRunPage(args.env);
-    server = await startPageServer(RUN_PAGE_DIR);
+    server = await openRunPage((dir) => buildRunPage(args.env, dir), RUN_PAGES_DIR);
   } catch (e) {
     console.error(`live smoke ${args.env}: the test calls page: ${(e as Error).message}`);
     return EXIT.refused;
   }
-  markStart(stamp, now);
-  const checks = defaultChecks().select(args.checks);
-  const budget = new Budget(capsFor(origins, budgetFile));
-  const root = profilesRoot(args.env);
   try {
+    markStart(stamp, now);
+    const budget = new Budget(capsFor(origins, budgetFile));
+    const root = profilesRoot(args.env);
     const out = await runSmoke({
       origins,
       engines: args.engines,
       checks,
       signIn: await signInHelper(),
       pageUrl: `${server.origin}/`,
+      pageServerId: server.id,
       profileDirOf: (engine) => profileDir(root, engine),
       budget,
       headless: args.headless,

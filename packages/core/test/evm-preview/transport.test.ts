@@ -148,7 +148,7 @@ describe('the module in the package', () => {
       for (const sp of specifiers) expect(sp, p).toBe('@hana-id/core/evm-preview/permit2-pins');
       const named = [...text.matchAll(/\{([^}]*)\}\s*(?:from\s*|=\s*await\s+import\s*\(\s*)['"`]@hana-id\/core\/evm-preview\/permit2-pins['"`]/gu)].map((m) => m[1]!.trim());
       expect(named.length, p).toBe(specifiers.length);
-      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_PINS_AWAITING_TECH_LEAD', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD'], p).toContain(n);
+      for (const n of named) expect(['PERMIT2_CODE_HASHES', 'PERMIT2_CODE_HASHES, PERMIT2_PINS_AWAITING_TECH_LEAD'], p).toContain(n);
     }
   });
 });

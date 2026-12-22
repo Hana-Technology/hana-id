@@ -508,13 +508,14 @@ describe('sonicPreviewTarget: the window previews only targets the demo pinned o
 });
 
 // The switch-on (sandbox-dev's `evm.mainnet.preview` names 146): the vault then reads requests with the Sonic config,
-// built from the awaiting list as it is. While rows still await the Tech Lead's check, each of their tokens is refused:
-// never listed, its approval and its transfer unpriced, on Sonic, Base and Arbitrum alike.
-describe('the switch on with rows still awaiting the Tech Lead: every awaiting token refused', () => {
+// built from the token lists. With the six rows held awaiting the Tech Lead again (this file's mock), each of their
+// tokens is refused though the switch is on: never listed, its approval and its transfer unpriced, on Sonic, Base and
+// Arbitrum alike. With today's lists: mainnet-demo-sonic-listed-today.test.ts.
+describe('the switch on with rows awaiting the Tech Lead (held here): every awaiting token refused', () => {
   const rows = () => Object.entries(awaitingList.original).flatMap(([id, r]) => Object.keys(r).map((address) => [Number(id), address] as const));
   const transfer = (token: string): Tx => ({ to: token as Hex, value: 0n, data: encodeFunctionData({ abi: ABI, functionName: 'transfer', args: [OTHER as Hex, 1_000_000n] }) });
 
-  it('the rows awaiting today', () => {
+  it('the rows held: the six of 2026-12-22', () => {
     expect(rows().map(([id, a]) => `${id} ${a}`).sort()).toEqual([`146 ${USDC}`, `146 ${USDT}`, `146 ${WETH}`, `146 ${WS}`, '42161 0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', '8453 0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2'].sort());
   });
 

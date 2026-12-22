@@ -52,25 +52,25 @@ contract call or the CKD payload; the API strips it before the relay.
 The hub (Sonic) is never signed for by the user: `needsRelay` is true whenever the source chain isn't the hub, and the
 relayer submits the hub transaction. So a swap from another network never asks the user to sign on Sonic.
 
-**Current state (Sonic swaps piece C1, built and off):** the demo can also sign on Sonic mainnet (146) itself, behind
+**Current state (Sonic swaps piece C1, built; on in sandbox-dev's manifest alone):** the demo can also sign on Sonic mainnet (146) itself, behind
 one switch: the build's `evm.mainnet.preview.chains."146"` block and SDK 0.10.0 or later (`docs/operations.md`,
-"Sonic mainnet (146)"). It is off in every env, and the block is refused while 146's Permit2 pin awaits the Tech
-Lead. With it: a plain S send, `approve(Intents, exact)` on a listed Sonic token, a token transfer, a swap from Sonic
+"Sonic mainnet (146)"). sandbox-dev's manifest has the block (for every test app there with the demo on, live from the switch-on's deploy); every
+other env is off. With it: a plain S send, `approve(Intents, exact)` on a listed Sonic token, a token transfer, a swap from Sonic
 (`createIntent`) to Base, Arbitrum or Stellar, and payouts on Sonic from Base, Arbitrum and Stellar, all under the
 $9.99 cap. Every Solana and Sui leg on Sonic (either way) stays refused.
 
-**Current state (piece D4, the USDC bridge, built and off behind the same switch):** a USDC bridge from Base or
+**Current state (piece D4, the USDC bridge, behind the same switch):** a USDC bridge from Base or
 Arbitrum to Sonic, and from Sonic to Base, Arbitrum or Stellar (a `route` on Sodax's wallet router, signed on Sonic,
 valued as the USDC amount plus its fee), with the exact approval before it to the user's own Sodax wallet on Sonic
-(Sonic's USDC only, counted in full). One bridge or swap per request. Both directions need Sonic's USDC off the
-list awaiting the Tech Lead, so today none is signed.
+(Sonic's USDC only, counted in full). One bridge or swap per request. Both directions need Sonic's USDC on
+the token list, as it is since the Tech Lead's check of 2026-12-22.
 
-**Current state (piece D5b, the USDT bridge, built and off behind the same switch):** USDT moves the same way, to and
+**Current state (piece D5b, the USDT bridge, behind the same switch):** USDT moves the same way, to and
 from Sonic and directly between Base and Arbitrum, through Sodax's USDT vault, valued at USDT's price ($0.95 to $1.05)
 plus its fee under the same cap. Base's and Arbitrum's USDT join the demo for the bridge only (no swap, no plain
 deposit); the approval before a bridge from Sonic may be Sonic's USDT, counted in full. All of it, Sonic's USDT swaps
-included, waits for all three USDT rows (Sonic's, Base's, Arbitrum's) to be off the list awaiting the Tech Lead; today
-all three await, so none is signed.
+included, needs all three USDT rows (Sonic's, Base's, Arbitrum's) on the token list (off the awaiting list alone is
+not enough), as they are since the Tech Lead's check of 2026-12-22.
 
 ### The rule, end to end
 

@@ -1,7 +1,8 @@
 // Sonic's one switch on, in the real approval window: PREVIEW_SONIC_ENV's build names 146 in `evmMainnetPreview`
 // (as sandbox-dev's manifest does), and each request is posted as the vault would under the switch (`mainnetDemoSonic`).
-// A Sonic swap is allowed and previewed on Sonic's two providers; the USDC bridge to Sonic shows its line and preview
-// once Sonic's USDC is off the list awaiting the Tech Lead, and none while it awaits; another mainnet stays refused.
+// A Sonic swap is allowed and previewed on Sonic's two providers; the USDC bridge to Sonic shows its line and its preview
+// on Base (Sonic's USDC is on the token list); another mainnet stays refused. A token not listed is refused under the
+// switch: core mainnet-demo-sonic.test.ts, with the rows held.
 // The switch off: PREVIEW_ENV's build (tests/approval-preview-mainnet-demo.spec.ts, its Sonic cases) and the vault's
 // `mainnet_not_allowed` for 146 (tests/mainnet-demo.spec.ts). Every provider is a `.test` name answered by this
 // browser context's routes (core's scripted node); the balance line's mainnet origins are refused: nothing leaves.
@@ -11,7 +12,6 @@ import type { BrowserContext, Page, Route } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { fixedMainnetDemoPrices } from '@hana-id/core/mainnet-demo';
-import { KNOWN_TOKENS_AWAITING_TECH_LEAD } from '../../../packages/core/src/known-tokens.ts';
 import { sodaxSonicRouterWallet } from '../../../packages/core/src/sodax-sonic.ts';
 import { type Hex, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem';
 import { type World, answer, header, world } from '../../../packages/core/test/evm-preview/fake-node.ts';
@@ -36,9 +36,6 @@ const sLivePrices = () => {
 };
 /** The same book with every price on the fixed table, S's included. */
 const fixedPrices = () => ({ ...fixedMainnetDemoPrices(), atMs: Date.now() });
-/** Sonic's USDC (core known-tokens.ts): awaiting the Tech Lead's check of Circle's page until its row moves. */
-const SONIC_USDC = '0x29219dd400f2Bf60E5a23d13Be72B486D4038894';
-const usdcAwaiting = Object.keys(KNOWN_TOKENS_AWAITING_TECH_LEAD.evm[146] ?? {}).some((a) => a.toLowerCase() === SONIC_USDC.toLowerCase());
 
 const INTENT_ABI = parseAbi([
   'function createIntent((uint256 intentId, address creator, address inputToken, address outputToken, uint256 inputAmount, uint256 minOutputAmount, uint256 deadline, bool allowPartialFill, uint256 srcChain, uint256 dstChain, bytes srcAddress, bytes dstAddress, address solver, bytes data) intent)',
@@ -157,26 +154,15 @@ test.describe('Sonic’s one switch on (PREVIEW_SONIC_ENV’s `evmMainnetPreview
     expect(providers.calls).toEqual([]);
   });
 
-  test(`the USDC bridge Base → Sonic: ${usdcAwaiting ? 'Sonic’s USDC awaits the Tech Lead, so it can’t be valued: no amount, no bridge line, no preview' : 'the bridge line, previewed on Base'}`, async ({ page, context }) => {
+  test('the USDC bridge Base → Sonic: the bridge line, previewed on Base', async ({ page, context }) => {
     const providers = await provide(context);
     providers.script = () => chainWorld(8453);
     const b = TO_SONIC.evm.find((x) => x.name === 'Base USDC → Sonic USDC (1000000)')!;
     const popup = await openWindow(page);
     await show(popup, { ...GAS, chainId: '0x2105', to: b.tx.to, value: '0x0', data: b.tx.data }, TO_SONIC.evmUser);
     await expect(popup.getByText('Real money, test system: you could lose it.')).toBeVisible();
-    if (usdcAwaiting) {
-      // The refusal state: the window can't value it (its token is on no list), so it shows the limit alone, no amount,
-      // no bridge line and no preview. The vault, which values every request again before the key is used, refuses it
-      // as unpriced (core mainnet-demo-sonic.test.ts, "every awaiting token refused").
-      await expect(popup.locator('.mainnet-demo')).toContainText('Journear’s limit is $9.99 each time.');
-      await expect(popup.getByText(/This can move about/u)).toHaveCount(0);
-      await popup.waitForTimeout(500);
-      await expect(popup.locator('.demo-bridge')).toHaveCount(0);
-      expect(providers.calls).toEqual([]);
-    } else {
-      await expect(popup.locator('.demo-bridge')).toBeVisible();
-      await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([BASE.rpc, BASE.rpcFallback].sort());
-    }
+    await expect(popup.locator('.demo-bridge')).toBeVisible();
+    await expect.poll(() => [...new Set(providers.calls)].sort()).toEqual([BASE.rpc, BASE.rpcFallback].sort());
   });
 
   test('another mainnet (Ethereum, chain 1) under the switch: no demo banner, no provider asked', async ({ page, context }) => {

@@ -328,8 +328,9 @@ other code written for 0.9.0 builds and works as it is, unless it lists every ne
 `hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Replace all
 the tarballs you use together (they depend on each other at `^0.10.0`).
 
-In short: Sonic swaps and bridges, the approval preview on Sonic and Base, and Solana and Sui mainnet signatures, all
-in Journear's own demo only. For your app a mainnet request is still refused.
+In short: Sonic swaps and bridges, and the approval preview on Sonic and Base, for a test app Journear has switched the
+sandbox mainnet demo on for ([section 12](#12-test-and-live-keys)); Solana and Sui mainnet signatures in Journear's own
+demo only. For any other app a mainnet request is still refused.
 
 **May affect you** (the six removed names below are the one real break):
 
@@ -366,16 +367,16 @@ in Journear's own demo only. For your app a mainnet request is still refused.
 - New in `@hana-id/core` for partners: `SODAX_DATA_MAX_BYTES` (8 KiB), `isSodaxDataHex` and the type `SodaxDataHex`
   (check a `sodaxData` value before you send it), `SOLANA_MAINNET_OFF` and `SUI_MAINNET_OFF` (the two `userMessage`
   lines above) and `mainnetNotAllowedLine(chain)`. The package's other new exports are internal: don't rely on them.
-- New, Journear's own demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, and each Sonic token
-  once Journear has checked it), a swap that pays out on Sonic (Stellar ↔ Sonic both ways, as Base and Arbitrum), and the
-  USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, once Journear has checked Sonic's USDC, go through
+- New, sandbox mainnet demo only: **Sonic swaps and bridges.** A swap that starts on Sonic (S, wS, USDC, USDT or
+  WETH), a swap that pays out on Sonic (Stellar ↔ Sonic both ways, as Base and Arbitrum), and the
+  USDC bridge between Base, Arbitrum or Stellar and Sonic, both ways, go through
   the same Sodax checks as your other chains; Journear Passport reads each one before the user approves it.
-  USDT joins the bridge once Journear has checked its three tokens (Sonic, Base, Arbitrum). Swaps and bridges between
+  USDT bridges too, between any two of Sonic, Base and Arbitrum. Swaps and bridges between
   Sonic and Solana or Sui are not signed. While S's price is on the fixed table (no live price), a swap valued at S's
   price is refused as one Journear can't value. Sonic is off until Journear switches it on in your environment, and an
-  SDK older than 0.10.0 is never told about it. For your app a Sonic request is refused like any other mainnet
+  SDK older than 0.10.0 is never told about it. For an app without the demo a Sonic request is refused like any other mainnet
   (`4100`, `mainnet_not_allowed`).
-- New, Journear's own demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
+- New, sandbox mainnet demo only: **the approval preview on Sonic and Base mainnet.** Before the user approves a demo
   request on Base, or a Sonic swap or bridge, the approval window tries it out on two public providers and shows what
   would move, as it already does on the test networks. A plain S send on Sonic is not tried out. If the preview can't
   run, the window says "Journear couldn’t try this out first." and Approve still works.
@@ -3348,7 +3349,7 @@ pad the gas limit: leave `gas` out and the SDK fills it from `eth_estimateGas` a
 Sonic testnet: it tests signing, sending and receipts, not Sodax swaps.
 
 **Journear's sandbox mainnet demo (off unless Journear switches it on for your app).** Journear runs its Sodax demo on sandbox under an
-exception that its staff switch on per test app: off by default, on for Journear's hosted demo and, by arrangement, for a named partner test app (the Sodax pilot's; ask Journear, the portal has no setting for it). Such an app may sign on Base (8453), Arbitrum (42161) and Stellar's public network, at most $9.99 per transaction (fee
+exception that its staff switch on per test app: off by default, on for Journear's hosted demo and, by arrangement, for a named partner test app (the Sodax pilot's; ask Journear, the portal has no setting for it). Such an app may sign on Base (8453), Arbitrum (42161) and Stellar's public network (Sonic, 146, too from SDK 0.10.0, once Journear switches it on in your environment), at most $9.99 per transaction (fee
 included); a Sodax swap or USDC bridge from them may pay out on Solana or Sui to the user's own address there (only
 where the environment has that chain on, and with SDK 0.9.0 or later; nothing is signed on Solana or Sui; `mainnetDemo` is unchanged); every request through Journear Passport's window with a red "Real money, test system" banner, the request's value and
 the wallet's balance. You can't switch it on yourself, and in production it doesn't exist. What the SDK shows of it (SDK

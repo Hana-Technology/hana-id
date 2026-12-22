@@ -4688,7 +4688,7 @@ recording fetch: only the two providers, no credentials, referrer or cache, noth
 `apps/e2e/tests/approval-preview.spec.ts` (the e2e stack's `local-e2e-preview` env, providers answered by the
 browser context's routes with core's scripted node).
 
-**The staff mainnet demo's mainnets (D1212; built, on in no env).** A second, separate table in the page's env,
+**The staff mainnet demo's mainnets (D1212; built, on in sandbox-dev's manifest alone, for Base and Sonic).** A second, separate table in the page's env,
 `evmMainnetPreview` (manifest `evm.mainnet.preview`, `envs/README.md`), per chain the two providers, only on the
 engine's `PREVIEW_MAINNET_DEMO_CHAINS` (Base and Sonic mainnet). `env.evmPreview` and the test networks' path are untouched.
 `approve-page.ts` decides per request with `mainnetDemoPreviewWanted` (`preview/window-preview.ts`): the build has the
@@ -5176,7 +5176,7 @@ listing has no `hub` member, and the demo's Sonic config lists Sonic's USDT only
   awaiting list AND on `KNOWN_TOKENS` as a `token` named USDT with 6 decimals at that exact address (`allUsdtCleared`;
   a row deleted instead of listed stays held). Since the Tech Lead's check of 2026-12-22 all three are listed (Base's
   and Arbitrum's from Sodax's package, D1220), so the Sonic config lists Base's and Arbitrum's USDT; without the Sonic
-  switch (every env today) every USDT request is still refused (`mainnet_not_allowed` on 146, unpriced elsewhere).
+  switch (every env but sandbox-dev) every USDT request is still refused (`mainnet_not_allowed` on 146, unpriced elsewhere).
 - **All three at once, at request time** (`allUsdtCleared`, `refuseHeldUsdt`): while any USDT row awaits or is not
   listed so (deleted included), every call
   of any of the three USDTs is refused as unpriced, whatever the config lists: a send, an approval (to any spender, the

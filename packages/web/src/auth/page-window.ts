@@ -3,7 +3,7 @@
 
 export interface PageWindow {
   readonly document: Document;
-  readonly location: { readonly search: string; readonly hash: string; readonly pathname: string; assign(url: string): void; reload(): void };
+  readonly location: { readonly origin: string; readonly search: string; readonly hash: string; readonly pathname: string; assign(url: string): void; reload(): void };
   readonly history: { replaceState(data: unknown, unused: string, url?: string | null): void };
   readonly sessionStorage: Storage;
   readonly opener: Window | null;
@@ -13,6 +13,15 @@ export interface PageWindow {
   removeEventListener(type: string, listener: (event: Event) => void): void;
   open(url: string, target: string, features: string): Window | null;
   close(): void;
+}
+
+/**
+ * The full address of another page of this window's own origin, for `location.assign`. Never a bare path: WebKit (Safari)
+ * can resolve one against another window's page when that page's script ran last in the same process, as the vault's often
+ * does at the end of a sign-in, and the window then opens a page the vault's origin doesn't have ("Not found").
+ */
+export function ownPage(win: { readonly location: { readonly origin: string } }, path: `/${string}`): string {
+  return `${win.location.origin}${path}`;
 }
 
 /** True when the page runs inside a frame (every auth page refuses to; frame-ancestors 'none' also blocks it). */

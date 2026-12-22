@@ -11,7 +11,7 @@ import { parseCallbackFragment } from '../../src/auth/google.ts';
 import { type BannerAction, type EmailContext, readEmailContext, storeEmailContext } from '../../src/auth/email-storage.ts';
 import { LOGIN_ENTRY_PREFIX, storeLoginEntry } from '../../src/auth/login-storage.ts';
 import { SHARE_PATH, markEmailShare } from '../../src/auth/share-handoff.ts';
-import { FakeWindow, resetDom } from './helpers.ts';
+import { ENV, FakeWindow, resetDom } from './helpers.ts';
 
 const NOW = 1_800_000_000_000;
 const AUTH = 'https://auth.hana-auth.test';
@@ -96,7 +96,7 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
     expect(await runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH })).toBe('relayed');
     expect(a.writeRelay.mock.calls[0]?.[0]).toBe(slot);
     expect(await decrypt(relayKey, slot, a)).toEqual({ accessToken: 'ya29.abc' });
-    expect(win.location.assigned).toEqual([`/login/email#${home}`]);
+    expect(win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${home}`]);
     expect(JSON.parse(win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + home)!)).toMatchObject({ next: 2, home });
   });
 
@@ -122,7 +122,7 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
     win.location.hash = `#error=consent_required&state=${slot}`;
     expect(await runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH })).toBe('relayed');
     expect(await decrypt(relayKey, slot, a)).toEqual({ error: 'consent_required' });
-    expect(win.location.assigned.at(-1)).toBe(`/login/email#${home}`);
+    expect(win.location.assigned.at(-1)).toBe(`${ENV.authOrigin}/login/email#${home}`);
   });
 
   it('“Not now” on the explainer relays access_denied to slot 1 (the vault’s consent screen follows)', async () => {
@@ -130,7 +130,7 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
     const a = api();
     expect(await runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH })).toBe('confirm');
     (document.getElementById('email-prompt-skip') as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(win.location.assigned).toEqual([`/login/email#${home}`]));
+    await vi.waitFor(() => expect(win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${home}`]));
     expect(a.writeRelay.mock.calls[0]?.[0]).toBe(slot);
     expect(await decrypt(relayKey, slot, a)).toEqual({ error: 'access_denied' });
   });
@@ -169,7 +169,7 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
     const c = api();
     await runCallbackPage({ win: t.win, api: c, now: () => NOW, authOrigin: AUTH });
     expect(await decrypt(t.relayKey, t.state, c)).toEqual({ idToken: GTOKEN });
-    expect(t.win.location.assigned).toEqual([`/login/email#${t.state}`]);
+    expect(t.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${t.state}`]);
   });
 
   it('a proof the vault asked for goes to its own slot, then back to the follow-up mode at the next notice', async () => {
@@ -177,7 +177,7 @@ describe('/login/callback with the follow-up channel (batch 8b)', () => {
     const a = api();
     await runCallbackPage({ win, api: a, now: () => NOW, authOrigin: AUTH });
     expect(await decrypt(relayKey, slot, a)).toEqual({ idToken: GTOKEN, as: 'proof' });
-    expect(win.location.assigned).toEqual([`/login/email#${home}`]);
+    expect(win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${home}`]);
     expect(JSON.parse(win.sessionStorage.getItem(LOGIN_ENTRY_PREFIX + home)!)).toMatchObject({ next: 4 });
   });
 
@@ -259,7 +259,7 @@ describe('D881: a banner’s Remove or Cancel whose Google check didn’t finish
       markEmailShare(win.sessionStorage, home, NOW);
       await runCallbackPage({ win, api: api(), now: () => NOW, authOrigin: AUTH });
       (document.getElementById('link-change-close') as HTMLButtonElement).click();
-      expect(win.location.assigned, String(signedIn)).toEqual(signedIn ? [`${SHARE_PATH}?from=login`] : []);
+      expect(win.location.assigned, String(signedIn)).toEqual(signedIn ? [`${ENV.authOrigin}${SHARE_PATH}?from=login`] : []);
       expect(win.closed, String(signedIn)).toBe(!signedIn);
     }
   });
@@ -278,7 +278,7 @@ describe('D881: a banner’s Remove or Cancel whose Google check didn’t finish
       const { home, win } = leg(3, (s) => `#error=access_denied&state=${s}`, { next: 4, leg: 'proof', clientId: CLIENT });
       storeEmailContext(win.sessionStorage, home, context(marker), NOW);
       await runCallbackPage({ win, api: api(), now: () => NOW, authOrigin: AUTH });
-      expect(win.location.assigned).toEqual([`/login/email#${home}`]);
+      expect(win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${home}`]);
     }
   });
 });

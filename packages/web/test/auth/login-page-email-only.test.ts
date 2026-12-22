@@ -78,7 +78,7 @@ describe('/login for an app without Google', () => {
     s.send(params);
     expect((await s.page.done).stage).not.toBe('choosing');
     await flush();
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
     expect(pageText()).not.toMatch(/google/iu);
     expect(document.getElementById('continue-google')).toBeNull();
     const context = readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context;
@@ -93,7 +93,7 @@ describe('/login for an app without Google', () => {
     s.send(params);
     await s.page.done;
     await flush();
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
     expect(pageText()).not.toMatch(/google/iu);
   });
 
@@ -118,6 +118,6 @@ describe('/login for an app without Google', () => {
     s.send(params);
     await s.page.done;
     await flush();
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
   });
 });

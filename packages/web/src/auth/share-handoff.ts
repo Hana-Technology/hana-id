@@ -8,6 +8,7 @@
 // deleted when taken or after LOGIN_ENTRY_MAX_AGE_MS.
 import { RELAY_ID_PATTERN } from '@hana-id/core';
 import { LOGIN_ENTRY_MAX_AGE_MS } from './login-storage.ts';
+import { ownPage } from './page-window.ts';
 
 export const SHARE_PATH = '/share-email';
 export const SHARE_MARK_PREFIX = 'hana.share.';
@@ -37,7 +38,7 @@ export function takeEmailShare(storage: Storage, relayId: string, now: number): 
 }
 
 /** The end of a sign-in in the popup: the sheet when the login is marked, else the window closes. */
-export function closeOrShare(win: { sessionStorage: Storage; close(): void; location: { assign(url: string): void } }, relayId: string, now: number): void {
-  if (takeEmailShare(win.sessionStorage, relayId, now)) win.location.assign(`${SHARE_PATH}?from=login`);
+export function closeOrShare(win: { sessionStorage: Storage; close(): void; location: { readonly origin: string; assign(url: string): void } }, relayId: string, now: number): void {
+  if (takeEmailShare(win.sessionStorage, relayId, now)) win.location.assign(ownPage(win, `${SHARE_PATH}?from=login`));
   else win.close();
 }

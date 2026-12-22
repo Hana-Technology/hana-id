@@ -2942,7 +2942,8 @@ with that app; the app's `identity_email` says when Hana asks (`off`, `on_reques
    session key) and says `hana:email-share-done`.
 3. **At login (`at_login`).** Auth-params carry `emailShare`; `/login` marks the login, and the page that would close
    the popup at the end (the callback after its relay; the email step on the vault's `done`) goes to
-   `/share-email?from=login` in the same window instead. The vault, once the key passed its check and before it
+   `/share-email?from=login` in the same window instead (by its full address, as every move between the auth origin's
+   pages: WebKit can resolve a bare path against the vault's page, `page-window.ts` `ownPage`). The vault, once the key passed its check and before it
    answers `hana_login`, waits for google-record's blob if needed (30 s at most), then the share, reads the state, and
    shows the sheet in that window (the hello must come from the login popup's own window) when it is `not_asked`;
    otherwise it tells the window to close. A closed popup, no hello within 20 s, or any failure: the login goes on.

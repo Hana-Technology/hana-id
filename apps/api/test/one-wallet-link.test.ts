@@ -346,7 +346,7 @@ describe('how an attempt ends', () => {
   });
 });
 
-describe('at the same moment', () => {
+describe('at the same moment', { retry: 0 }, () => {
   it('one request twice: relayed once, and the copy that sent nothing leaves the other’s mark', async () => {
     const s = await setup('email');
     const body = await request(s);

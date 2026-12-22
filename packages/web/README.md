@@ -38,8 +38,8 @@ ESM only, with TypeScript declarations. Use a bundler (Vite, webpack, esbuild, N
 
 During the pilot Journear creates your app. Send Journear the app name users will see, your first origins and a
 security contact. Journear can manage the app for you: we send you its key and App ID, and you ask us for any change. If
-you manage it yourself, use the Journear Passport **partner portal** (sandbox-dev:
-`https://hana-id-console-sandbox-dev.tingtc.workers.dev`). On your app's page:
+you manage it yourself, use the Journear Passport **partner portal**
+(sandbox-dev: `https://hana-id-console-sandbox-dev.tingtc.workers.dev`). On your app's page:
 
 - the header shows the **Publishable key** (`pk_test_…`, public: ship it in your page) and the **App ID** (`app_…`,
   for your backend's identity-token check), each with a Copy button;

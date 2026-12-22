@@ -432,7 +432,13 @@ describe('GET /v1/platform/apps and /v1/platform/apps/:appId (A8)', () => {
     expect(r.status).toBe(200);
     const app = r.body.app as Record<string, unknown>;
     expect(Object.keys(app).sort()).toEqual(['createdAt', 'createdBy', 'environment', 'id', 'keys', 'name', 'origins', 'originsVersion', 'scopeId', 'suspended', 'userIds']);
-    expect(JSON.stringify(r.body)).not.toMatch(/policy|rawSign|mainnet|label|googleWebClient|proposer|sub"|email|settings/iu);
+    // No such field at any depth, and no such word in a value. The field names are read as names, and the values with
+    // the generated ids taken out (runs of letters and digits with a digit in them): the answer holds eight random
+    // ids, and one ends in "sub" (then the closing quote) about once in 3,500 runs.
+    const names = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(names) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...names(x)]) : []);
+    const banned = /policy|rawSign|mainnet|label|googleWebClient|proposer|^sub$|email|settings/iu;
+    expect(names(r.body).filter((k) => banned.test(k))).toEqual([]);
+    expect(JSON.stringify(r.body).replace(/[A-Za-z0-9]*\d[A-Za-z0-9]*/gu, '')).not.toMatch(/policy|rawSign|mainnet|label|googleWebClient|proposer|email|settings/iu);
     expect(Object.keys((app.origins as Record<string, unknown>[])[0]!).sort()).toEqual(['activeFrom', 'changeId', 'confirmedAt', 'display', 'frameOnly', 'idn', 'origin', 'state']);
     expect(Object.keys((app.keys as Record<string, unknown>[])[0]!).sort()).toEqual(['createdAt', 'id', 'key', 'revokedAt']);
   });

@@ -63,8 +63,11 @@ describe('sealEmail / openSealedEmail', () => {
     const pt = Buffer.concat([d.update(ct), d.final()]).toString('utf8');
     expect(JSON.parse(pt)).toEqual({ email: 'ada@example.com', src: 'google' });
     expect(sealedEmailHeader(blob)).toEqual({ keyId: 9, notAfterMs: base.notAfterMs });
-    // The address is never readable from the blob.
-    expect(blob).not.toContain('ada');
+    // The address is never readable from the blob: not in its text, and not in the bytes it encodes (the whole
+    // address, 15 bytes: a shorter piece such as "ada" turns up in random base64url text by chance).
+    expect(blob).not.toContain('ada@example.com');
+    expect(bytes.includes(Buffer.from('ada@example.com', 'utf8'))).toBe(false);
+    expect(Buffer.from(pt, 'utf8').includes(Buffer.from('ada@example.com', 'utf8'))).toBe(true);
   });
 
   it('opens for its app and session until not_after, with the key of its id (a rotation keeps the previous one)', async () => {

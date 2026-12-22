@@ -268,12 +268,16 @@ describe('apps that share a wallet', () => {
     const a = await freshApp({ methods: 'google,email' });
     const b = await sibling(a);
     const ask = (rpc = consoleRpc(clock), orgId = a.org) => rpc.scopeSignIn({ ...member(), orgId, scopeId: a.scope });
-    expect(await ask()).toEqual({ ok: true, methods: expect.arrayContaining(['google', 'google,email']), googleMaybeUsed: false, canAddGoogle: true });
+    expect(await ask()).toEqual({ ok: true, methods: expect.arrayContaining(['google', 'google,email']), activeApps: expect.arrayContaining([{ methods: 'google', googleClient: null }, { methods: 'google,email', googleClient: null }]), googleMaybeUsed: false, canAddGoogle: true });
     await setMethods(b, 'email');
     expect(await ask()).toMatchObject({ canAddGoogle: false });
     expect(await ask(withEnv({ ADD_GOOGLE_TO_EMAIL_ONLY: 'on' }))).toMatchObject({ canAddGoogle: true });
     await env.DB.prepare('UPDATE apps SET first_login_at = 5, deleted_at = 6 WHERE id = ?1').bind(b.id).run();
-    expect(await ask()).toEqual({ ok: true, methods: ['google,email'], googleMaybeUsed: true, canAddGoogle: true });
+    await env.DB.prepare("UPDATE apps SET google_web_client_id = '1-a.apps.googleusercontent.com' WHERE id = ?1").bind(a.id).run();
+    expect(await ask()).toEqual({ ok: true, methods: ['google,email'], activeApps: [{ methods: 'google,email', googleClient: '1-a.apps.googleusercontent.com' }], googleMaybeUsed: true, canAddGoogle: true });
+    // A suspended app is not on, but it still counts among the scope's.
+    await env.DB.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?1').bind(a.id).run();
+    expect(await ask()).toMatchObject({ methods: ['google,email'], activeApps: [] });
     expect(await ask(undefined, newOrg())).toMatchObject({ ok: false, code: 'not_found' });
   });
 

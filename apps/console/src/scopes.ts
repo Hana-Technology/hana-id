@@ -82,15 +82,13 @@ export interface ScopeAnswer {
     id: string;
     actionNonce: number;
     allowShared: boolean;
-    clients: { provider: string; aud: string }[];
+    /** `googleRemovalWarning`, on Google clients only: what to warn before this one is removed, or null for none. */
+    clients: { provider: string; aud: string; googleRemovalWarning?: GoogleRemovalWarning | null }[];
+    /** The same before shared login is turned off (null while it is off). */
+    sharedLoginRemovalWarning: GoogleRemovalWarning | null;
     owners: DecodedOwner[];
     pending: { id: number; change: Record<string, unknown>; unlockAt: number; executable: boolean }[];
   };
-  /**
-   * What to warn before the last Google sign-in leaves these wallet settings (the one Google client's removal, or turning
-   * shared login off): exactly the warning that is true here, or null for none (console-core `googleRemovalWarning`).
-   */
-  googleRemovalWarning: GoogleRemovalWarning | null;
   /** Owner drift: the org's owners not on chain, members on chain who aren't org owners, and on-chain strangers. */
   drift: { hasDrift: boolean; missingOnChain: { userId: string; email: string }[]; notOrgOwners: { userId: string; email: string }[]; unknownOnChain: number };
   /** Whether the signed-in member is an on-chain owner (owner actions need it). */
@@ -100,6 +98,7 @@ export interface ScopeAnswer {
 }
 
 export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number, signIn: ScopeSignIn | null): ScopeAnswer {
+  const apps = signIn?.activeApps ?? null;
   const decoded = s.owners.map((o) => decodeOwner(o, owners));
   const onChainSubs = new Set(s.owners.flatMap((o) => ('Oidc' in o && o.Oidc.provider === 'google' ? [o.Oidc.sub] : [])));
   const missingOnChain = owners.subs.filter((sub) => !onChainSubs.has(sub)).map((sub) => ({ userId: owners.members.get(sub)!.userId, email: owners.members.get(sub)!.email }));
@@ -110,11 +109,11 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
       id: s.id,
       actionNonce: s.action_nonce,
       allowShared: s.allow_shared,
-      clients: s.clients.map(([provider, aud]) => ({ provider, aud })),
+      clients: s.clients.map(([provider, aud]) => ({ provider, aud, ...(provider === 'google' ? { googleRemovalWarning: googleRemovalWarning(s.id, s, { client: aud }, apps) } : {}) })),
+      sharedLoginRemovalWarning: s.allow_shared ? googleRemovalWarning(s.id, s, 'shared_login', apps) : null,
       owners: decoded,
       pending: s.pending.map((p) => ({ id: p.id, change: decodeChange(p.change, owners), unlockAt: p.unlock_at_ms, executable: p.unlock_at_ms <= now })),
     },
-    googleRemovalWarning: googleRemovalWarning(s.id, s, signIn),
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
     now,

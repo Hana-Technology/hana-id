@@ -144,31 +144,43 @@ describe('an app that offers email alone', () => {
     expect((await refusal(m, owner({ kind: 'SetAllowShared' })))[1]).not.toBe(SIGN_IN_NO_GOOGLE_YET);
   });
 
-  it('before the last Google sign-in goes, the wallet settings and the action name the one warning that is true; it never blocks', async () => {
+  it('before a Google sign-in goes, the wallet settings (for each client, and shared login) and the action give the same one warning; it never blocks', async () => {
     const { m, app } = await ownerWithApp();
-    const clients = (email: boolean): [string, string][] => [...(email ? [['email', emailAud(app.scope)] as [string, string]] : []), ['google', '123-abc.apps.googleusercontent.com']];
-    const seen = async (email: boolean, allow_shared: boolean) => {
-      await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: clients(email), allow_shared });
-      const page = (await getAs<{ googleRemovalWarning: unknown }>(m, `/api/orgs/${m.org}/scopes/${app.scope}`)).body.googleRemovalWarning;
-      const remove = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'remove_client', aud: '123-abc.apps.googleusercontent.com' });
-      return [page, (remove.decoded as { googleRemovalWarning?: unknown }).googleRemovalWarning];
+    const [A, B] = ['123-abc.apps.googleusercontent.com', '456-def.apps.googleusercontent.com'];
+    const onChain = (allow_shared: boolean, ...google: string[]) =>
+      setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)], ...google.map((a): [string, string] => ['google', a])], allow_shared });
+    const page = async () => (await getAs<{ scope: { clients: { provider: string; aud: string; googleRemovalWarning?: unknown }[]; sharedLoginRemovalWarning: unknown } }>(m, `/api/orgs/${m.org}/scopes/${app.scope}`)).body.scope;
+    /** The page's word for this client and the action's. */
+    const seen = async (aud: string) => {
+      const a = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'remove_client', aud });
+      return [(await page()).clients.find((c) => c.aud === aud)!.googleRemovalWarning, (a.decoded as { googleRemovalWarning?: unknown }).googleRemovalWarning];
     };
-    const methods = (v: string) => hot.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').bind(v, app.id).run();
-    await methods('google,email');
-    expect(await seen(true, false)).toEqual(['locks_out_google_users', 'locks_out_google_users']);
-    expect(await seen(true, true)).toEqual([null, null]);
-    await methods('google');
-    expect(await seen(true, false)).toEqual(['stops_all_sign_in', 'stops_all_sign_in']);
-    // Nobody ever signed in there, and email goes on: nothing to warn of.
-    await methods('google,email');
-    await hot.prepare('UPDATE scopes SET first_session_at = NULL WHERE scope_id = ?').bind(app.scope).run();
-    expect(await seen(true, false)).toEqual([null, null]);
+    const apps = (methods: string, pinned: string | null, id = app.id) => hot.prepare('UPDATE apps SET login_methods = ?, google_web_client_id = ? WHERE id = ?').bind(methods, pinned, id).run();
+    await apps('google,email', null);
+    await onChain(false, A);
+    expect(await seen(A)).toEqual(['stops_all_sign_in', 'stops_all_sign_in']);
+    expect((await page()).sharedLoginRemovalWarning).toBeNull();
+    await onChain(true, A, B);
+    expect(await seen(A)).toEqual([null, null]);
+    // Pinned to A: it loses A, whatever else stays.
+    await apps('google,email', A);
+    expect(await seen(A)).toEqual(['stops_all_sign_in', 'stops_all_sign_in']);
+    expect(await seen(B)).toEqual([null, null]);
+    // Another app goes on, while it is on.
+    const beside = `${app.id}b`;
+    await hot.prepare("INSERT INTO apps (id, name, scope_id, org_id, publishable_key, status, plan) SELECT ?1, 'Beside', scope_id, org_id, publishable_key || 'b', 'active', 'free' FROM apps WHERE id = ?2").bind(beside, app.id).run();
+    expect(await seen(A)).toEqual(['locks_out_google_users', 'locks_out_google_users']);
+    await hot.prepare('UPDATE apps SET suspended_by = 1 WHERE id = ?').bind(beside).run();
+    expect(await seen(A)).toEqual(['stops_all_sign_in', 'stops_all_sign_in']);
     // Shared login as the last Google sign-in.
-    await hot.prepare('UPDATE scopes SET first_session_at = 5 WHERE scope_id = ?').bind(app.scope).run();
-    await setScope({ id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]], allow_shared: true });
+    await apps('google', null);
+    await onChain(true);
     const off = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'disable_shared_login' });
-    expect(off.decoded).toMatchObject({ googleRemovalWarning: 'locks_out_google_users' });
-    // The email client's removal has no such field.
+    expect(off.decoded).toMatchObject({ googleRemovalWarning: 'stops_all_sign_in' });
+    const now = await page();
+    expect(now.sharedLoginRemovalWarning).toBe('stops_all_sign_in');
+    // The email client has no such field, on the page or in its removal.
+    expect(now.clients).toEqual([{ provider: 'email', aud: emailAud(app.scope) }]);
     const mail = await createAction(m, 'owner_action', { scopeId: app.scope, method: 'remove_client', aud: emailAud(app.scope) });
     expect(mail.decoded).not.toHaveProperty('googleRemovalWarning');
   });

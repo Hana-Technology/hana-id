@@ -8,8 +8,9 @@ import { canonicalJson, policyId, validateAutoApprovePolicy } from '@hana-id/cor
 import { normalisePartnerAppName } from '@hana-id/console-core';
 import * as F from './fixtures.ts';
 
+// `email-only`: every app offers email alone.
 // `staff-proposer` (D931): an owner signed in with the email of the staff member who added a four-eyes web address.
-export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'near-chain-owner', 'staff-proposer'] as const;
+export const SCENARIOS = ['owner', 'viewer', 'frozen', 'multi', 'new-org', 'signed-out', 'errors', 'session-ending', 'session-ended', 'not-chain-owner', 'near-chain-owner', 'staff-proposer', 'email-only'] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 export interface Answer {
@@ -234,7 +235,7 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
   const orgId = m[1]!;
   const rest = m[2] ?? '';
   if (orgId !== F.ORG_ID && !(scenario === 'multi' && orgId === F.ORG2_ID)) return fail(404, 'not_found', 'Not found');
-  const apps = scenario === 'new-org' || orgId === F.ORG2_ID ? [] : F.appDetails(now);
+  const apps = scenario === 'new-org' || orgId === F.ORG2_ID ? [] : scenario === 'email-only' ? F.appDetails(now).map((a) => ({ ...a, settings: { ...a.settings, googleWebClientId: null, loginMethods: 'email' as const } })) : F.appDetails(now);
 
   if (method === 'POST') return write(scenario, orgId, rest, body, state, now);
 
@@ -252,7 +253,7 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
     const a = apps.find((x) => x.id === emailM[1]);
     if (!a) return fail(404, 'not_found', 'Not found');
     if (scenario === 'errors') return fail(503, 'near_unavailable', 'NEAR RPC is unavailable: try again');
-    return ok(F.emailStatus(a, now, state.emailState, state.emailSince));
+    return ok(F.emailStatus(a, now, scenario === 'email-only' ? 'on' : state.emailState, state.emailSince));
   }
   if (rest === '/members') return ok(scenario === 'new-org' ? { members: [F.members(now).members[0]!], invites: [], grants: [] } : F.members(now));
   if (rest === '/audit') return ok({ ...F.audit(now), keyLabels: keyLabels(now) });
@@ -286,7 +287,7 @@ export function answer(scenario: Scenario, method: string, url: URL, body: unkno
   }
   // `not-chain-owner`: an owner in the console whose Google account isn't an on-chain owner of the scope, another owner
   // here is (D652); `near-chain-owner`: no owner here is, only a NEAR account (D954).
-  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario === 'not-chain-owner' ? 'other-member' : scenario === 'near-chain-owner' ? 'near' : 'mine'));
+  if (rest.startsWith('/scopes/')) return ok(F.scope(now, scenario === 'not-chain-owner' ? 'other-member' : scenario === 'near-chain-owner' ? 'near' : scenario === 'email-only' ? 'email-only' : 'mine'));
   if (rest === '/usage') {
     const by = url.searchParams.get('by') === 'month' ? 'month' : 'day';
     const ids = (url.searchParams.get('apps') ?? '').split(',').filter(Boolean);

@@ -76,7 +76,7 @@ function settingText(k: string, v: unknown): string {
   if (k === 'sessionTtlMs' || k === 'idleTtlMs') return sessionSpan(Number(v), { exact: true });
   if (k === 'googleWebClientId') return v === null || v === undefined ? 'Journear’s shared client' : str(v);
   if (k === 'identityEmail') return identityEmailLabel(v).toLowerCase();
-  if (k === 'loginMethods') return v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';
+  if (k === 'loginMethods') return v === 'email' ? 'Email only' : v === 'google,email' ? 'on (Google and email)' : 'off (Google only)';
   return str(v);
 }
 const SETTING_LABEL: Record<string, string> = { loginMethods: 'Email login', persistence: 'Session persistence', sessionTtlMs: 'Session length', idleTtlMs: 'Idle timeout', googleWebClientId: 'Google web client', identityEmail: 'Email sharing' };

@@ -140,6 +140,23 @@ describe('an app that offers email alone', () => {
     expect((await refusal(m, owner({ kind: 'SetAllowShared' })))[1]).not.toBe(SIGN_IN_NO_GOOGLE_YET);
   });
 
+  it('its wallet settings read as email only; not while one of the apps, or the chain, still has Google', async () => {
+    const { m, app } = await emailOnly();
+    const read = async () => (await getAs<{ emailOnly: boolean }>(m, `/api/orgs/${m.org}/scopes/${app.scope}`)).body.emailOnly;
+    const chain = { id: app.scope, owners: [oidc(m.sub)], action_nonce: 3, clients: [['email', emailAud(app.scope)]] as [string, string][] };
+    expect(await read()).toBe(true);
+    // Its Google client was removed on chain, but the app offers Google: the partner needs the controls to add one.
+    for (const methods of ['google,email', 'google']) {
+      await hot.prepare('UPDATE apps SET login_methods = ? WHERE id = ?').bind(methods, app.id).run();
+      expect(await read(), methods).toBe(false);
+    }
+    await hot.prepare("UPDATE apps SET login_methods = 'email' WHERE id = ?").bind(app.id).run();
+    await setScope({ ...chain, allow_shared: true });
+    expect(await read()).toBe(false);
+    await setScope({ ...chain, allow_shared: false });
+    expect(await read()).toBe(true);
+  });
+
   it('its kill switch keeps the last way in', async () => {
     const { m, app } = await emailOnly();
     const off = await postAs<{ error: { message: string } }>(m, `/api/orgs/${m.org}/apps/${app.id}/off`, { what: 'email', expectedVersion: (await loginMethods(app.id))!.v });

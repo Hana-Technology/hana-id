@@ -66,6 +66,15 @@ describe('the staff app page for an app that shares a wallet (D915)', () => {
     expect(row(old, 'User IDs')).toBeUndefined();
   });
 
+  it('how the app’s users sign in, in words; no row from an API that doesn’t say', async () => {
+    for (const [loginMethods, text] of [['google', 'Google'], ['google,email', 'Google and email'], ['email', 'Email only']]) {
+      const s = await open({ settings: { ...SETTINGS, loginMethods } });
+      expect(row(s, 'How users sign in')).toEqual({ title: 'How users sign in', text, buttons: [] });
+      closeWindow();
+    }
+    expect(row(await open({}), 'How users sign in')).toBeUndefined();
+  });
+
   it('a platform-created app: auto-approve off, no proposal form; a policy found there can still be removed', async () => {
     const s = await open({ sharedScope: false, createdByKind: 'platform', sharedWallet: true, settings: { ...SETTINGS, policy: { policyId: 'a'.repeat(64), label: 'Found', json: {} } } });
     expect(row(s, 'Auto-approve policy')!.buttons).toEqual(['Remove the policy']);

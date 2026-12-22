@@ -6,7 +6,7 @@
 // What a partner sees (D296): on-chain owners that are members of the org by their user id and address (the org's own
 // staff), `Near` owners by account id (public on chain), and any other `Oidc` owner only as "a Google account that
 // isn't a member of this organisation" — never a Google `sub`.
-import { clientProofNonce, scopeIdInput } from '@hana-id/console-core';
+import { clientProofNonce, emailOnlyScopeProblem, scopeIdInput } from '@hana-id/console-core';
 import type { Actor } from '@hana-id/console-core';
 import type { Env } from './env.ts';
 import { errorResponse, json } from './http.ts';
@@ -24,6 +24,22 @@ export async function scopeOfOrg(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
   if (!scopeIdInput.safeParse(scopeId).success) return false;
   const r = await env.API.listApps({ ...ctx, orgId });
   return r.ok && r.apps.some((a) => a.scopeId === scopeId);
+}
+
+/**
+ * Whether the scope is email only for its partner: the contract takes no Google sign-in for it and its apps offer email
+ * alone. An app that still offers Google on such a scope (its Google client removed, say) needs the Google controls to
+ * put one back, so it isn't. The apps of a scope offer the same, so the first with email speaks for them.
+ */
+async function emailOnlyScope(env: Env, ctx: RpcCtx, orgId: string, s: ScopeView): Promise<boolean> {
+  if (emailOnlyScopeProblem(s.id, s) !== null) return false;
+  const list = await env.API.listApps({ ...ctx, orgId });
+  if (!list.ok) return false;
+  const apps = list.apps.filter((a) => a.scopeId === s.id && !a.deleted);
+  if (apps.length === 0) return true;
+  if (!apps.every((a) => a.emailOn === true)) return false;
+  const first = await env.API.getApp({ ...ctx, orgId, appId: apps[0]!.id });
+  return first.ok && first.app.settings.loginMethods === 'email';
 }
 
 export interface OwnerSet {
@@ -84,11 +100,13 @@ export interface ScopeAnswer {
   drift: { hasDrift: boolean; missingOnChain: { userId: string; email: string }[]; notOrgOwners: { userId: string; email: string }[]; unknownOnChain: number };
   /** Whether the signed-in member is an on-chain owner (owner actions need it). */
   youAreOnChainOwner: boolean;
+  /** Email is the only way to sign in here (`emailOnlyScope`): the page then shows nothing about Google. */
+  emailOnly: boolean;
   /** The Worker's clock when it judged `executable` (the page measures its own clock against it, D701). */
   now: number;
 }
 
-export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number): ScopeAnswer {
+export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: number, emailOnly: boolean): ScopeAnswer {
   const decoded = s.owners.map((o) => decodeOwner(o, owners));
   const onChainSubs = new Set(s.owners.flatMap((o) => ('Oidc' in o && o.Oidc.provider === 'google' ? [o.Oidc.sub] : [])));
   const missingOnChain = owners.subs.filter((sub) => !onChainSubs.has(sub)).map((sub) => ({ userId: owners.members.get(sub)!.userId, email: owners.members.get(sub)!.email }));
@@ -105,6 +123,7 @@ export function scopeAnswer(s: ScopeView, owners: OwnerSet, mySub: string, now: 
     },
     drift: { hasDrift: missingOnChain.length + notOrgOwners.length + unknownOnChain > 0, missingOnChain, notOrgOwners, unknownOnChain },
     youAreOnChainOwner: onChainSubs.has(mySub),
+    emailOnly,
     now,
   };
 }
@@ -120,8 +139,9 @@ export async function scopeRoute(env: Env, ctx: RpcCtx, orgId: string, scopeId: 
     throw err;
   }
   if (!s) return errorResponse('not_found', 'These wallet settings aren’t set up on the NEAR blockchain');
+  const emailOnly = await emailOnlyScope(env, ctx, orgId, s);
   const now = Date.now();
-  return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now));
+  return json(200, scopeAnswer(s, await orgOwnerSet(env, orgId, now), mySub, now, emailOnly));
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/gu, (c) => `&#${c.charCodeAt(0)};`);

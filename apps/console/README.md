@@ -118,7 +118,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   that the wallet settings now accept email sign-in and step 1 is still needed for this app. Both steps' fresh sign-ins come back to this tab (D711). The
   wording assumes nothing: wallet settings are "shared by the apps that give each user the same wallet", the client is
   "client ID: `email:<scope id>`", the timelock is "a set period, during which any on-chain owner can cancel it" (D955). Turning
-  it off is one in-page confirm, at once. Below: the app's mail per day (sent, bounced, complaints, refused), never an
+  it off is one in-page confirm, at once. On an email-only app the status is **Email only** and turning email off isn't
+  offered (the API refuses it). Below: the app's mail per day (sent, bounced, complaints, refused), never an
   address.
 - **The Wallet settings page** (`/orgs/:org/scopes/:scope`, `pages/Scope.tsx`; the scope's page, named so everywhere a
   partner reads it, D955): "ID: <scope id>" with **Copy**, the on-chain owners, the Google clients and shared login, and
@@ -127,6 +128,15 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
   **Execute** appears without a reload (D713). Its header says what a change does in plain words: it waits a set
   period, any on-chain owner can cancel it meanwhile, then any owner clicks **Execute**; "at once" changes take effect
   straight away.
+- **An email-only app** (`settings.loginMethods` is `email`; `isEmailOnly`, `pages/Apps.tsx`; D1228): its pages say
+  nothing about Google for its users. The Overview says "How users sign in: Email only" in place of the Google client,
+  **Login & sessions** has no Google web client, and the Wallet settings page (its answer's `emailOnly`: the contract
+  takes no Google sign-in for the scope, and its apps offer email alone) lists "Journear’s email sign-in" under **How
+  users sign in**, with no Google clients, shared login or Remove. An app that still offers Google keeps those controls,
+  so its owner can add a client again. A change to email alone reads "Email only" on the review page. What stays is the
+  partner's own console sign-in ("confirm with Google"); the sign-in page says "You use Google to sign in here. Your
+  users don’t have to." Adding Google isn't offered. `web/test/sign-in-methods.test.tsx` holds this, and holds the
+  pages of an app with Google to a snapshot.
 - **Audit**: each row keeps its action code under the title; its details read as words (times as dates, a null field
   as "none", yes or no, lists and objects as plain text, a value holding a separator quoted, keys in words), with no
   key hidden (D703 as amended by D704). The titles and the details' words are `@hana-id/console-core/audit-words`,
@@ -270,7 +280,7 @@ corepack pnpm --filter @hana-id/console preview:web   # http://127.0.0.1:5178
 
 Pick a scenario, then a page: `http://127.0.0.1:5178/__preview/<scenario>?to=<path>`. Scenarios: `owner` (the
 default; its Wallet settings page has one change waiting and one ready to execute, D955), `viewer`, `frozen`, `multi` (two organisations), `new-org` (no apps), `signed-out`, `errors`,
-`not-chain-owner` (an owner whose Google account isn't an on-chain owner of the scope; another owner is),
+`email-only` (every app offers email alone), `not-chain-owner` (an owner whose Google account isn't an on-chain owner of the scope; another owner is),
 `near-chain-owner` (D954: no owner of the organisation is an on-chain owner, only a NEAR account), `staff-proposer` (D931: an
 owner signed in with the email of the staff member who added a shared wallet's web address),
 `session-ending` (4 min before the session's 12 h end: the warning) and `session-ended` (reads work, every write

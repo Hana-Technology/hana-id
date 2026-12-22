@@ -1189,6 +1189,9 @@ function sharedWalletRow(app, orgId, ro, scopeApps) {
   return settingRow('Shared wallet', text, control);
 }
 
+/** The app's ways to sign in, in words. */
+const SIGN_IN_WORDS = { google: 'Google', email: 'Email only', 'google,email': 'Google and email' };
+
 /**
  * D919 (migration 0030): which User ID the app gives its users, fixed when it was created. 'app': its own, on a scope
  * marked as shared (the Support ID lookup finds those too since D925); 'scope': the person's one User ID for the scope's
@@ -2399,6 +2402,7 @@ async function appPage(main, orgId, appId) {
   // its own guarded action (a confirmation, then a proposal or an immediate off), so there is no save bar here.
   const ro = app.deleted;
   const rows = [
+    app.settings.loginMethods === undefined ? null : settingRow('How users sign in', SIGN_IN_WORDS[app.settings.loginMethods] || app.settings.loginMethods, ''),
     settingRow(
       'Raw signing',
       app.settings.rawSign === 'off' ? 'Off: the app can sign only the transactions the vault can read.' : `On (${app.settings.rawSign}): the app can ask for a signature over bytes the vault can’t read.`,

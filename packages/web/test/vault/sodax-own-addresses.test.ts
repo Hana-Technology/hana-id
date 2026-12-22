@@ -1,7 +1,7 @@
 // Sodax rows piece B in the vault: `ownAddresses` on hana:approve-request is the session's own two addresses, sent only
 // beside a request the vault itself reads (core sodaxOwnAddresses, with the shared reader's full checks) as a Sodax swap
-// or bridge to the user's own wallets, for a demo app and a live app alike; every other request is exactly the message
-// older windows take. The partner page can't set it, can't change it, and can't get it sent for someone else's swap.
+// or bridge to the user's own wallets, for a demo app and a live app alike, and beside every Sodax call of a demo app
+// (whose window says when it pays someone else); every other request is exactly the message older windows take. The partner page can't set it, can't change it, and can't get it sent for someone else's swap.
 // Its validator and the deploy mixes are in packages/core/test/sodax-own-addresses.test.ts; the window's side in
 // packages/web/test/auth/approve-page.test.ts.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -74,12 +74,18 @@ describe('the vault sends ownAddresses (Sodax rows piece B)', () => {
   });
 
   it.each([
-    ['a plain Base send', (_s: S) => send()],
-    ['a Sodax deposit with no hub calls', (s: S) => sodax(sodaxEmptyDeposit(s.evm))],
-  ] as const)('not beside %s: the message older windows take', async (_, make) => {
-    const s = await session();
+    ['a plain Base send', (_s: S) => send(), false],
+    ['a live app’s Sodax deposit with no hub calls', (s: S) => sodax(sodaxEmptyDeposit(s.evm)), true],
+  ] as const)('not beside %s: the message older windows take', async (_, make, live) => {
+    const s = await session({ live });
     const m = await requestShown(s, 'eth_signTransaction', { tx: make(s) });
     expect('ownAddresses' in m).toBe(false);
+  });
+
+  it('beside a demo app’s Sodax deposit with no hub calls: its window compares whom the deposit credits', async () => {
+    const s = await session();
+    const m = await requestShown(s, 'eth_signTransaction', { tx: sodax(sodaxEmptyDeposit(s.evm)) });
+    expect(m.ownAddresses).toEqual({ evm: s.evm, stellar: s.stellar });
   });
 
   it('not beside a Stellar payment', async () => {

@@ -280,7 +280,8 @@ export const RECENT_LINK_MS = 7 * 24 * 3_600_000;
 /** Whether a member active since `effectiveAtMs` is still recent at `nowMs` (both on the server-corrected clock). */
 export const isRecentLink = (effectiveAtMs: number, nowMs: number): boolean => effectiveAtMs > nowMs - RECENT_LINK_MS;
 
-/** A link banner (spec "Notices"): a sign-in method of this wallet's account, and what this popup may do about it. */
+// The spec's "Notices".
+/** A link banner: a sign-in method of this wallet's account, and what this popup may do about it. */
 export interface LinkBanner {
   provider: string;
   status: 'pending' | 'active';

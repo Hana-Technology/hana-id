@@ -15191,8 +15191,13 @@ Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
 
 **How the build works.** Each package's `build:lib` runs `tsc -p tsconfig.build.json` through `scripts/sdk-build.ts`:
-ESM, `.d.ts` and source maps with inlined sources, into `dist/` (`@hana-id/web`: `dist/lib/`, since `dist/pages/` is
-the Hana pages build and is never packed). Inside the workspace, `exports` still point at `src/` (tests, the API, the
+ESM and `.d.ts` into `dist/` (`@hana-id/web`: `dist/lib/`, since `dist/pages/` is the Hana pages build and is never
+packed). Our sources carry internal notes (who checked what, decision numbers, plan pieces), and those stay here
+(D1222): the build takes every comment out of the JavaScript except licence notices and bundler annotations
+(`publishedJs` in `scripts/lib/sdk-build.ts`, which fails if the code itself would change), and there are no source
+maps, since they would carry the sources whole. The JavaScript isn't minified, so stack traces stay readable. The
+`.d.ts` files keep their JSDoc, which partners read in their editor: write only facts there, and put a note about our
+process in a plain `//` comment above it, which `tsc` leaves out of declarations. Inside the workspace, `exports` still point at `src/` (tests, the API, the
 pages and the apps import sources); `pnpm pack` replaces them with `publishConfig.exports` (dist), rewrites
 `workspace:^` to `^<version>`, and runs `prepack` (= `build:lib`) first, so a tarball is always freshly built. Only
 `dist`, `package.json` and `README.md` are packed (`files`). `@hana-id/web`'s `build:lib` first runs
@@ -15201,8 +15206,11 @@ build fails if one of them has an `UNSET` value, if one is a `local*` env, or if
 dependencies first (`corepack pnpm --filter @hana-id/react... run build:lib`): its build reads their `.d.ts`.
 
 **The check.** `corepack pnpm run pack:check` (also the CI job `packages`) packs the four into a temp dir, checks
-each tarball (only dist JS / `.d.ts` / maps plus `package.json` and `README.md`; no tests, fixtures, sources,
-`.secrets`, env files, raw `envs/*.json` or page bundles; relative, inlined map sources; no local absolute path and
+each tarball (only dist JS / `.d.ts` plus `package.json`, `README.md` and `LICENSE`; no tests, fixtures, sources,
+source maps, `.secrets`, env files, raw `envs/*.json` or page bundles; no comment in the JavaScript but licence
+notices and bundler annotations; no internal wording in any file: the Tech Lead or a staff name, "by a person", a
+decision or PR number, a sign-off, a TODO or FIXME, a plan's milestone, piece, phase or question, each also when broken
+over two lines; no path in our `docs/` in a README, `package.json` or `.d.ts` comment; no local absolute path and
 nothing shaped like a secret (a private key, an npm, GitHub, Google, Slack or AWS credential, a signed JWT) in any
 file; a packed `package.json` that can go to public npm: not private, `publishConfig.access` `public`, `repository`
 this repository at the package's directory (npm provenance checks it), no `workspace:` or `catalog:` specifier left;
@@ -15218,6 +15226,12 @@ prelude that declares the client (`hana`, with Base Sepolia in `evm.chains`) and
 functions; and runs `scripts/pack-smoke/run.mjs` in Node. A renamed heading fails `scripts/test/sdk-pack.test.ts`
 before any pack. A sample may use only
 one-line `import { … } from '…';` imports, and may use what an earlier sample declared. `--keep` leaves the temp dir.
+
+When it refuses internal wording, move the note out of the JSDoc into a `//` comment. `ALLOWED_WORDING`
+(`scripts/lib/pack-check.ts`) lists the three exact texts that are code, not notes: the export
+`KNOWN_TOKENS_AWAITING_TECH_LEAD`, the value `'M5f'` of `ReviewedCallWait` and `PROGRAM_SIGNER`'s value (the name a
+signed review carries; the Tech Lead decided on 2026-12-22 that these exports stay as they are). Decision numbers and milestones are
+looked for with long base64, base58, hex and UUID text blanked, since random text can hold one.
 
 **Tarballs for a partner (today).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in

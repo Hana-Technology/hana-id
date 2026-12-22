@@ -747,8 +747,8 @@ export class HanaEthereumProvider extends Emitter<EthereumEvents> {
   }
 
   /**
-   * hana.destroy(): from this call on every request rejects with 4900 (also one made from a listener of the events
-   * below) and the client is let go (RETIRED_HOST), so a host still holding the provider keeps neither the client nor
+   * hana.destroy(): from this call on every request rejects with 4900 (also one made from a listener of its last
+   * events) and the client is let go (RETIRED_HOST), so a host still holding the provider keeps neither the client nor
    * its frame alive; then `accountsChanged []` (if it had an account) and `disconnect` (4900, if connected), after
    * the event being delivered if a listener called it; then the listeners are dropped and no event fires again.
    * Idempotent.

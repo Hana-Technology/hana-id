@@ -51,7 +51,7 @@ export const MAINNET_DEMO_PRICE_BOUNDS: Readonly<Record<MainnetDemoAsset, { read
  * list must name the same addresses): wS is S wrapped 1:1, and WETH on Sonic is valued as ETH, at ETH's price and band,
  * though it is only a claim on bridged ETH. `native` is the coin S. Nothing reads this to sign until Sonic joins
  * MAINNET_DEMO.evm. A token with no issuer page is dropped here (its line) and from the token data together; dropping
- * USDT also drops its asset above.
+ * USDT also drops its price asset.
  */
 export const MAINNET_DEMO_SONIC_PRICE_ASSETS: Readonly<{ native: MainnetDemoAsset; tokens: Readonly<Record<string, MainnetDemoAsset>> }> = Object.freeze({
   native: 'S',

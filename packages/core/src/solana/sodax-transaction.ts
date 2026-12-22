@@ -30,7 +30,8 @@ export interface SolanaTransactionOptions {
 /** A Solana deposit read whole as a swap or bridge, with what the test run must see. */
 export type SolanaSodaxDeposit = Extract<SodaxSolanaDepositReading<SodaxListedAsset>, { kind: 'swap' | 'bridge' }>;
 
-/** The refusal for a deposit without its details (the Tech Lead's wording, the M6 plan's question 7, answer A). */
+// The Tech Lead's wording: the M6 plan's question 7, answer A.
+/** The refusal for a deposit without its details. */
 export const SOLANA_SODAX_NEEDS_DATA = 'This is missing its details.';
 
 export type SolanaSodaxRefusalReason = SolanaTransactionRefusalReason | 'solana_sodax_needs_data';
@@ -49,7 +50,7 @@ const otherProgram = (unread?: SodaxUnread): SolanaSodaxTransactionResult => ({ 
 export const solanaSodaxDataAllowed = (message: SolanaMessage, network: SolanaTokenNetwork): boolean => network === 'mainnet' && callsSodaxSolana(message);
 
 /**
- * solanaTransaction, plus the opt-in Sodax deposit on mainnet (see the file's head). Details given beside a message
+ * solanaTransaction, plus the opt-in Sodax deposit on mainnet, read only with the `sodax` option. Details given beside a message
  * that isn't a Sodax deposit are refused (`solana_other_program`): a field nothing reads is never accepted.
  */
 export function solanaSodaxTransaction(message: SolanaMessage, me: string, network: SolanaTokenNetwork, options: SolanaTransactionOptions = {}): SolanaSodaxTransactionResult {

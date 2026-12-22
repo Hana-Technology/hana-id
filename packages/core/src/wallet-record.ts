@@ -182,7 +182,8 @@ function field(s: string, what: string): Bytes {
   return borshString(s);
 }
 
-/** The statement a chain key signs (layout in the header). Throws on a malformed input; `address` must be canonical. */
+// Layout in the header.
+/** The statement a chain key signs. Throws on a malformed input; `address` must be canonical. */
 export function walletRecordStatement(ctx: WalletRecordContext, chain: WalletRecordChain, address: string): Bytes {
   if (!(ctx.sessionPublicKey instanceof Uint8Array) || ctx.sessionPublicKey.length !== 32) throw new Error('Session public key must be 32 bytes');
   if (!Number.isSafeInteger(ctx.issuedAtMs) || ctx.issuedAtMs < 0) throw new Error('issuedAtMs must be a non-negative integer');
@@ -277,7 +278,8 @@ export function walletRecordProofsHash(proofs: WalletRecordProofs): Bytes {
   return sha256(concatBytes(...parts));
 }
 
-/** The message the session key signs over the whole request (layout in the header). Throws on a malformed input. */
+// Layout in the header.
+/** The message the session key signs over the whole request. Throws on a malformed input. */
 export function walletRecordSessionMessage(ctx: WalletRecordContext, proofs: WalletRecordProofs): Bytes {
   if (!(ctx.sessionPublicKey instanceof Uint8Array) || ctx.sessionPublicKey.length !== 32) throw new Error('Session public key must be 32 bytes');
   if (!Number.isSafeInteger(ctx.issuedAtMs) || ctx.issuedAtMs < 0) throw new Error('issuedAtMs must be a non-negative integer');

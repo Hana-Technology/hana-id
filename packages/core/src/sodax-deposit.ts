@@ -91,7 +91,8 @@ export {
 
 /** The chain family a Sodax spoke deposit is made on. */
 export type SodaxSpokeChain = 'evm' | 'stellar' | 'sui' | 'solana';
-/** The chain family a swap or bridge may deliver on: every spoke family (Solana was payout only before piece M6b). */
+// Solana was payout only before plan piece M6b.
+/** The chain family a swap or bridge may deliver on: every spoke family (Solana's included). */
 export type SodaxDestinationChain = SodaxSpokeChain;
 
 /** One member of the USDC bridge (a sodaUSDC vault member), with its network's family, name and relay id beside it. */
@@ -1448,8 +1449,9 @@ export function callsSodaxSolana(message: SolanaMessage): boolean {
   });
 }
 
+// Plan piece M6b.
 /**
- * A Solana message as a Sodax deposit on Solana mainnet (piece M6b; called only behind the opt-in `sodax` option of
+ * A Solana message as a Sodax deposit on Solana mainnet (called only behind the opt-in `sodax` option of
  * solana/sodax-transaction.ts, and by the demo), read from the signed
  * message and the details handed over. `not_sodax` unless `genesisHash` is Solana mainnet's and some instruction's
  * program is exactly the pinned asset manager (the same bytes said to be another network are not Sodax's: the plain and

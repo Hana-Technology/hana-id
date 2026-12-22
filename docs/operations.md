@@ -16208,6 +16208,13 @@ login on your machine and no token.
     That skip is gone (`fix/webkit-try-again-fresh-files`): the watcher's reloads now ask for the page's files once
     more first (`docs/architecture.md` "When a window's files fail to load"), and the whole test runs in all three
     browsers on every runner.
+    The Signature stamp's Continue that opened no window, on Linux WebKit only (`stamps.spec.ts`, runs 50826122783 and
+    50966119484; fixed in `fix/ci-webkit-stamps`), was a click on a moving page. A notice came in above the passport in
+    the same render as Continue and pushed it down 66 px; the browser scrolls a scrolled page back for that (scroll
+    anchoring), at once on macOS, but in both traces only during the click, so the button (44 px high) was no longer
+    under the pointer. No window opened and nothing was signed. The site no longer sends that notice, and the test
+    checks that the passport stays where it is. When a click "is done" in a trace and nothing happened, compare the
+    page's scroll position in the snapshots before and after it.
   - **The identity probe stays disabled** (`identity-probe.yml`, D387): it is not part of D857, and before mainnet it
     moves to AWS Lambda + EventBridge (`docs/mainnet-readiness.md` 5.10). Don't enable it with CI.
   - **A fork's pull request is safe to run**: `ci.yml` triggers on `pull_request`, never `pull_request_target` (the

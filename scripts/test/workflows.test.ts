@@ -264,6 +264,19 @@ describe('publish-sdk.yml', () => {
   const runs = (id: string) => (jobs[id]?.steps ?? []).map((s) => s.run ?? '').filter((run) => run !== '');
   const TEST = 'pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test';
   const INSTALL = 'pnpm install --frozen-lockfile';
+  /** The build job's Pack step, whole. */
+  const PACK = [
+    'mkdir -p "$RUNNER_TEMP/packs"',
+    'for p in core web react sodax; do',
+    '  (cd "packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/packs")',
+    'done',
+    'ls -l "$RUNNER_TEMP/packs"',
+    'cd "$RUNNER_TEMP/packs"',
+    '[ "$(ls -1 | wc -l)" -eq 4 ] || { echo "::error::expected exactly four tarballs"; exit 1; }',
+    'sha256sum hana-id-*.tgz',
+    "{ echo 'sums<<SUMS_END'; sha256sum hana-id-*.tgz; echo 'SUMS_END'; } >> \"$GITHUB_OUTPUT\"",
+    '',
+  ].join('\n');
   /** Everything that must pass before a tarball is made: every job but the two that make and publish them. */
   const before = ids.filter((id) => id !== 'build' && id !== 'publish');
 
@@ -306,7 +319,8 @@ describe('publish-sdk.yml', () => {
     expect(needs('tag')).toEqual(['gate']);
     for (const id of before.filter((x) => x !== 'gate' && x !== 'tag')) expect(needs(id), id).toEqual(['tag']);
     const tag = runs('tag').join('\n');
-    expect(tag).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/develop');
+    // The whole line: without its `exit 1` the step would only print the error.
+    expect(runs('tag')[1]?.trim()).toBe('git merge-base --is-ancestor "$GITHUB_SHA" origin/develop || { echo "::error::sdk-v$VERSION is not on develop: tag the deployed develop commit"; exit 1; }');
     expect(tag).not.toMatch(/pnpm/u);
   });
 
@@ -327,10 +341,33 @@ describe('publish-sdk.yml', () => {
   });
 
   it('packs on a machine that has run no test: the install and the pack, nothing else', () => {
-    expect(runs('build')).toHaveLength(2);
-    expect(runs('build')[0]).toBe(INSTALL);
-    expect(runs('build')[1]).toContain('pnpm pack --pack-destination');
-    expect(runs('build')[1]).not.toMatch(/\b(test|vitest|typecheck|pack:check)\b/u);
+    // The whole script, so nothing can be added to it (a `git checkout` of another commit, say) or taken out (the count).
+    expect(runs('build')).toEqual([INSTALL, PACK]);
+  });
+
+  it('sets nothing that changes how a command runs: no shell, folder or defaults, and only these environment values', () => {
+    // Every key is listed, so a new one (`shell`, `defaults`, `container`, `continue-on-error`, …) fails here first.
+    const beyond = (o: object, known: string[]) => Object.keys(o).filter((k) => !known.includes(k));
+    expect(beyond(w, ['name', 'on', 'permissions', 'concurrency', 'jobs'])).toEqual([]);
+    for (const [id, j] of Object.entries(jobs)) expect(beyond(j, ['name', 'needs', 'if', 'runs-on', 'timeout-minutes', 'environment', 'permissions', 'outputs', 'env', 'strategy', 'steps']), id).toEqual([]);
+    for (const { id, s } of steps(w)) expect(beyond(s, ['name', 'id', 'uses', 'with', 'run', 'env']), `${id}: ${s.run ?? s.uses}`).toEqual([]);
+    const VERSION = '${{ needs.gate.outputs.version }}';
+    const DIST_TAG = '${{ inputs.dist_tag }}';
+    expect(Object.fromEntries(Object.entries(jobs).filter(([, j]) => j.env !== undefined).map(([id, j]) => [id, j.env]))).toEqual({
+      tag: { VERSION, DIST_TAG },
+      publish: { VERSION, DIST_TAG, DRY_RUN: '${{ inputs.dry_run }}', NPM_ACCESS: 'public' },
+    });
+    expect(steps(w).filter(({ s }) => s.env !== undefined).map(({ id, s }) => [id, s.env])).toEqual([
+      ['gate', { GH_TOKEN: '${{ github.token }}', REPO_NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }],
+      ['tests', { PACKAGES: '${{ matrix.packages }}' }],
+      ['publish', { SUMS: '${{ needs.build.outputs.sums }}' }],
+    ]);
+  });
+
+  it('runs one publish at a time, never cancelled half-way, and as a dry run unless told otherwise', () => {
+    expect((w as { concurrency?: unknown }).concurrency).toEqual({ group: 'publish-sdk', 'cancel-in-progress': false });
+    const inputs = (w.on as { workflow_dispatch: { inputs: Record<string, Record<string, unknown>> } }).workflow_dispatch.inputs;
+    expect(inputs.dry_run).toMatchObject({ type: 'boolean', required: true, default: true });
   });
 
   it('publishes the build job’s tarballs only: one upload, one download, the sums as that job’s output', () => {

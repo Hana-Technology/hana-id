@@ -625,6 +625,8 @@ export function removeWorktree(write: GitWrite, wt: string, tmp: string, log: (l
 export interface SdkView {
   /** The version the env's deployed commit (its newest deploy tag) says, or null. */
   version: string | null;
+  /** The commit the SDK tag would go on now (the one sdkTagPlan takes), or null: no version, or `sdk-v<x>` is here already. */
+  commit: string | null;
   problem: string | null;
   folder: string | null;
   /** The release folder's tarballs, when this console built them from the tag as it is now; else none. */
@@ -644,10 +646,10 @@ const confirmKey = (files: readonly TarballFile[], t: TagNow): string => JSON.st
 export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }): SdkView {
   const git = o.git ?? gitIn(repoRoot);
   const tag0 = deployTags(git, o.env, 1)[0];
-  if (!tag0) return { version: null, problem: `${o.env} has no deploy tag here.`, folder: null, files: [], builtFrom: null };
+  if (!tag0) return { version: null, commit: null, problem: `${o.env} has no deploy tag here.`, folder: null, files: [], builtFrom: null };
   if (versionCache?.commit !== tag0.commit) versionCache = { commit: tag0.commit, v: readSdkVersion(showAt(git, tag0.commit)) };
   const v = versionCache.v;
-  if ('problem' in v) return { version: null, problem: `${v.problem}.`, folder: null, files: [], builtFrom: null };
+  if ('problem' in v) return { version: null, commit: null, problem: `${v.problem}.`, folder: null, files: [], builtFrom: null };
   const folder = join(o.releasesDir ?? RELEASES_DIR, `sdk-${v.version}`);
   const tag = `sdk-v${v.version}`;
   const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
@@ -670,7 +672,7 @@ export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }):
   } catch {
     files = [];
   }
-  return { version: v.version, problem: null, folder, files, builtFrom };
+  return { version: v.version, commit: tagObject === null ? tag0.commit : null, problem: null, folder, files, builtFrom };
 }
 let viewCache: { key: string; files: TarballFile[]; builtFrom: SdkView['builtFrom'] } | undefined;
 let versionCache: { commit: string; v: ReturnType<typeof readSdkVersion> } | undefined;

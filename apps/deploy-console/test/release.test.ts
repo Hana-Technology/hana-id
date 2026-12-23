@@ -13,7 +13,7 @@ import { HELD_SDK_VERSIONS, heldSdkVersionProblem, readSdkVersion } from '@hana-
 import { writeSecretJson } from '@hana-id/scripts/lib/secrets.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
 import { createRecorder } from '@hana-id/scripts/lib/run-record.ts';
-import { coopResult, renderDeploy, renderHistory, renderRelease } from '../public/render.js';
+import { coopResult, renderDeploy, renderHistory, renderRelease, tieTagPress } from '../public/render.js';
 import { repoRoot } from '@hana-id/env';
 import { newRunId } from '@hana-id/scripts/lib/run-record.ts';
 import { deployController, LOCK_FILE } from '../src/deploy.ts';
@@ -628,6 +628,21 @@ describe('the SDK tag: every check before it', { timeout: 30_000 }, () => {
     expect(sdkTagCode({ env: ENV, tag: 'sdk-v0.9.1', commit: f.commit, deployTag: DEPLOY_TAG })).not.toBe(r.plan.code);
   });
 
+  it('the page shows the commit the plan takes, also after a newer deploy tag; none once the tag is here', () => {
+    const f = sdkFixture();
+    const view = () => sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') });
+    const planned = sdkTagPlan(ENV, planDeps(f));
+    expect(view().commit).toBe('plan' in planned ? planned.plan.commit : 'no plan');
+    sh(f.work, 'commit', '-q', '--allow-empty', '-m', 'later');
+    sh(f.work, '-c', 'user.name=T', 'tag', '-a', `${DEPLOY_TAG}b`, '-m', 'later deploy');
+    // The newest tag by time: the first is made older.
+    spawnSync('git', ['tag', '-f', '-a', DEPLOY_TAG, '-m', 'older', f.commit], { cwd: f.work, env: { ...process.env, GIT_COMMITTER_DATE: '2026-12-18T00:00:00Z' } });
+    expect(view().commit).toBe(sh(f.work, 'rev-parse', 'HEAD'));
+    expect(view().commit).not.toBe(f.commit);
+    sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0');
+    expect(view()).toMatchObject({ version: '0.9.0', commit: null });
+  });
+
   it('refuses off the deployed commit: origin/develop moved past the deploy tag', () => {
     const f = sdkFixture();
     writeFileSync(join(f.work, 'later.txt'), 'x');
@@ -1237,7 +1252,12 @@ describe('the page: the SDK tag and tarballs', () => {
 
   it("the tag's question: the tag, the commit, the code or the env name, Push and Stop", () => {
     const html = renderRelease(state({ busy: ENV, run: run({ done: false, exit: null, stoppable: true, question: { id: 'q1', code: 'sdk-v0.9.0-4be210', env: ENV, push: { tag: 'sdk-v0.9.0', commit: HEADC } } }) }));
-    expect(html).toContain('Pushes <code>sdk-v0.9.0</code> on <code title="' + HEADC + '">aaaaaaa</code>. Type <code>sdk-v0.9.0-4be210</code> or <code>sandbox-dev</code> to push.');
+    expect(html).toContain('<div class="big">Waiting for you</div><div class="sub">Check the commit, then type the code.</div>');
+    expect(html).toContain('jp-badge-warning">Waiting</span>');
+    expect(html).not.toContain('Tagging');
+    expect(html).toContain(`<p class="commit"><code title="${HEADC}">${HEADC.slice(0, 8)}</code></p>`);
+    expect(html).not.toContain('The commit changed');
+    expect(html).toContain('Pushes <code>sdk-v0.9.0</code> on this commit. Type <code>sdk-v0.9.0-4be210</code> or <code>sandbox-dev</code> to push.');
     expect(html).toContain('id="confirm-input"');
     expect(html).toContain('data-code="sdk-v0.9.0-4be210"');
     expect(html).toMatch(/data-act="confirm" disabled>Push<\/button>/u);
@@ -1245,6 +1265,43 @@ describe('the page: the SDK tag and tarballs', () => {
     expect(html).not.toContain('<img');
     // The Deploy box shows none of it.
     expect(renderDeploy(state({ busy: ENV, run: run({ done: false, question: { id: 'q1', code: 'c', env: ENV, push: { tag: 't', commit: HEADC } } }) }), { env: ENV })).not.toContain('confirm-input');
+  });
+
+  it('no question yet: still "Tagging…", no commit to check', () => {
+    const html = renderRelease(state({ busy: ENV, run: run({ done: false, exit: null, stoppable: true }) }));
+    expect(html).toContain('Tagging…');
+    expect(html).not.toContain('Waiting for you');
+    expect(html).not.toContain('class="commit"');
+  });
+
+  it('the commit to be tagged is under the Tag button before the press; none without a version or once tagged', () => {
+    const html = renderRelease(state({ sdk: { version: '0.9.0', commit: HEADC, problem: null, folder: null, files: [] } }));
+    const line = `<p class="sub">Tag sdk-v0.9.0 goes on <code title="${HEADC}">${HEADC.slice(0, 8)}</code></p>`;
+    expect(html.indexOf(line)).toBeGreaterThan(html.indexOf('data-act="sdk-tag"'));
+    expect(renderRelease(state())).not.toContain('goes on <code');
+    expect(renderRelease(state({ sdk: { version: null, commit: null, problem: 'x', folder: null, files: [] } }))).not.toContain('goes on <code');
+    expect(renderRelease(state({ sdk: { version: '0.9.0', commit: EVIL, problem: null, folder: null, files: [] } }))).not.toContain('<img');
+  });
+
+  it("the question shows the commit really tagged, and says so when it isn't the one shown at the press", () => {
+    const waiting = state({ busy: ENV, run: run({ done: false, exit: null, stoppable: true, question: { id: 'q1', code: 'c', env: ENV, push: { tag: 'sdk-v0.9.0', commit: HEADC } } }) });
+    const old = 'b'.repeat(40);
+    const press = tieTagPress({ commit: old, before: null, run: null }, waiting.run);
+    const html = renderRelease(waiting, { tagPress: press });
+    expect(html).toContain(`<strong>The commit changed.</strong> It was <code title="${old}">${old.slice(0, 8)}</code> when you pressed Tag. Now it is:</p><p class="commit"><code title="${HEADC}">`);
+    expect(renderRelease(waiting, { tagPress: { ...press!, commit: EVIL } })).not.toContain('<img');
+    for (const tagPress of [null, { ...press!, commit: HEADC }, { ...press!, commit: null }, { ...press!, run: 'another' }]) expect(renderRelease(waiting, { tagPress }), JSON.stringify(tagPress)).not.toContain('The commit changed');
+  });
+
+  it('a press is tied to the run it started only', () => {
+    const press = { commit: HEADC, before: 'r0', run: null };
+    expect(tieTagPress(null, run())).toBeNull();
+    expect(tieTagPress(press, null)).toBe(press);
+    expect(tieTagPress(press, run({ id: 'r0' }))).toBe(press);
+    expect(tieTagPress(press, run({ kind: 'coop-canary' }))).toBe(press);
+    const tied = tieTagPress(press, run());
+    expect(tied).toEqual({ ...press, run: 'r1' });
+    expect(tieTagPress(tied, run({ id: 'r2' }))).toBe(tied);
   });
 
   it("the results: pushed, refused with why (escaped), the tarballs' folder and sums", () => {

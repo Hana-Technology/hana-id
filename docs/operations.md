@@ -3280,7 +3280,7 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 | Command | What happens |
 |---|---|
 | `status` | the switch, its last changes, counts of today and 7 days, the list still to copy, how many sign-ins the hourly job still has to send. Reads only |
-| `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused |
+| `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused. Run while the switch is `on`, it stops the check as `off` does, so in production it asks for the environment's name too |
 | `on --reason "<why>"` | the check decides. First copies the list with new wallets still open, however long that takes; then new wallets are refused for about a minute, while the last minute's sign-ins are copied. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
 | `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two. In production (every env but `local*` and `sandbox*`) it also asks for the environment's name, typed in a terminal |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |

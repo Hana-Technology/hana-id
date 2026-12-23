@@ -323,7 +323,7 @@ describe('on', () => {
   });
 });
 
-describe('off and reset in production ask for the environment’s name', () => {
+describe('off, reset and report from on: in production they ask for the environment’s name', () => {
   const PROD = { name: 'production' };
   const typing = (name: string, asked: string[] = []): OneWalletDeps => deps({ typeLine: async (prompt) => (asked.push(prompt), name) });
 
@@ -342,11 +342,26 @@ describe('off and reset in production ask for the environment’s name', () => {
     expect(changes()).toHaveLength(before.length + 1);
   });
 
+  it('report while on stops the check as off does, so it asks too; a sandbox doesn’t', async () => {
+    await turnOn();
+    const before = changes();
+    const asked: string[] = [];
+    expect(await oneWalletReport(PROD, { ...YES, yes: false }, typing('production', asked))).toBe(false);
+    expect(asked).toEqual([]);
+    await expect(oneWalletReport(PROD, YES, typing('yes', asked))).rejects.toThrow(/nothing was written/u);
+    expect([state().state, changes(), asked.length]).toEqual(['on', before, 1]);
+    expect(await oneWalletReport(PROD, YES, typing('production'))).toBe(true);
+    expect(state().state).toBe('report');
+    expect(await oneWalletOn(M, YES, deps())).toBe(true);
+    expect(await oneWalletReport(M, YES, deps())).toBe(true);
+  });
+
   it('a sandbox asks nothing, and the other commands don’t ask in production', async () => {
     const never = deps({ typeLine: () => Promise.reject(new Error('asked')) });
     await oneWalletReport(PROD, YES, never);
     expect(await oneWalletOff(M, YES, never)).toBe(true);
     expect(await oneWalletReset(M, YES, never)).toBe(true);
+    expect(await oneWalletReport(PROD, YES, never), 'from closing').toBe(true);
     clock += READY_AFTER_MS;
     expect(await oneWalletOn(PROD, YES, never)).toBe(true);
   });

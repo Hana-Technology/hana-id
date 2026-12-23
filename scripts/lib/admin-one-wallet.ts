@@ -20,7 +20,8 @@
 // check on. So the door is closed for about a minute, whatever the list's length. Stopped before the door closed, nothing
 // changed; stopped later, it stays closed. Either way the same command carries on: what was copied is not copied twice.
 //
-// `off` and `reset` take effect at once. Outside a dev env (`local*`, `sandbox*`) they also ask for the environment's name.
+// `off`, `reset`, and `report` while the check is on take effect at once. Outside a dev env (`local*`, `sandbox*`) they also
+// ask for the environment's name.
 //
 // The list and the marks name sign-ins by pseudonym (a Google account id, `e1.…`): both databases are read and written
 // through the private executor (lib/d1.ts), and no output or error here carries one.
@@ -68,7 +69,8 @@ export interface OneWalletOptions {
 export const ONE_WALLET_USAGE = `  one-wallet:status   the check before a new wallet (one wallet per person): the switch, its last changes, the counts
                of today and of 7 days, the list still to be copied. Reads only
   one-wallet:report --reason "<why>" [--yes]   new wallets are marked and what the check would refuse is counted;
-               nobody is refused. Dry run without --yes (as every one-wallet command)
+               nobody is refused. While on, it stops the check as off does: in production also type the
+               env's name. Dry run without --yes (as every one-wallet command)
   one-wallet:on --reason "<why>" [--yes]   the check decides. Refused the first time, and after a reset, until the
                switch has been on report or closing for 70 minutes and the hourly job has sent the older sign-ins;
                and always while the contract says unrecorded_wallets. Takes about a minute: new wallets are refused
@@ -184,7 +186,7 @@ function mayWrite(line: string, o: OneWalletOptions, deps: OneWalletDeps): boole
   return false;
 }
 
-/** `off` and `reset` change what happens to people at once: in production `--yes` alone isn't enough. */
+/** `off`, `reset`, and `report` from `on` change what happens to people at once: in production `--yes` alone isn't enough. */
 async function askForName(m: Pick<Manifest, 'name'>, line: string, deps: OneWalletDeps): Promise<void> {
   if (isDevEnv(m.name)) return;
   deps.log(line);
@@ -196,6 +198,8 @@ export async function oneWalletReport(m: Pick<Manifest, 'name'>, o: OneWalletOpt
   if (s.state === 'report') return (deps.log(`one wallet per person in ${m.name}: already report, nothing written`), false);
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → report, reason: ${o.reason}`;
   if (!mayWrite(line, o, deps)) return false;
+  // From `on` it lets second wallets open again, as `off` does.
+  if (s.state === 'on') await askForName(m, line, deps);
   await write(deps, o.reason, s.changedAt, { action: 'report', from: s.state, to: 'report' });
   deps.log(`${at(deps.now())} ${line}`);
   if (s.readyAt === null) deps.log(`one-wallet:on is possible 70 minutes after the switch left off or was reset (${at(((await markedSince(deps)) ?? deps.now()) + READY_AFTER_MS)}).`);

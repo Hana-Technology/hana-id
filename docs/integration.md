@@ -41,7 +41,7 @@ Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.10.1.
+Last verified against code with every change. Current release: SDK 0.10.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -345,8 +345,8 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.10.1** (after 0.10.0; same environments: `sandbox-dev`). The same as 0.10.0, and the first version on npm. For apps
-with email sign-in only, nothing to change. If your code reads `AppConfig` from `@hana-id/core`, `google` can now be
+**0.10.2** (after 0.10.0; same environments: `sandbox-dev`). The same as 0.10.0, and the first version on npm (0.10.1 never
+came out). For apps with email sign-in only, nothing to change. If your code reads `AppConfig` from `@hana-id/core`, `google` can now be
 `null`.
 
 Older releases, and the steps to upgrade from one: [SDK release notes](sdk-release-notes.md).

@@ -1,0 +1,38 @@
+# Does what partners use answer, seen from outside? (docs/operations.md "The outside service check".) Runs every hour on
+# GitHub's machines, so it works while every laptop is off. Read-only: scripts/service-check.ts signs in nobody, sends no
+# email and changes nothing. A problem fails the run, and GitHub emails the failure of a scheduled workflow to the user
+# who last changed its schedule. The partner's app and the extra pages come from the SERVICE_CHECK_TARGETS secret,
+# because this repository and its logs are public; the script never prints them. Standard actions only, pinned by commit.
+name: Service check
+
+on:
+  schedule:
+    # Every hour at :43 (off the top of the hour, when GitHub's scheduler is busiest).
+    - cron: '43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: service-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Service check (sandbox-dev)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @hana-id/scripts...
+      - run: pnpm --filter @hana-id/scripts run service-check sandbox-dev
+        env:
+          SERVICE_CHECK_TARGETS: ${{ secrets.SERVICE_CHECK_TARGETS }}

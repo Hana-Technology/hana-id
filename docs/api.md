@@ -172,7 +172,7 @@ The per-IP subject is the IPv4 address or the IPv6 /64 (`src/ip.ts`).
 
 | Endpoint | Per IP | Per app | Other |
 |---|---|---|---|
-| relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota |
+| relay kind: `/v1/sessions`, `/v1/derive`, `/v1/sessions/revoke`, `/v1/login` (one shared window) | plan `per_ip_minute` (window `<appId>:minute`), before any check | plan `per_minute` and `per_day`, counted only for a request that passed every off-chain check, right before the relay (D100) | a refused or failed request never spends the app's quota; one the check before a new wallet refuses gives its place back (D1242) |
 | link relays (L): `/v1/link` (adds) and `/v1/link/cancel`, `/v1/link/unlink` (removals), each kind its own windows (D232; provisional) | adds 5/min (window `<appId>:link:minute`), removals 10/min (`<appId>:link-change:minute`), before any check | adds 30/min, 1000/day (`app:<appId>:link-adds`), removals 60/min, 2000/day (`app:<appId>:link-changes`), counted only for a request that passed every check | a flood of adds never uses up a cancel's windows; never the relay quota |
 | a passkey proof at `/v1/login` (D972; only with `PASSKEYS = "on"`, which only the manifest's `passkey` block sets: sandbox-dev's since D1068). The link routes and the removal routes take the address's block and the open-relay slots too, never the first-time limit (their sections) | **first-time** proofs (every registering proof, and a proof from a passkey with no `passkey_seen` row for the app): 30 an hour across apps (the Tech Lead, 2026-12-07; window `passkey-first:hour` on `ip:<ipSubject>`). After 3 verifier mismatches in a clock hour (`passkey-mismatch:hour`): every passkey proof from the address refused for an hour (marker `passkey-mismatch-block`) | first-time proofs: 100 an hour and 500 a UTC day (subject `passkey-first:<appId>`, windows `hour`, `day`; to be confirmed with each partner at onboarding); verifier mismatches in a clock hour (subject `passkey-mismatch:<appId>`): from the 5th the event says `overThreshold`, **nothing is stopped** (the automatic stop waits for the contract piece: "A verifier mismatch" under `POST /v1/login`); open relays: 20 for the app (subject `passkey-open:<appId>`, lease `open`), and open relays plus the last hour's mismatches 3 per IP address (lease `passkey-open`), for every passkey relay, `reason: "passkey_busy"`; each is a lease of 180 s from the reserve, given back when the relay ends (a passkey relay's own deadline is 150 s) | counted just before the relay, after every check, and before the app's relay quota (taken back when the quota refuses); a proof the contract then refuses stays counted. `429 rate_limited` + `reason: "passkey_first_time"` + `retry-after`; `503 rate_limiter_unavailable` if a limiter can't be reached. Figures in `src/passkey/limits.ts`, provisional (D972) |
 | key exports: `/v1/login` from `AUTH_ORIGIN` | — | — | 3 per hour per user path per app (subject `export:<appId>:<hex sha256(path)>`, window `export:hour`), counted once the token and nonce are verified, before anything is relayed (D59) |
@@ -656,12 +656,14 @@ person").** A person who opened a wallet with Google and comes back by email, or
 one. It concerns a Google or email sign-in that NEAR doesn't confirm a wallet for, and every login that carries a link (a
 passkey sign-up's backup too), and a sign-in added with `POST /v1/link` ("Adding a sign-in and the check" below, D1234). A login without a link whose wallet NEAR shows is never asked about and never waits, in
 any state. When NEAR can't be read, a person who has a wallet is asked about too: the issuer lets in whom it knows. It runs last, beside the
-app's quota: both are waited for, and the relay starts only if both said yes. The switch (`one_wallet`, below) says how:
+app's quota: both are waited for, and the relay starts only if both said yes. If only the check said no, the request gives its place in the
+app's quota back before it is answered (`unhitAppQuota`, D1242): nothing was relayed, and one token sent again and again must not use up what every
+user of the app shares. The per-IP window keeps its count. The switch (`one_wallet`, below) says how:
 
 | State | A new wallet |
 |---|---|
 | `off` | written to `one_wallet_unchecked`, then relayed; not written: refused |
-| `report` | the email issuer marks it and says what it would have refused (counted `would:<reason>`); no answer: as `off` |
+| `report` | the email issuer marks it and says what it would have refused (counted `would:<reason>`); no answer: as `off`, and counted `would:unavailable`. Beside the sign-in, which never waits for it, the issuer is asked once more (mode `trial`) whether it would have had an answer in time, NEAR read included; if not, `would:unavailable` is counted instead |
 | `closing` | refused, `503 wallet_check_unavailable`; lasts about a minute while `on` copies the list |
 | `on` | relayed only on the issuer's yes |
 
@@ -4127,7 +4129,7 @@ which the partner portal's audit shows to the org's members (the admin form says
 | `one_wallet_changes` (0062) | one line per change: `at`, `action`, `from_state`, `to_state`, `scope_id`, `actor`, `reason`, `request_id`. Append only (triggers) |
 | `one_wallet_scopes` (0062) | `scope_id` PK, `at`, `how` `created` (written with the scope while the state is `on`) or `staff`: every wallet of the scope is known to the check. No row: older, so NEAR is read too |
 | `one_wallet_unchecked` (0062) | the sign-ins relayed without a check: `mark_id` PK, `scope_id`, `provider`, `sub`, `at`, `token_end_ms`, `copied_at`. Deleted if the attempt certainly sent nothing; 400 days after its copy otherwise |
-| `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new` logins sent, `link` sign-ins added with `/v1/link`, `refused:<reason>` and `would:<reason>` of both) or a scope (`unknown`; `link_waits`, the marks of links that went out and wait their day, under the hour the :31 job counts them in). 400 days |
+| `one_wallet_hours` (0062) | (`hour_ms`, `who`, `metric`) PK, `count`; `who` an app (`new` logins sent, `link` sign-ins added with `/v1/link`, `refused:<reason>` and `would:<reason>` of both, at most one `would:` per attempt, `listed` those sent without a mark) or a scope (`unknown`; `link_waits`, the marks of links that went out and wait their day, under the hour the :31 job counts them in). 400 days |
 | `one_wallet_import` (0062) | `id` = 1 PK, the last directory row sent (`scope_id`, `identity_key`) and its time (`row_at`) |
 | `passkey_late_outcomes` (0051, D1097) | `near_tx` TEXT PK (the public transaction hash, 1 to 64 characters), `queued_at` (API clock), `relayer_pk`, `relayer_nonce` (decimal; NULL in a row the request made), `answered` (the relayer's answer code, never the contract's text), `ticket` (JSON ≤ 2,048, NULL in a row the request made: the app or null for Home, `requestId`, `endpoint`, `rpId`, `origin`, `pairWasInForce`, `lease` {`id`, `ipLimiter`, `slotLimiter`: Durable Object ids}; no proof, token, key, `sub` or IP address), `state` `pending`/`on_time`/`recorded`/`no_verdict`/`gave_up`/`unreadable` (default `pending`), `attempts` (≥ 0: reads that found no outcome yet), `dropped_seen` (≥ 0: runs that found it unknown with the key's nonce past it), `judge_next` (0/1: read, its judging waits for the next run's budget), `settled_at`; indexes `(state, queued_at)` and `(queued_at)`. Written by the relayer object for a passkey relay's failure that may have run (`ON CONFLICT DO NOTHING`), taken by the request that heard it (`on_time`) or by the cron (one conditional UPDATE each); deleted 7 days after `queued_at` |
 | `revoked_shares` (D996; retired, D1014) | `share_key` BLOB(32) PK, `app_id` → apps ON DELETE CASCADE, `masked_pk` BLOB(32), `revoked_at`; WITHOUT ROWID; indexes `revoked_at`, `app_id`. **Empty since 0047**, which deleted every record; written by nothing and read by no code of this build. Kept only so an API from before D1014 still runs (its lookup finds nothing, its cron's delete succeeds); dropped with the two columns above by a later migration | 0044, 0047 |
@@ -4538,7 +4540,7 @@ one, `method`, `code`: a claimed relay moving to the next key, D455), `jwks_sync
 `connection` or `pg_<SQLSTATE>`, `attempt`), `usage_write_rejected` (`code` `invalid_event` with `problems`, or
 `pg_22023`), `usage_uid_unavailable` (`code` `missing_key` / `bad_key` / `bad_path`), `usage_org_unavailable`,
 `identity_usage_sync` (`synced`) / `identity_usage_sync_failed`, `usage_partitions_failed` (`code`), the usage roll-up's (D1132) `usage_rollup` (`rollup`: `{apps, slices, rows, written, finalized}`), `usage_rollup_failed` (`code`: `connection`, `pg_<SQLSTATE>`, `d1_unavailable`, `bad_row`, `state_unwritten`, `stale_unwritten`), `usage_rollup_check` (warn, `code` `d1_unavailable`) and `usage_rollup_stale` (warn, `code`, `hours`), `owner_token_release_failed`, `gas_override_ignored`, `auto_approve_policy_invalid`
-(`problems`), the check before a new wallet's (D1231) `wallet_check_failed` (error, `code` `no_issuer_binding` / `issuer_<status>` / `bad_answer` / `issuer_unreachable` / `timeout`), `wallet_result_failed` (warn), `wallet_check_cleanup_failed` (error), `one_wallet_count_failed` (warn), `one_wallet_import`, `one_wallet_alert` (warn, `code` the reason) and `one_wallet_job` (error), none with a sign-in or a mark id, and `walletCheck` on `/v1/login` lines (`open`, `listed` or the reason it was refused), the identity token's (I) `identity_unavailable` (`code`: `no_identity_config`, `bad_public_keys`,
+(`problems`), the check before a new wallet's (D1231) `wallet_check_failed` (error, `code` `no_issuer_binding` / `issuer_<status>` / `bad_answer` / `issuer_unreachable` / `timeout`; with `trial_` in front for report's second question, which changes no sign-in), `wallet_result_failed` (warn), `wallet_check_cleanup_failed` (error), `one_wallet_count_failed` (warn), `one_wallet_import`, `one_wallet_alert` (warn, `code` the reason) and `one_wallet_job` (error), none with a sign-in or a mark id, and `walletCheck` on `/v1/login` lines (`open`, `listed` or the reason it was refused), the identity token's (I) `identity_unavailable` (`code`: `no_identity_config`, `bad_public_keys`,
 `active_kid_not_published`, `no_sub_key`, `bad_sub_key`), `identity_signer_unavailable` / `identity_sign_failed`
 (`code`: `no_signing_key_for_active_kid`, `signing_key_unusable`, `self_verify_failed`, `unknown_signer_kind`, `signer_kind_missing` (a KMS key ARN without `IDENTITY_SIGNER`), and for
 the KMS signer `no_kms_key_arn`, `no_aws_credentials`, `kms_bad_key_arn`, `kms_bad_credentials_format`, `kms_timeout`,
@@ -5446,11 +5448,12 @@ directory (D269).
 `{accessToken}`, from the auth origin → always `202 {accepted: true}` once the shape (`400 bad_request`) and the limit
 pass: 30 a minute per IP in a window of its own (`ip:seen:1m`, `429`). The sign-in window's head start: Google's answer
 reaches it about a second before the wallet page signs in. The work runs after the answer: `tokeninfo` says whose token
-it is and for which client; only a shared client in force on chain, or one an app of ours set (`IssuerRpc.isGoogleClient`),
+it is and for which client (not asked at all once every IP together has sent 600 in the minute, `seen:1m`: the head start is then lost, and
+the address comes with the sign-in's own calls); only a shared client in force on chain, or one an app of ours set (`IssuerRpc.isGoogleClient`),
 goes on; then `userinfo`, for the same account. A verified, valid address is stored in `google_addresses` under the time
 the request came in. Anything else writes nothing. No directory row, app or scope is involved, and no answer says which
 it was. One more log line, `google_seen`, with a word (`stored`, `client`, `token`, `account`, `not_shared`,
-`not_verified`, `unavailable`) and the step times.
+`not_verified`, `limit`, `unavailable`) and the step times.
 
 ### One wallet per person: the API's private calls · E · built, called by `POST /v1/login`, `POST /v1/link` and the :31 job once the switch is not `off` (D1230, D1231, D1234)
 
@@ -5462,10 +5465,12 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 
 | Route | Body | Answer |
 |---|---|---|
-| `/v1/email/wallet-check` | the mode (`on` or `report`), the scope, `complete`, the attempt's id (one per attempt, never used again), its sign-in or two (each with its token's end, **in milliseconds**: a value in seconds is refused), `joins` (required with two sign-ins), `unread`, `noGoogleHere` | `200` `open` (`marked`, `how`: `first`, `replaced`, `joined`, `anyway`, `known`; in report also `would`) or `refused` (`reason`, `method?`, `root?`, `person?`); `5xx` when the database fails: the API then opens nothing |
+| `/v1/email/wallet-check` | the mode (`on`, `report` or `trial`), the scope, `complete`, the attempt's id (one per attempt, never used again), its sign-in or two (each with its token's end, **in milliseconds**: a value in seconds is refused), `joins` (required with two sign-ins), `unread`, `noGoogleHere` | `200` `open` (`marked`, `how`: `first`, `replaced`, `joined`, `anyway`, `known`; in report also `would`, in a trial `would: "unavailable"` or nothing) or `refused` (`reason`, `method?`, `root?`, `person?`); `5xx` when the database fails: the API then opens nothing |
 | `/v1/email/wallet-result` | the scope, the attempt's id, `has_wallet` or `not_sent` | `204` |
 | `/v1/email/wallet-import` | up to 200 sign-ins of the wallet directory, and a span of time | `200`: which are known from the directory only (from this call or an earlier one), and per scope how many attempts of that span have no known result |
 
+- **A trial** (sent in report only, beside a sign-in that was let in): reads the marks and, where `on` would, NEAR, within
+  the same 1.8 s, and writes nothing. It answers only whether there would have been an answer.
 - **A mark** (`wallet_marks`) is one attempt to open a wallet, written before the login is sent. In one D1 transaction the
   attempt writes its own mark only if the marks of the *other* method at the address are exactly the ones it judged
   (none, for the usual new person), so of two sign-ins at the same moment one always sees the other. Two Google accounts
@@ -5722,6 +5727,7 @@ subject. Every mailbox decision is one atomic call (D198). Every mailbox-level r
 | IP (IPv4 address, IPv6 /64): `start` | 10 per 10 min, 50 per day; dev: 30 per 10 min, 300 per day; sandbox-dev (`tighterLimits`, D793): 10 per 10 min, 30 per day | 429 |
 | IP prefix (IPv4 /24, IPv6 /56, IPv6 /48): `start` | 1000 per day each; sandbox-dev 100 (`tighterLimits`, D793); skipped with a valid ticket or grant | 429 |
 | IP: `google-seen` (D1230) | 30 a minute, every env (`ip:seen:1m`) | 429 |
+| All IPs together: `google-seen` | 600 a minute, every env (`seen:1m`) | the same `202`; Google isn't asked |
 | IP: `verify` / `resend` / `google-match` (its prepared challenges too) / `google-record` / webhook | 30 / 10 / 120 / 120 / 120 per 10 min; dev: `verify` 90, `resend` 30; sandbox-dev `resend` 10 (D793) | 429 |
 | IP: the support pages' presses, `unlock` and `confirm` together (D866) | 10 per 10 min, every env (`ip:link:10m`) | 429 |
 | Token: one support link's presses (D866) | 10 an hour, from any IP (`link:1h`) | 429 |
@@ -5832,7 +5838,8 @@ and true or false, and drops anything else (`test/step-times.test.ts`):
 | `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
 
 `wallet-check` has `marks` (its database transactions), `address` (waiting for a late address) and `identities` (the
-other sign-ins on both providers). `google-seen` answers before its work, so its times (`tokeninfo`, `config`, `app`,
+other sign-ins on both providers). A trial's line says `decision: "trial"`, and `code: "unavailable"` when there would have been no answer: its
+`identities` is how long `on` would have waited for NEAR. `google-seen` answers before its work, so its times (`tokeninfo`, `config`, `app`,
 `userinfo`, `hint`) are on its `google_seen` line.
 
 A step made more than once is summed. A step that failed is timed up to its failure; one still on its way when the

@@ -458,7 +458,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       });
     }
     const quotaAt = Date.now();
-    const quotaRead = settle(timed(ctx, 'quota', appQuota(env, ctx, app)));
+    const quotaRead = settle(timed(ctx, 'quota', appQuota(env, ctx, app, quotaAt)));
     const verdict = attempt ? await timed(ctx, 'walletCheck', attempt.verdict) : null;
     const quota = await quotaRead;
     if (verdict) ctx.walletCheck = verdict.open ? verdict.how : verdict.reason;

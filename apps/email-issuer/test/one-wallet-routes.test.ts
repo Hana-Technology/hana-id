@@ -152,6 +152,24 @@ describe('google-seen', () => {
     expect(await calls()).toBe(0);
   });
 
+  it('while others use all of it up: a sign-in still brings its address itself, but a Google account nobody has seen can’t be added to a wallet until it is over', async () => {
+    const h = await harness();
+    setOneWallet(h, ON);
+    const app = await seedApp(h);
+    const all = h.deps.env.RATE_LIMITER.get(h.deps.env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:google-seen`));
+    for (let i = 0; i < 600; i++) await all.hit(SEEN_LIMITS, h.clock.now);
+    const [signsIn, added] = [account(`in${uid()}@gmail.com`), account(`add${uid()}@gmail.com`)];
+    for (const acc of [signsIn, added]) expect((await seen(h, h.google.accessToken(acc, SHARED_CLIENT))).status).toBe(202);
+    expect([await addresses(signsIn.sub), await addresses(added.sub)]).toEqual([[], []]);
+    expect((await match(h, app, signsIn)).status).toBe(200);
+    expect(await ask(h, app.scope, ['google', signsIn.sub])).toMatchObject({ result: 'open' });
+    const wallet = { provider: 'email', sub: await subOf(h, `wallet${uid()}@corp.example`) } as const;
+    expect(await ask(h, app.scope, ['google', added.sub], { joins: wallet })).toEqual({ v: 1, result: 'refused', reason: 'no_address' });
+    h.clock.now += MIN;
+    expect((await seen(h, h.google.accessToken(added, SHARED_CLIENT))).status).toBe(202);
+    expect(await ask(h, app.scope, ['google', added.sub], { joins: wallet })).toMatchObject({ result: 'open' });
+  });
+
   it('the time stored is when the request came in, however long Google takes', async () => {
     const h = await harness();
     const came = h.clock.now;

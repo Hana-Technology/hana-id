@@ -3339,7 +3339,7 @@ seconds the job runs.
 
 **Reading `would:unavailable` in `report`.** New people `on` would have told "try again" because the check had no certain answer in
 time: the email service gave none, or NEAR couldn't be read, disagreed, or took over 1.8 s. In report they all got in. Report itself never
-waits for NEAR, so this is tried beside each sign-in; `status` always shows the count. It is counted instead of the attempt's other `would:`,
+waits for NEAR, so this is tried beside each sign-in that is sent (one the app's quota refuses counts by its other reason only); `status` always shows the count. It is counted instead of the attempt's other `would:`,
 so the reasons add up to people. Many of them: look at `wallet_check_failed` in the API's log (`trial_…` is the one beside the
 sign-in), and in the email service's `request` lines with `decision` `trial` at `identities`, the time NEAR took.
 

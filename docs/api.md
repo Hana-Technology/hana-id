@@ -663,7 +663,7 @@ user of the app shares. The per-IP window keeps its count. The switch (`one_wall
 | State | A new wallet |
 |---|---|
 | `off` | written to `one_wallet_unchecked`, then relayed; not written: refused |
-| `report` | the email issuer marks it and says what it would have refused (counted `would:<reason>`); no answer: as `off`, and counted `would:unavailable`. Beside the sign-in, which never waits for it, the issuer is asked once more (mode `trial`) whether it would have had an answer in time, NEAR read included; if not, `would:unavailable` is counted instead |
+| `report` | the email issuer marks it and says what it would have refused (counted `would:<reason>`); no answer: as `off`, and counted `would:unavailable`. Once the sign-in is on its way to NEAR, which never waits for it, the issuer is asked once more (mode `trial`; not for one that isn't sent, as the quota refuses it) whether it would have had an answer in time, NEAR read included; if not, `would:unavailable` is counted instead |
 | `closing` | refused, `503 wallet_check_unavailable`; lasts about a minute while `on` copies the list |
 | `on` | relayed only on the issuer's yes |
 
@@ -966,7 +966,7 @@ waits reports no result: the hourly job does once it has started. `not_sent` is 
 | 502 | `near_unavailable` | — | a provider didn't answer, or the two differ: try again |
 | 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` | this address already opens another wallet here by the other method |
 | 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known: try again later |
-| 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more |
+| 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more. Again: try later (`google-seen`'s limit for all IPs together may be used up) |
 | 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?", and after a "No" send the same body with `noGoogleHere: true` |
 | 409 | `link_pending` | — | the address's other sign-in waits to be linked **to another account**. Waiting for this same one it doesn't stand in the way ("The API's private calls") |
 | 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer, or the switch is `closing`: try again |
@@ -5448,8 +5448,8 @@ directory (D269).
 `{accessToken}`, from the auth origin → always `202 {accepted: true}` once the shape (`400 bad_request`) and the limit
 pass: 30 a minute per IP in a window of its own (`ip:seen:1m`, `429`). The sign-in window's head start: Google's answer
 reaches it about a second before the wallet page signs in. The work runs after the answer: `tokeninfo` says whose token
-it is and for which client (not asked at all once every IP together has sent 600 in the minute, `seen:1m`: the head start is then lost, and
-the address comes with the sign-in's own calls); only a shared client in force on chain, or one an app of ours set (`IssuerRpc.isGoogleClient`),
+it is and for which client (not asked at all once every IP together has sent 600 in the minute, `seen:1m`: a sign-in then loses its head start
+only, as google-match brings the address too; adding a Google account whose address isn't known stays `google_address_needed` until the minute is over, D1242); only a shared client in force on chain, or one an app of ours set (`IssuerRpc.isGoogleClient`),
 goes on; then `userinfo`, for the same account. A verified, valid address is stored in `google_addresses` under the time
 the request came in. Anything else writes nothing. No directory row, app or scope is involved, and no answer says which
 it was. One more log line, `google_seen`, with a word (`stored`, `client`, `token`, `account`, `not_shared`,
@@ -5469,7 +5469,7 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
 | `/v1/email/wallet-result` | the scope, the attempt's id, `has_wallet` or `not_sent` | `204` |
 | `/v1/email/wallet-import` | up to 200 sign-ins of the wallet directory, and a span of time | `200`: which are known from the directory only (from this call or an earlier one), and per scope how many attempts of that span have no known result |
 
-- **A trial** (sent in report only, beside a sign-in that was let in): reads the marks and, where `on` would, NEAR, within
+- **A trial** (sent in report only, once a sign-in that was let in is on its way to NEAR): reads the marks and, where `on` would, NEAR, within
   the same 1.8 s, and writes nothing. It answers only whether there would have been an answer.
 - **A mark** (`wallet_marks`) is one attempt to open a wallet, written before the login is sent. In one D1 transaction the
   attempt writes its own mark only if the marks of the *other* method at the address are exactly the ones it judged
@@ -5727,7 +5727,7 @@ subject. Every mailbox decision is one atomic call (D198). Every mailbox-level r
 | IP (IPv4 address, IPv6 /64): `start` | 10 per 10 min, 50 per day; dev: 30 per 10 min, 300 per day; sandbox-dev (`tighterLimits`, D793): 10 per 10 min, 30 per day | 429 |
 | IP prefix (IPv4 /24, IPv6 /56, IPv6 /48): `start` | 1000 per day each; sandbox-dev 100 (`tighterLimits`, D793); skipped with a valid ticket or grant | 429 |
 | IP: `google-seen` (D1230) | 30 a minute, every env (`ip:seen:1m`) | 429 |
-| All IPs together: `google-seen` | 600 a minute, every env (`seen:1m`) | the same `202`; Google isn't asked |
+| All IPs together: `google-seen` | 600 a minute, every env (`seen:1m`) | the same `202`; Google isn't asked (a sign-in goes on, an unknown Google account can't be added to a wallet meanwhile) |
 | IP: `verify` / `resend` / `google-match` (its prepared challenges too) / `google-record` / webhook | 30 / 10 / 120 / 120 / 120 per 10 min; dev: `verify` 90, `resend` 30; sandbox-dev `resend` 10 (D793) | 429 |
 | IP: the support pages' presses, `unlock` and `confirm` together (D866) | 10 per 10 min, every env (`ip:link:10m`) | 429 |
 | Token: one support link's presses (D866) | 10 an hour, from any IP (`link:1h`) | 429 |

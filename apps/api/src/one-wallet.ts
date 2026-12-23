@@ -138,6 +138,8 @@ export class NewWalletAttempt {
   private readonly counts: string[] = [];
   /** Report: what the check would have refused with, once it is known. Nothing but the count waits for it. */
   private would: Promise<RefusalReason | undefined> | undefined;
+  /** Report: tries what `on` would also have waited for. Only for a sign-in that is sent: each may cost many reads of NEAR. */
+  private trial: (() => Promise<RefusalReason | undefined>) | undefined;
   private relayed = false;
   private linkIsWaiting = false;
   private ended = false;
@@ -198,7 +200,8 @@ export class NewWalletAttempt {
     if (answer?.person) this.counts.push('held_people');
     if (mode === 'report') {
       if (answer?.result === 'open') {
-        this.would = this.couldAnswer(complete).then((could) => (could ? answer.would : 'unavailable'));
+        this.would = Promise.resolve(answer.would);
+        this.trial = () => this.couldAnswer(complete).then((could) => (could ? answer.would : 'unavailable'));
         return { open: true, how: 'open' };
       }
       // `on` would have refused this person.
@@ -269,6 +272,7 @@ export class NewWalletAttempt {
    */
   sent(relayed: Promise<PoolRelayResult>, walletOpened: (r: PoolRelayResult) => boolean): void {
     this.relayed = true;
+    if (this.trial) this.would = this.trial();
     const metric = this.ask.adds ? 'link' : 'new';
     relayed.then(
       (r) => {

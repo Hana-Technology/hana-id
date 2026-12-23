@@ -382,6 +382,26 @@ describe('how an attempt ends (what the issuer is told)', () => {
       expect(await owner()).toBe(200);
     });
 
+    it('the place is counted at the very time it is given back for, so another minute’s is never touched', async () => {
+      const s = await setup();
+      const real = env.RATE_LIMITER;
+      const at: Record<'hit' | 'unhit', (number | undefined)[]> = { hit: [], unhit: [] };
+      const RATE_LIMITER = {
+        idFromName: (x: string) => x,
+        get: (x: string) => {
+          const stub = real.get(real.idFromName(x));
+          const noted = x.endsWith(`app:${s.app.id}`);
+          return {
+            hit: (...a: Parameters<typeof stub.hit>) => (noted && at.hit.push(a[1]), stub.hit(...a)),
+            unhit: (...a: Parameters<typeof stub.unhit>) => (noted && at.unhit.push(a[1]), stub.unhit(...a)),
+          };
+        },
+      } as unknown as typeof env.RATE_LIMITER;
+      expect(await answered(await login(s, await googleBody(s, {}, `g${uid()}`), { bindings: { RATE_LIMITER } }))).toEqual([409, 'google_address_needed']);
+      expect(at.unhit).toEqual([expect.any(Number)]);
+      expect(at.hit).toEqual(at.unhit);
+    });
+
     it('refusals still count for the IP address that sends them', async () => {
       const { s } = await small(100, 3);
       const body = await googleBody(s, {}, `g${uid()}`);
@@ -604,6 +624,20 @@ describe('off, report and closing', () => {
     await Promise.all(waits);
     expect(performance.now() - started).toBeGreaterThan(1900);
     expect(await counted(s.app.id)).toEqual({ new: 1, 'would:unavailable': 1 });
+  });
+
+  it('report: a sign-in that isn’t sent, as the app’s quota refuses it, is tried by nobody', async () => {
+    const plan = `p${uid()}`;
+    await seedPlan(plan, 1, 1000, 1000);
+    const s = await setup('google,email', plan);
+    await setSwitch('report');
+    expect((await login(s, await googleBody(s))).status).toBe(200);
+    s.issuer.onCheck = (body) => (s.issuer.write(body), { v: 1, result: 'open', marked: true, how: 'first', would: 'has_wallet' });
+    const body = await googleBody(s);
+    for (let i = 0; i < 5; i++) expect((await login(s, body)).status).toBe(429);
+    expect([s.issuer.checks.length, s.issuer.trials.length]).toEqual([6, 1]);
+    // What the marks alone said is still counted.
+    expect(await counted(s.app.id)).toEqual({ new: 1, 'would:has_wallet': 5 });
   });
 
   it('only report tries: not off, not on', async () => {

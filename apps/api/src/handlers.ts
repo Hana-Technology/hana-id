@@ -354,11 +354,12 @@ export async function appGate(request: Request, env: Env, ctx: Ctx, kind: 'relay
  * The app's relay quota (plan `per_minute` and `per_day`, one RateLimiter object per app): asked right before a
  * relay, once the request passed every off-chain check (token, nonce, session signature, scope, session precheck), so
  * only requests that would plausibly succeed count. Null when it accepts; a refusal is 429 with Retry-After, a
- * limiter that fails refuses (503), never lets through.
+ * limiter that fails refuses (503), never lets through. `at`: the caller's time, the same one it would give the place
+ * back with (`unhitAppQuota`), so that only the minute and day this was counted in can be given back.
  */
-export async function appQuota(env: Env, ctx: Ctx, app: App): Promise<Response | null> {
+export async function appQuota(env: Env, ctx: Ctx, app: App, at: number = Date.now()): Promise<Response | null> {
   try {
-    const appHit = await limiter(env, `app:${app.id}`).hit(appQuotaWindows(app));
+    const appHit = await limiter(env, `app:${app.id}`).hit(appQuotaWindows(app), at);
     if (!appHit.ok) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (app per ${appHit.limit})`, { 'retry-after': String(appHit.retryAfterS) });
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
@@ -372,7 +373,7 @@ const appQuotaWindows = (app: App): Limit[] => [
 ];
 
 /**
- * Gives back the place an accepted `appQuota` took (`at`: a time before it), for a request that was refused after all
+ * Gives back the place an accepted `appQuota` took (`at`: the time given to it), for a request that was refused after all
  * and relayed nothing: one token, sent again and again, must not use up what every user of the app shares. The per-IP
  * window (`appGate`) keeps its count.
  */

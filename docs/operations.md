@@ -13064,6 +13064,43 @@ immediate but slows every key change to `governance_delay_ms` unless another wat
 change proposed while no watchdog may confirm yet (none, or only ones added less than `governance_delay_ms` ago)
 waits `governance_delay_ms`: after adding the first watchdog, rotations go slow until its `confirm_from_ms`.
 
+### The outside service check
+
+`.github/workflows/service-check.yml` runs `scripts/service-check.ts` for sandbox-dev **every hour at :43** on GitHub's
+machines, so it works while every laptop is off (D1239). It only reads. It checks that these answer:
+
+- the API's `/v1/health`, the identity token's and the email issuer's published keys;
+- the sign-in, email sign-in and approval pages, and Passport Home;
+- each partner app in its list, from each of the app's web addresses, with a sign-in method on, and its wallet frame;
+- the extra pages in its list (the hosted demos);
+- the relayer and the NEAR relay account: 5 NEAR or more;
+- the four SDK packages on npm: a latest version, not deprecated.
+
+Each check gets three tries, 10 seconds apart. **A problem fails the run, and GitHub emails the user who last changed the
+workflow's schedule**, once per failed run, so every hour until it is fixed. GitHub runs schedules only from the default
+branch (`develop`), can start them late or skip one when it is busy, and turns them off after 60 days without activity in
+the repository.
+
+**What it doesn't see:** whether a sign-in email arrives, a whole sign-in, a swap, or Sodax's own service. The live smoke
+covers the first two when a person runs it.
+
+- **Its list** is the repository secret `SERVICE_CHECK_TARGETS`, JSON:
+  `{"apps":[{"key":"pk_…","origins":["https://…"]}],"pages":["https://…"]}`. Nothing in it is a credential (a publishable
+  key is public), but the repository and its logs are public, so the script prints only places in the list ("app 1,
+  address 2"). Change it with `gh secret set SERVICE_CHECK_TARGETS < <file>`; a missing or malformed value fails the run.
+- **Run it now:** `gh workflow run service-check.yml`. From a laptop, with `SERVICE_CHECK_TARGETS` set:
+  `corepack pnpm --filter @hana-id/scripts run service-check sandbox-dev`.
+- **Pause it** (for example during planned downtime): `gh workflow disable service-check.yml`, then `enable`.
+
+**When it emails:** open the run and read the `PROBLEM` lines.
+
+| Line | Look at |
+|---|---|
+| `API`, `… keys`, or a page: `HTTP 5xx` or no answer | Cloudflare's status page, then the last deploy (`corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev`) |
+| `app N, address M: HTTP 403` | The address or the app was removed or suspended: `app:list` |
+| `balance of …` | Send testnet NEAR to that account |
+| `… on npm` only | npm's status page; nothing of ours changed |
+
 ## Email issuer (`apps/email-issuer`)
 
 The email login's issuer (`docs/api.md` "Email issuer", `apps/email-issuer/README.md`, D195–D199): its own Worker,

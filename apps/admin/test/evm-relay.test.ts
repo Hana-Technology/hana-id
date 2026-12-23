@@ -116,7 +116,7 @@ describe('the words of each state', () => {
     const all = [haltExplained({ reason: 'relayer_cannot_send', slot: 3, code: 'nonce_too_low' }, none), haltExplained({ reason: 'relayer_cannot_send', slot: 3, code: 'insufficient_funds', leakSeen: true }, none)];
     expect(all[0]!.steps).toContain('After that, the engineer checks the relayer wallet’s recent transactions for any nobody at Journear sent.');
     for (const e of all) for (const step of e.steps) expect(step).not.toMatch(/explorer/iu);
-    // With an explorer, as before.
+    // With an explorer, the step names it.
     const base = explainChain(view({ balance: { ok: true, wei: '1000' } }, halt('relayer_cannot_send', 0, 'insufficient_funds')), NOW);
     expect(base.explained!.steps[0]).toMatch(/^Open the relayer wallet on Basescan/u);
   });
@@ -413,7 +413,7 @@ describe('the waiting transactions and the tools offered', () => {
     const r = recordPlain(record(9, { deadlineAt: NOW - 60_000 }), 84532, true, 'recorded', NOW, 'nonce_consumed_elsewhere', 9);
     expect(r).toMatchObject({ state: 'used_elsewhere', stateText: 'Used by a transaction Journear didn’t send: it won’t go through', canCancel: false, canClose: true });
     expect(r.noCancelBecause).toBe('No Cancel: the network shows this slot already used. Close it instead (under Advanced), once the engineer says so.');
-    // Another slot of the same pause, or the same slot in another pause, reads as before.
+    // Another slot of the same pause, or the same slot in another pause, isn't said to be used by someone else.
     expect(recordPlain(record(10, { deadlineAt: NOW + 60_000 }), 84532, true, 'recorded', NOW, 'nonce_consumed_elsewhere', 9)).toMatchObject({ state: 'sent', stateText: 'Sent, waiting to go through' });
     expect(recordPlain(record(9), 84532, true, 'recorded', NOW, 'nonce_gap', 9)).toMatchObject({ state: 'sent', canCancel: true });
   });

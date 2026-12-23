@@ -354,7 +354,7 @@ describe('how an attempt ends (what the issuer is told)', () => {
       expect([await owner(), await owner(), await owner(), await owner()]).toEqual([200, 200, 200, 429]);
     });
 
-    it('many at once: the same token holds one place at most, and all places are free again afterwards', async () => {
+    it('many at once: the same token holds one place at most, and all places are free again afterwards', { retry: 0 }, async () => {
       const { s, owner } = await small(2);
       const one = await googleBody(s, {}, `g${uid()}`);
       const same = await Promise.all(Array.from({ length: 8 }, async () => answered(await login(s, one))));

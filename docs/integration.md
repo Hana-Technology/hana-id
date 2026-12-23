@@ -660,8 +660,12 @@ button.addEventListener('click', async () => {
   - `await hana.walletReady()` gives the wallet's addresses once there is a wallet. Signed in: at once. While a
     sign-in runs: when it finishes, or it rejects with that sign-in's error. Signed out with no sign-in running: it
     rejects with `4100`. It never opens a window and never starts a sign-in.
-  - **Usable while it loads** (what the demo app does). When `walletLoading` turns `true`, show your app as signed
-    in and let people use it. An action that needs the wallet opens Journear's window in the click and waits.
+  - <a id="usable-while-it-loads"></a>**Usable while it loads: the recommended default** (what our sample and demo
+    apps do). When `walletLoading` turns `true`, say "You’re signed in" and let people use your app. The user has done
+    their part, so don't show "Loading your wallet", a list of steps or a Cancel button. A sign-out button works from
+    here on. Where the wallet's own content goes, show the [early addresses](#addresses-before-sign-in-finishes-opt-in) if your app gets
+    them, else a grey placeholder. If the sign-in still fails, go back to your sign-in button and show the error. An
+    action that needs the wallet opens Journear's window in the click and waits.
     If your page then announces "signed in" itself, pass `announce: false` so screen readers hear one status:
 
     ```ts
@@ -891,7 +895,8 @@ them yet. Almost always it does; if it doesn't, you are told to drop them.
 
 - **Do not show an unconfirmed address as a deposit address**, and never ask anyone to send funds to it.
 - **Do not let users copy it**: no copy button, no selectable text, no QR code, no link to a block explorer.
-- Show only its shortened `display` (`0x3623…fE72`), with a "still loading" mark.
+- Show only its shortened `display` (`0x3623…fE72`), with a mark that it is still loading: a small spinner is
+  enough, no words needed.
 - Use the full address (`readOnlyAddress`) only to read: balances, token lists, history.
 - Never sign with it, put it in a transaction, or keep it after the sign-in ends.
 - At `confirmed`, switch to the addresses `login()` and `accountsChanged` give (they are the same, now confirmed). At

@@ -56,6 +56,9 @@ export const GUARD_HINT_TEXT = Object.freeze({
   dwell: (name: string) => `Enter works on ${name} after a moment.`,
 });
 
+/** Every sentence the line may say about the buttons named: the space it keeps is the tallest of them. */
+export const guardHintTexts = (names: readonly string[]): string[] => [GUARD_HINT_TEXT.wait, GUARD_HINT_TEXT.away(names), GUARD_HINT_TEXT.mouse(names), GUARD_HINT_TEXT.touch(names), GUARD_HINT_TEXT.keyboard(names), ...names.map((n) => GUARD_HINT_TEXT.dwell(n))];
+
 /** A blur shorter than this changes nothing on screen (a quick focus change doesn't flicker the line). */
 export const AWAY_MS = 400;
 /** How long the line says that Enter works after a moment (or until focus leaves the button). */
@@ -278,7 +281,7 @@ export class GuardHint {
     if (this.waitTimer !== null) this.clearTimer(this.waitTimer);
     this.waitTimer = null;
     const names = this.names();
-    this.reserved.sizes([GUARD_HINT_TEXT.wait, GUARD_HINT_TEXT.away(names), GUARD_HINT_TEXT.mouse(names), GUARD_HINT_TEXT.touch(names), GUARD_HINT_TEXT.keyboard(names), ...names.map((n) => GUARD_HINT_TEXT.dwell(n))]);
+    this.reserved.sizes(guardHintTexts(names));
     const next = this.text();
     if (next === GUARD_HINT_TEXT.wait) {
       this.waitTimer = this.setTimer(

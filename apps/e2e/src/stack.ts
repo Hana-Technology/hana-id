@@ -371,6 +371,19 @@ export const REVIEWED_PROGRAMS_ENV_NAME = 'local-e2e-reviewed-programs';
 export const REVIEWED_PROGRAMS_UPSTREAM = `http://127.0.0.1:${PORTS.reviewedProgramsAuth}`;
 export const REVIEWED_PROGRAMS_ENV: HanaEnv = Object.freeze({ ...REJECT_FIRST_ENV, name: REVIEWED_PROGRAMS_ENV_NAME, reviewedPrograms: true as const });
 
+// ---- The approval window's layout while the wallet loads, switched on (D1245) ----
+//
+// Off in E2E_ENV and in every manifest. EARLY_LAYOUT_ENV is E2E_ENV with `earlyLayout` on and nothing else changed. Both
+// the vault (who is asking, and what a Cancel does to the next request) and the auth pages (the layout) read it, so both
+// are built and served as if at VAULT_ORIGIN and AUTH_ORIGIN; a spec routes the two there in its own browser context
+// (src/browser-routes.ts `routeEarlyLayout`), so the partner page's SDK and the API run unchanged.
+
+export const EARLY_LAYOUT_ENV_NAME = 'local-e2e-early-layout';
+/** Where the early-layout env's vault and auth pages are served (a spec's route sends those origins' requests here). */
+export const EARLY_LAYOUT_VAULT_UPSTREAM = `http://127.0.0.1:${PORTS.earlyLayoutVault}`;
+export const EARLY_LAYOUT_AUTH_UPSTREAM = `http://127.0.0.1:${PORTS.earlyLayoutAuth}`;
+export const EARLY_LAYOUT_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: EARLY_LAYOUT_ENV_NAME, earlyLayout: true as const });
+
 // ---- Solana and Sui mainnet sends in the staff mainnet demo, switched on (this test env only) ----
 //
 // No manifest has `solana.mainnet.demoSends` or `sui.mainnet.demoSends`, and E2E_ENV has no Solana or Sui at all, so

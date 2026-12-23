@@ -32,11 +32,18 @@
 //   hana:auto-approve-stop → "Stop auto-approving"
 //   hana:email-revoke      → "Stop sharing" on the account line (D411, D442), answered hana:email-revoked
 //   hana:approve-waiting → a window told to wait for a loading sign-in shows the wait (quiet sign-in, D1009)
+//   hana:approve-cancel  → Cancel pressed in a waiting window's layout (only with the build's earlyLayout on)
 //
 // Quiet sign-in (D1009): a partner-opened window that says hello while a sign-in is loading the wallet, with nothing
 // to show, is adopted and told to wait (hana:approve-wait `loading`, then `slow`, then `done`). The message carries
 // nothing of a request, and no request can be queued before the session exists (the vault refuses to sign without
 // one), so the window waits on words alone. A sign-in that fails closes it (hana:approve-close).
+// The early layout (the build's `earlyLayout`; off: nothing of this runs): the waiting window is also told who is asking
+// (hana:approve-app), so it shows its normal layout with a Cancel. An app that called prepareApproval() can't hear that
+// its window was cancelled and goes on to ask. So once the window was cancelled, or closed before it was sent a
+// request, the next request that needs the user and comes without a new click is refused, once (`rejected`), until
+// AFTER_CANCEL_MS after the wallet is ready. A new click (a window's hello, a flagged request) ends that at once; a
+// request approved automatically never gets here.
 // Reject, a popup closed while a request is on show, or a request older than 5 min ends it unapproved (4001), each
 // with its own outcome, the 4001's `data.reason` (D1156): `rejected` (Reject pressed), `window_closed` (the window seen
 // closed with the request on show) and `timed_out` (its 5 min reached). The first of them the vault sees settles the
@@ -119,6 +126,11 @@ export const POPUP_WAIT_MS = 3_000;
  */
 export const LATE_CLOSE_MS = 8_000;
 const CLOSED_POLL_MS = 500;
+/**
+ * The early layout: after a waiting window was cancelled, a request that follows by itself is refused (once) until this
+ * long after the wallet is ready. The window's own adopt timeout is the same length.
+ */
+export const AFTER_CANCEL_MS = 8_000;
 /** No partner labels for a window (D896). */
 const NO_LABELS: WindowLabelSet = Object.freeze({ texts: Object.freeze([]) as readonly string[] });
 /** The launcher's label for a waiting approval (D765's names; a literal, so the vault bundle imports nothing of the brand's). */
@@ -313,6 +325,8 @@ export interface ApprovalDeps {
    * `slow` while a sign-in in this vault is loading the wallet (the window then waits for it), else null (as before).
    */
   signinWait?: () => 'loading' | 'slow' | null;
+  /** The build's `earlyLayout`: a waiting window shows its normal layout. Absent or false: as before it. */
+  earlyLayout?: boolean;
   /** The waiting window said it took the wait and shows it (hana:approve-waiting). */
   onWaiting?(): void;
   /**
@@ -334,7 +348,7 @@ export class Approvals {
   /** The popup is partner-opened and has not been sent anything yet. */
   private fresh = false;
   /** Flagged requests in flight; `waiting` while their popup hasn't said hello and POPUP_WAIT_MS hasn't passed. */
-  private readonly claims = new Set<{ waiting: boolean; timer: unknown }>();
+  private readonly claims = new Set<{ waiting: boolean; timer: unknown; cancelled?: true }>();
   /** Until when a partner-opened popup arriving with nothing to show is closed at once (LATE_CLOSE_MS). */
   private lateCloseUntil = 0;
   private windowOpen = false;
@@ -349,6 +363,12 @@ export class Approvals {
    * the window going.
    */
   private waiting = false;
+  /** The early layout: the popup in use waited for a sign-in and has been sent no request yet. Always false with it off. */
+  private unfilled = false;
+  /** The early layout: when the wallet the last waiting window was opened for was ready (null: still loading). */
+  private readyAt: number | null = null;
+  /** The early layout: a waiting window was cancelled; the request that follows by itself is refused, until then. */
+  private cancelled: { until: number | null } | null = null;
   /** D1054: the popup in use was told this vault answers every result (hana:approve-confirms). */
   private confirmsTold = false;
   /** The window whose hana:approve-takes came last, until its hello (messages from one window arrive in order). */
@@ -403,7 +423,11 @@ export class Approvals {
    * popup's hello (or POPUP_WAIT_MS) the launcher stays hidden. Release the claim when the request ends.
    */
   claim(): PopupClaim {
-    const c = { waiting: true, timer: null as unknown };
+    // A flagged request is a new click: what an earlier Cancel would have refused is asked again. A cancelled window whose
+    // closing wasn't seen yet is no longer this click's.
+    this.cancelled = null;
+    if (this.unfilled && !this.popupUsable()) this.unfilled = false;
+    const c: { waiting: boolean; timer: unknown; cancelled?: true } = { waiting: true, timer: null };
     c.timer = this.d.timers.setTimeout(() => {
       c.waiting = false;
       this.syncLauncher();
@@ -416,17 +440,18 @@ export class Approvals {
         released = true;
         this.d.timers.clearTimeout(c.timer);
         this.claims.delete(c);
-        this.claimEnded();
+        this.claimEnded(c.cancelled === true);
       },
     };
   }
 
   /** A flagged request ended: a partner-opened popup that nothing used is told to close (now, or when it arrives). */
-  private claimEnded(): void {
+  private claimEnded(cancelled = false): void {
     if (this.claims.size === 0 && this.queue.length === 0 && !this.current) {
       // A window waiting for a sign-in (D1009) is not this request's to close: the sign-in's end decides.
       if (this.popup && this.fresh && !this.waiting) this.dropPopup(true);
-      else if (!this.popup) this.lateCloseUntil = this.d.now() + LATE_CLOSE_MS;
+      // Its window came and was cancelled (the early layout): no late one to close, only a new click's.
+      else if (!this.popup && !cancelled) this.lateCloseUntil = this.d.now() + LATE_CLOSE_MS;
     }
     this.syncLauncher();
   }
@@ -437,6 +462,12 @@ export class Approvals {
    * it closes itself after its adopt timeout). `failed`: the window closes. Nothing happens when no window waits.
    */
   signinChanged(to: 'slow' | 'done' | 'failed'): void {
+    if (this.d.earlyLayout && to === 'done') {
+      this.readyAt = this.d.now();
+      if (this.cancelled) this.cancelled.until = this.readyAt + AFTER_CANCEL_MS;
+    }
+    if (to === 'failed') this.cancelled = null;
+    else this.noticeClosed();
     if (!this.waiting) return;
     if (to === 'failed' || !this.popup || !this.popupUsable()) {
       this.dropPopup(true);
@@ -466,12 +497,46 @@ export class Approvals {
     this.current = null;
     this.queue.length = 0;
     this.labelWait = null;
+    this.cancelled = null;
     for (const item of items) this.finish(item, outcome);
     this.dropPopup(true);
     this.syncLauncher();
   }
 
+  /**
+   * The early layout: the waiting window was cancelled, or closed before it was sent a request. Requests already here
+   * for it (sent while the Cancel was on its way, or waiting for a read) end `rejected`; with none, the next one that
+   * comes by itself will (refusedByCancel).
+   */
+  private windowCancelled(): void {
+    const items = [...(this.current ? [this.current] : []), ...this.queue];
+    this.unfilled = false;
+    for (const c of this.claims) c.cancelled = true;
+    if (items.length === 0) {
+      this.cancelled = { until: this.readyAt === null ? null : this.readyAt + AFTER_CANCEL_MS };
+      return;
+    }
+    this.current = null;
+    this.queue.length = 0;
+    this.labelWait = null;
+    for (const item of items) this.finish(item, 'rejected');
+  }
+
+  /** The early layout: a waiting window closed a moment ago, before the 0.5 s poll saw it, is taken as closed now. */
+  private noticeClosed(): void {
+    if (this.unfilled && this.popup && !this.popupUsable()) this.popupGone(true);
+  }
+
+  /** The early layout: whether a request arriving now is the one refused after a Cancel (once). */
+  private refusedByCancel(): boolean {
+    this.noticeClosed();
+    const c = this.cancelled;
+    this.cancelled = null;
+    return c !== null && (c.until === null || this.d.now() < c.until);
+  }
+
   private enqueue(make: (base: BaseItem) => Item): Promise<ApprovalOutcome> {
+    if (this.refusedByCancel()) return Promise.resolve('rejected');
     if (this.pending >= MAX_PENDING_APPROVALS) {
       return Promise.reject(new VaultError(ErrorCode.unauthorized, 'Too many requests are waiting for approval', { reason: 'too_many_pending' }));
     }
@@ -635,6 +700,7 @@ export class Approvals {
       this.finish(shown, this.goneOutcome(shown));
     }
     if (this.popup) this.dropPopup(true); // A stale, idle window.
+    this.cancelled = null; // A new click opened this one.
     for (const c of this.claims) c.waiting = false;
     // Quiet sign-in (D1009): nothing to show it, and a sign-in is loading the wallet: it waits for that sign-in.
     const wait = this.queue.length === 0 && this.claims.size === 0 && !this.current ? (this.d.signinWait?.() ?? null) : null;
@@ -656,6 +722,9 @@ export class Approvals {
     this.startClosedPoll();
     if (wait !== null) {
       this.waiting = true;
+      this.unfilled = this.d.earlyLayout === true;
+      this.readyAt = null;
+      this.tellApp(popup);
       tellWait(popup, this.d.authOrigin, wait);
     }
     this.pump();
@@ -667,7 +736,7 @@ export class Approvals {
       this.closedPoll = null;
       if (!this.popup) return;
       if (isClosed(this.popup)) {
-        this.popupGone();
+        this.popupGone(true);
         return;
       }
       this.closedPoll = this.d.timers.setTimeout(tick, CLOSED_POLL_MS);
@@ -681,6 +750,7 @@ export class Approvals {
     this.connected = false;
     this.fresh = false;
     this.waiting = false;
+    this.unfilled = false;
     this.confirmsTold = false;
     this.takes = 0;
     this.takesFrom = null;
@@ -702,9 +772,11 @@ export class Approvals {
 
   /**
    * The popup closed (or said bye): the request on show ends `window_closed`, or `timed_out` when its 5 min had
-   * already passed (a late timer, as for a late answer); the rest wait for the launcher.
+   * already passed (a late timer, as for a late answer); the rest wait for the launcher. `closed`: seen closed, so by the
+   * person (its own idle close says bye first): before it was sent a request, that is a Cancel (the early layout).
    */
-  private popupGone(): void {
+  private popupGone(closed = false): void {
+    if (closed && this.unfilled) this.windowCancelled();
     this.dropPopup(false);
     const shown = this.current;
     this.current = null;
@@ -735,6 +807,7 @@ export class Approvals {
     this.queue.shift();
     this.current = item;
     this.fresh = false;
+    this.unfilled = false;
     // A popup reused for a long batch could count past the protocol's bound: clamp (the popup shows "1000 of 1000").
     const queued = Math.min(QUEUED_MAX, this.batchDone + 1 + this.queue.length);
     const position = Math.min(this.batchDone + 1, queued);
@@ -880,9 +953,32 @@ export class Approvals {
     };
   }
 
+  /** The early layout: tells a waiting window who is asking (hana:approve-app), as a request's header says it. */
+  private tellApp(w: WindowRef): void {
+    if (!this.d.earlyLayout) return;
+    const logoUrl = this.d.logoUrl?.() ?? null;
+    try {
+      w.postMessage(
+        {
+          v: 1,
+          t: 'hana:approve-app',
+          appName: this.d.appName,
+          parentOrigin: this.d.parentOrigin,
+          ...(this.d.testApp ? { testApp: true } : {}),
+          ...(this.d.testApp && this.d.mainnetDemo?.() ? { mainnetDemo: true } : {}),
+          ...(logoUrl ? { logoUrl } : {}),
+          ...(this.d.frame ? { frame: this.d.frame } : {}),
+        },
+        this.d.authOrigin,
+      );
+    } catch {
+      // Closed or navigated away.
+    }
+  }
+
   /** Handles a window message meant for the approval popup protocol; true if it was one (accepted or not). */
   handleMessage(e: WindowMessageEvent): boolean {
-    const m = parseWindowMessage(e.data, ['hana:approve-takes', 'hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:approve-waiting', 'hana:auto-approve-stop', 'hana:email-revoke']);
+    const m = parseWindowMessage(e.data, ['hana:approve-takes', 'hana:approve-hello', 'hana:approve-result', 'hana:consent-result', 'hana:approve-bye', 'hana:approve-waiting', 'hana:auto-approve-stop', 'hana:email-revoke', ...(this.d.earlyLayout ? (['hana:approve-cancel'] as const) : [])]);
     if (!m) return false;
     if (e.origin !== this.d.authOrigin) return true;
     // Only noted: it counts for the hello that follows it from the same window, and nothing else.
@@ -917,13 +1013,20 @@ export class Approvals {
           // A reloaded waiting window lost its words: told again, or let go if the sign-in is no longer loading.
           const wait = this.d.signinWait?.() ?? null;
           if (wait === null) this.waiting = false;
-          else tellWait(this.popup, this.d.authOrigin, wait);
+          else {
+            this.tellApp(this.popup);
+            tellWait(this.popup, this.d.authOrigin, wait);
+          }
         }
         this.pump();
         break;
       case 'hana:approve-waiting':
         // Only from the window that was told to wait, and only while it waits.
         if (this.waiting) this.d.onWaiting?.();
+        break;
+      case 'hana:approve-cancel':
+        // Its bye follows: the window goes there.
+        this.windowCancelled();
         break;
       case 'hana:approve-result':
       case 'hana:consent-result': {

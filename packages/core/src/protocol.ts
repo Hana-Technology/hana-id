@@ -1646,6 +1646,28 @@ export interface WindowMessageMap {
   'hana:approve-wait': { state: ApproveWaitState };
   /** Approval popup → vault: it took hana:approve-wait `loading` and is showing the wait. */
   'hana:approve-waiting': Record<string, never>;
+  /**
+   * Vault → approval popup, only in a build with the early layout on: who is asking, sent just before
+   * hana:approve-wait so the waiting window's header can show it. The same facts as the request's own header, and
+   * nothing of a request. A page that predates it (or has the switch off) drops it and shows the wait's words alone.
+   */
+  'hana:approve-app': {
+    appName: string;
+    parentOrigin: string;
+    /** A pk_test_ app. */
+    testApp?: true;
+    /** That test app has the mainnet demo on (only with `testApp`). */
+    mainnetDemo?: true;
+    logoUrl?: string;
+    /** Where the page asking sits (FrameSite), only when it is framed. */
+    frame?: FrameSite;
+  };
+  /**
+   * Approval popup → vault: Cancel was pressed in a window still waiting for its request, just before
+   * hana:approve-bye. It answers no request the window was sent (it showed none). A vault that predates it drops it and
+   * takes the bye as before.
+   */
+  'hana:approve-cancel': Record<string, never>;
   'hana:export-hello': Record<string, never>;
   'hana:export-context': {
     pk: string;
@@ -1955,6 +1977,15 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
   'hana:approve-answered': (m) => exactKeys(m, ['v', 't', 'id', 'outcome']) && isRequestId(m.id) && (m.outcome === 'approved' || m.outcome === 'rejected' || m.outcome === 'not_recorded'),
   'hana:approve-wait': (m) => exactKeys(m, ['v', 't', 'state']) && (APPROVE_WAIT_STATES as readonly unknown[]).includes(m.state),
   'hana:approve-waiting': (m) => exactKeys(m, ['v', 't']),
+  'hana:approve-app': (m) =>
+    exactKeys(m, ['v', 't', 'appName', 'parentOrigin'], ['testApp', 'mainnetDemo', 'logoUrl', 'frame']) &&
+    isAppName(m.appName) &&
+    isOrigin(m.parentOrigin) &&
+    (m.testApp === undefined || m.testApp === true) &&
+    (m.mainnetDemo === undefined || (m.mainnetDemo === true && m.testApp === true)) &&
+    (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
+    (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)),
+  'hana:approve-cancel': (m) => exactKeys(m, ['v', 't']),
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),
   'hana:export-context': (m) =>

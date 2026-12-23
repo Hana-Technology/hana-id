@@ -113,6 +113,13 @@ export interface HanaEnv {
    */
   readonly reviewedPrograms?: true;
   /**
+   * The approval window's layout while the wallet loads (the env manifest's `approvalWindow.earlyLayout`): a window
+   * opened during a sign-in shows who is asking, grey bars, Cancel and Approve with a spinner, and fills in when its
+   * request arrives; after Cancel, or once that window is closed, the vault refuses the request that follows by itself,
+   * once. A build constant, of the vault and the window: no page or partner can change it. Absent: both are as before.
+   */
+  readonly earlyLayout?: true;
+  /**
    * Solana (the env manifest's `solana` block): the switch for the Solana row and the devnet providers the vault asks
    * about a transaction's recent blockhash before any popup (`rpc`, then `rpcFallback` when set; every one must
    * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives

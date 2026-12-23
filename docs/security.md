@@ -7648,6 +7648,20 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   with that session's own account and signed only by it (`approval-wait.test.ts`). No request is ever drawn for a
   wallet other than the one that will sign it: the vault builds each request from the session that signs, and a
   session that a newer sign-in replaces ends with every request of its own cancelled (`endSession`).
+- **The window's layout while the wallet loads (D1245; built, switched off in every env).** With the manifest's
+  `approvalWindow.earlyLayout` on, the waiting window looks like an approval window before there is a request, so these
+  hold (`packages/web/test/auth/approve-early-layout.test.ts`, `test/vault/approval-early-layout.test.ts`):
+  - Nothing in it is a request's: who is asking comes from the vault (`hana:approve-app`, the same values the request's
+    header gets, taken only from the authenticated vault and never over a request), and the rest is grey. No address, not
+    even an unconfirmed one.
+  - Its Approve is a picture with nothing behind it. The real one appears with the request and its guard starts then:
+    time, moves and presses on the layout never arm it.
+  - The primed click: Reject takes Cancel's place and means the same; a press that began before the content came, or
+    within 500 ms after, does nothing on anything else that is new.
+  - What is decoded, shown, hashed and signed is unchanged: the request goes through the same message, drawing code and
+    digest check.
+  - `hana:approve-cancel` can only refuse: the vault takes it from the window in use, from the auth origin, and ends or
+    refuses requests with it. The refusal after it is one request, and ends 8 s after the wallet is ready.
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account

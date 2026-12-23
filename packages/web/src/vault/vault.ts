@@ -1363,6 +1363,7 @@ export class Vault {
         refresh: () => this.refreshOtherApps(),
       },
       signinWait: () => this.signinWaitFor(),
+      earlyLayout: this.env.earlyLayout === true,
       onWaiting: () => {
         if (this.sdkTakesWait) this.emit('approvalWaiting', null);
       },

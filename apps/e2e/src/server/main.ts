@@ -31,6 +31,8 @@
 //                                          and with "Reject" first too; D1058), served the same way
 //   http://127.0.0.1:4456, :4457, :4458    the Solana and Sui mainnet demo env's vault, auth pages and API (SOLSUI_ENV,
 //                                          src/stack.ts), served as if at the e2e vault, auth and API origins
+//   http://127.0.0.1:4422, :4423           the early-layout env's vault and auth pages (EARLY_LAYOUT_ENV, D1245), served
+//                                          as if at the e2e vault and auth origins
 //   http://127.0.0.1:4459                  the preview env's auth pages served as if at the e2e auth origin (the live
 //                                          smoke runner's test routes that origin here)
 //   http://127.0.0.1:4421, :4431, :4441    live mode's vault, auth and API hosts (LIVE_ENV, src/stack.ts): the same
@@ -45,7 +47,7 @@ import '../port-env.ts'; // first: this checkout's port base, before stack.ts re
 import './stack-clock-install.ts'; // then the stack's clock (stack-clock.ts), before any other module reads the time
 import { buildAll } from '../build.ts';
 import { stackFingerprint } from '../fingerprint.ts';
-import { ADMIN_LANES, CONSOLE_LANES, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, PREVIEW_SONIC_AUTH_ORIGIN, PREVIEW_SONIC_ENV_NAME, PREVIEW_SONIC_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, SOLSUI_ENV_NAME, SOLSUI_PREVIEW_ORIGINS, SOLSUI_VAULT_ORIGINS } from '../stack.ts';
+import { ADMIN_LANES, CONSOLE_LANES, EARLY_LAYOUT_ENV_NAME, EMAIL_ISS, LIVE_API_URL, LIVE_AUTH_ORIGIN, LIVE_ENV_NAME, LIVE_NEAR_RPC, LIVE_VAULT_ORIGIN, PASSKEY_AUTH_ORIGIN, PASSKEY_ENV_NAME, PORTS, PREVIEW_AUTH_ORIGIN, PREVIEW_ENV_NAME, PREVIEW_ORIGINS, PREVIEW_SONIC_AUTH_ORIGIN, PREVIEW_SONIC_ENV_NAME, PREVIEW_SONIC_ORIGINS, QUEUE_LINE_ENV_NAME, REJECT_FIRST_ENV_NAME, REVIEWED_PROGRAMS_ENV_NAME, SECOND_REQUEST_ENV_NAME, SIGNIN_FIRST_ENV_NAME, SIMPLER_CONSENT_ENV_NAME, SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, SOLSUI_ENV_NAME, SOLSUI_PREVIEW_ORIGINS, SOLSUI_VAULT_ORIGINS } from '../stack.ts';
 import { MockApi } from './api.ts';
 import { GoogleBackend } from './google-backend.ts';
 import { installClockPropagation } from './stack-clock.ts';
@@ -123,6 +125,11 @@ export async function startStack(fingerprint: string): Promise<void> {
   await serve(PORTS.solsuiVault, loopback, servedAt(E2E_PAGES.vaultOrigin, vaultHost(modules, d1, solsui)));
   await serve(PORTS.solsuiAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, solsui)));
   await serve(PORTS.solsuiApi, loopback, servedAt(E2E_PAGES.apiUrl, (req) => solsuiApi.handle(req)));
+  // The approval window's layout while the wallet loads (D1245): both hosts over the switch-on builds, as if at their own
+  // origins.
+  const earlyLayout: PagesEnv = { ...E2E_PAGES, envName: EARLY_LAYOUT_ENV_NAME };
+  await serve(PORTS.earlyLayoutVault, loopback, servedAt(E2E_PAGES.vaultOrigin, vaultHost(modules, d1, earlyLayout)));
+  await serve(PORTS.earlyLayoutAuth, loopback, servedAt(E2E_PAGES.authOrigin, authHost(modules, earlyLayout)));
   await serve(PORTS.issuer, loopback, issuer.handler());
   // The staff admin portal's lanes: each starts on its first request (admin-lane.ts).
   const lanes = new AdminLanes({ access, issuer: issuer.directoryRpc });

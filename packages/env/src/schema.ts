@@ -400,10 +400,10 @@ export function longSessionsDevEnvProblem(m: { name: string; longSessions?: { en
  * (`local*`, `sandbox*`) only until a go-live decision: any one set to `true` elsewhere is refused (false is the same
  * build as absent, so it passes). One message per switch that is on.
  */
-export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined } | undefined }): string[] {
+export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined; earlyLayout?: boolean | undefined } | undefined }): string[] {
   const w = m.approvalWindow;
   if (!w || (isDevEnv(m.name) && m.network === 'testnet')) return [];
-  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms'] as const)
+  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms', 'earlyLayout'] as const)
     .filter((k) => w[k] === true)
     .map((k) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${m.name} on ${m.network} needs its own decision first`);
 }
@@ -815,14 +815,21 @@ export const manifestSchema = z
      * changes nothing on screen. Absent or false: the window is as before. Off in every env at merge; turned on per env
      * only on the Tech Lead's word (docs/operations.md "Reviewed program calls").
      *
-     * The four switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
+     * D1245: `earlyLayout: true` puts `HanaEnv.earlyLayout` into the vault's and the auth pages' build: an approval
+     * window opened while the wallet loads shows its normal layout at once (who is asking, grey bars, Cancel, Approve
+     * with a spinner) in place of "Almost ready…" alone, and after Cancel the vault refuses the request that follows by
+     * itself, once. Absent or false: the window and the vault are as before. Off in every env at merge, sandbox-dev
+     * included: it goes live only after Sodax's testing period, on the Tech Lead's word (docs/operations.md "The
+     * approval window's early layout").
+     *
+     * The five switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
      * is refused `true` outside a testnet dev env (`local*`, `sandbox*`): `approvalWindowProblems`.
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional(), earlyLayout: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms)' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined || w.earlyLayout !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms, earlyLayout)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),

@@ -271,6 +271,17 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
   nearSignTx: (transaction: string) => hana.near.signTransaction({ network: 'testnet', transaction }),
   nearSignDelegate: (delegateAction: string) => hana.near.signDelegateAction({ network: 'testnet', delegateAction }),
   nearSignMessage: (message: string, recipient: string) => hana.near.signMessage({ message, recipient, nonce: new Uint8Array(32).fill(7) }),
+  /**
+   * A page that opens the approval window in the click (`hana.prepareApproval()`), waits for the wallet, then asks for a
+   * signature by itself: `what` is a message's text, or a transaction to sign.
+   */
+  prepared: async (what: string | Record<string, string>) => {
+    hana.prepareApproval();
+    const { evm: address } = (await hana.walletReady()) as { evm: `0x${string}` };
+    if (typeof what !== 'string') return { raw: (await hana.ethereum.request({ method: 'eth_signTransaction', params: [what] })) as string };
+    const signature = (await hana.ethereum.request({ method: 'personal_sign', params: [toHex(what), address] })) as `0x${string}`;
+    return { signature, valid: await verifyMessage({ address, message: what, signature }) };
+  },
   ethRequestAccounts: () => hana.ethereum.request({ method: 'eth_requestAccounts' }),
   /** eth_signTransaction of a fully filled transaction (no RPC fill); `valid`: signed by the Hana account. */
   ethSignTx: async (tx: Record<string, string>) => {

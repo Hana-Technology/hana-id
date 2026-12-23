@@ -5937,6 +5937,29 @@ independent of `rejectMainOnRed` and of piece 6. Who turns it on: the Tech Lead.
 To switch it off: remove the key (or set it to `false`; remove the block if it was the only key) and deploy again; the
 window is then byte for byte as before.
 
+## The approval window's early layout (D1245; built; off in every env)
+
+`architecture.md` "The window's layout while the wallet loads": an approval window opened while the wallet loads shows
+its normal layout at once instead of "Almost ready…" alone, and a request that follows a Cancel by itself is refused
+once. The switch is the manifest's `approvalWindow.earlyLayout`, independent of the others. Who turns it on: the Tech
+Lead, and **not before Sodax's testing period is over**. Until then a deploy of sandbox-dev for any other reason changes
+nothing here: its manifest doesn't have the key, and `packages/env`'s tests fail if one gets it (step 1).
+
+### Switching it on for a testnet env
+
+1. Add `"earlyLayout": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md`
+   "approvalWindow"), and let that env have it in `packages/env/src/approval-window.test.ts` (the test that says no
+   checked-in manifest has it on). Merge as usual.
+2. Deploy the env as usual (`pnpm deploy:all <env>`). Two Workers change, the vault and the auth pages. Their order
+   doesn't matter: in the seconds between them the window says the words alone, or shows a grey header.
+3. Check in Chrome, on a page that lets you press Sign while the wallet loads (the demo, signed out, then in): the
+   window shows the app's name and logo, grey bars, Cancel and Approve with a spinner; the request then appears with the
+   buttons in the same place; Approve turns on after a moment and a mouse move. Again with Cancel: the window closes, no
+   "Review in Journear Passport" button follows, and pressing Sign again asks as usual.
+
+To switch it off: remove the key (or set it to `false`; the block needs at least one key), restore the test, and deploy
+again.
+
 ## Reviewed program calls (D1078, simpler approvals piece 6, piece C; built; off in every env)
 
 `architecture.md` "Reviewed program calls". The approval window can read a Sodax swap or bridge against Journear's
@@ -5944,7 +5967,7 @@ reviewed list (`packages/core/src/reviewed-programs.ts`, four entries: a swap an
 Stellar) and show its own card, or a red line of its own when the money goes to someone else. Two gates, both closed
 today:
 
-- **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the other three. No manifest has it.
+- **The switch**: the manifest's `approvalWindow.reviewedPrograms`, independent of the others. No manifest has it.
   Who turns it on: the Tech Lead.
 - **The review**: an entry counts only once its `review` is signed by the Tech Lead (`signer`, the only signer), a date,
   the entry itself (id, program, `code` records), its note at `docs/program-reviews/<partner>/<date>-<entry>.md` with

@@ -32,8 +32,8 @@ describe('a swap of a bridged coin', () => {
   it('sends Bridged USDT, gets Wrapped ETH on Sonic, and pays a fee that is part of the Bridged USDT', () => {
     const { el, rows } = rowsFor([out, { direction: 'in', chain: 'evm', token: listed('WETH', SONIC_WETH), amount: '0.003', unit: 'WETH', counterparty: ME, network: 'Sonic', bound: 'at_least' } as unknown as SummaryMovement, fee]);
     expect(rows).toEqual([
-      ['You send 10 Bridged USDT', 'Bridged USDT', 'Checked by Journear', 'tok-mark mark-usdt'],
-      ['You get at least 0.003 Wrapped ETH', 'Wrapped ETH', 'Checked by Journear', 'tok-mark mark-ethereum'],
+      ['You send 10 Bridged USDT', 'Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'],
+      ['You get at least 0.003 Wrapped ETH', 'Wrapped ETH', 'On Journear’s list', 'tok-mark mark-ethereum'],
       ['Fee 0.05 Bridged USDT', 'Bridged USDT', 'Part of the 10 Bridged USDT', 'tok-mark mark-usdt'],
     ]);
     expect(el.querySelector('.move-network')?.textContent).toBe('On Sonic');

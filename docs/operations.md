@@ -6041,7 +6041,7 @@ The approval windows' logos are in `packages/web/src/auth/marks-register.ts`; wh
    no entry.
 
 **A new token on Journear's list** needs a row in `marks.ts` with its kind (`official` only for the coin's own issuer,
-checked on the issuer's page; else `bridged` or `wrapped`); the same test fails without it.
+checked on the issuer's page; else `bridged` or `wrapped`; a wrapped coin that a bridge mints, like Sonic's WETH, is `bridged`, with its own name); the same test fails without it.
 
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 

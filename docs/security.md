@@ -3984,8 +3984,9 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   token the decoder found on Journear's list; no function takes a symbol or a name to look by, or returns an address, so
   nothing a token, an app or a server says can bring a picture; an unknown or look-alike token, or the right address on
   another network, gets none. (ii) A coin a bridge made, or a wrapped one, says so in its name and is never "Real"; every
-  listed token's kind is pinned by a test. (iii) No coin logo in a window with a red box, or from the moment its test run
-  adds a red line. (iv) The pictures are reviewed text in our own script: shapes only, by hash, at most 4 KB each and 8 KB
+  listed token's kind is pinned by a test; the line under it is "On Journear's list", with no check mark, so it can't be
+  read as an approval of the request beside a red "not checked by Journear". (iii) No coin logo in a window with a red box, or from the moment its test run
+  adds a red line, whatever a later run shows. (iv) The pictures are reviewed text in our own script: shapes only, by hash, at most 4 KB each and 8 KB
   gzipped together, shown in an `<img>` where an SVG runs no script and loads nothing. `/approve` already allowed
   `data:` images, so its policy is unchanged, and nothing new is requested. (v) Display only: what is decoded, summed up
   and signed (the digest) is the same with and without them. Round is a coin or a network, chosen by us; square is the
@@ -5112,7 +5113,7 @@ into one). Off,
   its colour; the reason is Journear's own wording, not a fact of the request; every `cannotTell` line, the amber
   `contract_creation` one included; a bullet keeps its bracket), and, only when the card names a listed token, that token's contract and its "This is the
   real {symbol} token" sentence (D859 amended: the token was matched on Journear's reviewed list by exactly that
-  contract on exactly that network, D860, and the card says "Real {symbol}, checked by Journear" ("Checked by Journear" for a bridged or wrapped one, D1244); an unlisted or
+  contract on exactly that network, D860, and the card says "Real {symbol}, checked by Journear" ("On Journear's list", with no check mark, for a bridged or wrapped one, D1244: "checked" alone would read as an approval of the request); an unlisted or
   look-alike token keeps its contract and warning in view). A test over every window fixture holds it: every
   `summary.warnings` item outside the fold, the red box right after the title, every movement a named group outside
   the fold (`approval-glance.test.ts`, `approval-glance.spec.ts`). Amounts are shown with at

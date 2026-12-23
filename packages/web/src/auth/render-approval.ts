@@ -1580,8 +1580,11 @@ export const MOVE_TEXT = Object.freeze({
   unlisted: 'Unlisted token',
   unlistedSub: 'Not on Journear’s list',
   checked: (symbol: string) => `Real ${symbol}, checked by Journear`,
-  /** Under a bridge's copy or a wrapped coin ("Bridged USDT", "Wrapped ETH"): on the list, never "Real". */
-  checkedCopy: 'Checked by Journear',
+  /**
+   * Under a bridge's copy or a wrapped coin ("Bridged USDT", "Wrapped ETH"): on the list, never "Real". No check mark and
+   * not "checked": alone, either would read as an approval of the request (its spender may be unknown).
+   */
+  listedCopy: 'On Journear’s list',
   to: 'To',
   spender: 'Who can spend it',
   takesIt: 'Who can take it',
@@ -1639,7 +1642,9 @@ function movementRow(d: Dom, m: SummaryMovement, named: string, look: MoveLook, 
     m.direction === 'fee' && m.partOf !== undefined
       ? [MOVE_TEXT.partOf(partOf)]
       : t.kind === 'listed'
-        ? [icon(d, 'check', 'checked-mark'), isCopy(face) ? MOVE_TEXT.checkedCopy : MOVE_TEXT.checked(t.symbol)]
+        ? isCopy(face)
+          ? [MOVE_TEXT.listedCopy]
+          : [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)]
         : t.kind === 'unlisted'
           ? [MOVE_TEXT.unlistedSub]
           : t.kind === 'collectible' && t.item !== null

@@ -956,6 +956,29 @@ section.moves h3.group-title {
   font-size: var(--jp-text-md);
 }
 
+/* A very narrow window, or one zoomed to 200%: every amount goes under its token, as a long one does. */
+@media (max-width: 300px) {
+  .move {
+    flex-wrap: wrap;
+  }
+
+  .move .what {
+    flex-basis: calc(100% - 44px);
+  }
+
+  .move .amt {
+    flex-basis: 100%;
+    align-items: flex-start;
+    text-align: left;
+    padding-left: 44px;
+    font-size: var(--jp-text-md);
+  }
+
+  .move .amt small {
+    margin-left: 0;
+  }
+}
+
 /* Inside the card: who it goes to, no rules of its own (the card's edge and its groups' lines are the dividers). */
 .request section.moves dl.jp-kv.move-who {
   border-top: 0;

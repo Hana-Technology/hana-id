@@ -137,6 +137,36 @@ test('320 px wide: “Bridged USDT” and “Wrapped ETH” whole, beside a long
   }
 });
 
+test('210 to 320 px wide (210: a 420 px window zoomed to 200%): no word of a coin’s name, the line under it or its amount is broken, nothing overlaps, nothing scrolls sideways', async ({ page }) => {
+  for (const w of WINDOWS) {
+    const { popup } = await open(page, w);
+    for (const width of [210, 240, 270, 299, 300, 301, 310, 320]) {
+      await popup.setViewportSize({ width, height: 680 });
+      const bad = await popup.locator('section.moves .move').first().evaluate((el) => {
+        const out: string[] = [];
+        for (const part of el.querySelectorAll('.name, .move-sub, .amt')) {
+          const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+          for (let t = walk.nextNode(); t; t = walk.nextNode())
+            for (const m of (t.textContent ?? '').matchAll(/\S+/gu)) {
+              const range = document.createRange();
+              range.setStart(t, m.index);
+              range.setEnd(t, m.index + m[0].length);
+              if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push(`"${m[0]}" broken`);
+            }
+        }
+        const what = el.querySelector('.what')!.getBoundingClientRect();
+        const amt = el.querySelector('.amt')!.getBoundingClientRect();
+        if (what.right > amt.left + 0.5 && what.bottom > amt.top + 0.5 && what.top < amt.bottom - 0.5) out.push('overlap');
+        const card = el.closest('section.moves')!;
+        if (card.scrollWidth > card.clientWidth) out.push('card too wide');
+        return out;
+      });
+      expect(bad, `${w.name} at ${width} px`).toEqual([]);
+    }
+    await popup.close();
+  }
+});
+
 test('saved, light and dark, wide and narrow (HANA_SHOTS_DIR)', async ({ page, browserName }) => {
   test.skip(!SHOTS || browserName !== 'chromium', 'only to save pictures');
   test.setTimeout(120_000);
@@ -144,7 +174,7 @@ test('saved, light and dark, wide and narrow (HANA_SHOTS_DIR)', async ({ page, b
     const { popup } = await open(page, w);
     for (const colorScheme of ['light', 'dark'] as const) {
       await popup.emulateMedia({ colorScheme });
-      for (const width of [420, 320]) {
+      for (const width of [420, 320, 210]) {
         await popup.setViewportSize({ width, height: 680 });
         await popup.screenshot({ path: `${SHOTS}/${w.name}-${colorScheme}-${width}.png`, fullPage: true, animations: 'disabled' });
       }

@@ -1272,7 +1272,7 @@ SEP-41 `approve` anywhere in a Soroban authorization, NEP-178 `nft_approve`, red
 NEP-413's recipient lines). Then the "What changes" card (D974, `movementsCard` over the summary's exact `movements`:
 groups "You send", "You get", "You allow"; one row per movement with a lettered disc (since D1244 the coin's logo over
 the letter, below), the token (a listed one with
-"Real USDC, checked by Journear", a bridged or wrapped one with "Checked by Journear", an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
+"Real USDC, checked by Journear", a bridged or wrapped one with "On Journear's list" and no check mark, an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
 most", "at least", "up to", "No limit", "and maybe more"), each row a `role="group"` named "You send 25 USDC"; then
 the recipient, spender or program whole, or "Your account"), for an EVM coin send, an ERC-20 `transfer`, a listed
 ERC-20 `approve`, NEAR transfers, one standard `ft_transfer`, a Stellar payment from the user's own account or a path
@@ -1359,11 +1359,13 @@ is the user's whole account with a Copy button (D876).
 exact network and token id: each listed token's kind (`official`, `bridged`, `wrapped`), its logo and its coin. The row is
 called "USDC", "Bridged USDT" or "Wrapped ETH" everywhere it is named (the card, a fee's "Part of the 10 Bridged USDT",
 the test run's rows, the names for screen readers); titles and warnings keep the token's own symbol. In "More details" a
-copy's line reads "This is USDT brought to Base by a bridge (0x…)." or "This is ETH in token form (0x…)." instead of "This
+copy's line reads "This is USDT brought to Base by a bridge (0x…)." or "This is S in token form (0x…)." instead of "This
 is the real …". The logos are SVG strings in `marks-register.ts` (with each owner's terms), drawn by `render-marks.ts` as a
 `data:` image over the 32 px disc, always on white, and 16 px before the network's name in the "Network" row and in "On
 Stellar". The letter stays under it, for a logo switched off or one that can't be drawn. A window with a red box, or one its
-test run turns red (`lettersOnly`), shows letters; the network's logo stays. The overlapping discs of a "See all" row are
+test run turns red (`lettersOnly`), shows letters; the network's logo stays. Sonic's WETH is minted by a bridge, so its line says "ETH brought to Sonic by a bridge"; its row keeps the
+name it has there, "Wrapped ETH". Up to 300 px wide (a 420 px window zoomed to 200% is 210), every amount goes under its
+token, so no name is broken inside a word. The overlapping discs of a "See all" row are
 always letters. All of it is display only, in the approval page's own bundle: core, the SDK, the vault and every other page
 have none of it. The tokens of three test networks (Arbitrum Sepolia, OP Sepolia, Sonic testnet) have no row: letters.
 The sign-in, email, automatic-approvals, export and email-sharing windows show the request window's 40 px app tile too

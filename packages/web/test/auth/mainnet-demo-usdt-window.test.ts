@@ -137,8 +137,8 @@ describe('the USDT bridge in the window, its three rows cleared, under the Sonic
     const rows = [...document.querySelectorAll('.moves .move')];
     expect(rows.map((r) => r.getAttribute('aria-label')?.split(', ')[0])).toEqual(['You send 1 Bridged USDT', 'You get 1 Bridged USDT']);
     expect(rows.map((r) => [r.querySelector('.name')?.textContent, r.querySelector('.move-sub')?.textContent, r.querySelector('img')?.className])).toEqual([
-      ['Bridged USDT', 'Checked by Journear', 'tok-mark mark-usdt'],
-      ['Bridged USDT', 'Checked by Journear', 'tok-mark mark-usdt'],
+      ['Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'],
+      ['Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'],
     ]);
     expect(document.querySelector('.move-network img')?.className).toBe(`net-mark mark-${to}`);
     expect(pageText()).not.toMatch(/\breal USDT|Real /u);

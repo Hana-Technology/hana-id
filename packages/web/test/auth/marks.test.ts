@@ -20,7 +20,8 @@ import { TOKEN_FACES, coinMark, copyLine, faceName, isCopy, movementNetwork, net
 import { authPageCsp } from '../../src/auth/pages.ts';
 import { estimateAllowName, estimateName, previewSlot } from '../../src/auth/preview/render-preview.ts';
 import { renderApproval } from '../../src/auth/render-approval.ts';
-import { networkMarkEl, tokenDisc } from '../../src/auth/render-marks.ts';
+import { windowPreview } from '../../src/auth/preview/window-preview.ts';
+import { lettersOnly, networkMarkEl, tokenDisc } from '../../src/auth/render-marks.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from '../../../core/test/near-fixtures.ts';
 import { OTHER as STELLAR_OTHER, PASSPHRASE, USDC as LOOKALIKE_USDC, USER as STELLAR_USER, txBytes } from '../../../core/test/stellar-fixtures.ts';
@@ -66,10 +67,11 @@ describe('which logo: by network and address only', () => {
     }
     expect(Object.keys(kinds).sort()).toEqual([
       'bridged: USDT is Bridged USDT, usdt',
+      // Sonic's Gateway bridge mints it (core known-tokens.ts): a bridge's copy, by the name it has there.
+      'bridged: WETH is Wrapped ETH, ethereum',
       'official: EURC is EURC, eurc',
       'official: USDC is USDC, usdc',
       'official: XLM is XLM, stellar',
-      'wrapped: WETH is Wrapped ETH, ethereum',
       'wrapped: wNEAR is Wrapped NEAR, near',
       'wrapped: wS is Wrapped S, sonic',
     ]);
@@ -125,7 +127,7 @@ describe('which logo: by network and address only', () => {
     expect(line(evmNet(8453), BASE_USDT)).toBe('This is USDT brought to Base by a bridge (');
     expect(line(evmNet(42161), '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9')).toBe('This is USDT brought to Arbitrum One by a bridge (');
     expect(line(evmNet(146), '0x6047828dc181963ba44974801FF68e538dA5eaF9')).toBe('This is USDT brought to Sonic by a bridge (');
-    expect(line(evmNet(146), SONIC_WETH)).toBe('This is ETH in token form (');
+    expect(line(evmNet(146), SONIC_WETH)).toBe('This is ETH brought to Sonic by a bridge (');
     expect(line(evmNet(146), SONIC_WS)).toBe('This is S in token form (');
     expect(line(evmNet(8453), BASE_USDC)).toBeNull();
     expect(line(evmNet(8453), UNLISTED)).toBeNull();
@@ -241,9 +243,22 @@ describe('the logos on the window', () => {
   it('a window with a red box: letters, the network’s logo stays, and the names still say what a copy is', () => {
     const el = windowOf(evm({ to: BASE_USDT, data: allow$(2n ** 256n - 1n) }, 8453));
     expect(el.querySelector('.danger-box')).not.toBeNull();
-    expect(rowsOf(el)).toMatchObject([{ name: 'Bridged USDT', sub: 'Checked by Journear', mark: null }]);
+    expect(rowsOf(el)).toMatchObject([{ name: 'Bridged USDT', sub: 'On Journear’s list', mark: null }]);
     expect(el.querySelector('.tok')?.outerHTML).toBe('<span class="tok listed" aria-hidden="true">U</span>');
     expect(netMark(el)).toBe('net-mark mark-base');
+  });
+
+  it('under a copy: “On Journear’s list”, with no check mark and never “checked”, beside an unknown spender too', () => {
+    for (const [net, id] of LISTED) {
+      if (net.kind !== 'evm' || !isCopy(tokenFace(net, id))) continue;
+      for (const data of [send$(5n), allow$(5n), allow$(2n ** 256n - 1n)]) {
+        const sub = windowOf(evm({ to: id, data }, net.chainId)).querySelector('.move .move-sub');
+        expect(sub?.textContent).toBe('On Journear’s list');
+        expect(sub?.querySelector('svg')).toBeNull();
+      }
+    }
+    // An official coin keeps its line and its mark.
+    expect(windowOf(evm({ to: USDC, data: send$(5n) })).querySelector('.move .move-sub svg.checked-mark')).not.toBeNull();
   });
 
   it('decorative and local: silent for screen readers, a data: image each, under the CSP the page already has', () => {
@@ -284,21 +299,22 @@ describe('the logos on the window', () => {
 describe('a bridged or wrapped coin says so', () => {
   it('sending and allowing: the row’s name, the line under it and what a screen reader hears; the title keeps the symbol', () => {
     const usdt = windowOf(evm({ to: BASE_USDT, data: send$(25_000_000n) }, 8453));
-    expect(rowsOf(usdt)).toEqual([{ name: 'Bridged USDT', sub: 'Checked by Journear', mark: 'tok-mark mark-usdt', said: `You send 25 Bridged USDT, to ${TO.slice(0, 6)}…${TO.slice(-4)}` }]);
+    expect(rowsOf(usdt)).toEqual([{ name: 'Bridged USDT', sub: 'On Journear’s list', mark: 'tok-mark mark-usdt', said: `You send 25 Bridged USDT, to ${TO.slice(0, 6)}…${TO.slice(-4)}` }]);
     expect(usdt.querySelector('.amt-main')?.textContent).toBe('−25');
     expect(usdt.querySelector('.summary-headline')?.textContent).toContain('USDT');
     expect(usdt.querySelector('.summary-headline')?.textContent).not.toContain('Bridged');
     const weth = windowOf(evm({ to: SONIC_WETH, data: allow$(10n ** 18n) }, 146));
-    expect(rowsOf(weth)[0]).toMatchObject({ name: 'Wrapped ETH', sub: 'Checked by Journear', mark: 'tok-mark mark-ethereum' });
+    expect(rowsOf(weth)[0]).toMatchObject({ name: 'Wrapped ETH', sub: 'On Journear’s list', mark: 'tok-mark mark-ethereum' });
     expect(rowsOf(weth)[0]?.said).toMatch(/^You allow up to 1 Wrapped ETH, /u);
     expect(rowsOf(windowOf(evm({ to: SONIC_WS, data: allow$(2n ** 256n - 1n) }, 146)))[0]?.said).toMatch(/^You allow no limit on Wrapped S, /u);
-    expect(rowsOf(WINDOWS[7]![1]())[0]).toMatchObject({ name: 'Wrapped NEAR', sub: 'Checked by Journear', mark: 'tok-mark mark-near' });
+    expect(rowsOf(WINDOWS[7]![1]())[0]).toMatchObject({ name: 'Wrapped NEAR', sub: 'On Journear’s list', mark: 'tok-mark mark-near' });
   });
 
   it('“More details” says what it is, once, with its address whole; an official coin’s line is as before', () => {
     const fold = (el: Element) => el.querySelector('.summary-line.folded')?.textContent;
     expect(fold(windowOf(evm({ to: BASE_USDT, data: send$(1n) }, 8453)))).toBe(`This is USDT brought to Base by a bridge (${BASE_USDT}).`);
-    expect(fold(windowOf(evm({ to: SONIC_WETH, data: send$(1n) }, 146)))).toBe(`This is ETH in token form (${SONIC_WETH}).`);
+    expect(fold(windowOf(evm({ to: SONIC_WETH, data: send$(1n) }, 146)))).toBe(`This is ETH brought to Sonic by a bridge (${SONIC_WETH}).`);
+    expect(fold(windowOf(evm({ to: SONIC_WS, data: send$(1n) }, 146)))).toBe(`This is S in token form (${SONIC_WS}).`);
     expect(fold(WINDOWS[7]![1]())).toBe('This is NEAR in token form (wrap.testnet).');
     expect(fold(windowOf(evm({ to: USDC, data: send$(1n) })))).toBe(`This is the real USDC token (${USDC}).`);
   });
@@ -356,6 +372,62 @@ describe('a bridged or wrapped coin says so', () => {
     expect(show().every((r) => r[3] === null)).toBe(true);
     expect(estimateName(view.rows[0]!, evmNet(8453))).toBe('Estimate: You send 25 Bridged USDT');
     expect(estimateAllowName({ ...view.permissions[0]!, units: 5_000_000n }, evmNet(8453))).toBe('Estimate: You allow up to 5 Bridged USDT');
+  });
+});
+
+describe('the test run’s logos, in the window they are in', () => {
+  const usdc = { kind: 'listed', symbol: 'USDC', id: BASE_USDC.toLowerCase(), decimals: 6 } as const;
+  type View = Parameters<ReturnType<typeof previewSlot>['show']>[0];
+  const view = (red: boolean) => ({ complete: true, lines: red ? [{ code: 'more_leaving', level: 'danger' }] : [], reason: null, permissions: [], rows: [{ basis: 'estimate', complete: true, chain: 'evm', direction: 'in', token: usdc, units: 24_000_000n }] }) as unknown as View;
+  const inWindow = (...before: HTMLElement[]) => {
+    const slot = previewSlot(dom(document), { appName: 'SwapDemo', nativeSymbol: 'ETH', tokenNetwork: evmNet(8453) });
+    const request = document.createElement('section');
+    request.className = 'request';
+    request.append(...before, slot.el, slot.fold);
+    document.body.replaceChildren(request);
+    return { slot, request, marks: () => slot.el.querySelectorAll('.tok > img').length, rows: () => slot.el.querySelectorAll('.preview-row').length };
+  };
+
+  it('a window that is red already: letters in a test run that is itself clean', () => {
+    const red = document.createElement('div');
+    red.className = 'danger-box';
+    const w = inWindow(red);
+    w.slot.show(view(false));
+    expect([w.rows(), w.marks()]).toEqual([1, 0]);
+    const clean = inWindow();
+    clean.slot.show(view(false));
+    expect([clean.rows(), clean.marks()]).toEqual([1, 1]);
+  });
+
+  it('once turned red by a test run: letters stay when a second run comes back clean', () => {
+    const w = inWindow();
+    w.slot.show(view(true));
+    lettersOnly(w.request);
+    w.slot.show(view(false), true);
+    expect([w.rows(), w.marks()]).toEqual([1, 0]);
+  });
+
+  it('the rows are looked up on the request’s own network: Base’s USDT is “Bridged USDT”, never “Real”', async () => {
+    resetDom();
+    const coin = 10n ** 15n;
+    const fee = 42_000_000_000_000n;
+    // A call this window can't read: its test run has a card of its own.
+    const decoded = evm({ to: SPENDER, value: `0x${coin.toString(16)}`, data: '0x12345678' }, 8453);
+    const run = {
+      kind: 'ok', permissions: [], items: [], counts: [], baseBlock: 1000n, gasUsed: 21_000n, feePaidWei: fee,
+      deltas: [
+        { asset: { kind: 'native' }, before: 10n ** 18n, after: 10n ** 18n - fee - coin },
+        { asset: { kind: 'erc20', token: BASE_USDT.toLowerCase() }, before: 0n, after: 3_000_000n },
+      ],
+    } as unknown as PreviewRun;
+    const d = dom(document);
+    const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [8453], mainnetDemo: true, source: () => ({ name: 'scripted', run: () => Promise.resolve(run) }) as unknown as PreviewSource, now: () => 1_800_000_000_000, onAdded: () => undefined });
+    document.body.append(renderApproval(d, decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: true, address: ME, parentOrigin: PARTNER, preview: (s) => wp.place(s) }));
+    wp.start();
+    await vi.waitFor(() => expect(document.querySelector('.preview-row.in')).not.toBeNull());
+    const row = document.querySelector('.preview-row.in');
+    expect([row?.querySelector('.name')?.textContent, row?.querySelector('.move-sub')?.textContent]).toEqual(['Bridged USDT', 'On Journear’s list']);
+    wp.stop();
   });
 });
 

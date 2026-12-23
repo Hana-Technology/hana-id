@@ -9,7 +9,8 @@
 // - Display only: core decodes and sums up the request as before, and nothing here is signed, compared or sent.
 //
 // `official`: made by the coin's own issuer on that network. `bridged`: a copy a bridge made of a coin that stays
-// locked on another network. `wrapped`: a network's coin in token form. The last two say so in their name.
+// locked on another network. `wrapped`: a network's own coin in token form, on that network. The last two say so in
+// their name; Sonic's WETH is a bridge's copy that keeps the name it is known by there, "Wrapped ETH".
 import { STELLAR_MAINNET_PASSPHRASE, STELLAR_TESTNET_PASSPHRASE, type TokenNetwork, evmChainInfo } from '@hana-id/core';
 import { type DecodedApproval, SODAX_HUB_DESTINATION, SODAX_NETWORKS, type SummaryMovement } from '@hana-id/core/decode';
 import type { MarkName } from './marks-register.ts';
@@ -23,9 +24,11 @@ export interface TokenFace {
   readonly mark: MarkName | null;
   /** The coin it is, or is a copy or a form of: "USDC", "USDT", "ETH". */
   readonly coin: string;
+  /** A copy's name in a row: "Bridged USDT", "Wrapped ETH". An official coin has its symbol. */
+  readonly name: string;
 }
 
-const face = (origin: TokenOrigin, mark: MarkName, coin: string): TokenFace => Object.freeze({ origin, mark, coin });
+const face = (origin: TokenOrigin, mark: MarkName, coin: string, name = origin === 'official' ? coin : `${origin === 'bridged' ? 'Bridged' : 'Wrapped'} ${coin}`): TokenFace => Object.freeze({ origin, mark, coin, name });
 const USDC = face('official', 'usdc', 'USDC');
 const EURC = face('official', 'eurc', 'EURC');
 const XLM = face('official', 'stellar', 'XLM');
@@ -52,7 +55,8 @@ export const TOKEN_FACES: Readonly<Record<string, Readonly<Record<string, TokenF
   'evm:146': {
     '0x29219dd400f2bf60e5a23d13be72b486d4038894': USDC,
     '0x6047828dc181963ba44974801ff68e538da5eaf9': BRIDGED_USDT,
-    '0x50c42deacd8fc9773493ed674b675be577f2634b': face('wrapped', 'ethereum', 'ETH'),
+    // Minted by Sonic's Gateway bridge (core known-tokens.ts), not made on Sonic from its own coin.
+    '0x50c42deacd8fc9773493ed674b675be577f2634b': face('bridged', 'ethereum', 'ETH', 'Wrapped ETH'),
     '0x039e2fb66102314ce7b64ce5ce3e5183bc94ad38': face('wrapped', 'sonic', 'S'),
   },
   'evm:8453': {
@@ -138,7 +142,7 @@ export function coinMark(net: TokenNetwork | null, shownSymbol: string): MarkNam
 }
 
 /** A token's name in a row: "USDC", "Bridged USDT", "Wrapped ETH". `symbol` (the list's own) for a token with no row here. */
-export const faceName = (f: TokenFace | null, symbol: string): string => (f === null || f.origin === 'official' ? symbol : `${f.origin === 'bridged' ? 'Bridged' : 'Wrapped'} ${f.coin}`);
+export const faceName = (f: TokenFace | null, symbol: string): string => (f === null || f.origin === 'official' ? symbol : f.name);
 
 /** Whether the token is a bridge's copy or a wrapped coin: it never reads "Real". */
 export const isCopy = (f: TokenFace | null): boolean => f !== null && f.origin !== 'official';

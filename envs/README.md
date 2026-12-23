@@ -239,7 +239,8 @@ entry the Tech Lead has signed (`docs/program-review.md`) counts, and none is si
 nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
 (`docs/operations.md` "Reviewed program calls").
 `{ "earlyLayout": true }` (D1245) has an approval window opened while the wallet loads show its normal layout at once
-(who is asking, grey bars, Cancel), and refuses once the request that follows a Cancel by itself. The vault's build and
+(who is asking, grey bars, Cancel; with an SDK after 0.10.2 a message's text too), and refuses once the request that
+follows a Cancel by itself. The vault's build and
 the auth pages' build (`HanaEnv.earlyLayout`). Absent or `false`: off. No manifest has it, sandbox-dev included, until
 Sodax's testing period is over (`docs/operations.md` "The approval window's early layout").
 Each of the five is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env

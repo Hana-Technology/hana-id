@@ -6,6 +6,8 @@
 // - sendSponsored({ chainId, calls }): Journear Passport's approval window (never automatic), then the vault sends the
 //   batch itself and answers `{ transactionHash, status: 'executed' }` once the batch ran. The signatures never reach
 //   this page. Call it synchronously in the click, as login(): the window opens in that click (D99).
+// - signMessage(message): a message signed by the signed-in account, no address needed (the one method here that isn't
+//   about sponsorship; its errors are plain HanaErrors).
 // - sponsorship(chainId): `{ available, reason?, remainingToday? }` from GET {apiUrl}/v1/evm/sponsor/status, so a page
 //   can say before the click whether the action is sponsored today.
 //
@@ -14,10 +16,10 @@
 // users, from `code` and `data.reason`: user-messages.ts SPONSOR_REASONS), and `data` (EvmSponsorErrorData) with only
 // fields of exact shapes (D788). Ordinary `eth_sendTransaction` is never sponsored:
 // a page asks for a sponsored action by name (D838).
-import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, isApiRequestId, isEvmAddress } from '@hana-id/core';
+import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_HASH_RULE, isApiRequestId, isEvmAddress, isHashMessage, toHex, utf8 } from '@hana-id/core';
 import { HanaError, RpcCode, asHanaError, markSponsored } from './errors.ts';
 import { type SponsorReason, type SponsorshipReason } from './user-messages.ts';
-import type { ApprovalTicket } from './approval-window.ts';
+import type { ApprovalTicket, MessageWait } from './approval-window.ts';
 import type { FetchLike } from './rpc.ts';
 
 export interface EvmSponsorHost {
@@ -28,6 +30,10 @@ export interface EvmSponsorHost {
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
   /** Quiet sign-in, synchronously in the caller's click: null unless a sign-in is loading the wallet. */
   walletWait?(): Promise<ApprovalTicket> | null;
+  /** The same for a message, handed over now (else null). */
+  messageWait?: MessageWait<'personal_sign'>;
+  /** A pk_test_ app: a message that is a blind hash is refused before any window opens (the vault refuses it too). */
+  testApp?: boolean;
   /** The client's `ready` (it rejects as `hana.ready` does, after the client's own timeouts), for `sponsorship`. */
   ready?(): Promise<unknown>;
   /** The Journear API of this env (`apiUrl`), for `sponsorship`; null when the build doesn't know it. */
@@ -173,6 +179,37 @@ export class HanaEvm {
   /** The chains Journear Passport pays network fees on for this app's environment (empty when none, or before `ready`). */
   get sponsoredChains(): number[] {
     return [...this.#host.sponsoredChains()];
+  }
+
+  /**
+   * Signs `message` (personal_sign, EIP-191) with the signed-in account after the user approves it in Journear
+   * Passport's window, and resolves the 65-byte signature (`0x` hex). A string is always text: its UTF-8 bytes are
+   * signed; pass a Uint8Array for bytes. It needs no address, so it can be called while the wallet is still loading: the
+   * window then shows the message at once. Don't write an address the wallet hasn't confirmed into the text. For a named
+   * account use `personal_sign` on `hana.ethereum`. Rejects with HanaError: 4001 when the user says no, 4100 when refused.
+   */
+  async signMessage(message: string | Uint8Array): Promise<`0x${string}`> {
+    if (typeof message !== 'string' && !(message instanceof Uint8Array)) throw invalid('signMessage takes a string or bytes');
+    const bytes = typeof message === 'string' ? utf8(message) : message;
+    if (this.#host.testApp === true && isHashMessage(bytes)) throw new HanaError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
+    const hex = `0x${toHex(bytes)}` as const; // Read once, now: a later change to the caller's bytes changes nothing.
+    const send = async () => {
+      const address = this.#host.evmAddress();
+      if (address === null) throw new HanaError(ErrorCode.unauthorized, 'Not logged in to Journear Passport');
+      return this.#host.request('personal_sign', [hex, address]);
+    };
+    const early = this.#host.messageWait?.('personal_sign', () => [hex], send) ?? null;
+    if (early !== null) return early;
+    const wait = this.#host.walletWait?.() ?? null;
+    if (wait === null) return send();
+    return wait.then(async (hold) => {
+      try {
+        return await send();
+      } catch (e) {
+        hold.cancel();
+        throw e;
+      }
+    });
   }
 
   /**

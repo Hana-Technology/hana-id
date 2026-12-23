@@ -293,6 +293,11 @@ const actions: Record<string, (...args: never[]) => Promise<unknown>> = {
     const signature = (await hana.ethereum.request({ method: 'personal_sign', params: [toHex(message), address] })) as `0x${string}`;
     return { signature, valid: await verifyMessage({ address, message, signature }) };
   },
+  /** hana.evm.signMessage: no address asked for, so it can be called while the wallet loads. */
+  evmSignMessage: async (message: string) => {
+    const signature = await hana.evm.signMessage(message);
+    return { signature, valid: await verifyMessage({ address: hana.addresses?.evm as `0x${string}`, message, signature }) };
+  },
   /** personal_sign of bytes the test gives as hex (bytes that aren't text: Journear shows them in their raw form; 32 bytes is a blind hash, raw signing's rule). */
   personalSignHex: async (hex: `0x${string}`) => {
     const address = hana.addresses?.evm as `0x${string}`;

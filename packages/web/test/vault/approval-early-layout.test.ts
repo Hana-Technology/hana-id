@@ -4,12 +4,13 @@
 //   next one that needs the user and comes without a new click, once, until 8 s after the wallet is ready;
 // - a new click ends that; an automatically approved request is never touched; a window closing itself is no Cancel.
 // Switched off, every message and outcome is as before (the last describe; approval-wait.test.ts runs without it).
-import { type ApprovalSubject, identityKey, parseWindowMessage, utf8 } from '@hana-id/core';
+import { type ApprovalSubject, parseWindowMessage, utf8 } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AFTER_CANCEL_MS, APPROVE_LABEL, Approvals } from '../../src/vault/approvals.ts';
 import { Launcher } from '../../src/vault/launcher.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { Browser, EMAIL_ENV, ENV, type EmailIssuer, FakeLauncherView, FakeWindow, type Google, PARTNER, SCOPE, SUB, type Tab, TestTimers, answer, apiError, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+import { EMAIL_ENV, ENV, type EmailIssuer, FakeLauncherView, FakeWindow, type Google, PARTNER, type Tab, TestTimers, answer, emailIssuer, google, partnerApproval, persisted, popupHello, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+import { walletLoading } from './wallet-loading.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -26,40 +27,7 @@ afterEach(() => {
 
 const ON: HanaEnv = Object.freeze({ ...EMAIL_ENV, earlyLayout: true as const });
 
-/** A page whose wallet is loading: POST /v1/login is held until `ready` (or `fail`). */
-async function loading(env: HanaEnv = ON) {
-  const b = new Browser();
-  enableEmail(b.backend, issuer);
-  b.backend.opened.add(Buffer.from(identityKey(SCOPE, 'google', SUB)).toString('hex'));
-  let open!: (r: Response | undefined) => void;
-  const gate = new Promise<Response | undefined>((r) => (open = r));
-  let seen!: () => void;
-  const asked = new Promise<void>((r) => (seen = r));
-  b.backend.overrides.set('/v1/login', () => {
-    seen();
-    return gate;
-  });
-  const t = await readyTab(b, { googleJwk: g.jwk, env, sdk: '0.10.2', options: { popupWatch: { pollMs: 5, graceMs: 20 } } });
-  tabs.push(t);
-  const pending = t.request('hana_login', { method: 'google' });
-  pending.catch(() => undefined);
-  const run = await popupHello(t);
-  const token = await g.token(tokenClaims(run.params, {}, b.timers.now));
-  await b.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
-  await asked;
-  return {
-    t,
-    pending,
-    ready: async () => {
-      open(undefined);
-      expect((await pending).error).toBeUndefined();
-    },
-    fail: async () => {
-      open(apiError(500, 'internal'));
-      expect((await pending).error).toBeDefined();
-    },
-  };
-}
+const loading = (env: HanaEnv = ON) => walletLoading({ g, issuer, tabs }, env);
 
 const kinds = (w: FakeWindow) => w.posted.map((p) => (p.message.t === 'hana:approve-wait' ? `wait:${p.message.state as string}` : (p.message.t as string)));
 const say = (t: Tab, w: FakeWindow, m: 'hana:approve-cancel' | 'hana:approve-bye' | 'hana:approve-hello', origin: string = ENV.authOrigin) => t.dispatch({ data: { v: 1, t: m }, origin, source: w });

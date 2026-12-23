@@ -104,7 +104,7 @@ test.describe('the layout while the wallet loads', () => {
   test('a click on Sign without prepareApproval(): the same layout, and Reject in it is a rejection', async ({ page, google }) => {
     test.setTimeout(90_000);
     const undelay = await loading(page, google as never, 'EM');
-    const win = await windowOf(page, 'sign', 'stellarSignMessage', TEXT);
+    const win = await windowOf(page, 'sign', 'ethSignTx', TX);
     await expect(cancel(win)).toBeVisible();
     await okValue(page, 'login');
     await undelay();
@@ -138,7 +138,7 @@ test.describe('the layout while the wallet loads', () => {
   test('Cancel on a waiting signing call: refused 4001 at once, and the next request without a click gets the page’s button', async ({ page, google }) => {
     test.setTimeout(90_000);
     const undelay = await loading(page, google as never, 'EO');
-    const win = await windowOf(page, 'sign', 'stellarSignMessage', TEXT);
+    const win = await windowOf(page, 'sign', 'ethSignTx', TX);
     const closed = closeOf(win);
     await cancel(win).click();
     await closed;

@@ -123,6 +123,8 @@ knows. This release ships:
 const wallet = createWalletClient({ chain: baseSepolia, transport: custom(hana.ethereum) }); // viem
 const provider = new BrowserProvider(hana.ethereum);                                       // ethers
 
+const signature = await hana.evm.signMessage('hello');                                      // after 0.10.2: a message, no address needed
+
 // Stellar
 const { address } = await hana.stellar.getAddress();
 const { signedTxXdr } = await hana.stellar.signTransaction(xdr, { networkPassphrase });

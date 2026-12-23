@@ -16,7 +16,7 @@
 //
 // Each sign method sends its request synchronously in the call, so a call from a click opens the approval popup in
 // that click (client.ts, D99). Inputs are checked here only for shape; the vault decides.
-import type { ApprovalTicket } from './approval-window.ts';
+import type { ApprovalTicket, MessageWait } from './approval-window.ts';
 import { type NearNetwork, NEP366_SIGNING_PREFIX, type PortMethod, type PortParamsMap, type PortResultMap, base64Decode, base64Encode, isNearNetwork, nearImplicitPublicKey, nearPublicKeyString } from '@hana-id/core';
 import { HanaError, RpcCode, hanaError } from './errors.ts';
 import type { FetchLike } from './rpc.ts';
@@ -31,6 +31,8 @@ export interface NearHost {
    * to cancel() if it ends without a request; rejected 4100 or 4001 otherwise).
    */
   walletWait?(): Promise<ApprovalTicket> | null;
+  /** The same for a message, handed over now. */
+  messageWait?: MessageWait<'near_signMessage'>;
   /** The Hana API of this env (`apiUrl`), for the relay; null when the build doesn't know it. */
   apiUrl: string | null;
   publishableKey: string;
@@ -192,14 +194,18 @@ export class HanaNear {
 
   /** NEP-413: signs `message` for `recipient` with `nonce` after the user approves it. */
   async signMessage(p: NearSignMessageParams): Promise<NearSignMessageResult> {
-    return this.#afterWallet(() => {
-      this.#ready();
+    const params = (): PortParamsMap['near_signMessage'] => {
       if (typeof p !== 'object' || p === null) throw invalid('signMessage takes { message, recipient, nonce, callbackUrl? }');
       if (typeof p.message !== 'string' || typeof p.recipient !== 'string' || (p.callbackUrl !== undefined && typeof p.callbackUrl !== 'string')) throw invalid('message, recipient and callbackUrl must be strings');
       const nonce = toBytes(p.nonce, 'nonce');
       if (nonce.length !== 32) throw invalid('nonce must be 32 bytes');
-      return this.#host.request('near_signMessage', { message: p.message, recipient: p.recipient, nonce: base64Encode(nonce), ...(p.callbackUrl !== undefined ? { callbackUrl: p.callbackUrl } : {}) });
-    });
+      return { message: p.message, recipient: p.recipient, nonce: base64Encode(nonce), ...(p.callbackUrl !== undefined ? { callbackUrl: p.callbackUrl } : {}) };
+    };
+    const send = async () => {
+      this.#ready();
+      return this.#host.request('near_signMessage', params());
+    };
+    return this.#host.messageWait?.('near_signMessage', params, send) ?? this.#afterWallet(send);
   }
 
   /**

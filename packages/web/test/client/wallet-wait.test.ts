@@ -80,6 +80,8 @@ function handlers(x: Setup): void {
   x.vault.handle('hana_cancelLogin', () => ({ result: null }));
   x.vault.handle('hana_logout', () => ({ result: null }));
   x.vault.handle('hana_signinNudge', () => ({ result: { loading: true } }));
+  // A vault that predates it; early-message.test.ts has one that takes it.
+  x.vault.handle('hana_signEarly', () => ({ error: { code: 4200, message: 'Unsupported method' } }));
   x.vault.handle('stellar_signTransaction', () => ({ result: { signedTxXdr: XDR, signerAddress: STELLAR } }));
   x.vault.handle('stellar_signAuthEntry', () => ({ result: { signedAuthEntry: SIG64, signerAddress: STELLAR } }));
   x.vault.handle('stellar_signMessage', () => ({ result: { signedMessage: SIG64, signerAddress: STELLAR } }));

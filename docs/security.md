@@ -7741,6 +7741,26 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
     digest check.
   - `hana:approve-cancel` can only refuse: the vault takes it from the window in use, from the auth origin, and ends or
     refuses requests with it. It refuses what the vault already had and one request after it, which ends 8 s after the wallet is ready.
+- **A message shown before the wallet is there (D1245's second part; same switch, off in every env).** The exception to
+  "nothing in it is a request's". These hold (`packages/web/test/vault/early-message.test.ts`,
+  `test/auth/approve-early-message.test.ts`, `packages/core/test/early-message.test.ts`):
+  - What is shown is what is signed: the vault keeps one copy, shows that copy and signs that copy. The page can't change
+    it after handing it over. The window compares the request's id, kind, site and bytes with what it shows; any
+    difference gets no Approve. The digest binds the request, account included, as always.
+  - Nothing is signed early: the vault has no session yet, and the message goes through the ordinary signing path, with
+    every check, once it has. The window can't answer it before the request: Approve is a picture until then.
+  - No unconfirmed address: the message the window gets has none, its account is a grey bar, and a text that names an
+    address or public key is not shown early. That is a check on known shapes (EVM, Stellar, 32-byte hex, base58
+    keys, and any of them shortened with dots); a text naming an account some other way (`alice.near`) is still the
+    app's own words, shown as its message.
+  - The account is seen before Approve can turn on: if it is out of view when it fills in (what is on screen when pinch-zoomed
+    included), the window goes back to it, once, and the guard's second starts only once it has been in view for two
+    frames, or its top has when it can't fit
+    (`apps/e2e/tests/approval-early-message.spec.ts` "a long message scrolled to its buttons").
+  - A sign-in message ("wants you to sign in with your") and a blind hash are never shown early.
+  - One message a sign-in; it ends with that sign-in, and a later one never asks for it.
+  - A Reject on it also refuses the requests the vault already had behind it (the rule a Cancel has), but not the next
+    one that comes later: that one is asked.
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account

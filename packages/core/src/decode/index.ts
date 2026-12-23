@@ -3,6 +3,7 @@
 // @stellar/stellar-base (XDR definitions, a Buffer polyfill), which the partner client and the API Worker don't need
 // (Q29); the root entry stays free of it.
 export * from './abi.ts';
+export * from './early-message.ts';
 export * from './eip712.ts';
 export * from './errors.ts';
 export * from './evm.ts';

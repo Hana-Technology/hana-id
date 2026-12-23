@@ -91,7 +91,7 @@ describe('Your account: the staff member’s own read count, out of the way (D95
     expect(both.text()).not.toContain('Look-ups are paused');
   });
 
-  it('an issuer from before the look-up limit (no `calls`, no `wide`): records only, as before; one before the broad-search limit: no broad searches row', async () => {
+  it('an issuer from before the look-up limit (no `calls`, no `wide`): the records count only; one before the broad-search limit: no broad searches row', async () => {
     const s = boot('/account', answering(reads({ count: 12 }, {}, null, null)));
     await vi.waitFor(() => expect(s.text()).toContain('12 of 300'));
     expect(s.text()).not.toContain('Look-ups in the last');

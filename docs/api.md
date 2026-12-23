@@ -5776,7 +5776,7 @@ first_seen_ms, last_seen_ms)`, key (provider, sub, app_id), index (app_id, last_
 after the answer (`waitUntil`): email rows by `verify`, Google rows by google-match and google-record (D270); upserts
 in which the write with the newest `last_seen_ms` sets `email`, `email_verified`, `hosted` (and an app row's
 `scope_id`), `first_seen_ms` is the MIN and `last_seen_ms` the MAX, so a late write never restores older values; read
-by Hana staff with `admin user:list` / `user:find` and, through `DirectoryRpc` below, the admin console's Users screen
+by Hana staff with `admin user:list` / `user:find`, `admin one-wallet:pairs` (counts only) and, through `DirectoryRpc` below, the admin console's Users screen
 (no route serves it). The
 verified address is stored readably there and only there: no log line, other table or Durable Object holds it
 (a live challenge's copy is encrypted, D197). SendGrid also keeps addresses: its suppression lists keep an address until it

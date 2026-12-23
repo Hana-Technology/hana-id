@@ -83,7 +83,7 @@ describe('the staff app page for an app that shares a wallet (D915)', () => {
     expect(s.main().querySelector('textarea[name="policy"]')).toBeNull();
   });
 
-  it('an unmarked app is unchanged, and marking its scope asks first, then posts once with the org', async () => {
+  it('an app on an unmarked scope can have an auto-approve policy proposed; marking its scope asks first, then posts once with the org', async () => {
     const s = await open({ sharedScope: false, createdByKind: 'hana', sharedWallet: false });
     expect(row(s, 'Auto-approve policy')).toEqual({ title: 'Auto-approve policy', text: 'None: every signature asks the user.', buttons: ['Propose an auto-approve policy'] });
     expect(row(s, 'Shared wallet')!.text).toBe('Off: this scope isn’t marked as shared by several partners’ apps.');
@@ -121,7 +121,7 @@ describe('the staff app page for an app that shares a wallet (D915)', () => {
     expect(s.main().querySelector('.confirm')!.textContent).toContain('Its apps couldn’t be read: check them on the organisation’s page first.');
   });
 
-  it('an API from before migration 0026: no Shared wallet row, the policy form as before', async () => {
+  it('an API that doesn’t say whether the scope is shared (before migration 0026): no Shared wallet row, and a policy can still be proposed', async () => {
     const s = await open({});
     expect(rows(s).map((r) => r.title)).toEqual(['Raw signing', 'Auto-approve policy', 'Other settings']);
     expect(row(s, 'Auto-approve policy')!.buttons).toEqual(['Propose an auto-approve policy']);

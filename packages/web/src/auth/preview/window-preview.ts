@@ -331,7 +331,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         if (kind === null) return null;
         summary = s;
         check = kind === 'check';
-        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
+        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', tokenNetwork: { kind: 'evm', chainId: evm.chainId }, onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
         return { slot: slot.el, fold: slot.fold };
       } catch {
         slot = null;

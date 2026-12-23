@@ -30,7 +30,21 @@ export function appLogo(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unkn
  * grow, move or take another shape there. Decorative: the name beside it is the text.
  */
 export function appTile(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unknown, appName: string): HTMLElement {
-  const first = Array.from(appName.trim())[0] ?? '';
-  const letter = /^[\p{L}\p{N}]$/u.test(first) ? first.toLocaleUpperCase('en') : null;
+  const letter = tileLetter(appName);
   return d.h('span', { class: letter ? 'app-tile' : 'app-tile no-letter', attrs: { 'aria-hidden': 'true' } }, letter ?? icon(d, 'wallet'), appLogo(d, env, logoUrl));
+}
+
+const tileLetter = (appName: string): string | null => {
+  const first = Array.from(appName.trim())[0] ?? '';
+  return /^[\p{L}\p{N}]$/u.test(first) ? first.toLocaleUpperCase('en') : null;
+};
+
+/**
+ * The same tile for the boxes that say who is asking in a sentence ("Signing in to {App} at …": sign-in, email,
+ * automatic approvals, export, sharing; css/base.css `[data-tile]`). Its letter is drawn by the stylesheet, from
+ * `data-letter`, so the box's text, copied or read out, stays the sentence.
+ */
+export function askerTile(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unknown, appName: string): HTMLElement {
+  const letter = tileLetter(appName);
+  return d.h('span', { class: letter ? 'app-tile' : 'app-tile no-letter', attrs: { 'aria-hidden': 'true', ...(letter ? { 'data-letter': letter } : {}) } }, letter ? null : icon(d, 'wallet'), appLogo(d, env, logoUrl));
 }

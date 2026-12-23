@@ -3335,6 +3335,7 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 | `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two. In production (every env but `local*` and `sandbox*`) it also asks for the environment's name, typed in a terminal |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
 | `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent. An `on` that is running stops with "changed meanwhile". In production it asks for the name too |
+| `pairs [--limit 500] [--support-ids]` | how many people already have two wallets ("Counting people with two wallets" below). Reads only, and needs neither migration |
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
@@ -3368,6 +3369,49 @@ and links are refused meanwhile; everybody else signs in as before.
 
 **Before an API rollback to a build without the check:** `one-wallet:reset`. That older API opens wallets nobody lists, so
 run `reset` **again** once the newer build is back, then wait as after a restore, then `on`.
+
+### Counting people with two wallets
+
+The check stops new second wallets; it does nothing for a person who already has two. This counts them:
+
+```sh
+corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:pairs --remote
+```
+
+It reads the email issuer's D1, NEAR and the API's D1, and writes nowhere (`scripts/lib/admin-one-wallet-pairs.ts`). It works whatever
+the switch says, and on databases without migration 0062 or the issuer's 0007.
+
+A **pair** is a Google sign-in and an email sign-in used in the same scope at the same address, by the email login's own rule
+(Gmail's dots don't count, `googlemail.com` is `gmail.com`, each `+tag` is its own address). The user directory and the match
+records only say whom to look at; each sign-in's wallet is then read from the contract (`get_identity`). Per scope, then for all:
+
+| Line | What it counts |
+|---|---|
+| two wallets | each sign-in opens a wallet of its own: **the number to look at**. "Both used in the last 30 days": both wallets had a sign-in since, by the wallet directory; "not known": the directory lacks one of them |
+| one shared wallet | both open the same wallet, or will once an added sign-in's wait is over |
+| only one wallet, or none | both proved the address, but at least one never opened a wallet |
+| couldn't be checked | NEAR gave no usable answer; never guessed |
+
+**A count that isn't whole says `NOT COMPLETE`** above and below the numbers, with "at least" in each scope it touches. `--limit`
+(500, at most 10,000) is how many pairs are looked up on NEAR, all scopes together, five at a time with two reads each; the message
+names the limit that takes them all. After three batches in a row without an answer it stops asking: run it again later.
+
+It prints totals and scope ids, never an address, a Google id, an account id or a key. `--support-ids` adds the two Support IDs of
+each person with two wallets, for `support:lookup`.
+
+**What it can miss**, even when every pair was checked:
+
+- Sign-ins the issuer never recorded: from before its user directory (on sandbox-dev, 2026-11-04), or whose record was
+  lost (it is written after the answer, best effort); and those of deleted apps, whose rows are removed.
+- Two different addresses of one person, and a Google account that changed its address before our records began.
+- An address Google hasn't verified: anybody can claim one, so it is left out.
+- A wallet from before contract v3 whose owner hasn't signed in since: NEAR doesn't show it as opened.
+- Passkey wallets nobody added a Google or email sign-in to, and wallets in two scopes (separate by design).
+
+It can also count too many: two Google accounts with one address are two pairs, and an address that passed to somebody else makes a
+pair of two people. "Used" means signed in; opening the page again without signing in doesn't count.
+
+### Alerts of the check
 
 **Alerts.** The job writes a `one_wallet` security event (emailed by the admin's feed; playbook `one-wallet-check`), one for
 each reason and hour, with counts and scopes only:
@@ -6105,6 +6149,27 @@ reviewed calls off and deploys the pages (`security.md` open issue (u)).
    with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
 
 To switch it off: remove the key (or set it to `false`) and deploy again.
+
+## Coin and network logos (D1244)
+
+The approval windows' logos are in `packages/web/src/auth/marks-register.ts`; which coin or network has which is in
+`marks.ts` beside it. Both reach users with the next deploy of the pages.
+
+**Switch one back to its letter** (its owner objects, say): in `MARK_ART`, change its line to `null`, for example
+`usdc: null,`. Nothing else: the words stay, the picture leaves the build. Then deploy the env.
+
+**Add or replace one:**
+
+1. Take the file from the owner's own page or repository only, never from another site or an icon library. If it needs an
+   account or accepting terms, stop: the letter stays.
+2. Read the owner's rules, and look at the file. Clean it without changing how it looks (no script, link, outside address,
+   style sheet, comment or id; at most 4 KB) and compare the two pictures.
+3. Put it in `MARK_ART`, and its owner, source, terms, what they allow and both hashes in `MARK_SOURCES`.
+4. Run `pnpm --filter @hana-id/web test marks`: it refuses a file that isn't the recorded one, isn't plain shapes, or has
+   no entry.
+
+**A new token on Journear's list** needs a row in `marks.ts` with its kind (`official` only for the coin's own issuer,
+checked on the issuer's page; else `bridged` or `wrapped`; a wrapped coin that a bridge mints, like Sonic's WETH, is `bridged`, with its own name); the same test fails without it.
 
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
@@ -10252,6 +10317,7 @@ admin <env> user:list [--app <app id>] [--provider email|google] [--search <part
 admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account|Solana address> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
+admin <env> one-wallet:pairs [--limit 500] [--support-ids] [--remote]   # people with two wallets, per scope; reads only ("One wallet per person")
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)
 admin <env> floor:refresh                # "refresh now" after set_sessions_valid_from_ms: the API reads it from the chain and ends the browsers unlocked from before it (D1077)
 ```
@@ -16438,7 +16504,9 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
   test whose time is a real wait or one process start gets its own commented limit, and no package's global
   `testTimeout` is raised for it.
   What a test needs before its own checks (a domain's day filled by 102 requests, two sign-ins) goes in the hook, with
-  the hook's own limit. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
+  the hook's own limit; so does a value kept for the whole file that the first test to ask would pay for (the first
+  `plan()` in `scripts/test/verify.test.ts` reads the checkout). A test that needs one process to outlast another waits
+  for that process to end, not for a fixed time. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
   `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
   usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
   holds a file, so the package selection its tests ask for takes less than half the time it did.

@@ -130,7 +130,7 @@ describe('the admin config', () => {
     expect(LOCAL_ADMIN_CONNECTION_STRING).toMatch(/\.invalid:/u);
   });
 
-  it('OPS_EVERY_MINUTES and NEON_PLAN (D872): sandbox-dev’s config gains exactly those two vars, the triggers unchanged', () => {
+  it('OPS_EVERY_MINUTES and NEON_PLAN: they add exactly those two vars to sandbox-dev’s config and nothing else, both cron triggers included; the default writes none', () => {
     const real = loadEnv('sandbox-dev');
     const sandbox = wranglerConfig(real) as Config;
     expect(sandbox.vars!.OPS_EVERY_MINUTES).toBe('15');
@@ -140,7 +140,7 @@ describe('the admin config', () => {
     const without = wranglerConfig({ ...real, admin: { ...real.admin!, opsEveryMinutes: undefined }, usage: { ...real.usage!, neonPlan: undefined } } as Manifest) as Config;
     const { OPS_EVERY_MINUTES: _ops, NEON_PLAN: _plan, ...rest } = sandbox.vars!;
     expect({ ...sandbox, vars: rest }).toEqual(without);
-    // The default (5, or nothing set) writes no var: a default env's config is what it was.
+    // The default (5, or nothing set) writes no var: the same config as with nothing set.
     expect(wranglerConfig(withAdmin({ opsEveryMinutes: 5 }), { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID })).toEqual(wranglerConfig(TEST_MANIFEST, { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID }));
     expect((wranglerConfig(withAdmin({ opsEveryMinutes: 15 }), { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID }) as Config).vars!.OPS_EVERY_MINUTES).toBe('15');
   });

@@ -93,12 +93,12 @@ interface Switch {
   readyAt: number | null;
 }
 
-async function has(run: (statement: string) => Promise<Record<string, unknown>[]>, table: string): Promise<boolean> {
+export async function hasTable(run: (statement: string) => Promise<Record<string, unknown>[]>, table: string): Promise<boolean> {
   return Number((await run(sql`SELECT COUNT(*) AS n FROM sqlite_schema WHERE type = 'table' AND name = ${table}`))[0]?.n ?? 0) === 1;
 }
 
 async function readSwitch(deps: OneWalletDeps): Promise<Switch> {
-  if (!(await has(deps.api, 'one_wallet'))) throw new CliError(NO_API_MIGRATION);
+  if (!(await hasTable(deps.api, 'one_wallet'))) throw new CliError(NO_API_MIGRATION);
   const r = (await deps.api('SELECT state, changed_at, changed_by, ready_at FROM one_wallet WHERE id = 1'))[0];
   if (!r) throw new Error('one_wallet has no row: no new wallet can open. Put it back with docs/operations.md "One wallet per person"');
   return { state: r.state as OneWalletState, changedAt: Number(r.changed_at), changedBy: String(r.changed_by), readyAt: r.ready_at === null ? null : Number(r.ready_at) };
@@ -254,7 +254,7 @@ export async function oneWalletOn(m: Pick<Manifest, 'name'>, o: OneWalletOptions
   const s = await readSwitch(deps);
   if (s.state === 'on') return (deps.log(`one wallet per person in ${m.name}: already on, nothing written`), false);
   if (!deps.issuer) throw new CliError(`envs/${m.name}.json has no emailIssuer: nobody could answer the check`);
-  if (!(await has(deps.issuer, 'wallet_marks'))) throw new CliError('The email issuer’s database lacks migration 0007 (pnpm deploy:migrate <env>): its check has nowhere to write');
+  if (!(await hasTable(deps.issuer, 'wallet_marks'))) throw new CliError('The email issuer’s database lacks migration 0007 (pnpm deploy:migrate <env>): its check has nowhere to write');
   let config: unknown;
   try {
     config = await deps.signerConfig();

@@ -673,7 +673,7 @@ describe('a worst-case 5-minute tick (D380): pages of blocking notices, a securi
     }
     // After each healthy quarter hour the next runs read the record and don't repeat it.
     for (const m of [50, 55]) expect((await run(m, fifteen)).opens, `:${m}`).toBe(0);
-    // The default (no var, or anything but 15): every run opens the ledger, as before; without NEON_PLAN no report.
+    // The default (no var, or anything but 15): every run opens the ledger; without NEON_PLAN no report.
     for (const over of [{}, { OPS_EVERY_MINUTES: '5' }, { OPS_EVERY_MINUTES: '30' }] as Partial<Env>[]) {
       for (const m of [5, 10]) {
         const r = await run(m, over);

@@ -482,7 +482,7 @@ describe('rendering', () => {
       });
     }
 
-    it('the text part keeps each row on one line as before (ISO time, codes, JSON); the HTML reads it in words with the code kept (D704)', () => {
+    it('the text part has each row on one line (ISO time, codes, JSON); the HTML reads it in words with the code kept', () => {
       const ch = mails.changesDigest;
       expect(ch.subject).toBe('[SANDBOX] [Journear Passport sandbox-test] 2 app changes in org_1');
       expect(ch.text).toContain(`- 2026-11-11T05:01:36.861Z origin.added on app_1 by member usr_1 ${JSON.stringify(urlDetail)}\n`);
@@ -541,7 +541,7 @@ describe('rendering', () => {
       const words = visibleText(/<div class="hm-ink2"[^>]*>([\s\S]*?)<\/div>/u.exec(w.html)![1]!);
       expect(words).toBe('change id: gc_1 · active from: 11 November 2026, 05:05 UTC · ended at: 9000000000000000 · policy id: none · waived: yes · origins: change id: gc_2, origin: https://a.example · tags: none');
       expect(visibleText(w.html)).toContain('Change announced by emailchange.announced');
-      // The text part keeps the JSON as before.
+      // The text part has the JSON itself, not the words.
       expect(w.text).toContain(`"activeFrom":${t},"endedAt":9000000000000000,"policyId":null`);
     });
 
@@ -575,7 +575,7 @@ describe('rendering', () => {
       expect(m.text).toContain(` {"label":"${'x'.repeat(390)}\n`);
     });
 
-    it('cuts never leave half a surrogate pair (emoji at the 400-character cut and at oneLine’s); well-formed text is cut as before', () => {
+    it('cuts never leave half a surrogate pair (emoji at the 400-character cut and at oneLine’s); well-formed text the cut doesn’t split loses nothing more', () => {
       const lone = /[\uD800-\uDFFF]/u;
       // `{"l":"` is 6 units: after 393 x the cut at 400 falls inside the first emoji's pair, after 394 just before it.
       for (const pad of [393, 394]) {
@@ -587,7 +587,7 @@ describe('rendering', () => {
       expect(cut(`${'a'.repeat(398)}😀`, 400)).toBe(`${'a'.repeat(398)}😀`);
       expect(cut(`a${String.fromCharCode(0xd83d)}b`, 10)).toBe('ab');
       expect(oneLine(`${'a'.repeat(198)}😀😀`, 200)).toBe(`${'a'.repeat(198)}…`);
-      // Well-formed text the cut doesn't split: exactly what slice gave before.
+      // Well-formed text the cut doesn't split: every character up to the cut, and none lost under it.
       expect(oneLine(`${'a'.repeat(197)}😀bb`, 200)).toBe(`${'a'.repeat(197)}😀…`);
       expect(oneLine('W'.repeat(256), 200)).toBe(`${'W'.repeat(199)}…`);
       expect(oneLine('Acme 😀 Labs')).toBe('Acme 😀 Labs');

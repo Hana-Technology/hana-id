@@ -465,13 +465,13 @@ describe('Hana Home logins on a statement (D461, D585–D588)', () => {
     expect((await failure(db.asRole('usage_writer', () => db.query("SELECT * FROM usage.org_ledger_full($1, '2025-02-01', now(), NULL, 10)", [PARTNER]))))?.code).toBe('42501');
   });
 
-  it('a statement with no Home line renders exactly as before: no Home column, no Home summary line, no Home note', async () => {
+  it('a statement with no Home line says nothing of Home: no column, no summary line, no note, no Home field in its stored totals', async () => {
     const plain = buildStatement({ orgId: 'org_plain', orgName: 'Plain', month: FEB, asOf: AT, network: 'mainnet', apps: new Map(), dayRows: [], monthRows: [] });
     const view = statementView({ csvSha256: 'ab'.repeat(32), totals: plain.totals });
     expect(view.tableColumns).toEqual(['Logins', 'Derives', 'Owner actions', 'MAU', 'New users', 'Tgas', 'NEAR', 'USD', 'Unsettled']);
     expect(view.summary.map(([k]) => k)).not.toContain('Passport Home logins');
-    expect(view.notes.join(' ')).not.toMatch(/Hana Home/u);
-    // And its stored totals carry no Home field at all: the shape a reader from before this change expects.
+    expect(view.notes.join(' ')).not.toMatch(/Home/u);
+    // And its stored totals carry no Home field at all: statements stored before Home was billed have none either.
     const acmeRows = await store.report('org_acme', '2025-01-01', '2025-01-31', 'month', null, null);
     // The org's apps in each scope its rows name (a scope-level row of a scope with none of its apps is refused, D902).
     const acmeApps = new Map([...new Set(acmeRows.map((r) => r.scope_id))].map((scopeId, k) => [`app_acme${k}`, { name: 'Acme', environment: 'live', scopeId }]));

@@ -6079,7 +6079,7 @@ carried). And an entry parked for the chooser after Cancel at Google no longer c
 A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
-`relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
+`relay`, `relayed`, then `callback`, `google-seen`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
 only when the vault waited for the email check, as in any order.
 
 **The pairing check's fixed half during the NEAR wait (2026-12-09, D994 item 11).** The pairing check in

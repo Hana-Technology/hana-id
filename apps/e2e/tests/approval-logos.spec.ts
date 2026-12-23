@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
-import { expect, fontsLoaded, test } from './fixtures.ts';
+import { animationsDone, expect, fontsLoaded, test } from './fixtures.ts';
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -62,15 +62,22 @@ async function open(page: Page, w: Win): Promise<{ popup: Page; requests: string
     { bytes: Array.from(bytes), address: ME, vaultOrigin: VAULT_ORIGIN, parentOrigin: PARTNER_ORIGIN, chainId: w.chainId },
   );
   await expect(popup.locator('h2.summary-headline')).toBeVisible();
+  await animationsDone(popup);
   return { popup, requests };
 }
 
-/** Where everything on the window is, but the logos themselves. */
-const places = (popup: Page) =>
-  popup.evaluate(() => [...document.querySelectorAll('#app *')].filter((e) => !e.matches('img, svg *')).map((e) => {
-    const r = e.getBoundingClientRect();
-    return `${e.tagName}.${e.className} ${r.x},${r.y} ${r.width}x${r.height}`;
-  }));
+/** Where everything on the window is, before and after the coin logos are taken out: measured in one task, so nothing else can happen between. */
+const beforeAndAfter = (popup: Page) =>
+  popup.evaluate(() => {
+    const places = () =>
+      [...document.querySelectorAll('#app *')].filter((e) => !e.matches('img, svg *')).map((e) => {
+        const r = e.getBoundingClientRect();
+        return `${e.tagName}.${e.getAttribute('class') ?? ''} ${r.x},${r.y} ${r.width}x${r.height}`;
+      });
+    const before = places();
+    for (const i of document.querySelectorAll('.tok > img')) i.remove();
+    return { before, after: places() };
+  });
 
 for (const w of WINDOWS) {
   test(`${w.name}: its logos drawn in place, nothing moved, nothing asked of the network`, async ({ page }) => {
@@ -89,12 +96,9 @@ for (const w of WINDOWS) {
     }
     await expect(popup.locator('.account-facts .net-plate > img')).toHaveClass(`net-mark mark-${w.net}`);
     // Taken out, every other thing is where it was.
-    const before = await places(popup);
-    expect(await popup.evaluate(() => {
-      for (const i of document.querySelectorAll('.tok > img')) i.remove();
-      return document.querySelectorAll('.net-plate > img').length;
-    })).toBe(1);
-    expect(await places(popup)).toEqual(before);
+    const { before, after } = await beforeAndAfter(popup);
+    expect(before.length).toBeGreaterThan(20);
+    expect(after).toEqual(before);
     // The page's own fonts, as before, and nothing else.
     expect(requests.filter((u) => !u.startsWith('data:') && !/^\/assets\/files\/[\w-]+\.woff2$/u.test(u.slice(AUTH_ORIGIN.length)))).toEqual([]);
   });

@@ -280,6 +280,18 @@ partner's redirect registration (not addresses).
 
 ### What sandbox-dev runs (2026-12-23; the pieces since M4, 2026-11-06)
 
+**2026-12-23 (the day's second deploy): `develop` @ `e70c0762fae0`** (`e70c0762fae0a73b3b5381489b349adb99ed5356`, the merge
+of release PR 742). Tagged `sandbox-dev-2026-12-23b` and `sdk-v0.10.2`.
+
+- **What it adds:** SDK 0.10.2's version, nothing else (D1238).
+- **Databases:** no migration. **Contract:** unchanged. No address change.
+- **SDK:** 0.10.2 is on npm since 05:34 UTC, published from its tag with provenance (run 51252293411; the build job took
+  30 minutes, the publish 25 seconds).
+- **Sodax's app:** `app_3KUNHoHRPk5rWYCLt` (scope `s7`), email only, with early addresses on since 06:59 UTC. The hosted
+  demos run on it, on 0.10.2 from npm.
+- **Hand test** (the Tech Lead): a new app built from the npm packages alone, with a swap from ETH on Base to S on Sonic.
+- **The outside service check** (D1239): its first run on GitHub, 07:11 UTC, passed.
+
 **2026-12-23: `develop` @ `025c1dc9261d`** (`025c1dc9261dad3a47487375bd84d77bb8edc1c8`, the merge of release PR 738).
 Tagged `sandbox-dev-2026-12-23` and `sdk-v0.10.1`.
 
@@ -15763,7 +15775,7 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71). **0.10.2 is on npm** (PUBLISH-DATE, [published from its tag](#publish-a-version-to-npm), D1221, D1238): partners
+repository (D71). **0.10.2 is on npm** (2026-12-23, [published from its tag](#publish-a-version-to-npm), D1221, D1238): partners
 install it from public npm under `@hana-id` ("Publishing to npm", below), with no tarballs and no GitHub pre-release
 (D1225). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the

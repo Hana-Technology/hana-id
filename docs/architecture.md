@@ -1277,8 +1277,9 @@ what this does" line without its bracketed reason, D810, D974), then the amber b
 `approve` and `increaseAllowance`, `setApprovalForAll(true)`, EIP-2612, DAI and Permit2 typed data checked strictly,
 SEP-41 `approve` anywhere in a Soroban authorization, NEP-178 `nft_approve`, red at no or no practical limit, D811;
 NEP-413's recipient lines). Then the "What changes" card (D974, `movementsCard` over the summary's exact `movements`:
-groups "You send", "You get", "You allow"; one row per movement with a lettered disc, the token (a listed one with
-"Real USDC, checked by Journear", an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
+groups "You send", "You get", "You allow"; one row per movement with a lettered disc (since D1244 the coin's logo over
+the letter, below), the token (a listed one with
+"Real USDC, checked by Journear", a bridged or wrapped one with "On Journear's list" and no check mark, an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
 most", "at least", "up to", "No limit", "and maybe more"), each row a `role="group"` named "You send 25 USDC"; then
 the recipient, spender or program whole, or "Your account"), for an EVM coin send, an ERC-20 `transfer`, a listed
 ERC-20 `approve`, NEAR transfers, one standard `ft_transfer`, a Stellar payment from the user's own account or a path
@@ -1361,6 +1362,23 @@ Journear can't tell what it is worth. Addresses and keys in sentences are short,
 labelled row (D859), the label above it, in one piece on nearly even lines (D876; spacing them in groups of four
 was rejected by the Tech Lead for the counterparty rows too, and stays one constant away, `COUNTERPARTY_GROUPS`); the details' first row
 is the user's whole account with a Copy button (D876).
+**Logos and the names of copies (D1244, 2026-12-23; not deployed).** `packages/web/src/auth/marks.ts` is one table by
+exact network and token id: each listed token's kind (`official`, `bridged`, `wrapped`), its logo and its coin. The row is
+called "USDC", "Bridged USDT" or "Wrapped ETH" everywhere it is named (the card, a fee's "Part of the 10 Bridged USDT",
+the test run's rows, the names for screen readers); titles and warnings keep the token's own symbol. In "More details" a
+copy's line reads "This is USDT brought to Base by a bridge (0x…)." or "This is S in token form (0x…)." instead of "This
+is the real …". The logos are SVG strings in `marks-register.ts` (with each owner's terms), drawn by `render-marks.ts` as a
+`data:` image over the 32 px disc, always on white, and 16 px before the network's name in the "Network" row and in "On
+Stellar". The letter stays under it, for a logo switched off or one that can't be drawn. A window with a red box, or one its
+test run turns red (`lettersOnly`), shows letters; the network's logo stays. Sonic's WETH is minted by a bridge, so its line says "ETH brought to Sonic by a bridge"; its row keeps the
+name it has there, "Wrapped ETH". Up to 300 px wide (a 420 px window zoomed to 200% is 210), every amount goes under its
+token, so no name is broken inside a word. The overlapping discs of a "See all" row are
+always letters. All of it is display only, in the approval page's own bundle: core, the SDK, the vault and every other page
+have none of it. The tokens of three test networks (Arbitrum Sepolia, OP Sepolia, Sonic testnet) have no row: letters.
+The sign-in, email, automatic-approvals, export and email-sharing windows show the request window's 40 px app tile too
+(`logo.ts` `askerTile`: the app's logo, else its first letter, drawn by the stylesheet so the sentence beside it stays the
+box's text). Passport Home's signed-out page ends with the trademark notices (`HOME_TEXT.trademarks`: Stellar's policy asks
+for two of them); there is no legal page to hold them yet.
 The facts' values are words in the text face, only exact values (addresses, keys, hashes, amounts, numbers) in mono;
 a fee row in the main view means the user pays it: a fee the user doesn't pay (a sponsored EVM action, a relayed NEAR
 action) is only in the details, first, as "Network fee: Free. Sponsored by {App}." ("Free." in bold after a check mark,
@@ -4701,7 +4719,7 @@ sends included:
   result can differ.", then its warning lines (red "more leaving" first; amber "would fail", "short of funds",
   "didn't agree", "too many", "may not show everything"; red "more allowed" with "more leaving"), then "You send",
   "You allow" (phase 3, below) and "You get" rows built like the exact card's
-  but each named "Estimate: …" for screen readers, a listed token said as "Real USDC (on Journear's list)" with no
+  but each named "Estimate: …" for screen readers, a listed token said as "Real USDC (on Journear's list)", or "On Journear's list" for a bridged or wrapped one (D1244), with no
   check mark (the exact card's "checked by Journear" would vouch for an estimated amount), and, only for a complete
   run with no rows, "In the test run none of your coins or tokens moved, apart from the network fee. It can't see
   every kind of change.". Every outflow is in view, an unlisted one with its contract's row under it (which token

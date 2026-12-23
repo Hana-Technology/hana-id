@@ -49,6 +49,7 @@ by `pnpm install` and not stored here.
 | The CKD client, ported from [near/mpc](https://github.com/near/mpc) at `a7ae426` | `packages/core/src/ckd.ts` (and its source, `legacy/client/ckd.ts`) | MIT License, Copyright (c) 2025 NEAR One Limited; its notice is kept in `packages/core/LICENSE-near-mpc.txt` and, for the npm package, in its README; the published `dist/ckd.js` keeps the short notice |
 | The disposable-address domain list from `disposable-email-domains/disposable-email-domains` | `packages/email/src/disposable-domains.ts` | CC0 1.0 Universal |
 | Test vectors for P-256 ECDSA and RSA PKCS #1 v1.5 signatures from [Project Wycheproof](https://github.com/C2SP/wycheproof) at `c0cfeee`, trimmed and annotated (each file says what was changed; `packages/core/scripts/gen-passkey-wycheproof.mjs` makes them) | `packages/core/test/vectors/wycheproof/` (tests only, not in any package) | Apache License 2.0; the upstream licence is kept in `packages/core/test/vectors/wycheproof/LICENSE` |
+| The logos of USDC, EURC, USDT, Ethereum, Base, Arbitrum, Sonic, Stellar and NEAR in the approval windows (D1244) | `packages/web/src/auth/marks-register.ts` (in the approval page only, not in any package) | No licence: each is its owner's trademark, under its owner's rules, which that file records with where it came from. The owners were not asked |
 
 The packages installed from npm, GitHub and Cargo come with their own licences. They are not stored here.
 
@@ -57,3 +58,7 @@ The packages installed from npm, GitHub and Cargo come with their own licences. 
 Neither licence grants any right in the names "Journear", "Journear Passport" or "Hana", or in their logos and marks.
 That includes the Journear mark in `packages/brand` and the wallet-picker icon in `packages/web/src/client/icon.ts`.
 Both licences say so: the Business Source License in its terms, and the Apache License 2.0 in section 6.
+
+All trademarks are property of their respective owners. This is independent software, not affiliated with, sponsored or
+endorsed by the Stellar Development Foundation. "Stellar" is a trademark of the Stellar Development Foundation. All
+rights reserved. Passport Home's signed-out page shows the same notice.

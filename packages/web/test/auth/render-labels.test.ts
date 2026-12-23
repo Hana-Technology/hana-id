@@ -37,6 +37,7 @@ import {
 } from '../../../core/test/partner-labels-fixtures.ts';
 import { ROUTER, accountKey, addr, authPreimageBytes, callFootprint, dataKeyOf, feeBumpBytes, i128, invocation, invokeOp, sourceAuth, txBytes } from '../../../core/test/stellar-fixtures.ts';
 import { jargonWatch } from './plain-words.ts';
+import { withoutLogos } from './without-logos.ts';
 
 const watch = jargonWatch();
 beforeEach(() => document.body.replaceChildren());
@@ -300,7 +301,9 @@ describe('a described request that doesn’t meet its description: one line in J
     if (line!.matches('p.risk-lead')) {
       expect(text(line)).toBe(NOT_LISTED);
       expect(red!.previousElementSibling?.matches('h2.summary-headline')).toBe(true);
-      expect(without(el, '.risk-box.danger-box')).toBe(render(decoded).outerHTML);
+      // The rest is the window without labels, but for the coin logos: none beside a red box.
+      expect(el.querySelector('img.tok-mark')).toBeNull();
+      expect(withoutLogos(without(el, '.risk-box.danger-box'))).toBe(withoutLogos(render(decoded).outerHTML));
     } else {
       // Beside another red line (a merge's own danger line): its bullet, last; the lead stays Journear's.
       expect(text(line)).toBe(`Not one of the accounts ${APP} has listed for payments`);

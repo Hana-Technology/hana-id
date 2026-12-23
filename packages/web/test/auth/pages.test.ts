@@ -40,6 +40,7 @@ import {
   selectEnvs,
 } from '../../scripts/build-auth-pages.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
+import { MARK_ART, MARK_SOURCES } from '../../src/auth/marks-register.ts';
 import { GOOGLE_TOKENINFO_ORIGIN, GOOGLE_TOKENINFO_URL } from '../../src/auth/google.ts';
 import { LOAD_FAILED_TEXT, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../../src/auth/load-watch.ts';
 import { AUTH_PAGES, AUTH_SCRIPT_SRC, BASE_CSP, LOGO_PAGES, authPageCsp, authPageMetaCsp, authPagePreconnect, connectSources, imgSources } from '../../src/auth/pages.ts';
@@ -313,6 +314,15 @@ describe('per-env build', () => {
       expect(new Set(preload), page.name).toEqual(want);
     }
     for (const name of ['login', 'callback'] as const) expect(built.pages[name].preload.length, name).toBeGreaterThan(0);
+  });
+
+  it('the coin and network logos are in the approval page’s own files only: no other page loads one, and where they came from is in none', () => {
+    const inFiles = (script: string, preload: readonly string[]) => [script, ...preload].filter((u) => readFileSync(join(built.dir, u.slice(1)), 'utf8').includes(MARK_ART.usdc as string));
+    for (const page of AUTH_PAGES) {
+      const { script, preload } = built.pages[page.name];
+      expect(inFiles(script, preload), page.name).toHaveLength(page.name === 'approve' ? 1 : 0);
+      for (const u of [script, ...preload]) expect(readFileSync(join(built.dir, u.slice(1)), 'utf8'), page.name).not.toContain(MARK_SOURCES.usdc.originalSha256);
+    }
   });
 
   /** The faces src/auth/fonts.css declares (D765, D789): Plex Sans for text, Plex Mono for codes (Home's lockup is outlined). */

@@ -824,8 +824,10 @@ section.moves h3.group-title {
   min-width: 0;
 }
 
-/* The token's disc: its letter, never a picture the token supplies. An unlisted token's "?" in a dashed ring. */
+/* The token's disc: its letter, never a picture the token supplies; over it, Journear's own logo of a coin on its list
+   (render-marks.ts). An unlisted token's "?" in a dashed ring. */
 .move .tok {
+  position: relative;
   flex: none;
   width: 32px;
   height: 32px;
@@ -843,6 +845,45 @@ section.moves h3.group-title {
   background: transparent;
   color: var(--jp-warning);
   border: 1.5px dashed var(--jp-warning);
+}
+
+/* A coin's logo, over the letter and the disc's own edge. Always on white, in the dark theme too (no token of ours:
+   it belongs to the logos, whose own colours are made for it; Stellar's and NEAR's are black). It has the disc's exact size, so nothing moves if it goes. */
+.move .tok > img.tok-mark {
+  position: absolute;
+  inset: -1px;
+  width: 32px;
+  height: 32px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: white;
+  object-fit: contain;
+}
+
+/* The room their owners ask for around these two (the other files bring their own, or are the whole disc). */
+.move .tok > img.mark-ethereum,
+.move .tok > img.mark-stellar {
+  padding: 5px;
+}
+
+/* A network's logo before its name: 16 px, on white, in the line's own height. */
+.net-plate {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin: -3px 6px -3px 0;
+  padding: 1px;
+  border-radius: 4px;
+  background: white;
+  vertical-align: -1px;
+}
+
+.net-plate > img.net-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
 }
 
 .move .what {
@@ -913,6 +954,29 @@ section.moves h3.group-title {
   text-align: left;
   padding-left: 44px;
   font-size: var(--jp-text-md);
+}
+
+/* A very narrow window, or one zoomed to 200%: every amount goes under its token, as a long one does. */
+@media (max-width: 300px) {
+  .move {
+    flex-wrap: wrap;
+  }
+
+  .move .what {
+    flex-basis: calc(100% - 44px);
+  }
+
+  .move .amt {
+    flex-basis: 100%;
+    align-items: flex-start;
+    text-align: left;
+    padding-left: 44px;
+    font-size: var(--jp-text-md);
+  }
+
+  .move .amt small {
+    margin-left: 0;
+  }
 }
 
 /* Inside the card: who it goes to, no rules of its own (the card's edge and its groups' lines are the dividers). */
@@ -1134,35 +1198,6 @@ header.app.app-head:not(.with-badge):not(.queued) {
 header.app.app-head > .app-tile {
   grid-column: 1;
   grid-row: 1 / span 3;
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--jp-radius-md);
-  background: var(--jp-surface);
-  border: 1px solid var(--jp-border);
-  color: var(--jp-fg-muted);
-  font-weight: var(--jp-weight-semibold);
-  font-size: var(--jp-text-lg);
-  line-height: 1;
-  overflow: hidden;
-}
-
-header.app.app-head > .app-tile > .ic {
-  width: 20px;
-  height: 20px;
-}
-
-header.app.app-head > .app-tile > img.app-logo {
-  position: absolute;
-  inset: 3px;
-  width: 32px;
-  height: 32px;
-  margin: 0;
-  object-fit: contain;
-  border-radius: var(--jp-radius-sm);
-  background: var(--jp-surface);
 }
 
 /* The lines beside the tile, each in the header's grid (the wrappers only group them for screen readers and tests):

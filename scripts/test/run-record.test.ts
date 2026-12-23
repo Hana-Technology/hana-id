@@ -673,7 +673,7 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
   });
 
   // CPU time, not the clock: on a busy machine a call that needs 1 ms can take over 100 ms to come back, waiting for its
-  // turn. A line takes about 2 ms at most; a pattern that rescans the line from every character, about 2,000 (the
+  // turn. A line takes about 2 ms at most; a pattern that rescans the line from every character, 2,000 or more (the
   // control below). The limit is far from both.
   const CPU_LIMIT_MS = 500;
   const cpuMs = (fn: () => void): number => {
@@ -683,7 +683,8 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     return (user + system) / 1000;
   };
 
-  it('the CPU limit catches a slow pattern: one whose time grows with the square of the length is over it at 64 KiB', { retry: 0 }, () => {
+  it('the CPU limit catches a slow pattern: one whose time grows with the square of the length is over it at 64 KiB', { retry: 0, timeout: 60_000 }, () => {
+    // Slow on purpose, over 5 s on a GitHub runner (vitest's own limit for a test): hence the longer one.
     const line = 'x'.repeat(66_000);
     expect(cpuMs(() => line.replace(/x+token/gu, ''))).toBeGreaterThan(CPU_LIMIT_MS);
   });

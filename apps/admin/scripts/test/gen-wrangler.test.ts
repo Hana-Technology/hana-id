@@ -295,10 +295,12 @@ describe('across Workers (config snapshots)', () => {
     expect(apiD1).toEqual(['api']);
   });
 
-  it('only the admin binds DirectoryRpc; the console binds only the issuer’s ConsoleIssuerRpc (D447); only the issuer binds its own D1 (partners never see it)', () => {
+  it('only the admin binds DirectoryRpc; the console binds only the issuer’s ConsoleIssuerRpc (D447); the API only its default entrypoint; only the issuer binds its own D1 (partners never see it)', () => {
     const issuer = m.emailIssuer!.cloudflare;
     const bindsIssuer = configs.filter(([, c]) => (c.services ?? []).some((s) => s.service === issuer.workerName || s.entrypoint === 'DirectoryRpc')).map(([n]) => n);
-    expect(bindsIssuer.sort()).toEqual(['admin', 'console']);
+    expect(bindsIssuer.sort()).toEqual(['admin', 'api', 'console']);
+    // The check before a new wallet and the removal notices: no entrypoint, so none of the readers of the directory.
+    expect(configs.find(([n]) => n === 'api')![1].services!.filter((s) => s.service === issuer.workerName)).toEqual([{ binding: 'EMAIL_ISSUER', service: issuer.workerName }]);
     expect(configs.find(([n]) => n === 'console')![1].services!.filter((s) => s.service === issuer.workerName).map((s) => s.entrypoint)).toEqual(['ConsoleIssuerRpc']);
     expect(configs.find(([n]) => n === 'admin')![1].services!.find((s) => s.binding === 'ISSUER')!.entrypoint).toBe('DirectoryRpc');
     const issuerD1 = configs.filter(([, c]) => (c.d1_databases ?? []).some((d) => d.database_name === issuer.d1Name)).map(([n]) => n);

@@ -163,6 +163,9 @@ export const SHARED_SCOPE_COLUMNS_SQL =
  */
 export const APP_USER_IDS_COLUMN_SQL = "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'apps' AND instr(sql, 'user_ids TEXT') > 0";
 
+/** Whether the hot D1 has the switch of the check before a new wallet (migration 0062): without it there is no row to write for a new scope. */
+export const ONE_WALLET_TABLE_SQL = "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'one_wallet_scopes'";
+
 /** The refusal of a new `--auto-approve` policy on a hot D1 without migration 0026. */
 export const AUTO_APPROVE_NEEDS_0026 =
   "A new --auto-approve policy needs migration 0026 (0026_shared_scope_rules.sql) on this env's hot D1, to check the app doesn't share a wallet: apply it first. --auto-approve off works without it";

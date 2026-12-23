@@ -4,7 +4,8 @@
 import { env } from 'cloudflare:workers';
 import { expect, vi } from 'vitest';
 import { base64UrlDecode, base64UrlEncode, fromUtf8, sha256, toHex, utf8 } from '../src/bytes.ts';
-import type { AccountView, Chain, IdentityView, RetirementView, ScopeView } from '../src/chain.ts';
+import type { AccountView, Chain, IdentityView, RetirementView, ScopeView, Standing } from '../src/chain.ts';
+import type { IssuerRpcClient } from '@hana-id/console-core';
 import { AccessVerifier } from '../src/access.ts';
 import type { Deps } from '../src/deps.ts';
 import { GOOGLE_TOKENINFO_URL, GOOGLE_USERINFO_URL, Google } from '../src/google.ts';
@@ -157,6 +158,19 @@ export class FakeChain implements Chain {
     if (this.disagree === true || (typeof this.disagree === 'number' && this.disagree-- > 0)) throw new (await import('../src/chain.ts')).ChainDisagreement('differ');
     return this.account(scope, provider, sub);
   }
+  /** The final block's time at each provider: 0 (the default) proves nothing, so a test that needs a proof sets both. */
+  finalMs: [number, number] = [0, 0];
+  /** Each `standingsOnBoth` call: the sign-ins asked for, and whether at a named block. */
+  readonly standingReads: { signIns: string[]; atBlock: boolean }[] = [];
+  /** Runs while NEAR is being read (what happens between the judgement and the write). */
+  duringStandings: (() => Promise<void>) | null = null;
+  async standingsOnBoth(scope: string, signIns: readonly { provider: string; sub: string }[], { atBlock }: { atBlock: boolean }): Promise<{ standings: Standing[]; finalMs: number | null }> {
+    this.standingReads.push({ signIns: signIns.map((s) => `${s.provider}:${s.sub}`), atBlock });
+    if (this.disagree === true || (typeof this.disagree === 'number' && this.disagree-- > 0)) throw new (await import('../src/chain.ts')).ChainDisagreement('differ');
+    const standings = await Promise.all(signIns.map(async (s) => ({ identity: await this.identity(scope, s.provider, s.sub), account: await this.account(scope, s.provider, s.sub) })));
+    await this.duringStandings?.();
+    return { standings, finalMs: atBlock ? Math.min(...this.finalMs) : null };
+  }
   /** A removal is asked for the account rooted at `root` by the identity key `by` (as `retire_root`: the epoch moves). */
   retire(scope: string, root: [string, string], by: string, at: { requestedAtMs: number; effectiveAtMs: number; inForce?: boolean }): void {
     const acc = this.accounts.get(this.ik(scope, ...root))!;
@@ -175,6 +189,9 @@ export interface GoogleAccount {
   /** tokeninfo answers for this audience (default: the ID token's). */
   tokenAud?: string;
   tokenSub?: string;
+  /** tokeninfo's `azp` (default: the audience) and `expires_in` (default: 3500 s). */
+  tokenAzp?: string;
+  tokenExpiresIn?: string | number;
   /** userinfo answers for this `sub` (default: the account's). */
   userinfoSub?: string;
 }
@@ -224,7 +241,7 @@ export class FakeGoogle {
       const t = this.tokens.get(new URLSearchParams(body).get('access_token') ?? '');
       if (!t) return j(400, { error: 'invalid_token' });
       if (this.tokeninfoStatus !== 200) return j(this.tokeninfoStatus, { error: 'invalid_token' });
-      return j(200, { aud: t.account.tokenAud ?? t.aud, azp: t.account.tokenAud ?? t.aud, sub: t.account.tokenSub ?? t.account.sub, scope: 'openid email', expires_in: '3500' });
+      return j(200, { aud: t.account.tokenAud ?? t.aud, azp: t.account.tokenAzp ?? t.account.tokenAud ?? t.aud, sub: t.account.tokenSub ?? t.account.sub, scope: 'openid email', expires_in: t.account.tokenExpiresIn ?? '3500' });
     }
     if (url === GOOGLE_USERINFO_URL) {
       const t = this.tokens.get((auth ?? '').replace(/^Bearer /u, ''));
@@ -326,6 +343,24 @@ export async function harness(over: Partial<Deps> = {}, { onTestFinished }: { on
     return res;
   };
   return { deps, chain, google, sender, clock, call };
+}
+
+/** The API's answers with the one-wallet switch as given (its own database decides it; here only what it says matters). */
+export function setOneWallet(h: Harness, oneWallet: { on: boolean; complete: boolean } | undefined, googleClients: string[] = []): void {
+  const real = env.API as unknown as IssuerRpcClient;
+  const say = <T>(r: T): T => {
+    const a = r as { ok: boolean; app?: object | null };
+    return (a.ok && a.app && oneWallet ? { ...a, app: { ...a.app, oneWallet } } : r) as T;
+  };
+  h.deps.env = {
+    ...h.deps.env,
+    API: {
+      appByKey: async (i) => say(await real.appByKey(i)),
+      appById: async (i) => say(await real.appById(i)),
+      scopeHasEmailApp: (i) => real.scopeHasEmailApp(i),
+      isGoogleClient: async (i) => ({ ok: true, known: googleClients.includes(i.clientId) }),
+    } as IssuerRpcClient,
+  };
 }
 
 // ---- apps ----

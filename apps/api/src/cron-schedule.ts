@@ -12,6 +12,7 @@
 // | :00 :15 :30 :45        | + the Google JWKS sync with hana-signer (issuer keys; no late outcomes)      |
 // | :01 :16 :31 :46        | + the NEAR relay's billing, EVM sponsorship's relay check (no late outcomes) |
 // | :01                    | + the usage ledger: partitions, the identity and email copies, the roll-up   |
+// | :31                    | + the one-wallet job: the directory's sign-ins to the email issuer             |
 // | :05                    | + the owner pool's allowance and the NEAR relay account's funds               |
 // | :10                    | + the hourly jobs that read only D1, and the late-outcome prune               |
 // | every other minute     | + the passkey relay outcomes nobody heard (late outcomes)                    |
@@ -29,6 +30,7 @@ import { issuerKeysRunCalls } from './issuer-keys.ts';
 import { relayFundsRunCalls } from './near/relay-funds.ts';
 import { ownerAllowanceRunCalls } from './owner-pool.ts';
 import { nearBillingRunCalls } from './near/relay-billing.ts';
+import { ONE_WALLET_IMPORT_CALLS } from './one-wallet-job.ts';
 import { lateCallBudget } from './passkey/late.ts';
 import { EMAIL_SYNC_MAX_CALLS } from './usage/email-sync.ts';
 import { IDENTITY_SYNC_MAX_CALLS } from './usage/identity-sync.ts';
@@ -63,6 +65,12 @@ export const isSafetyRun = (scheduledTime: number): boolean => cronMinute(schedu
 /** The hourly jobs that read only D1 (vault, identity, guarded changes, drift, labels, platform keys, instant sign-in): minute 10. */
 export const HOURLY_MINUTE = 10;
 export const isHourlyRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === HOURLY_MINUTE;
+/**
+ * The one-wallet job (one-wallet-job.ts): minute 31. The other minutes have no room for its calls (39 of the 40 at most
+ * of them); a billing minute without the usage ledger's hour has.
+ */
+export const ONE_WALLET_MINUTE = 31;
+export const isOneWalletRun = (scheduledTime: number): boolean => cronMinute(scheduledTime) === ONE_WALLET_MINUTE;
 /** Late passkey outcomes: every minute but the issuer-key and billing minutes (8 an hour; D1141 answer 3). */
 export const isLateOutcomesRun = (scheduledTime: number): boolean => !isQuarterHourRun(scheduledTime) && !isBillingRun(scheduledTime);
 /**
@@ -108,6 +116,7 @@ export const CRON_JOBS: readonly CronJob[] = [
   { job: 'usage', runs: isUsageRun, worst: () => USAGE_PARTITION_CALLS + IDENTITY_SYNC_MAX_CALLS + EMAIL_SYNC_MAX_CALLS + ROLLUP_CALLS },
   { job: 'owner_allowance', runs: isSafetyRun, worst: ownerAllowanceRunCalls },
   { job: 'relay_funds', runs: isSafetyRun, worst: relayFundsRunCalls },
+  { job: 'one_wallet', runs: isOneWalletRun, worst: () => ONE_WALLET_IMPORT_CALLS },
   // No share at all: test/cron-budget.test.ts's measured runs check that a run sends only what its shares counted, so
   // an outside call added to an hourly D1 job fails there.
   { job: 'hourly_d1', runs: isHourlyRun, worst: () => 0 },

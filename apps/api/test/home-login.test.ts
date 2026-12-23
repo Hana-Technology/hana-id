@@ -371,13 +371,31 @@ describe('POST /v1/home/login: nothing to rescue (D544)', () => {
     expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM end_users WHERE scope_id = ?1').bind(scope).first<{ n: number }>())!.n).toBe(0);
   });
 
-  it('while links aren’t open nothing is refused and the derive stays in the unrecorded share', async () => {
+  it('while links aren’t open, or the chain leaves `opened` out, whether a wallet exists can’t be known: refused, nothing relayed', async () => {
     const e = withEmail(near, [scope]);
+    e.identities.set(`google#${SUB}`, { status: 'own', opened: true });
+    const before = near.sent.length;
+    const refused = async (): Promise<void> => {
+      fresh();
+      const r = await derive(await body(scope, SHARED), undefined, { env: emailEnv() });
+      expect(r.status).toBe(404);
+      expect((await json(r)).code).toBe('home_no_wallet');
+    };
     e.unrecordedWallets = true;
+    await refused();
+    e.unrecordedWallets = undefined;
+    await refused();
+    expect(near.sent.length).toBe(before);
+    expect(await usage()).toBe(0);
+    e.unrecordedWallets = false;
+    fresh();
+    expect((await derive(await body(scope, SHARED), undefined, { env: emailEnv() })).status).toBe(200);
+    // A contract whose answer has no `opened`: unreadable, so no wallet opens on a guess.
+    const view = near.views.get_identity!;
+    near.views.get_identity = (x) => ({ ...(view(x) as object), opened: undefined });
     fresh();
     const r = await derive(await body(scope, SHARED), undefined, { env: emailEnv() });
-    expect(r.status).toBe(200);
-    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(today()).first()).toEqual({ derives: 1, unrecorded: 1 });
+    expect([r.status, near.sent.length]).toEqual([502, before + 1]);
   });
 
   it('a confirmed member proceeds though it never opened a wallet of its own', async () => {
@@ -658,34 +676,13 @@ describe('POST /v1/home/login: the limits, all before the relay', () => {
     expect((await stub.hit([{ name: 'home:user:hour', windowMs: 3_600_000, max: 1 }])).ok).toBe(true);
   });
 
-  it('identities with no directory row stop at 20% while a user with a row still gets through (unrecorded, D540)', async () => {
-    const e = { HOME_DERIVES_PER_DAY: '10' };
-    for (let i = 0; i < 2; i++) {
-      const sub = `burner-${uid()}`;
-      expect((await derive(await body(newScope(), SHARED, { sub }), undefined, { sub, env: e })).status).toBe(200);
-    }
-    const before = relays().length;
-    const sub = `burner-${uid()}`;
-    const r = await derive(await body(newScope(), SHARED, { sub }), undefined, { sub, env: e });
-    expect(r.status).toBe(429);
-    expect((await json(r)).code).toBe('home_busy');
-    expect(relays().length).toBe(before);
-
-    const owner = `owner-${uid()}`;
-    const mine = newScope();
-    await hasRow(mine, owner);
-    expect((await derive(await body(mine, SHARED, { sub: owner }), undefined, { sub: owner, env: e })).status).toBe(200);
-    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(today()).first()).toEqual({ derives: 3, unrecorded: 2 });
-  });
-
-  it('parallel requests can’t pass the unrecorded share', { retry: 0 }, async () => {
-    const e = { HOME_DERIVES_PER_DAY: '10' };
-    const people = Array.from({ length: 6 }, () => ({ sub: `burner-${uid()}`, scope: newScope() }));
-    const bodies = await Promise.all(people.map((p) => body(p.scope, SHARED, { sub: p.sub })));
-    const before = relays().length;
-    const results = await Promise.all(bodies.map((b, i) => derive(b, undefined, { sub: people[i]!.sub, env: e })));
-    expect(results.map((r) => r.status).sort()).toEqual([200, 200, 429, 429, 429, 429]);
-    expect(relays().length).toBe(before + 2);
+  it('parallel derives can’t pass the unrecorded share, and one with a record still gets through (D540)', { retry: 0 }, async () => {
+    const day = '2026-11-14';
+    await env.DB.prepare('DELETE FROM home_usage WHERE day = ?1').bind(day).run();
+    const counts = await Promise.all(Array.from({ length: 6 }, () => countHomeDerive(env, day, 10, true)));
+    expect(counts.filter((c) => c !== null)).toHaveLength(2);
+    expect(await countHomeDerive(env, day, 10, false)).toBe(3);
+    expect(await env.DB.prepare('SELECT derives, unrecorded FROM home_usage WHERE day = ?1').bind(day).first()).toEqual({ derives: 3, unrecorded: 2 });
   });
 
   it('the share rounds sensibly and always leaves one for people with records', async () => {

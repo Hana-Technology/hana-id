@@ -26,6 +26,9 @@ export interface GoogleIdToken {
   nonce: string | null;
 }
 
+/** userinfo of an account whose token doesn't carry the email permission: its address is unknown, not refused. */
+export const EMAIL_NOT_SHARED = 'email_not_shared';
+
 export interface UserInfo {
   email: string;
   emailVerified: boolean;
@@ -115,13 +118,31 @@ export class Google {
     return { ok: true, value: null };
   }
 
+  /** tokeninfo for an access token nobody has vouched for: whose it is and which client it was issued to, by Google's word. */
+  async tokenOwner(accessToken: string): Promise<GoogleCheck<{ sub: string; aud: string }>> {
+    const { status, body } = await this.get(GOOGLE_TOKENINFO_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ access_token: accessToken }).toString(),
+    });
+    if (status >= 500) throw new GoogleUnavailable('tokeninfo unavailable');
+    const o = (body ?? {}) as Record<string, unknown>;
+    if (status !== 200) return { ok: false, reason: 'tokeninfo' };
+    if (typeof o.aud !== 'string' || o.aud.length === 0 || o.aud.length > 255 || (o.azp !== undefined && o.azp !== o.aud)) return { ok: false, reason: 'tokeninfo_aud' };
+    if (typeof o.sub !== 'string' || o.sub.length === 0 || o.sub.length > 255 || o.sub.includes('#')) return { ok: false, reason: 'tokeninfo_sub' };
+    const expiresIn = typeof o.expires_in === 'string' ? Number(o.expires_in) : o.expires_in;
+    if (typeof expiresIn !== 'number' || !(expiresIn > 0)) return { ok: false, reason: 'tokeninfo_expired' };
+    return { ok: true, value: { sub: o.sub, aud: o.aud } };
+  }
+
   /** userinfo: the account's primary address, whether Google verified it, and its Workspace domain. */
   async userInfo(accessToken: string, sub: string): Promise<GoogleCheck<UserInfo>> {
     const { status, body } = await this.get(GOOGLE_USERINFO_URL, { headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' } });
     if (status >= 500) throw new GoogleUnavailable('userinfo unavailable');
     const o = (body ?? {}) as Record<string, unknown>;
     if (status === 200 && typeof o.sub === 'string' && o.sub !== sub) return { ok: false, reason: 'userinfo_sub' };
-    if (status !== 200 || o.sub !== sub || typeof o.email !== 'string') return { ok: false, reason: 'userinfo' };
+    if (status !== 200 || o.sub !== sub) return { ok: false, reason: 'userinfo' };
+    if (typeof o.email !== 'string') return { ok: false, reason: o.email === undefined ? EMAIL_NOT_SHARED : 'userinfo' };
     const hd = typeof o.hd === 'string' ? o.hd : null;
     return { ok: true, value: { email: o.email, emailVerified: o.email_verified === true, hd } };
   }

@@ -24,6 +24,11 @@ export interface LoginToken {
   kid: string | null;
   email: boolean;
   /**
+   * When the token itself ends (its own `exp`, a passkey proof's `expires_at_ms`), with none of the clock margin this API
+   * allows: the contract refuses it from then on, so nothing sent with it can open a wallet later.
+   */
+  expMs: number;
+  /**
    * An email token the issuer's Home route minted for Passport Home's "Remove this passkey" (its signed `jti` carries
    * the mark, `isHomeRetireJti`, D1046). Absent for every other token; a Google token never has it.
    */
@@ -92,7 +97,7 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
     }
     if (!methods.includes('email')) return { ok: false, status: 403, code: 'login_method_disabled', error: 'Email sign-in is not turned on for this app' };
     const t = v.token;
-    return { ok: true, token: { provider: EMAIL_PROVIDER, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: null, email: true, ...(isHomeRetireJti(t.jti) ? { homeRetire: true as const } : {}) } };
+    return { ok: true, token: { provider: EMAIL_PROVIDER, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: null, email: true, expMs: t.exp * 1000, ...(isHomeRetireJti(t.jti) ? { homeRetire: true as const } : {}) } };
   }
   let verified;
   try {
@@ -112,5 +117,5 @@ export async function verifyLoginToken(env: Env, jwt: string, now: number, opts:
     return { ok: false, status: 403, code: 'login_method_disabled', error: 'Google sign-in is not turned on for this app' };
   }
   const t = verified.token;
-  return { ok: true, token: { provider: t.provider, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: t.kid, email: false } };
+  return { ok: true, token: { provider: t.provider, aud: t.aud, sub: t.sub, nonce: t.nonce, kid: t.kid, email: false, expMs: Math.ceil(t.exp * 1000) } };
 }

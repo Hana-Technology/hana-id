@@ -1287,7 +1287,7 @@ describe('deploy:all deploys exactly what deploy:env deploys (the same code path
     expect(viaAll.writes).toEqual(alone.writes);
   });
 
-  it("the API's config is generated as the step-by-step path generates it: `gen <env>`, no --issuer-binding (since D1069 gen binds the issuer itself from the manifest's passkey block)", async () => {
+  it("the API's config is generated as the step-by-step path generates it: `gen <env>`, no --issuer-binding (gen binds the issuer itself wherever there is one)", async () => {
     const s = session({ w: world({ ledger: [], api: [] }) });
     const viaAll = await s.run([ENV, '--confirm', codeIn((await s.run([ENV])).out)]);
     const alone = await direct();

@@ -64,6 +64,8 @@ export const GOOGLE_CANCEL = 'access_denied';
  * screen it went back to": the vault ends the login with `login_cancelled` (D341).
  */
 export const GOOGLE_CANCELLED_RELAY_ERROR = 'google_cancelled';
+/** The popup's own relay code: Google hasn't confirmed the address of the account being added to a wallet. */
+export const GOOGLE_UNVERIFIED_RELAY_ERROR = 'google_email_unverified';
 
 /**
  * Whether a login's own Google request starts with the email access token (token_first): only a login that carries
@@ -120,7 +122,8 @@ export interface GoogleTokenFirstRequest {
 }
 
 /**
- * token_first's first request: an access token for `openid email`, with the account chooser. No ID token is asked
+ * token_first's first request, and that of a Google sign-in being added while each address may have one wallet only
+ * (`FollowProve` `address`): an access token for `openid email`, with the account chooser. No ID token is asked
  * for (Google would put `email` in it, D270), so no nonce; the callback never relays an ID token answered to it.
  */
 export function googleTokenFirstUrl(r: GoogleTokenFirstRequest): string {
@@ -258,10 +261,10 @@ const TOKENINFO_MAX_BYTES = 16 * 1024;
 
 /**
  * tokeninfo's word on an access token: its `sub` when it was issued to `clientId` (`aud`, and `azp` when present) and
- * is unexpired. `unavailable`: no answer (network, a 5xx, a timeout, or the browser refused the response, CORS);
+ * is unexpired; `unverified` when it says Google hasn't confirmed the account's address. `unavailable`: no answer (network, a 5xx, a timeout, or the browser refused the response, CORS);
  * `wrong_client`: another client's token; `invalid`: any other refusal.
  */
-export type AccessTokenSub = { ok: true; sub: string } | { ok: false; reason: 'unavailable' | 'wrong_client' | 'invalid' };
+export type AccessTokenSub = { ok: true; sub: string; unverified?: true } | { ok: false; reason: 'unavailable' | 'wrong_client' | 'invalid' };
 
 /**
  * token_first's login hint: the access token's `sub`, from Google's tokeninfo, as the email issuer reads it
@@ -307,5 +310,6 @@ export async function accessTokenSub(accessToken: string, clientId: string, fetc
   const expiresIn = typeof o.expires_in === 'string' ? Number(o.expires_in) : o.expires_in;
   if (typeof expiresIn !== 'number' || !(expiresIn > 0)) return { ok: false, reason: 'invalid' };
   if (typeof o.sub !== 'string' || !GOOGLE_SUB.test(o.sub)) return { ok: false, reason: 'invalid' };
-  return { ok: true, sub: o.sub };
+  // tokeninfo writes it as text. Absent, nothing is known.
+  return { ok: true, sub: o.sub, ...(o.email_verified === false || o.email_verified === 'false' ? { unverified: true as const } : {}) };
 }

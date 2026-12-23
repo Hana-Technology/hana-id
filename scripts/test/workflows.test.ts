@@ -12,7 +12,7 @@ import { parse } from 'yaml';
 import { workspacePackages } from '../verify.mjs';
 
 type Step = { id?: string; uses?: string; with?: Record<string, unknown>; if?: string; run?: string; env?: Record<string, unknown> };
-type Job = { strategy?: { 'fail-fast'?: unknown; matrix?: Record<string, unknown> }; needs?: unknown; if?: string; 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown> };
+type Job = { strategy?: { 'fail-fast'?: unknown; matrix?: Record<string, unknown> }; needs?: unknown; if?: string; 'runs-on'?: unknown; 'timeout-minutes'?: unknown; permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; env?: Record<string, unknown>; outputs?: Record<string, unknown> };
 type Workflow = { on?: unknown; permissions?: unknown; jobs?: Record<string, Job> };
 
 const DIR = join(repoRoot, '.github', 'workflows');
@@ -30,6 +30,31 @@ function onlyRead(p: unknown): boolean {
   if (p === undefined) return false; // the repository default applies (write for this repo): always state it
   if (typeof p === 'object' && p !== null && !Array.isArray(p)) return Object.values(p).every((v) => v === 'read' || v === 'none');
   return false; // 'read-all' / 'write-all' / anything else: broader than needed
+}
+
+/** A part of a test matrix; `packages` is what `pnpm -r` is filtered by. */
+type Part = { part: string; packages?: string };
+
+/** Fails unless every workspace package that has a `test` script, and one added tomorrow, is in exactly one test group. */
+function expectEveryPackageInOneGroup(parts: Part[]): void {
+  const all = workspacePackages() as { name: string; dir: string }[];
+  const tested = all.filter(({ dir }) => (JSON.parse(readFileSync(join(repoRoot, dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts?.test !== undefined).map((p) => p.name);
+  expect(tested.length).toBeGreaterThan(20);
+  const groups = parts.filter((p) => p.packages !== undefined).map((p) => {
+    const filters = p.packages!.split(' ').map((f) => {
+      // Whole package names only, so what pnpm selects can be told here: no pattern, folder, `...` or git range.
+      const m = /^--filter=(!?)(@hana-id\/[a-z0-9-]+)$/u.exec(f);
+      expect(m, f).not.toBeNull();
+      expect(all.map((x) => x.name), `${f} names no package`).toContain(m![2]);
+      return { not: m![1] === '!', name: m![2]! };
+    });
+    const named = filters.map((f) => f.name);
+    // pnpm: only exclusions select every other package; a group never mixes the two.
+    expect(new Set(filters.map((f) => f.not)).size, p.packages).toBe(1);
+    return { part: p.part, exclusive: filters[0]!.not, has: (name: string) => named.includes(name) !== filters[0]!.not };
+  });
+  for (const name of [...tested, '@hana-id/a-new-package']) expect(groups.filter((g) => g.has(name)).map((g) => g.part), name).toHaveLength(1);
+  expect(groups.filter((g) => g.exclusive)).toHaveLength(1);
 }
 
 describe('every workflow', () => {
@@ -183,27 +208,10 @@ describe('ci.yml', () => {
   });
 
   /** The TypeScript job's matrix: one part without `packages` (the typecheck and the anvil lanes), then the test groups. */
-  const parts = (w.jobs?.typescript?.strategy?.matrix?.include ?? []) as { part: string; packages?: string }[];
+  const parts = (w.jobs?.typescript?.strategy?.matrix?.include ?? []) as Part[];
 
   it('tests every workspace package that has a `test` script in exactly one group, a new package too (D1224)', () => {
-    const all = workspacePackages() as { name: string; dir: string }[];
-    const tested = all.filter(({ dir }) => (JSON.parse(readFileSync(join(repoRoot, dir, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }).scripts?.test !== undefined).map((p) => p.name);
-    expect(tested.length).toBeGreaterThan(20);
-    const groups = parts.filter((p) => p.packages !== undefined).map((p) => {
-      const filters = p.packages!.split(' ').map((f) => {
-        // Whole package names only, so what pnpm selects can be told here: no pattern, folder, `...` or git range.
-        const m = /^--filter=(!?)(@hana-id\/[a-z0-9-]+)$/u.exec(f);
-        expect(m, f).not.toBeNull();
-        expect(all.map((x) => x.name), `${f} names no package`).toContain(m![2]);
-        return { not: m![1] === '!', name: m![2]! };
-      });
-      const named = filters.map((f) => f.name);
-      // pnpm: only exclusions select every other package; a group never mixes the two.
-      expect(new Set(filters.map((f) => f.not)).size, p.packages).toBe(1);
-      return { part: p.part, exclusive: filters[0]!.not, has: (name: string) => named.includes(name) !== filters[0]!.not };
-    });
-    for (const name of [...tested, '@hana-id/a-new-package']) expect(groups.filter((g) => g.has(name)).map((g) => g.part), name).toHaveLength(1);
-    expect(groups.filter((g) => g.exclusive)).toHaveLength(1);
+    expectEveryPackageInOneGroup(parts);
   });
 
   it('typechecks, runs both anvil lanes and every group’s tests whatever fails, and still fails the job (2026-12-22, D1224)', () => {
@@ -245,5 +253,142 @@ describe('ci.yml', () => {
 
   it('cancels a superseded run of the same PR, never a run on a pushed branch', () => {
     expect((parse(read('ci.yml')) as { concurrency?: unknown }).concurrency).toEqual({ group: 'ci-${{ github.event_name }}-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
+  });
+});
+
+describe('publish-sdk.yml', () => {
+  const w = load('publish-sdk.yml');
+  const jobs = w.jobs ?? {};
+  const ids = Object.keys(jobs);
+  const needs = (id: string) => [jobs[id]?.needs ?? []].flat() as string[];
+  const runs = (id: string) => (jobs[id]?.steps ?? []).map((s) => s.run ?? '').filter((run) => run !== '');
+  const TEST = 'pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test';
+  const INSTALL = 'pnpm install --frozen-lockfile';
+  /** The build job's Pack step, whole. */
+  const PACK = [
+    'mkdir -p "$RUNNER_TEMP/packs"',
+    'for p in core web react sodax; do',
+    '  (cd "packages/$p" && pnpm pack --pack-destination "$RUNNER_TEMP/packs")',
+    'done',
+    'ls -l "$RUNNER_TEMP/packs"',
+    'cd "$RUNNER_TEMP/packs"',
+    '[ "$(ls -1 | wc -l)" -eq 4 ] || { echo "::error::expected exactly four tarballs"; exit 1; }',
+    'sha256sum hana-id-*.tgz',
+    "{ echo 'sums<<SUMS_END'; sha256sum hana-id-*.tgz; echo 'SUMS_END'; } >> \"$GITHUB_OUTPUT\"",
+    '',
+  ].join('\n');
+  /** Everything that must pass before a tarball is made: every job but the two that make and publish them. */
+  const before = ids.filter((id) => id !== 'build' && id !== 'publish');
+
+  it('gives id-token: write and the npm-publish environment to the publish job alone, and no other job any write', () => {
+    expect(w.permissions).toEqual({ contents: 'read' });
+    for (const [id, j] of Object.entries(jobs)) {
+      if (id === 'publish') {
+        expect(j.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+        expect(j.environment).toBe('npm-publish');
+      } else {
+        expect(j.permissions, id).toEqual(id === 'gate' ? { contents: 'read', actions: 'read' } : { contents: 'read' });
+        expect(j.environment, id).toBeUndefined();
+      }
+    }
+    // The one secret the file names is the gate's check that there is none.
+    expect(steps(w).filter(({ s }) => JSON.stringify(s).includes('secrets')).map(({ id }) => id)).toEqual(['gate']);
+  });
+
+  it('packs only after every other job succeeded: one that failed, was cancelled or was skipped stops the publish', () => {
+    // Read from the file, so a check added as a job of its own must be added to the build job too.
+    expect(before).toEqual(expect.arrayContaining(['gate', 'tag', 'typecheck', 'tests', 'pack-check']));
+    expect([...needs('build')].sort()).toEqual([...before].sort());
+    // Each result by name, joined by `&&` and nothing else. A matrix job's result is `success` only when all its parts'
+    // are.
+    const all = (id: string) => (jobs[id]?.if ?? '').trim().split(/\s*&&\s*/u).sort();
+    const ready = "needs.gate.outputs.ready == 'true'";
+    expect(all('build')).toEqual([ready, ...before.map((id) => `needs.${id}.result == 'success'`)].sort());
+    expect(needs('publish')).toEqual(['gate', 'build']);
+    expect(all('publish')).toEqual([ready, "needs.build.result == 'success'", "startsWith(github.ref, 'refs/tags/sdk-v')"].sort());
+    // A job or step without a condition of its own runs only after success; none sets one that says otherwise, and no
+    // failure is let through.
+    expect(ids.filter((id) => jobs[id]?.if !== undefined)).toEqual(['tag', 'build', 'publish']);
+    expect(jobs.tag?.if).toBe(ready);
+    for (const { id, s } of steps(w)) expect(s.if, `${id}: ${s.run ?? s.uses}`).toBeUndefined();
+    expect(code('publish-sdk.yml')).not.toMatch(/continue-on-error|always\(\)|failure\(\)|cancelled\(\)/u);
+    for (const id of ids.filter((x) => x !== 'gate')) for (const run of runs(id)) expect(run, id).not.toMatch(/\|\|\s*(true|:)/u);
+  });
+
+  it('refuses a wrong input, a tag that is not on develop or packages at another version before any long job', () => {
+    expect(needs('tag')).toEqual(['gate']);
+    for (const id of before.filter((x) => x !== 'gate' && x !== 'tag')) expect(needs(id), id).toEqual(['tag']);
+    const tag = runs('tag').join('\n');
+    // The whole line: without its `exit 1` the step would only print the error.
+    expect(runs('tag')[1]?.trim()).toBe('git merge-base --is-ancestor "$GITHUB_SHA" origin/develop || { echo "::error::sdk-v$VERSION is not on develop: tag the deployed develop commit"; exit 1; }');
+    expect(tag).not.toMatch(/pnpm/u);
+  });
+
+  it('runs the typecheck, the pack check and every package’s tests, a new package’s too, in the groups CI runs', () => {
+    expect(runs('typecheck')).toEqual([INSTALL, 'pnpm -r typecheck']);
+    expect(runs('pack-check')).toEqual([INSTALL, 'pnpm run pack:check']);
+    expect(runs('tests')).toEqual([INSTALL, 'pnpm --filter @hana-id/web run gen:envs', TEST]);
+    expect(jobs.tests?.steps?.at(-1)?.env).toEqual({ PACKAGES: '${{ matrix.packages }}' });
+    expect(jobs.tests?.strategy?.['fail-fast']).toBe(false);
+    expect(Object.keys(jobs.tests?.strategy?.matrix ?? {})).toEqual(['include']);
+    const groups = jobs.tests?.strategy?.matrix?.include as Part[];
+    expectEveryPackageInOneGroup(groups);
+    // The same groups and commands as ci.yml: a package moved to another group there moves here too.
+    const ts = load('ci.yml').jobs?.typescript;
+    expect(groups).toEqual((ts?.strategy?.matrix?.include as Part[]).filter((p) => p.packages !== undefined));
+    const ci = (ts?.steps ?? []).map((s) => s.run);
+    for (const run of runs('tests')) expect(ci).toContain(run);
+  });
+
+  it('packs on a machine that has run no test: the install and the pack, nothing else', () => {
+    // The whole script, so nothing can be added to it (a `git checkout` of another commit, say) or taken out (the count).
+    expect(runs('build')).toEqual([INSTALL, PACK]);
+  });
+
+  it('sets nothing that changes how a command runs: no shell, folder or defaults, and only these environment values', () => {
+    // Every key is listed, so a new one (`shell`, `defaults`, `container`, `continue-on-error`, …) fails here first.
+    const beyond = (o: object, known: string[]) => Object.keys(o).filter((k) => !known.includes(k));
+    expect(beyond(w, ['name', 'on', 'permissions', 'concurrency', 'jobs'])).toEqual([]);
+    for (const [id, j] of Object.entries(jobs)) expect(beyond(j, ['name', 'needs', 'if', 'runs-on', 'timeout-minutes', 'environment', 'permissions', 'outputs', 'env', 'strategy', 'steps']), id).toEqual([]);
+    for (const { id, s } of steps(w)) expect(beyond(s, ['name', 'id', 'uses', 'with', 'run', 'env']), `${id}: ${s.run ?? s.uses}`).toEqual([]);
+    const VERSION = '${{ needs.gate.outputs.version }}';
+    const DIST_TAG = '${{ inputs.dist_tag }}';
+    expect(Object.fromEntries(Object.entries(jobs).filter(([, j]) => j.env !== undefined).map(([id, j]) => [id, j.env]))).toEqual({
+      tag: { VERSION, DIST_TAG },
+      publish: { VERSION, DIST_TAG, DRY_RUN: '${{ inputs.dry_run }}', NPM_ACCESS: 'public' },
+    });
+    expect(steps(w).filter(({ s }) => s.env !== undefined).map(({ id, s }) => [id, s.env])).toEqual([
+      ['gate', { GH_TOKEN: '${{ github.token }}', REPO_NPM_TOKEN: '${{ secrets.NPM_TOKEN }}' }],
+      ['tests', { PACKAGES: '${{ matrix.packages }}' }],
+      ['publish', { SUMS: '${{ needs.build.outputs.sums }}' }],
+    ]);
+  });
+
+  it('runs one publish at a time, never cancelled half-way, and as a dry run unless told otherwise', () => {
+    expect((w as { concurrency?: unknown }).concurrency).toEqual({ group: 'publish-sdk', 'cancel-in-progress': false });
+    const inputs = (w.on as { workflow_dispatch: { inputs: Record<string, Record<string, unknown>> } }).workflow_dispatch.inputs;
+    expect(inputs.dry_run).toMatchObject({ type: 'boolean', required: true, default: true });
+  });
+
+  it('publishes the build job’s tarballs only: one upload, one download, the sums as that job’s output', () => {
+    const using = (action: string) => steps(w).filter(({ s }) => s.uses?.startsWith(`actions/${action}@`)).map(({ id, s }) => [id, s.with?.name]);
+    expect(using('upload-artifact')).toEqual([['build', 'sdk-tarballs']]);
+    expect(using('download-artifact')).toEqual([['publish', 'sdk-tarballs']]);
+    expect(jobs.build?.outputs).toEqual({ sums: '${{ steps.pack.outputs.sums }}' });
+    const check = jobs.publish?.steps?.find((s) => s.env?.SUMS !== undefined);
+    expect(check?.env?.SUMS).toBe('${{ needs.build.outputs.sums }}');
+    expect(check?.run).toContain('sha256sum -c --strict -');
+  });
+
+  it('checks out the run’s own commit in every job, with no credentials left, and restores no cache', () => {
+    for (const { id, s } of steps(w)) {
+      if (s.uses?.startsWith('actions/checkout@')) {
+        expect(s.with?.['persist-credentials'], id).toBe(false);
+        expect(Object.keys(s.with ?? {}).filter((k) => !['persist-credentials', 'fetch-depth'].includes(k)), id).toEqual([]);
+      }
+      expect(s.uses ?? '', id).not.toMatch(/^actions\/cache|rust-cache/u);
+      if (s.uses?.startsWith('pnpm/action-setup@')) expect(s.with, id).toBeUndefined();
+      if (s.uses?.startsWith('actions/setup-node@') && id !== 'publish') expect(s.with, id).toEqual({ 'node-version': 22, cache: '' });
+    }
   });
 });

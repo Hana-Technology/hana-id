@@ -63,6 +63,9 @@ async function raw(s: Made): Promise<{ revoked_at: number | null; share_enc_len:
   return (await env.DB.prepare('SELECT revoked_at, length(share_enc) AS share_enc_len, counter, session_checked_at, created_at FROM vault_shares WHERE share_id = ?1').bind(Uint8Array.from(s.shareId)).first())!;
 }
 
+/** When the share was made, a moment earlier: a fast machine makes it in the same millisecond as the block of the check. */
+const madeBefore = async (s: Made): Promise<number> => (await raw(s)).created_at - 1;
+
 const sessionReads = (near: Chain): number => near.viewCalls.filter((v) => v.method === 'get_session').length;
 const codeOf = async (res: Response): Promise<[number, unknown]> => [res.status, ((await res.clone().json()) as { code?: string }).code];
 
@@ -379,7 +382,7 @@ describe('a race with a concurrent unlock', () => {
     const { app, near, cut } = await setup();
     const s = await made(app, near);
     cut.add(JSON.stringify(s.spk));
-    const share = { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: (await raw(s)).created_at };
+    const share = { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: await madeBefore(s) };
     let ended = false;
     const { db } = watchedD1(async (sql) => {
       if (!ended && sql.startsWith('UPDATE vault_shares SET counter')) {
@@ -400,7 +403,7 @@ describe('a race with a concurrent unlock', () => {
     cut.add(JSON.stringify(s.spk));
     const t = Date.now() - 1000;
     await env.DB.prepare("UPDATE vault_shares SET revoked_at = ?2, share_enc = x'' WHERE share_id = ?1").bind(Uint8Array.from(s.shareId), t).run();
-    expect(await checkShareSession(env, { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: (await raw(s)).created_at }, { requestId: 'r', endpoint: 'unlock' })).toBe('ended');
+    expect(await checkShareSession(env, { appId: app.id, shareId: Uint8Array.from(s.shareId), sessionPk: Uint8Array.from(s.spk), createdAt: await madeBefore(s) }, { requestId: 'r', endpoint: 'unlock' })).toBe('ended');
     expect((await raw(s)).revoked_at).toBe(t);
   });
 });

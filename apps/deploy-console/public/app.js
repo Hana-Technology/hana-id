@@ -5,11 +5,11 @@
 // Propose, Approve and Execute: a JSON POST with the console's token (start, COOP check, build, check, propose, approve,
 // execute) or the run's (answer, stop), read from /api/deploy. The page never asks the server to plan a transaction:
 // that happens on a press only. The Release panel is a GET (/api/release), read only.
-import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderReleasePanel, renderRun, runSectionTitle } from './render.js';
+import { answerFits, buildUnderWay, esc, renderContract, renderDeploy, renderHistory, renderLanded, renderRelease, renderReleasePanel, renderRun, runSectionTitle, tieTagPress } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', releasePanel: null, sending: false, buildConfirm: false };
+const state = { env: params.get('env'), envs: [], landed: null, wrangler: null, wranglerBusy: false, wranglerError: '', contract: null, contractAt: 0, runs: null, log: null, deploy: null, deployError: '', releaseError: '', releasePanel: null, tagPress: null, sending: false, buildConfirm: false };
 
 async function get(path) {
   const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
@@ -140,7 +140,7 @@ function paintDeploy() {
 function paintRelease() {
   const out = $('release-lines');
   const atEnd = !out || out.scrollTop + out.clientHeight >= out.scrollHeight - 8;
-  keepOpen('release', renderRelease(state.deploy, { error: state.releaseError, sending: state.sending }));
+  keepOpen('release', renderRelease(state.deploy, { error: state.releaseError, sending: state.sending, tagPress: state.tagPress }));
   const lines = $('release-lines');
   if (lines && atEnd) lines.scrollTop = lines.scrollHeight;
 }
@@ -157,6 +157,7 @@ async function loadDeploy() {
   } catch (e) {
     state.deploy = { error: e.message };
   }
+  state.tagPress = tieTagPress(state.tagPress, state.deploy?.run);
   paintDeploy();
   // A run of this console just ended (a vote, an execute): the chain is read again at once.
   const now = state.deploy?.run;
@@ -191,7 +192,19 @@ const startRun = (b) => act(() => post('/api/deploy/start', state.deploy?.token,
 /** The Release box's steps: the COOP check, the SDK tag (it asks before it pushes) and the tarballs. */
 const RELEASE_PATHS = { coop: '/api/release/coop', 'sdk-tag': '/api/release/sdk-tag', tarballs: '/api/release/tarballs' };
 const RELEASE_RUN_KINDS = ['coop-canary', 'sdk-tag', 'sdk-tarballs'];
-const startRelease = (step) => act(() => post(RELEASE_PATHS[step], state.deploy?.token, { env: state.env }), 'releaseError');
+const startRelease = (step) => {
+  // The commit shown under the Tag button at the press, for the question to say if it changed.
+  if (step === 'sdk-tag') state.tagPress = { commit: state.deploy?.sdk?.commit ?? null, before: state.deploy?.run?.id ?? null, run: null };
+  return act(async () => {
+    try {
+      await post(RELEASE_PATHS[step], state.deploy?.token, { env: state.env });
+    } catch (e) {
+      // It started no run: a run there now is another page's.
+      if (step === 'sdk-tag') state.tagPress = null;
+      throw e;
+    }
+  }, 'releaseError');
+};
 const postContract = (step) => act(() => post(`/api/contract/${step}`, state.deploy?.token, { env: state.env }));
 /** Propose, Approve, Execute (and Try again: the same press again, with a new plan and a new code). */
 function startSign(b) {

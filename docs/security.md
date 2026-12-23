@@ -9900,7 +9900,8 @@ Fixed:
   hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451). Since 2026-12-18 `pnpm-workspace.yaml` `overrides`
-  lift dev-only ws (to 8.23.1, alert #68) and semver (to 7.8.6, alert #71); alert #53 (zod < 4.6.6) stays open for the
+  lift dev-only ws (to 8.23.1, alert #68) and semver (to 7.8.6, alert #71), and since 2026-12-23 e2e-only axios (to
+  1.22.0, alert #81) and es-toolkit (to 1.54.0, alert #80); alert #53 (zod < 4.6.6) stays open for the
   zod 3 copies in `apps/e2e`'s wallet kit (no zod 3 patch; our schemas use zod 4.6.7) (`operations.md` "Dependency
   advisories").
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

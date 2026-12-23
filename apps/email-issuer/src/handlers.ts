@@ -114,7 +114,7 @@ const fail = (ctx: Ctx, status: number, code: string, message: string, data?: Re
   log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: status >= 500 ? 'error' : 'rejected', status, code, ...ctx.times?.fields() }, status >= 500 ? 'error' : 'info');
   return respond(ctx, error(status, code, message, data, extra));
 };
-const ok = (ctx: Ctx, status: number, body: unknown, fields: Pick<LogFields, 'appId' | 'scopeId' | 'purpose' | 'jti' | 'decision' | 'code' | 'count'> = {}): Response => {
+const ok = (ctx: Ctx, status: number, body: unknown, fields: Pick<LogFields, 'appId' | 'scopeId' | 'purpose' | 'jti' | 'decision' | 'code' | 'count' | 'complete' | 'google'> = {}): Response => {
   log({ event: 'request', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome: 'ok', status, ...fields, ...ctx.times?.fields() });
   return respond(ctx, json(status, body));
 };
@@ -215,9 +215,10 @@ const valueOf = <T>(r: Settled<T>): T => {
  * start beside the lookup, for the scope id remembered for `pk` (early-scope.ts); the checks, their order and their
  * answers are the same, and a failing early read is never slower to fail than the read made after the lookup.
  * `emailOptional` (google-match only): while the wallet check is on, an app without email login passes too, with no word
- * about its scope's email client. While it isn't on, such an app is refused as ever.
+ * about its scope's email client. While it isn't on, such an app is refused as ever. `onApp`: called once the app itself
+ * has passed, before its scope is waited for (what the caller can start beside that read).
  */
-async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; emailOptional?: boolean } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
+async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; emailOptional?: boolean; onApp?: () => void } = {}): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   // D983 (google-match only): the scope this key's app had when its gate last passed here starts reading beside the
   // lookup. The lookup still decides everything; the early answer is used only for the very scope id the lookup names.
@@ -235,6 +236,7 @@ async function emailApp(ctx: Ctx, pk: unknown, opts: { earlyScope?: boolean; ema
     if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
     if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
     if (!app.emailOn && !(opts.emailOptional && app.oneWallet?.on === true)) return { ok: false, response: fail(ctx, 403, 'email_not_enabled', 'Email login is not enabled for this app') };
+    opts.onApp?.();
     const scope =
       early && early.scopeId === app.scopeId ? await useEarly(early.read, failedBefore, () => readScope(app.scopeId)) : await readScope(app.scopeId);
     if (app.emailOn && !scope?.clients.some(([p, a]) => p === EMAIL_PROVIDER && a === emailClientAud(app.scopeId))) return { ok: false, response: fail(ctx, 409, 'no_email_client', 'The app’s scope has no email client on chain') };
@@ -942,19 +944,23 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     if (v.attemptsLeft === 0) await box.releaseLive(v.expiresAtMs, now);
     return fail(ctx, 400, 'code_invalid', 'Wrong code', { attemptsLeft: v.attemptsLeft });
   }
-  await box.refundGuess(ip, guess.reservation, now, ctx.limits.mailbox);
-  await box.releaseLive(v.record.expiresAtMs, now);
-  // The mailbox now counts as returning for Hana Home's reserve (a time only, in its own object).
-  await box.noteVerified(now);
   // The code was right: the challenge is gone (single use). At most one token is minted from it.
   const rec = v.record;
+  // The app is looked up beside the counts below: a read only, and its answer or its failure counts after them, as when
+  // it was read after. Hana Home's codes have no app.
+  const lookUp = () => settled(timed(ctx.times, 'app', () => appById(deps.env.API, rec.appId)));
+  const appRead = isHomePurpose(rec.purpose) || fromHomeRetire(rec) ? null : lookUp();
+  await box.refundGuess(ip, guess.reservation, now, ctx.limits.mailbox);
+  await box.releaseLive(rec.expiresAtMs, now);
+  // The mailbox now counts as returning for Hana Home's reserve (a time only, in its own object).
+  await box.noteVerified(now);
   // A verified login at a capped domain gives its mails' places back and raises the domain's cap (abuse review M1).
   if (rec.domainKey) await limiter(deps, `dom:${rec.domainKey}`).domainVerified(rec.domainRes, rec.mailboxKey, now);
   // Hana Home's challenges (handleHomeStart): no app, no device ticket, no directory row, no case B.
   if (isHomePurpose(rec.purpose) && homeRoute) return homeVerified(ctx, cid, rec, rec.purpose, homeRoute);
   // Passport Home's removal code (D1046): no app either; one token, marked as Home's.
   if (fromHomeRetire(rec)) return homeRetireVerified(ctx, cid, rec);
-  const app = await timed(ctx.times, 'app', () => appById(deps.env.API, rec.appId));
+  const app = valueOf(await (appRead ?? lookUp()));
   // A link that a Google sign-in of an app without email login started needs its code read here, whatever the app's own
   // methods are: it joins that Google sign-in to the wallet and signs nobody in with email. Only while the check is on.
   const linkOnly = rec.purpose === 'auto_link' && rec.autoLink?.emailOff === true && app?.oneWallet?.on === true;
@@ -968,6 +974,21 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   // the mailbox object: at most 5 live per address, a newer one revoking the oldest.
   const addrKey = await suppressionKey(keys, email);
   const issued = await issueDeviceTicket(keys, addrKey, now);
+  // Whose Google sign-in showed this address, and what NEAR says of it (reads only), beside that write; judged below.
+  const oneWalletOn = app.oneWallet?.on === true;
+  const { DB: db } = deps.env;
+  const googleRead =
+    rec.purpose === 'session' || (rec.purpose === 'signup_backup' && oneWalletOn)
+      ? settled(
+          // While the wallet check is on, an account counts however long ago it was and in whichever app: a wallet doesn't
+          // go away, so the address still leads to it. Otherwise the match records decide, with their 180 days. Nobody
+          // known: nothing is read on NEAR.
+          timed(ctx.times, 'hint', () => (oneWalletOn ? googleAccountsAt(db, sub) : hintedAccounts(db, rec.scopeId, sub, now))).then((known) => judgeGoogleAccounts(ctx, rec.scopeId, known, sub)),
+        )
+      : null;
+  // Every other code needs `unrecorded_wallets`, read anew; and case A's link its judgement (D133: read at minting).
+  const linkRead = rec.purpose === 'auto_link' ? settled(judgeChain(ctx, rec.scopeId, rec.autoLink!.googleSub, sub)) : null;
+  const unrecordedRead = rec.purpose === 'session' ? null : settled(timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)));
   await box.registerTicket(addrKey, issued.id, issued.issuedAtMs, now);
   const owner = issued.ticket;
   // The user directory (D269): every answer below that carries a 200 proved control of this address for this app and
@@ -983,12 +1004,8 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   };
 
   if (rec.purpose === 'session') {
-    // Case B lookup: a Google account that showed this address as its own, verified, has the wallet here. While the wallet
-    // check is on that counts however long ago it was and in whichever app: a wallet doesn't go away, so the address still
-    // leads to it. Otherwise the match records decide, with their 180 days. Nobody known: nothing is read on NEAR.
-    const { DB: db } = deps.env;
-    const known = await timed(ctx.times, 'hint', () => (app.oneWallet?.on === true ? googleAccountsAt(db, sub) : hintedAccounts(db, rec.scopeId, sub, now)));
-    const accounts = await judgeGoogleAccounts(ctx, rec.scopeId, known, sub);
+    // Case B lookup: a Google account that showed this address as its own, verified, has the wallet here.
+    const accounts = valueOf(await googleRead!);
     const caseB: string[] = [];
     let googleWallet = false;
     // D1061: a Google identity that is a backup of a wallet made with a passkey: never linkable (decide.ts), so no
@@ -1020,19 +1037,19 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
     // The Google account at this address waits to be linked to a wallet, which the address will then open: no token, or it
     // would open a second one meanwhile. An email sign-in that waits itself still gets its token: it opens nothing (the API
     // and the contract refuse it), and it is what the window needs to offer "cancel this link".
-    if (app.oneWallet?.on === true && accounts.some((a) => a.waits)) return fail(ctx, 409, 'link_pending', 'The Google sign-in with this address waits to be linked to a wallet');
+    if (oneWalletOn && accounts.some((a) => a.waits)) return fail(ctx, 409, 'link_pending', 'The Google sign-in with this address waits to be linked to a wallet');
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'session');
     // The login address, sealed for the session the challenge was started for (D438); none for a record from before.
     const sealed = rec.seal ? await sealedFor(ctx, app.id, { sessionPublicKey: Uint8Array.from(rec.seal.sessionPublicKey), expiresAtMs: rec.seal.expiresAtMs }, email, 'email') : {};
     return recorded(ok(ctx, 200, { idToken, googleWallet: false, deviceTicket: owner, ...sealed }, { appId: app.id, purpose: rec.purpose }));
   }
 
-  if (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times))) return fail(ctx, 409, 'links_unavailable', 'Links wait until the owner accepts the wallets opened before v3');
+  if (valueOf(await unrecordedRead!)) return fail(ctx, 409, 'links_unavailable', 'Links wait until the owner accepts the wallets opened before v3');
 
   if (rec.purpose === 'auto_link') {
-    // Case A, not Google-hosted, after the code (D195): re-read the chain at minting (D133).
+    // Case A, not Google-hosted, after the code (D195), on the chain as just read again.
     const a = rec.autoLink!;
-    const j = await judgeChain(ctx, rec.scopeId, a.googleSub, sub);
+    const j = valueOf(await linkRead!);
     if (j.decision !== 'case_a' || !j.join) return fail(ctx, 409, 'link_refused', 'The sign-in methods can no longer be linked', { decision: j.decision });
     const sessionIk = identityKey(rec.scopeId, 'google', a.googleSub);
     const nonce = nonceOf(autoLinkPreimage(deps.env.SIGNER_ACCOUNT, rec.scopeId, base64UrlDecode(a.sessionHash), sessionIk, { ...j.join, mode: 1 }));
@@ -1048,7 +1065,7 @@ export async function handleVerify(request: Request, ctx: Ctx): Promise<Response
   if (rec.purpose === 'signup_backup') {
     // One wallet per person: a Google account at this address that opens a wallet here, or waits to be linked to one,
     // would leave the address with two. No token, so no such backup; the window says to use another address.
-    if (app.oneWallet?.on === true && (await judgeGoogleAccounts(ctx, rec.scopeId, await timed(ctx.times, 'hint', () => googleAccountsAt(deps.env.DB, sub)), sub)).some((x) => x.opens)) {
+    if (googleRead && valueOf(await googleRead).some((x) => x.opens)) {
       return recorded(ok(ctx, 200, { googleWallet: true, deviceTicket: owner }, { appId: app.id, purpose: rec.purpose, decision: 'google_wallet' }));
     }
     const { token: idToken } = await mint(ctx, app, scopeAudience(rec.scopeId), sub, rec.nonce!, 'signup_backup');
@@ -1426,8 +1443,8 @@ interface GoogleSignIn {
  * commitment and its scope, the app's Google clients, the ID token (RS256 against Google's JWKS, iss, aud, exp) and
  * its nonce over the commitment, the access token's tokeninfo (its client and `sub` must be the ID token's) and
  * userinfo (the same `sub`). A token of another Google account is `google_account_mismatch` (D264). D979: `get_config`
- * is read beside `get_scope`, and userinfo beside tokeninfo (after the ID token passed); each answer is judged in the
- * order above, so a failure gives the code it gave when the reads ran one after another.
+ * and Google's public keys are read beside `get_scope`, and userinfo beside tokeninfo (after the ID token passed); each
+ * answer is judged in the order above, so a failure gives the code it gave when the reads ran one after another.
  */
 async function checkGoogleSignIn(
   ctx: Ctx,
@@ -1435,7 +1452,8 @@ async function checkGoogleSignIn(
   b: Record<string, unknown>,
   accessToken: string,
   limits: readonly Limit[],
-  gate: (ctx: Ctx, pk: unknown) => Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }>,
+  /** Calls `onApp` once the app has passed, before it waits for anything on NEAR. */
+  gate: (ctx: Ctx, pk: unknown, onApp: () => void) => Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }>,
   /** The answer when everything holds but Google doesn't share the address; null: refused as any other missing address. */
   notShared: (app: IssuerApp) => Response | null = () => null,
 ): Promise<{ ok: true; value: GoogleSignIn } | { ok: false; response: Response }> {
@@ -1443,7 +1461,11 @@ async function checkGoogleSignIn(
   const refuse = (response: Response) => ({ ok: false as const, response });
   const limited = await ipLimit(ctx, request, limits);
   if (limited) return refuse(limited);
-  const g = await gate(ctx, b.pk);
+  // What the checks below read that takes nothing from the request: `get_config` (its shared clients; cached) and Google's
+  // public keys (cached). Started as soon as the app has passed, so on an instance that holds neither they run beside
+  // `get_scope`, also where the gate itself waits for that. An unknown key, or an app that is off, starts neither.
+  const ahead: { shared: Promise<Settled<string[]>>; keys: ReturnType<Deps['google']['keysAhead']> }[] = [];
+  const g = await gate(ctx, b.pk, () => void ahead.push({ shared: settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times))), keys: deps.google.keysAhead() }));
   if (!g.ok) return g;
   const { app } = g;
   const now = deps.now();
@@ -1452,16 +1474,15 @@ async function checkGoogleSignIn(
   if (sc.value.scopeId !== app.scopeId) return refuse(fail(ctx, 400, 'scope_mismatch', 'The commitment is for another app’s scope'));
 
   // The app's Google clients: its scope's own (only its web client when it set one), shared ones when allowed.
-  // D979: `get_config`'s shared clients are read beside `get_scope` (no input from the request; a cached, read-only
-  // view): its answer, or its failure, counts only when the scope allows shared login, as when it was read after.
+  // `get_config`'s answer, or its failure, counts only when the scope allows shared login, as when it was read after.
   // `get_scope`'s failure is the answer first.
-  const sharedRead = settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times)));
+  const { shared: sharedRead, keys: keysRead } = ahead[0]!;
   const scope = await timed(ctx.times, 'scope', () => deps.chain.scope(app.scopeId, false, ctx.times));
   const own = (scope?.clients ?? []).filter(([p, a]) => p === 'google' && (app.googleWebClientId === null || a === app.googleWebClientId)).map(([, a]) => a);
   const audiences = [...own, ...(scope?.allowShared ? valueOf(await sharedRead) : [])];
   if (audiences.length === 0) return refuse(fail(ctx, 409, 'no_google_client', 'The app has no Google client'));
 
-  const id = await timed(ctx.times, 'keys', () => deps.google.verifyIdToken(b.googleIdToken as string, audiences));
+  const id = await timed(ctx.times, 'keys', () => deps.google.verifyIdToken(b.googleIdToken as string, audiences, keysRead));
   if (!id.ok) return refuse(fail(ctx, 400, 'google_token_invalid', 'The Google ID token is not valid for this app'));
   if (id.value.nonce !== sessionNonceOf(deps, sc.value)) return refuse(fail(ctx, 400, 'nonce_mismatch', 'The Google ID token nonce does not commit to this session'));
   // D979: tokeninfo and userinfo side by side, only once the ID token and its nonce passed (both take its `sub`).
@@ -1536,7 +1557,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     b,
     accessToken,
     IP_MATCH_LIMITS,
-    (c, pk) => emailApp(c, pk, { earlyScope: true, emailOptional: true }),
+    (c, pk, onApp) => emailApp(c, pk, { earlyScope: true, emailOptional: true, onApp }),
     (a) => (a.oneWallet?.on === true ? ok(ctx, 200, { decision: 'none', googleHosted: false, linkable: false, check: 'unsure', address: 'not_shared' }, { appId: a.id, decision: 'none' }) : null),
   );
   if (!checked.ok) return checked.response;
@@ -1578,6 +1599,10 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
   if (app.oneWallet?.on === true && app.oneWallet.complete && b.link && b.linkTicket === undefined && valueOf(await written).at(-1)!.results.length === 0) {
     return ok(ctx, 200, { decision: 'none', googleHosted, linkable: false, check: 'clear', address: 'known', ...(await sealedGoogle(ctx, checked.value)) }, { appId: app.id, decision: 'none' });
   }
+  // A link needs `unrecorded_wallets` too, read anew: asked for beside the judgement, waited for only if there is a link
+  // to offer. Not for the background match, which offers none.
+  const readUnrecorded = () => settled(timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)));
+  const unrecordedRead = b.link && emailClient ? readUnrecorded() : null;
   const judged = settled(judgeChain(ctx, app.scopeId, googleSub, sub));
   const marks = valueOf(await written).at(-1)!.results;
   const j = valueOf(await judged);
@@ -1589,7 +1614,7 @@ export async function handleGoogleMatch(request: Request, ctx: Ctx): Promise<Res
     ticketValid = !!t && t.scopeId === app.scopeId && t.sub === sub && t.googleSubs.includes(googleSub);
   }
   let linkable = j.linkable && emailClient;
-  if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && (await timed(ctx.times, 'config', () => deps.chain.unrecordedWallets(ctx.times)))) linkable = false;
+  if (linkable && (j.decision === 'case_a' || j.decision === 'case_b') && valueOf(await (unrecordedRead ?? readUnrecorded()))) linkable = false;
   // Every answer from here carries the sealed address (D438), whatever the decision and the app's setting.
   const base = { decision: j.decision, googleHosted, linkable, check: j.joinsGoogle ? 'clear' : matchCheck(j.decision, marks, now), address: 'known', ...(await sealedGoogle(ctx, checked.value)) };
   const sessionHash = sha256(sessionPreimage(deps.env.SIGNER_ACCOUNT, sc));
@@ -1671,11 +1696,12 @@ const sessionNonceOf = (deps: Deps, c: SessionCommitment): string => nonceOf(ses
 // ---- google-record ----
 
 /** google-record's gate: any active app (email login need not be on: D270 asks every Google login for the email). */
-async function activeApp(ctx: Ctx, pk: unknown): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
+async function activeApp(ctx: Ctx, pk: unknown, onApp: () => void): Promise<{ ok: true; app: IssuerApp } | { ok: false; response: Response }> {
   if (!isPublishableKey(pk)) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   const app = await timed(ctx.times, 'app', () => appByKey(ctx.deps.env.API, pk));
   if (!app) return { ok: false, response: fail(ctx, 401, 'invalid_key', 'Unknown publishable key') };
   if (!app.active) return { ok: false, response: fail(ctx, 403, 'app_suspended', 'The app is suspended') };
+  onApp();
   return { ok: true, app };
 }
 
@@ -1756,10 +1782,12 @@ async function googleSeen(ctx: Ctx, accessToken: string, startedAtMs: number): P
       countRefusal(deps, null, all.limit);
       return done('rejected', 'limit');
     }
+    // The shared clients take nothing from the request, so they are read (cached) beside Google's first answer.
+    const sharedRead = settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times)));
     const owner = await timed(ctx.times, 'tokeninfo', () => deps.google.tokenOwner(accessToken));
     if (!owner.ok) return done('rejected', 'token');
     const { sub, aud } = owner.value;
-    const shared = await settled(timed(ctx.times, 'config', () => deps.chain.sharedGoogleClients(ctx.times)));
+    const shared = await sharedRead;
     if (!(shared.ok && shared.value.includes(aud)) && !(await timed(ctx.times, 'app', () => isGoogleClient(deps.env.API, aud)))) return done('rejected', 'client');
     const info = await timed(ctx.times, 'userinfo', () => deps.google.userInfo(accessToken, sub));
     if (!info.ok) return done('rejected', info.reason === EMAIL_NOT_SHARED ? 'not_shared' : 'account');
@@ -1788,7 +1816,9 @@ export async function handleWalletCheck(request: Request, ctx: Ctx): Promise<Res
   const answer = await walletCheck(ctx.deps, ctx.times, req);
   const code = answer.result === 'refused' ? answer.reason : answer.would;
   // A trial's line has its own word: its `identities` is how long the check would have waited for NEAR, had it decided.
-  return ok(ctx, 200, answer, { scopeId: req.scopeId, decision: req.mode === 'trial' ? 'trial' : answer.result, ...(code ? { code } : {}) });
+  // `complete` and `google` say which kind of check it was, as each kind waits for something else.
+  const kind = { complete: req.complete, google: req.marks.some((m) => m.provider === 'google') };
+  return ok(ctx, 200, answer, { scopeId: req.scopeId, decision: req.mode === 'trial' ? 'trial' : answer.result, ...(code ? { code } : {}), ...kind });
 }
 
 export async function handleWalletResult(request: Request, ctx: Ctx): Promise<Response> {

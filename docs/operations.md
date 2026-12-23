@@ -6681,7 +6681,10 @@ only (no token, no address).
    ```
 
    `hana-signin:token` is the token's arrival; `match` to `matched` is the issuer's round trip as the browser saw it
-   (an app with email login); `token` to `access-read` is slot 1's read.
+   (an app with email login); `token` to `access-read` is slot 1's read. While one wallet per person is on, a new person's
+   sign-in also sets `hana-wallet:sent`, `hana-wallet:refused` and `hana-wallet:clear`: put `hana-wallet:` in place of
+   `hana-signin:` in the line above. `sent` to `refused` is a refused try's round trip. The head start's own mark
+   (`hana-signin:google-seen`) is in the sign-in window's first page, which soon moves on: `firstLoad` is just before it.
 2. **The sign-in window's part.** The window keeps its marks only until it moves to another page, so use a pk_test_
    app's `timings` instead (the login result's `timings`, integration.md; `apps/smoke` prints them and its README
    has every name):
@@ -15833,7 +15836,7 @@ itself holds no address, person or token, so it is what to copy. `--search googl
 `--search /v1/email/verify` show the other two requests that carry times. The `request` line, with made-up numbers:
 
 ```json
-{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":1057,"phases":{"limit":44,"app":45,"scope":238,"keys":60,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
+{"level":"info","ts":"…","service":"email-issuer","event":"request","requestId":"…","endpoint":"/v1/email/google-match","outcome":"ok","status":200,"appId":"…","decision":"none","latencyMs":797,"phases":{"limit":44,"app":45,"scope":238,"keys":0,"tokeninfo":100,"userinfo":130,"hint":45,"identities":340,"config":200},"firstInInstance":true,"scopeCached":false,"rpcFailover":false}
 ```
 
 | Look at | Means |
@@ -15842,7 +15845,7 @@ itself holds no address, person or token, so it is what to copy. `--search googl
 | `limit` | the per-IP limiter object: tens of ms awake, more when it was asleep or new |
 | `app` | the lookup in the API (a service binding and one D1 read), the API Worker's start included |
 | `scope`, `config` | NEAR `get_scope` and `get_config`; about 0 when the instance read them in the last 60 s. `config` adds up two reads when a link is possible: the second is always fresh |
-| `keys` | Google's public keys; about 0 when the instance holds them (1 hour) |
+| `keys` | Google's public keys; about 0 when the instance holds them (1 hour), else what is left of their fetch, which starts beside `scope` |
 | `tokeninfo`, `userinfo` | Google's two calls, side by side: the wait is the larger |
 | `hint`, `identities` | the issuer's D1 write and NEAR's four views, side by side: the wait is the larger. `identities` is the slowest of the four |
 | `sign` | only when a token was made: in practice its D1 write |
@@ -15850,11 +15853,23 @@ itself holds no address, person or token, so it is what to copy. `--search googl
 | `scopeCached` false | `get_scope` was read from NEAR |
 | `rpcFailover` true | the first NEAR provider failed: up to 8 s of a NEAR step went to waiting for it |
 
-**What overlaps in `google-match`.** The order is `limit`, `app`, `scope`, `config`, `keys`, then the larger of
-`tokeninfo` and `userinfo`, then the larger of `hint` and `identities`, then a second `config` and `sign` for a link.
-Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
+**What overlaps in `google-match`** (since D1246). The order is `limit`, `app`, then `scope`, `config` and the fetch of Google's keys
+side by side, then the larger of `tokeninfo` and `userinfo`, then the larger of `hint` and `identities` (and of a second `config`, for a link),
+then `sign` for a link. Two exceptions: `scope` runs beside `app` when the instance has served the app before, and `config` is waited for only
 when the app allows Journear's shared Google clients (otherwise it runs beside what follows, and is missing from the
-line if it had not finished). In `google-record`, `config` always runs beside `scope`.
+line if it had not finished). `google-record` is the same up to `userinfo`. In `verify`, `app` runs beside the mailbox's counts, and
+`identities` beside the device ticket's registration.
+
+**The check before a new wallet.** Look at the `wallet-check` lines by kind: `complete` and `google`, true or false. Neither kind waits
+for the same things:
+
+| Line | What it waited for |
+|---|---|
+| only `marks` | one trip to the database: nothing stood against the sign-in |
+| `address` too | a Google sign-in whose address was late; the time says how late (at most about a second) |
+| `identities` too | another sign-in at the address, read on two NEAR providers |
+
+In the browser, the vault frame's `hana-wallet:*` marks give the rest ("Measuring a sign-in in the browser").
 
 **What the numbers can't show.** Inside a Worker the clock stands still while code runs and moves only when an answer
 from outside arrives. So:

@@ -39,6 +39,10 @@ export interface LogFields extends TimingFields {
   /** Provider HTTP status (SendGrid, Google, KMS, NEAR RPC). */
   providerStatus?: number;
   count?: number;
+  /** wallet-check: the API said that every wallet of the scope has a mark, so NEAR is read only for a mark. */
+  complete?: boolean | undefined;
+  /** wallet-check: a Google sign-in is among those checked, so its address is needed. */
+  google?: boolean | undefined;
 }
 
 const ms = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
@@ -58,7 +62,7 @@ function timingFields(f: LogFields): TimingFields {
 }
 
 export function log(fields: LogFields, level: 'info' | 'warn' | 'error' = 'info'): void {
-  const line = JSON.stringify({ level, ts: new Date().toISOString(), service: 'email-issuer', ...fields, ...timingFields(fields) });
+  const line = JSON.stringify({ level, ts: new Date().toISOString(), service: 'email-issuer', ...fields, complete: yesNo(fields.complete), google: yesNo(fields.google), ...timingFields(fields) });
   if (level === 'error') console.error(line);
   else if (level === 'warn') console.warn(line);
   else console.log(line);

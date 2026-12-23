@@ -172,7 +172,7 @@ import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, type HeldAnswer, earlyStop, signedLookup, startEarlySignin } from './early-signin.ts';
 import { HELD_CANDIDATES_MAX, HeldLookup } from './early-held.ts';
 import { type EarlyLookupTiming, earlyCloseOn, earlySwitches, lateMatchOn, oneWalletOn } from './early-wire.ts';
-import { type LinkSend, type LinkStop, NewWalletRefused, OTHER_LEGS_MAX, OtherSignIn, REFUSED_ROUNDS_MAX, type Refusal, WALLET_CHECK_WAIT_MS, refusalOf, sendLink, walletCheckUnavailable } from './one-wallet.ts';
+import { type LinkSend, type LinkStop, NEW_WALLET_MARKS, NewWalletRefused, OTHER_LEGS_MAX, OtherSignIn, REFUSED_ROUNDS_MAX, type Refusal, WALLET_CHECK_WAIT_MS, refusalOf, sendLink, walletCheckUnavailable } from './one-wallet.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
@@ -2746,11 +2746,16 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       };
       /** This round's login has not answered yet. */
       let inFlight = true;
-      if (!oneWallet || !fresh || (st.asked && this.matched?.check === 'clear')) goOn(true);
+      const newWallet = oneWallet && fresh;
+      if (newWallet && !letGo && st.asked && this.matched?.check === 'clear') this.markLate(NEW_WALLET_MARKS.clear);
+      if (!newWallet || (st.asked && this.matched?.check === 'clear')) goOn(true);
       else if (st.ask && !st.asked) {
         void st.ask.sealed.then(() => {
           const got = st.ask?.settled?.got;
-          if (inFlight && !this.aborted && got && got !== 'account_mismatch' && got.check === 'clear') goOn(true);
+          if (inFlight && !this.aborted && got && got !== 'account_mismatch' && got.check === 'clear') {
+            this.markLate(NEW_WALLET_MARKS.clear);
+            goOn(true);
+          }
         });
       }
       const prepStarted = ctx.perfNow();
@@ -2786,6 +2791,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // D994 cut B: the pairing check's left-hand side is computed during this wait (`pairing.stop`: a chain step that
       // ended computes nothing afterwards).
       pairing.start();
+      if (newWallet) this.markLate(NEW_WALLET_MARKS.sent);
       try {
         // The split flow opens no new wallet (the API refuses one there): only POST /v1/login does.
         result = await (ctx.flow === 'split' && !link && !fresh ? chain.split() : chain.combined()).finally(pairing.stop);
@@ -2797,6 +2803,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         inFlight = false;
         if (oneWallet) this.pendingTells(e);
         if (!(e instanceof NewWalletRefused)) throw e;
+        this.markLate(NEW_WALLET_MARKS.refused);
         const google = st.who;
         await this.refused(
           e.refusal,
@@ -2809,6 +2816,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
     }
     mark('chain');
+    // A match that ran beside the login: its round trip as the browser saw it, if it has answered by now.
+    if (st.ask) Object.assign(timings, this.matchDetail);
     who = st.who;
     link = st.link;
     sealedEmail = st.sealedEmail;

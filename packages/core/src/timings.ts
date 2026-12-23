@@ -114,7 +114,8 @@ export const LOGIN_TIMING_DETAILS = [
   /**
    * Inside `verify`, a Google sign-in in an app with email login (D994): `accessRead` what was left of follow-up slot
    * 1's read (the access token) once the ID token was checked; `matchRtt` the email issuer's google-match as the
-   * browser sees it (every attempt's round trip added up, without the waits between retries).
+   * browser sees it (every attempt's round trip added up, without the waits between retries). For a new wallet while one
+   * wallet per person is on, the match runs beside `chain` instead, and is reported when it had answered by its end.
    */
   'accessRead',
   'matchRtt',

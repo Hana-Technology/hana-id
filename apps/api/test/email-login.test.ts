@@ -312,6 +312,31 @@ describe('POST /v1/login with a link (D133)', () => {
     expect((await body(res)).supportId).toBe(rootSupportId(app.scope, 'email', e));
   });
 
+  it('the link’s own reads start beside the session’s chain reads, and count only after them', async () => {
+    const { app, aud, near, e, g, ek } = await caseA();
+    /** Holds `session_key_in_use` until the link token's identity was asked for: read one after the other, it never is. */
+    const holdUntilLinkRead = (): (() => boolean) => {
+      let asked!: () => void;
+      let side = false;
+      const linkAsked = new Promise<void>((r) => (asked = r));
+      near.onView = (method, args) => {
+        if (method === 'get_identity' && args.sub === e) asked();
+        if (method === 'session_key_in_use') return linkAsked.then(() => void (side = true));
+      };
+      return () => side;
+    };
+    const beside = holdUntilLinkRead();
+    const ok = await login(app, await linkedLogin(app, aud, { sub: e, join: 1, joiner: g, target: ek, immediate: true }));
+    expect([ok.status, beside()]).toEqual([200, true]);
+    // A link that would be refused too: the session key's own refusal still comes first, and nothing is relayed.
+    const sent = near.sent.length;
+    near.views.session_key_in_use = () => true;
+    const besideToo = holdUntilLinkRead();
+    const used = await login(app, await linkedLogin(app, aud, { sub: e, join: 1, joiner: g, target: ek, epoch: 7, immediate: true }));
+    expect([used.status, (await body(used)).code, besideToo()]).toEqual([409, 'session_exists', true]);
+    expect(near.sent).toHaveLength(sent);
+  });
+
   it('case B (the email identity joins the Google wallet), pending: relays with link_immediate false', async () => {
     const { app, aud, near } = await setup();
     near.identities.set(`google#${G_SUB}`, { status: 'own', opened: true });

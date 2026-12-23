@@ -112,13 +112,15 @@ export interface CallbackPageDeps {
 
 /**
  * D994: this page's User Timing marks, beside the vault's (`hana-signin:*`, vault/login.ts SIGNIN_MARKS; `hana-early:*`),
- * for measuring a sign-in with the browser's tools in any app: `start` (this page's script runs), `tokeninfo` and
+ * for measuring a sign-in with the browser's tools in any app: `start` (this page's script runs), `seen` (the head
+ * start sent to the email issuer; nothing waits for its answer), `tokeninfo` and
  * `tokeninfoDone` (Google's tokeninfo asked, answered), `slot1` and `slot1Done` (the access token's write to follow-up
  * slot 1 sent, answered), `toGoogle` (leaving for Google's next request), `relay` and `relayed` (this leg's answer sent
  * to the relay, taken). Fixed names only: never a token, a key, a `sub`, a slot's id or an address.
  */
 export const CALLBACK_MARKS = Object.freeze({
   start: 'hana-signin:callback',
+  seen: 'hana-signin:google-seen',
   tokeninfo: 'hana-signin:tokeninfo',
   tokeninfoDone: 'hana-signin:tokeninfo-done',
   slot1: 'hana-signin:slot1',
@@ -259,7 +261,10 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
   // Batch 8b: a login of an app with email (its entry has the follow-up key) has more legs than one.
   const followKey = taken.followKey ?? null;
   // The head start, before anything else is asked: whichever request brought Google's access token, in both orders.
-  if (followKey && fragment.kind === 'access') deps.googleSeen?.(fragment.accessToken);
+  if (followKey && fragment.kind === 'access' && deps.googleSeen) {
+    deps.googleSeen(fragment.accessToken);
+    setMark(deps, CALLBACK_MARKS.seen);
+  }
   const home = taken.home ?? fragment.state;
   // D1057: a returning browser's silent email request: no explainer, whatever Google answered.
   if (followKey && taken.signinFirst && taken.leg === 'access') return signinFirstAccess(deps, fragment, taken, scriptStart);

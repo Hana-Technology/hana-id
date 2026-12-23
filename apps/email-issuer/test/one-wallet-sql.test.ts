@@ -153,6 +153,7 @@ describe('one transaction decides', () => {
     const plans = {
       google: await plan(SQL.WRITE_GOOGLE, 's', 'g', 'm', NOW, '', NOW),
       email: await plan(SQL.WRITE_EMAIL, 's', 'e', 'm', NOW, '', NOW, 0, ''),
+      emailUnknown: await plan(SQL.WRITE_EMAIL_UNKNOWN, 's', 'e', 'm', NOW, '', NOW, 0, ''),
       wallet: await plan(SQL.RESULT_WALLET, 's', 'm'),
       notSent: await plan(SQL.RESULT_NOT_SENT, 's', 'm'),
       drop: await plan(SQL.DROP_OVER, 's', '[]', 'm'),

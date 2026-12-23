@@ -353,10 +353,21 @@ const RUNNING_TITLE = { 'coop-canary': 'COOP check…', 'sdk-tag': 'Tagging…',
 const RUNNING_SUB = { 'coop-canary': 'up to 5 min', 'sdk-tag': 'asks before it pushes', 'sdk-tarballs': 'a few minutes' };
 
 /**
+ * The press of the Tag button, tied to the run it started: the first SDK tag run that is not the one there before
+ * (`before`). Another page's run, or a later one, is never compared with this press.
+ * @param {{commit: string|null, before: string|null, run: string|null}|null} press
+ * @param {any} run the deploy state's run
+ */
+export const tieTagPress = (press, run) => (press && !press.run && run && run.kind === 'sdk-tag' && run.id !== press.before ? { ...press, run: run.id } : press);
+
+/** A commit on its own, larger line. */
+const commitLine = (c) => `<p class="commit"><code title="${esc(c)}">${esc(short(c))}</code></p>`;
+
+/**
  * The Release box: the COOP check, the SDK tag and the tarballs; a run while it runs (the tag's question, Stop, its
  * output), its result, the last COOP pass noted for a commit, and the tarballs already built.
  * @param {any} d the deploy state (/api/deploy)
- * @param {{error?: string, sending?: boolean, now?: number}} [o]
+ * @param {{error?: string, sending?: boolean, now?: number, tagPress?: {commit: string|null, before: string|null, run: string|null}|null}} [o]
  */
 export function renderRelease(d, o = {}) {
   if (!d) return '<p class="muted">Reading…</p>';
@@ -366,16 +377,24 @@ export function renderRelease(d, o = {}) {
   const lines = (open) => (r && r.lines.length ? `<details${open ? ' open' : ''}><summary>Output</summary><pre class="log" id="release-lines">${esc(r.lines.join('\n'))}</pre></details>` : '');
   if (r && !r.done) {
     const q = r.question;
-    const ask = q && q.push
-      ? `<div class="jp-alert jp-alert-warning confirm">
-          <p>Pushes <code>${esc(q.push.tag)}</code> on <code title="${esc(q.push.commit)}">${esc(short(q.push.commit, 7))}</code>. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
+    const waiting = Boolean(q && q.push);
+    // The question's commit is the one tagged; the one under the button at the press may be older.
+    const shown = waiting && o.tagPress && o.tagPress.run === r.id ? o.tagPress.commit : null;
+    const changed = shown && shown !== q.push.commit ? `<p><strong>The commit changed.</strong> It was <code title="${esc(shown)}">${esc(short(shown))}</code> when you pressed Tag. Now it is:</p>` : '';
+    const ask = waiting
+      ? `<div class="jp-alert jp-alert-warning confirm tag-ask">
+          ${changed}${commitLine(q.push.commit)}
+          <p>Pushes <code>${esc(q.push.tag)}</code> on this commit. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
           <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">
           <button type="button" class="jp-btn jp-btn-primary" data-act="confirm" disabled>Push</button>
           <button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>
         </div>`
       : '';
     const stop = !ask && r.stoppable ? `<div class="actions"><button type="button" class="jp-btn jp-btn-secondary" data-act="stop-run"${o.sending ? ' disabled' : ''}>Stop</button></div>` : '';
-    return `<div class="row"><div><div class="big">${RUNNING_TITLE[r.kind]}</div><div class="sub">${esc(when(r.startedAt))} · ${RUNNING_SUB[r.kind]}</div></div>${statusBadge('running')}</div>${err}${ask}${stop}${lines(true)}`;
+    const head = waiting
+      ? `<div class="row"><div><div class="big">Waiting for you</div><div class="sub">Check the commit, then type the code.</div></div>${badge('warning', 'Waiting')}</div>`
+      : `<div class="row"><div><div class="big">${RUNNING_TITLE[r.kind]}</div><div class="sub">${esc(when(r.startedAt))} · ${RUNNING_SUB[r.kind]}</div></div>${statusBadge('running')}</div>`;
+    return `${head}${err}${ask}${stop}${lines(true)}`;
   }
   const busy = d.busy ? `<p class="muted">The console is busy on ${esc(d.busy)}.</p>` : d.elsewhere ? '<p class="muted">A deploy is running in a terminal.</p>' : '';
   const off = busy || o.sending ? ' disabled' : '';
@@ -402,6 +421,7 @@ export function renderRelease(d, o = {}) {
   const sdk = d.sdk ?? null;
   const tagLabel = sdk && sdk.version ? `Tag sdk-v${esc(sdk.version)}` : 'Tag SDK';
   const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
+  const tagOn = sdk && sdk.version && sdk.commit ? `<p class="sub">Tag sdk-v${esc(sdk.version)} would go on <code title="${esc(sdk.commit)}">${esc(short(sdk.commit))}</code></p>` : '';
   const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
   // The tarballs already in the release folder (shown when the last run here didn't just show them).
   // What the folder says it was built from; only a build or rebuild here confirms it.
@@ -415,7 +435,7 @@ export function renderRelease(d, o = {}) {
   return `${busy}${err}<div class="actions"><button type="button" class="jp-btn jp-btn-primary" data-act="coop"${off}>COOP check</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="sdk-tag"${tagOff}>${tagLabel}</button>
       <button type="button" class="jp-btn jp-btn-secondary" data-act="tarballs"${off}>Build tarballs</button></div>
-    ${result}${pass}${sdkNote}${built}
+    ${tagOn}${result}${pass}${sdkNote}${built}
     <p class="muted">Run the COOP check before each release. Checks that Google's sign-in pages don't break the login popup. About 1.5 min. A pass counts for 24 h.</p>
     <p class="muted">The SDK tag goes on the deployed develop commit, after the deploy's checks and a COOP check pass. The tarballs are built from the tag.</p>${lines(false)}`;
 }

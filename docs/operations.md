@@ -1578,8 +1578,11 @@ COOP check pass). Two more buttons in the **Release** box, each a run of the con
 guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk-tarballs` runs, in History only).
 `apps/deploy-console/src/sdk-release.ts`:
 
-- **Tag sdk-v`<x>`** (the label names the version the four packages say in this checkout; off, with the reason, when
-  they differ). It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
+- **Tag sdk-v`<x>`** (the label names the version the four packages say at the env's newest deploy tag; off, with the
+  reason, when they differ). Under the buttons, before the press: "Tag sdk-v`<x>` would go on `<commit>`", the
+  commit of that deploy tag, which is the one the run takes. No line when this machine's files and tags already say the
+  run would refuse (`sdk-v<x>` here or unreadable, a held version, no COOP pass that counts, no deploy record that
+  counts); develop, origin and the checkout are checked by the run only. It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
   - **the deployed commit** ("Not on the deployed commit: …"): `origin/develop` here equals origin's develop
     (`git ls-remote origin refs/heads/develop`; otherwise "Run git fetch origin."), the env's newest deploy tag is on
     that commit, and the env's newest `deploy:all`/`deploy:env` record here passed on it with its deploy tag (a run
@@ -1598,7 +1601,11 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
     `ssh://git@github.com/…`; anything else, or more than one, is refused (a password in it is not shown). The reads
     of origin above (`ls-remote` of develop and the tags) go to that checked URL, not to the remote's fetch URL.
 
-  Then the box asks: "Pushes `sdk-v0.9.0` on `3ab7bed`. Type `sdk-v0.9.0-4be210` or `sandbox-dev` to push." The code
+  Then the box's heading turns from "Tagging…" to **"Waiting for you"**, "Check the commit, then type the code.", with
+  the commit on a larger line of its own and "Pushes `sdk-v0.9.0` on this commit. Type `sdk-v0.9.0-4be210` or
+  `sandbox-dev` to push." The commit there is always the one that will be tagged. If it isn't the one shown under the
+  button at the press (a newer deploy tag was fetched meanwhile), the box says "The commit changed. It was `<old>` when
+  you pressed Tag. Now it is:" (only in the page where Tag was pressed, and not after a reload). The code
   is `sdk-v<x>-` and 6 hex of a SHA-256 of the env, the tag, the commit and the deploy tag; the answer is sent with the
   code the page saw (another code is refused, as for a deploy), and it waits at most 30 minutes. **Push** runs every
   check again; a refusal or a changed code ("The plan changed. Read it again.") stops it with nothing tagged. Then

@@ -632,10 +632,12 @@ describe('the SDK tag: every check before it', { timeout: 30_000 }, () => {
   const viewOf = (f: Fixture, over: { git?: GitRun } = {}) => sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: join(f.dir, 'releases'), now: () => Date.now() + 5_000, ...over });
 
   it('the page shows the commit the plan takes, the newest deploy tag\'s and never HEAD; none once the tag is here', () => {
-    const f = sdkFixture();
-    const planned = sdkTagPlan(ENV, planDeps(f));
-    expect(viewOf(f).commit).toBe('plan' in planned ? planned.plan.commit : 'no plan');
-    // A newer deploy, with its record and COOP pass; then HEAD moves on past it.
+    const first = sdkFixture();
+    const planned = sdkTagPlan(ENV, planDeps(first));
+    expect(viewOf(first).commit).toBe('plan' in planned ? planned.plan.commit : 'no plan');
+    // A newer deploy, with its record (the only one: ids of the same second have no order) and COOP pass; then HEAD
+    // moves on past it.
+    const f = sdkFixture({ record: 'none' });
     sh(f.work, 'commit', '-q', '--allow-empty', '-m', 'later');
     const later = sh(f.work, 'rev-parse', 'HEAD');
     sh(f.work, 'tag', '-a', `${DEPLOY_TAG}b`, '-m', 'later deploy');

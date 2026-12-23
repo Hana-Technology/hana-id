@@ -419,6 +419,21 @@ describe('a sign-up’s backup address that has a Google wallet', () => {
       if (refused) expect(Object.keys(body).sort()).toEqual(['deviceTicket', 'googleWallet']);
     }
   });
+
+  it('NEAR can’t be read: no token and no answer, never "no Google wallet"', async () => {
+    const h = await harness();
+    const app = await seedApp(h, { methods: 'google,email,passkey' });
+    setOneWallet(h, ON);
+    const email = `bk${uid()}@example.com`;
+    const g = newGoogle();
+    await confirm(g, await subOf(h, email), 1);
+    h.chain.open(app.scope, 'google', g);
+    h.chain.failViews = true;
+    const { status, body } = await backup(h, app, email);
+    expect(status).toBe(502);
+    expect(body).toMatchObject({ code: 'near_unavailable' });
+    for (const k of ['idToken', 'googleWallet']) expect(body).not.toHaveProperty(k);
+  });
 });
 
 describe('a code at an address whose link still waits', () => {
@@ -571,7 +586,11 @@ describe('the logs', () => {
     for (const l of lines) expect(l.startsWith('{"level"')).toBe(true);
     // The check's line: which scope, and the answer's own words.
     const check = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === 'request' && l.endpoint === '/v1/email/wallet-check' && l.decision === 'refused')!;
-    expect(check).toMatchObject({ scopeId: app.scope, code: 'in_use' });
+    expect(check).toMatchObject({ scopeId: app.scope, code: 'in_use', complete: true, google: false });
+    // And which kind of check it was, in yes and no.
+    const kinds = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request' && l.endpoint === '/v1/email/wallet-check' && l.status === 200).map((l) => [l.complete, l.google]);
+    expect(kinds).toContainEqual([true, true]);
+    expect(kinds).toContainEqual([false, false]);
   });
 
   it('neither new table holds a readable address', async () => {

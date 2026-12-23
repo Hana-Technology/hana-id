@@ -184,6 +184,19 @@ describe('the callback page’s marks (hana-signin:*)', () => {
     expect(r.marks.slice(5)).toEqual(['hana-signin:to-google']);
   });
 
+  it('the head start, where there is an email issuer: marked as it is sent, before tokeninfo; the ID token’s leg has none', async () => {
+    const s = started(null);
+    const r = recorded();
+    const googleSeen = vi.fn();
+    expect(await run(s.win, api(), { mark: r.mark, googleSeen })).toBe('relayed');
+    expect(r.marks.slice(0, 4)).toEqual(['hana-signin:callback', 'hana-signin:google-seen', 'hana-signin:tokeninfo', 'hana-signin:slot1']);
+    expect(googleSeen).toHaveBeenCalledTimes(1);
+    s.win.location.hash = `#id_token=${GTOKEN}&state=${s.state}`;
+    const id = recorded();
+    expect(await run(s.win, api(), { mark: id.mark, googleSeen })).toBe('relayed');
+    expect(id.marks).toEqual(['hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed']);
+  });
+
   it('the leg that relays: the page, the relay write sent and taken; a refused write has no `relayed`', async () => {
     const s = started(null, { leg: 'id', loginHint: SUBJECT }, (st) => `#id_token=${GTOKEN}&state=${st}`);
     const r = recorded();

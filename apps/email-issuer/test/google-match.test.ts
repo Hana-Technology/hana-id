@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { sha256 } from '../src/bytes.ts';
 import { autoLinkPreimage, identityKey, nonceOf, sessionPreimage } from '../src/layouts.ts';
-import { NearChain } from '../src/chain.ts';
+import { ChainUnavailable, NearChain } from '../src/chain.ts';
 import { rememberScope, rememberedScope } from '../src/early-scope.ts';
 import { IP_MATCH_LIMITS } from '../src/limits.ts';
 import { ask, refusal } from './one-wallet-helpers.ts';
@@ -801,6 +801,18 @@ describe('the four cases', () => {
     const { body } = await match(h, app, gAccount(email));
     expect(body).toMatchObject({ decision: 'case_a', linkable: false });
     expect(body.emailToken).toBeUndefined();
+  });
+
+  it('whether links are open can’t be read: no answer and no link token, never "they are open"', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const email = `r${uid()}@gmail.com`;
+    h.chain.open(app.scope, 'email', await sub(h, email));
+    h.chain.unrecordedWallets = () => Promise.reject(new ChainUnavailable('down'));
+    const { res, body } = await match(h, app, gAccount(email));
+    expect(res.status).toBe(502);
+    expect(body).toMatchObject({ code: 'near_unavailable' });
+    expect(body).not.toHaveProperty('emailToken');
   });
 
   it('a Gmail +tag is kept: Google’s name+1@gmail.com matches the email login of name+1@gmail.com only', async () => {

@@ -558,7 +558,8 @@ message.
    googleIdToken, commitment, link: true, linkTicket?}` (CORS for `vaultOrigin`, D199; the vault page's CSP
    `connect-src` names the issuer, `EMAIL_ISSUER_URL`). The issuer (D979) reads `get_scope` and `get_config` side by
    side, and after the ID token and its nonce pass, tokeninfo and userinfo side by side, then writes the hint beside
-   the chain's judgement; each answer is judged in the old order (tokeninfo's before userinfo's, the hint write's
+   the chain's judgement; D1246: once the app has passed, `get_config` and Google's public keys (when this instance holds none that are fresh)
+   are read beside `get_scope`, and the fresh `get_config` a link needs beside that judgement; each answer is judged in the old order (tokeninfo's before userinfo's, the hint write's
    before the judgement's), so a failure gives the code it gave before. D983: once the per-IP limit passed and the
    key is well formed, the gate's `get_scope` starts beside the app lookup (`IssuerRpc.appByKey`) for the scope id
    this isolate remembers for the key (from the last gate that passed for it here); the lookup still decides every
@@ -4499,6 +4500,9 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
   minute for the last of them, and then opens it (`operations.md` "One wallet per person"). It is refused while the contract has
   unrecorded wallets, and the first time also until the hourly job has sent the directory's older sign-ins. A scope made while it is on is `complete`: every
   wallet of it is known, and the issuer needs no read of NEAR there.
+- **Trips** (D1246). A new person nothing stands against costs one trip to the issuer's database and no read of NEAR: the mark is tried
+  before anything is looked up, in a scope that isn't `complete` only for an email sign-in, and only while no Google account is known at its address.
+  A login that links has the link's own NEAR reads beside the other chain reads, judged after them as before.
 - **When something is missing**, a new wallet or a link waits and everybody else signs in: the issuer down, the binding gone, an
   answer after 2 s. In report nobody waits: the same is tried beside each sign-in that is sent, and counted (`would:unavailable`). When the API's D1 is down nobody signs in, as before.
 
@@ -6101,6 +6105,7 @@ address, app or slot id), set for every app (pk_live_ too), in the style of `han
 | Where | Mark | Set when |
 |---|---|---|
 | sign-in window, `/login/callback` (`CALLBACK_MARKS`, `auth/callback-page.ts`) | `hana-signin:callback` | the page's script starts (each of its runs) |
+| | `hana-signin:google-seen` | the head start sent to the email issuer (an env with one; its answer has no mark, as nothing waits for it; D1246) |
 | | `hana-signin:tokeninfo`, `hana-signin:tokeninfo-done` | Google's tokeninfo asked, answered |
 | | `hana-signin:slot1`, `hana-signin:slot1-done` | the access token's write to follow-up slot 1 sent, stored |
 | | `hana-signin:to-google` | leaving for Google's second, silent step |
@@ -6110,12 +6115,15 @@ address, app or slot id), set for every app (pk_live_ too), in the style of `han
 | | `hana-signin:access-read` | slot 1's access token read (an app with email login) |
 | | `hana-signin:match`, `hana-signin:matched` | google-match sent, answered (each attempt) |
 | | `hana-signin:record`, `hana-signin:recorded` | an app without email login (D1006): google-record sent, answered or failed (after the sign-in succeeded) |
+| | `hana-wallet:sent` (`NEW_WALLET_MARKS`, `vault/one-wallet.ts`; D1246) | only while one wallet per person is on: a login that would open a wallet is sent to the API (each try) |
+| | `hana-wallet:refused` | the check answered that login instead of a wallet; why is never said |
+| | `hana-wallet:clear` | google-match said `clear`, so the window may leave before the login's answer |
 
 A window keeps its marks only until it navigates, so the first callback run's marks are read before the silent step
 (operations.md "Measuring a sign-in in the browser"), and the same durations also ride to the vault in a pk_test_
 app's `timings`: stages `firstLoad` (the first callback load, navigation start to script start) and `firstPrep`
 (script start to leaving for Google: tokeninfo and slot 1's write), taken out of `google`; details `accessRead` and
-`matchRtt` inside `verify` (`packages/core/src/timings.ts`; `apps/smoke/README.md` has the table). The relay payload
+`matchRtt` inside `verify` (`matchRtt` runs beside `chain` instead for a new wallet while one wallet per person is on, and is reported when it had answered by the end of `chain`; `packages/core/src/timings.ts`; `apps/smoke/README.md` has the table). The relay payload
 takes at most eight timing keys (`RELAY_TIMINGS_MAX_KEYS`, unchanged, so a tab still running an older `vault.js`
 takes the payload): the window's record is cut to fit (`auth/login-storage.ts` `fitRelayTimings` drops the first
 leg's two names first), never the sign-in. That holds in both places a window builds a relay payload's timings: the
@@ -6125,7 +6133,7 @@ carried). And an entry parked for the chooser after Cancel at Google no longer c
 A sign-in in D1057's order (sign-in first on a returning browser; switched on in the code, not deployed yet) adds no mark and no timing
 name, and none changes meaning: it has no `firstLoad`, `firstPrep` or tokeninfo marks (there is no token_first first
 leg), `google` and the callback stages are its first callback load's, the callback page runs twice (`callback`,
-`relay`, `relayed`, then `callback`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
+`relay`, `relayed`, then `callback`, `google-seen`, `relay`, `relayed` for slot 1's write), and `accessRead` and `matchRtt` appear
 only when the vault waited for the email check, as in any order.
 
 **The pairing check's fixed half during the NEAR wait (2026-12-09, D994 item 11).** The pairing check in

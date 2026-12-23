@@ -325,9 +325,9 @@ test.describe('diagnostics', () => {
     const text = JSON.stringify(timings);
     for (const secret of [sub, email]) expect(text).not.toContain(secret);
 
-    // The callback ran twice: the ID token relayed, then the access token relayed; no tokeninfo, no slot 1 side by side.
+    // The callback ran twice: the ID token relayed, then the access token sent to the email issuer (the head start) and relayed; no tokeninfo, no slot 1 side by side.
     const callback = windowMarks.filter(([path, name]) => path === '/login/callback' && name.startsWith('hana-signin:')).map(([, name]) => name);
-    expect(callback).toEqual(['hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed', 'hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed']);
+    expect(callback).toEqual(['hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed', 'hana-signin:callback', 'hana-signin:google-seen', 'hana-signin:relay', 'hana-signin:relayed']);
     expect(windowMarks.filter(([path, name]) => path === '/login/email' && name.startsWith('hana-signin:'))).toEqual([['/login/email', 'hana-signin:follow-page']]);
     expect(await vaultMarks(page)).toEqual(['hana-signin:token', 'hana-signin:access-read', 'hana-signin:match', 'hana-signin:matched']);
   });

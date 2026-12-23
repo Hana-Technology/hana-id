@@ -35,6 +35,9 @@ export interface UserInfo {
   hd: string | null;
 }
 
+/** A fetch of Google's keys begun before the token that needs them was looked at (`Google.keysAhead`). Never rejects. */
+export type KeysAhead = Promise<{ ok: true; keys: ReadonlyMap<string, Jwk> } | { ok: false; error: unknown }>;
+
 export type GoogleCheck<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 const decodeJson = (part: string): Record<string, unknown> | null => {
@@ -65,20 +68,45 @@ export class Google {
     return { status: res.status, body: await responseJson(res, GOOGLE_MAX_RESPONSE_BYTES) };
   }
 
-  private async key(kid: string): Promise<Jwk | null> {
+  private async key(kid: string, ahead: KeysAhead | null): Promise<Jwk | null> {
     const now = this.now();
     if (this.jwks && now - this.jwks.at < JWKS_TTL_MS && this.jwks.keys.has(kid)) return this.jwks.keys.get(kid)!;
+    // It stands for the fetch below, its failure too: never a second one after it.
+    if (ahead) {
+      const r = await ahead;
+      if (!r.ok) throw r.error;
+      return r.keys.get(kid) ?? null;
+    }
     if (this.jwks && now - this.lastFetch < JWKS_REFETCH_MIN_MS) return this.jwks.keys.get(kid) ?? null;
+    return (await this.fetchKeys(now)).get(kid) ?? null;
+  }
+
+  private async fetchKeys(now: number): Promise<ReadonlyMap<string, Jwk>> {
     this.lastFetch = now;
     const { status, body } = await this.get(GOOGLE_JWKS_URL, { headers: { accept: 'application/json' } });
     const keys = status === 200 ? usableJwks(body) : [];
     if (keys.length === 0) throw new GoogleUnavailable('Google JWKS unavailable');
-    this.jwks = { keys: new Map(keys.map((k) => [k.kid, k])), at: now };
-    return this.jwks.keys.get(kid) ?? null;
+    const held = new Map(keys.map((k) => [k.kid, k]));
+    this.jwks = { keys: held, at: now };
+    return held;
   }
 
-  /** A genuine, unexpired Google ID token for one of `audiences`. */
-  async verifyIdToken(jwt: string, audiences: readonly string[]): Promise<GoogleCheck<GoogleIdToken>> {
+  /**
+   * Starts the fetch of Google's public keys when this instance holds none that are fresh, so it runs beside a request's
+   * other reads; null when `verifyIdToken` would not fetch them either. It takes nothing from the request and decides
+   * nothing. The promise belongs to the request that began it: hand it to that request's own check, keep it nowhere else.
+   */
+  keysAhead(): KeysAhead | null {
+    const now = this.now();
+    if (this.jwks && (now - this.jwks.at < JWKS_TTL_MS || now - this.lastFetch < JWKS_REFETCH_MIN_MS)) return null;
+    return this.fetchKeys(now).then(
+      (keys) => ({ ok: true as const, keys }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+  }
+
+  /** A genuine, unexpired Google ID token for one of `audiences`. `ahead`: this request's `keysAhead`. */
+  async verifyIdToken(jwt: string, audiences: readonly string[], ahead: KeysAhead | null = null): Promise<GoogleCheck<GoogleIdToken>> {
     const parts = typeof jwt === 'string' ? jwt.split('.') : [];
     if (parts.length !== 3 || jwt.length > 7168) return { ok: false, reason: 'malformed' };
     const header = decodeJson(parts[0]!);
@@ -89,7 +117,7 @@ export class Google {
     if (typeof aud !== 'string' || !audiences.includes(aud)) return { ok: false, reason: 'audience' };
     if (typeof sub !== 'string' || sub.length === 0 || sub.length > 255 || sub.includes('#')) return { ok: false, reason: 'sub' };
     if (typeof exp !== 'number' || exp * 1000 + EXP_SKEW_MS <= this.now()) return { ok: false, reason: 'expired' };
-    const jwk = await this.key(header.kid);
+    const jwk = await this.key(header.kid, ahead);
     if (!jwk) return { ok: false, reason: 'unknown_key' };
     let sig: Uint8Array;
     try {

@@ -4493,7 +4493,7 @@ signatures, bodies, keys, CKD responses, relay bodies or panic text. At runtime 
 | `checks`, `budgets`, `path`, `rows` | `POST /v1/wallets/lookup` (D982), one after another: the body, token, nonce and signature; the audience and chain-gate reads with the three budgets; `get_identity` (and a member's root budget); the rows and the lookup's record (D1) |
 | `audience`, `identityBudget`, `appBudget`, `sessionCount` | `POST /v1/wallets/lookup`, inside `budgets` (not added up): each read's own round trip (`audience` from the end of `checks`: `get_config` and `get_issuer` start earlier, beside the token check, so it is what is left of them, plus `scope_for_client`): the audience and chain-gate chain reads, the identity budget's limiter object, the app's limiter object, the session-key count (D1). The last two always run side by side; the first two only when the audience was known good without a chain read (the app's own web client, a cached `scope_for_client`, or since D1040 a shared client the env's config lists), else one after the other |
 | `audClient`, `audConfig`, `audScope`, `audIssuer` | `/v1/login`, inside `scope` (`audClient`, `audScope`) and `chainGate` (`audConfig`, `audIssuer`), for the session token's check only; and `POST /v1/wallets/lookup`, inside `audience` (D1040; overlapping, not added up): the wait this request saw for `scope_for_client`, `get_config`, `get_scope` (only when the check asks for the scope's view: a shared client; summed if asked twice) and `get_issuer`. About 0 for an answer this instance had cached; the rest of the read when it was already in flight (the views started beside the token check). Never longer than the phase it is part of: `scope`, `chainGate` and `audience` start their clocks before their reads start (since 2026-12-16; before, a part could come out a millisecond or more longer on a busy machine, and the whole missed its reads' start) |
-| `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` | `/v1/login`, inside `checks` (parts of the lap, each read's own round trip, overlapping, **not added up**; 2026-12-09): the token check (a JWKS fetch when the keys aren't cached; a link token's is added; never named `token`, a field name the log drops, D473), `get_identity` (the standing), a copy of the same request in flight in this isolate, the audience read, the session-key read, the chain gate, the link precheck's reads (only with `linkJwt`). The nonce and the signatures are CPU only (0) |
+| `tokenCheck`, `standing`, `counter`, `scope`, `sessionKey`, `chainGate`, `link` | `/v1/login`, inside `checks` (parts of the lap, each read's own round trip, overlapping, **not added up**; 2026-12-09): the token check (a JWKS fetch when the keys aren't cached; a link token's is added; never named `token`, a field name the log drops, D473), `get_identity` (the standing), a copy of the same request in flight in this isolate, the audience read, the session-key read, the chain gate, the link precheck's reads (only with `linkJwt`; beside the three before it since D1246, judged after them). The nonce and the signatures are CPU only (0) |
 | `quota` | `/v1/login`, inside `relay`: the app's quota on its limiter object, asked after every check (D100) |
 | `keysWarm`, `relayWarm` | `/v1/login` (D1006; parts, overlapping, **not added up**, each absent when it did not run): `keysWarm` the fetch of Google's keys begun beside the gate (absent when the isolate held fresh keys; `tokenCheck` then holds only what was left of this request's own fetch); `relayWarm` the round trip that told the relayer key object beside the chain reads (begun after the token check; never for a passkey proof). Absent from a line written before they settled |
 | `tail` | `/v1/login`: from the relay's answer to the response. Every write after the relay runs after the response (`waitUntil`), so this is 0 on the Workers clock; anything else means something there waits |
@@ -5492,6 +5492,9 @@ parsed strictly on both sides by `packages/console-core/src/one-wallet.ts` (a mi
   that judgement.
 - **At most 42 NEAR calls** a check: two providers, two calls per sign-in, one more each for the block. A second
   judgement that wouldn't fit isn't started: `unavailable`.
+- **The mark is tried first** (D1246), before anything is looked up, for one sign-in whose scope is `complete` or that is an email one: a database trip
+  that writes it only if nothing stands against it, and reads what the judgement needs if not. In a scope that isn't `complete` it is
+  written so only while no Google account is known at the address. A late address is waited for with the same write.
 - **`complete`** is the API's word that every wallet of the scope has a mark. Without it, every sign-in known at the
   address is read on NEAR as well; there, more than 8 Google accounts at the address stay `unavailable`
   for good, and an account record with neither a wallet nor a mark until that sign-in is used again (D1230).
@@ -5830,15 +5833,16 @@ and true or false, and drops anything else (`test/step-times.test.ts`):
 | `limit` | yes | yes | yes | the per-IP limiter object |
 | `app` | yes | yes | yes | the app lookup through the API (`IssuerRpc`); not for a Passport Home code |
 | `scope` | yes | yes | Passport Home codes | `get_scope`; about 0 when cached |
-| `config` | yes | yes | links, Passport Home codes | `get_config`: the shared Google clients (cached 60 s), and a fresh read before a link |
-| `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them |
+| `config` | yes | yes | links, Passport Home codes | `get_config`: the shared Google clients (cached 60 s), and a fresh read for a link, beside the reads that judge it. The first read starts once the app has passed, beside `scope`, and is waited for only when the app needs a shared client |
+| `keys` | yes | yes | | the ID token check: Google's public keys; about 0 when the instance holds them. Otherwise their fetch starts beside `scope`, and this is what is left of it (D1246) |
 | `tokeninfo`, `userinfo` | yes | yes | | Google's two calls, side by side |
 | `hint` | yes | while the wallet check is on | sign-in codes | the issuer's D1: the address's write, or (`verify`) the read of the Google accounts |
 | `identities` | yes | | with a Google record, or a link | NEAR: two `get_identity` and two `get_account` side by side, so the slowest of the four. `verify` reads the address once and every Google account found, all side by side (at most 10, and 4 while the wallet check is not on). For Passport Home's removal code, `get_account` on two providers |
 | `sign` | when a token is minted | | when a token is minted | the issuance row's D1 write and the signing |
 
-`wallet-check` has `marks` (its database transactions), `address` (waiting for a late address) and `identities` (the
-other sign-ins on both providers). A trial's line says `decision: "trial"`, and `code: "unavailable"` when there would have been no answer: its
+`wallet-check` has `marks` (its database transactions), `address` (waiting for a late address, its looks included) and `identities` (the
+other sign-ins on both providers). Its line also says which kind of check it was, true or false (D1246): `complete` (the API's word that every wallet of the scope
+has a mark) and `google` (a Google sign-in is among those checked, so its address is needed). A trial's line says `decision: "trial"`, and `code: "unavailable"` when there would have been no answer: its
 `identities` is how long `on` would have waited for NEAR. `google-seen` answers before its work, so its times (`tokeninfo`, `config`, `app`,
 `userinfo`, `hint`) are on its `google_seen` line.
 

@@ -9709,7 +9709,10 @@ Fixed:
   or branch protection may require it (`mainnet-readiness.md` 6.7; the org ruleset settings page wasn't checked, the
   Tech Lead looks at it by hand). As read through GitHub's API on 2026-12-17, no rule requires a review.
 - **OPER-4 (Low; D452, D1219)**: the OIDC permission is only in a `publish` job on the `npm-publish` environment,
-  which runs none of the repo's code; install, tests and packing are a separate job without it. Publishing uses npm
+  which runs none of the repo's code; install, tests and packing are separate jobs without it (D1243). The tarballs are
+  packed on a machine that has run no test, and only after the typecheck, every test group and the pack check each
+  succeeded: a failed, cancelled or skipped one stops the publish. That order is in the tag's own copy of the workflow,
+  so it guards against mistakes, not against whoever can push a release tag. Publishing uses npm
   trusted publishing (OIDC, no token; D1195), and only from an SDK tag `sdk-v<x.y.z>` whose version every package
   carries (D1219). npm's trusted publisher matches only the repository, the workflow file name and the environment,
   and a tag carries its own copy of the workflow, so the environment's tag rule alone would let anyone with write
@@ -9717,7 +9720,7 @@ Fixed:
   settings together**: a tag ruleset that lets only admins create, move or delete `sdk-v*` tags; the environment's
   deployment rule, the tag rule `sdk-v*`; and the environment's required reviewer (the Tech Lead), who approves each
   publish run, with the environment's administrator bypass off (GitHub's default is on). The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
-  `scripts/test/npm-publish.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
+  `scripts/test/npm-publish.test.ts`; the workflow's shape is held by `scripts/test/workflows.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
   and, once the environment exists, unless all three settings hold (a ruleset's bypass list isn't shown to a workflow
   token: it is checked by hand; the environment's administrator bypass is shown, and the gate fails unless it is off). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
   The publish job also checks the tarballs against the build job's SHA-256 sums and skips a version already on npm

@@ -598,6 +598,15 @@ async function main(): Promise<void> {
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         log: (line) => console.log(line),
         actor: cliActor(),
+        typeLine: async (prompt) => {
+          if (!process.stdin.isTTY) throw new CliError('This asks for the environment’s name: run it in a terminal');
+          const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+          try {
+            return await rl.question(prompt);
+          } finally {
+            rl.close();
+          }
+        },
         newRequestId: cliIds.request,
       };
       if (command === 'one-wallet:status') return void (await oneWalletStatus(m, where, deps));

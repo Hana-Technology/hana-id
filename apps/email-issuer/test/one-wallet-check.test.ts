@@ -1,7 +1,7 @@
 // wallet-check, wallet-result and wallet-import as the API calls them: what stands against a new wallet, how the other
 // sign-in is judged on NEAR, and what is written, kept and taken back in every case.
 import { describe, expect, it } from 'vitest';
-import { NearChain, standingsCalls } from '../src/chain.ts';
+import { ChainUnavailable, NearChain, standingsCalls } from '../src/chain.ts';
 import { CLOCK_MARGIN_MS, MAX_NEAR_CALLS, directoryMarkId } from '../src/one-wallet.ts';
 import { type GoogleAccount, GOOGLE_CLIENT, type Harness, env, harness, nonceFor, seedApp, sessionCommitment, uid } from './helpers.ts';
 import { HOUR, MIN, api, ask, check, confirm, marksOf, names, newEmail, newGoogle, newMarkId, newScope, opened, putMark, refusal, request, result, subOf } from './one-wallet-helpers.ts';
@@ -1145,6 +1145,61 @@ describe('report: the mark is always written and nobody is refused', () => {
     await putMark(c.scope, `google:${c.g}`, { at_ms: 1, token_end_ms: 1 });
     expect(await ask(h, c.scope, ['email', c.e], report)).toEqual(opened('first'));
     expect(h.chain.standingReads).toEqual([]);
+  });
+});
+
+describe('trial: beside a sign-in that report has let in, whether `on` would have had an answer', () => {
+  const trial = { mode: 'trial' } as const;
+  const fine = { v: 1, result: 'open', marked: false, how: 'first' };
+  const none = { ...fine, would: 'unavailable' };
+
+  it('reads what `on` would read on NEAR, writes nothing, and says only whether that worked', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    await putMark(scope, `google:${g}`, { at_ms: h.clock.now, token_end_ms: h.clock.now + HOUR, has_wallet: 1 });
+    const before = await marksOf(scope);
+    // Whatever `on` would have answered, a wallet here: it had an answer.
+    h.chain.open(scope, 'google', g);
+    expect(await ask(h, scope, ['email', e])).toEqual(refusal('has_wallet', { method: 'google' }));
+    const reads = h.chain.standingReads.length;
+    expect(reads).toBeGreaterThan(0);
+    expect(await ask(h, scope, ['email', e], trial)).toEqual(fine);
+    expect(h.chain.standingReads.length).toBe(2 * reads);
+    // NEAR can't be read.
+    const read = h.chain.standingsOnBoth.bind(h.chain);
+    h.chain.standingsOnBoth = () => Promise.reject(new ChainUnavailable('down'));
+    expect(await ask(h, scope, ['email', e])).toEqual(refusal('unavailable'));
+    expect(await ask(h, scope, ['email', e], trial)).toEqual(none);
+    // NEAR is too slow: answered at the check's own limit.
+    h.chain.standingsOnBoth = (...a) => new Promise((resolve) => setTimeout(resolve, 2600)).then(() => read(...a));
+    const from = performance.now();
+    expect(await ask(h, scope, ['email', e], trial)).toEqual(none);
+    expect(performance.now() - from).toBeLessThan(2500);
+    expect(await marksOf(scope)).toEqual(before);
+  });
+
+  it('nothing is read, and nothing counted, where `on` would answer without NEAR: nobody at the address, no address, an owner the marks know', async () => {
+    const h = await harness();
+    h.chain.standingsOnBoth = () => Promise.reject(new ChainUnavailable('down'));
+    const { scope, g, e } = await pair(h);
+    expect(await ask(h, scope, ['google', g], trial)).toEqual(fine);
+    expect(await ask(h, scope, ['google', newGoogle()], { ...trial, complete: false })).toEqual(fine);
+    expect(await ask(h, scope, ['email', e], { ...trial, complete: false })).toEqual(none);
+    await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+    expect(await ask(h, scope, ['email', e], { ...trial, unread: true })).toEqual(fine);
+  });
+
+  it('a login into the wallet its email sign-in has: `on` reads that wallet before it asks about Google, so a failed read counts', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    await putMark(scope, `google:${newGoogle()}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1, no_address: 1 });
+    const joins = { ...trial, joins: { provider: 'email', sub: e } as const };
+    const both: ['google' | 'email', string][] = [['google', g], ['email', e]];
+    h.chain.open(scope, 'email', e);
+    expect(await ask(h, scope, both, joins)).toEqual(fine);
+    h.chain.standingsOnBoth = () => Promise.reject(new ChainUnavailable('down'));
+    expect(await ask(h, scope, both, joins)).toEqual(none);
+    expect(await ask(h, scope, both, { ...joins, noGoogleHere: true })).toEqual(fine);
   });
 });
 

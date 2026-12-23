@@ -59,6 +59,11 @@ describe('wallet-check', () => {
     for (const raw of [null, undefined, '', [], 1]) expect(parseWalletCheckRequest(raw)).toBeNull();
   });
 
+  it('takes the three modes, and no other', () => {
+    for (const mode of ['report', 'trial', 'on']) expect(parseWalletCheckRequest({ ...check, mode })).toMatchObject({ mode });
+    for (const mode of ['off', 'closing', '', undefined]) expect(parseWalletCheckRequest({ ...check, mode })).toBeNull();
+  });
+
   it('reads a whole answer only: anything else is no answer', () => {
     const good = [
       { v: 1, result: 'open', marked: true, how: 'first' },

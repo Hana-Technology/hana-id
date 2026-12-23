@@ -284,6 +284,7 @@ describe('while the check doesn’t decide', () => {
     t.issuer.onCheck = () => new Response(null, { status: 500 });
     expect((await link(t, await request(t))).status).toBe(200);
     expect(await listed(t.app.scope)).toHaveLength(1);
+    expect(await counted(t.app.id)).toEqual({ link: 1, listed: 1, 'would:unavailable': 1 });
   });
 
   it('closing: refused for the moment, as a new wallet is', async () => {

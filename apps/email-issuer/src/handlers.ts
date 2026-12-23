@@ -51,6 +51,7 @@ import {
   IP_RECORD_LIMITS,
   IP_RESEND_LIMITS,
   IP_SEEN_LIMITS,
+  SEEN_LIMITS,
   IP_WEBHOOK_LIMITS,
   IP_LINK_LIMITS,
   LINK_TICKET_TTL_MS,
@@ -1729,7 +1730,7 @@ async function storeAddress(deps: Deps, googleSub: string, info: UserInfo, asked
  * a second before the wallet page signs in, so the address can be known by the time a new wallet needs it. Nobody waits
  * for this and nobody is told anything: once the shape and the limit pass the answer is always the same, and the work
  * runs after it. Google itself says whose token it is and for which client; only a client in force on chain as shared, or
- * one an app of ours set as its own, is believed. Nothing goes into the user directory: this person hasn't signed in yet.
+ * one an app of ours set as its own, is believed. Past what all IPs together may ask, Google isn't asked. Nothing goes into the user directory: this person hasn't signed in yet.
  */
 export async function handleGoogleSeen(request: Request, ctx: Ctx): Promise<Response> {
   const startedAtMs = ctx.deps.now();
@@ -1750,6 +1751,11 @@ async function googleSeen(ctx: Ctx, accessToken: string, startedAtMs: number): P
   const done = (outcome: 'ok' | 'rejected' | 'error', decision: string): void =>
     log({ event: 'google_seen', requestId: ctx.requestId, endpoint: ctx.endpoint, outcome, decision, ...ctx.times?.fields() }, outcome === 'error' ? 'warn' : 'info');
   try {
+    const all = await timed(ctx.times, 'limit', async () => limiter(deps, 'google-seen').hit(SEEN_LIMITS, deps.now()));
+    if (!all.ok) {
+      countRefusal(deps, null, all.limit);
+      return done('rejected', 'limit');
+    }
     const owner = await timed(ctx.times, 'tokeninfo', () => deps.google.tokenOwner(accessToken));
     if (!owner.ok) return done('rejected', 'token');
     const { sub, aud } = owner.value;
@@ -1781,7 +1787,8 @@ export async function handleWalletCheck(request: Request, ctx: Ctx): Promise<Res
   if (!req) return fail(ctx, 400, 'bad_request', 'Malformed wallet-check request');
   const answer = await walletCheck(ctx.deps, ctx.times, req);
   const code = answer.result === 'refused' ? answer.reason : answer.would;
-  return ok(ctx, 200, answer, { scopeId: req.scopeId, decision: answer.result, ...(code ? { code } : {}) });
+  // A trial's line has its own word: its `identities` is how long the check would have waited for NEAR, had it decided.
+  return ok(ctx, 200, answer, { scopeId: req.scopeId, decision: req.mode === 'trial' ? 'trial' : answer.result, ...(code ? { code } : {}) });
 }
 
 export async function handleWalletResult(request: Request, ctx: Ctx): Promise<Response> {

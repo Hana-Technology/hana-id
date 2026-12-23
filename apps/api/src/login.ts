@@ -9,7 +9,7 @@ import { countLinkUsage } from './link-usage.ts';
 import { isPasskeyProofText, passkeyCkdPayload, type VerifiedPasskeyProof } from '@hana-id/core/passkey';
 import type { Env } from './env.ts';
 import { hex, sha256 } from './bytes.ts';
-import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed, timedCall } from './handlers.ts';
+import { type Ctx, appGate, appQuota, chainGate, chainGateResponse, checkClientScope, done, firstLogin, firstSession, lap, lapRelay, limiter, loginTokenRefusal, newCtx, reject, settle, timed, timedCall, unhitAppQuota } from './handlers.ts';
 import { readJson } from './http.ts';
 import { type LinkRefusal, autoLinkRoot, checkKey, precheckAutoLink, precheckSignupBackup } from './link-precheck.ts';
 import { sessionSupportId } from './directory/store.ts';
@@ -442,7 +442,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // 9. The app's quota (plan per_minute / per_day), counted only now that the request passed every check (D100); and
     //    beside it, for a sign-in the chain doesn't confirm a wallet for and for every login that links, the check that
     //    this isn't somebody's second wallet (one-wallet.ts). Its mark is the last thing written before the relay. Both
-    //    are waited for, whichever says no first, and nothing is sent unless both said yes.
+    //    are waited for, whichever says no first, and nothing is sent unless both said yes. If only the check said no,
+    //    the quota's place is given back.
     if (switchRead && (link || !opensWallet(standing))) {
       const signIns = [signInToMark(token), link ? signInToMark(link) : null].filter((x) => x !== null);
       const newWallet = !opensWallet(standing);
@@ -456,6 +457,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
         linkWaits: link !== null && !passkey && !req.linkImmediate,
       });
     }
+    const quotaAt = Date.now();
     const quotaRead = settle(timed(ctx, 'quota', appQuota(env, ctx, app)));
     const verdict = attempt ? await timed(ctx, 'walletCheck', attempt.verdict) : null;
     const quota = await quotaRead;
@@ -470,6 +472,10 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
       if (counted) await counted.undo();
       if (slot) await slot.settle(false);
       if (quota.value) return quota.value;
+      // Waited for, like the attempt's own clean-up after it: a copy of this request, held back until this one has ended
+      // (`claimCounter`), then finds the place free, so one token never holds more than one place in a server. The
+      // attempt keeps the request alive until then, also when its caller has gone.
+      await unhitAppQuota(env, ctx, app, quotaAt);
       const no = newWalletRefusal(verdict as Extract<typeof verdict, { open: false }>);
       return done(ctx, no.status, no.body, no.headers);
     }

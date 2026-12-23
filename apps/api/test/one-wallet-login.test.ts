@@ -307,7 +307,9 @@ describe('how an attempt ends (what the issuer is told)', () => {
     const plan = `p${uid()}`;
     await seedPlan(plan, 1, 1000, 1000);
     const s = await setup('google,email', plan);
-    expect((await login(s, await googleBody(s, {}, `g${uid()}`))).status, 'the address is unknown').toBe(409);
+    const owner = `g${uid()}`;
+    s.near.identities.set(`google#${owner}`, { status: 'own', opened: true });
+    expect((await login(s, await googleBody(s, {}, owner))).status, 'the only place').toBe(200);
     const body = await googleBody(s);
     const over = await login(s, body);
     expect(over.status).toBe(429);
@@ -320,7 +322,86 @@ describe('how an attempt ends (what the issuer is told)', () => {
     expect(res.status).toBeGreaterThanOrEqual(500);
     if (t.issuer.checks.length) expect(t.issuer.results.map((r) => r.outcome)).toEqual(['not_sent']);
     expect(t.issuer.marks).toEqual([]);
-    expect([...s.near.sent, ...t.near.sent]).toEqual([]);
+    expect([...s.near.sent.slice(1), ...t.near.sent]).toEqual([]);
+  });
+
+  describe('a sign-in the check refuses gives its place in the app’s quota back', () => {
+    /** An app with room for `max` sign-ins a minute, and somebody in it who has a wallet. */
+    async function small(max: number, perIp = 1000) {
+      const plan = `p${uid()}`;
+      await seedPlan(plan, max, max, perIp);
+      const s = await setup('google,email', plan);
+      const owner = async (): Promise<number> => {
+        const sub = `g${uid()}`;
+        s.near.identities.set(`google#${sub}`, { status: 'own', opened: true });
+        return (await login(s, await googleBody(s, {}, sub))).status;
+      };
+      return { s, owner };
+    }
+
+    it.each([
+      ['off', 409, 'match_first'],
+      ['report', 409, 'match_first'],
+      ['closing', 409, 'match_first'],
+      ['on', 409, 'google_address_needed'],
+    ] as const)('%s: one token sent again and again uses up nothing the others share', async (state, status, code) => {
+      const { s, owner } = await small(3);
+      await setSwitch(state);
+      const body = state === 'on' ? await googleBody(s, {}, `g${uid()}`) : await googleBody(s, { ahead: true });
+      for (let i = 0; i < 6; i++) expect(await answered(await login(s, body)), String(i)).toEqual([status, code]);
+      expect(s.near.sent).toEqual([]);
+      // Every place is still there, and a sign-in that is sent keeps its own.
+      expect([await owner(), await owner(), await owner(), await owner()]).toEqual([200, 200, 200, 429]);
+    });
+
+    it('many at once: the same token holds one place at most, and all places are free again afterwards', async () => {
+      const { s, owner } = await small(2);
+      const one = await googleBody(s, {}, `g${uid()}`);
+      const same = await Promise.all(Array.from({ length: 8 }, async () => answered(await login(s, one))));
+      expect(same).toEqual(Array(8).fill([409, 'google_address_needed']));
+      const many = await Promise.all(Array.from({ length: 8 }, async () => answered(await login(s, await googleBody(s, {}, `g${uid()}`)))));
+      // Some may have found no room for a moment; those took no place, and give none back.
+      for (const m of many) expect([[409, 'google_address_needed'], [429, 'rate_limited']]).toContainEqual(m);
+      expect([await owner(), await owner(), await owner()]).toEqual([200, 200, 429]);
+    });
+
+    it('a caller that goes away: the place is given back before the request is let go', async () => {
+      const { s, owner } = await small(1);
+      let answer!: (a: { v: 1; result: 'refused'; reason: 'no_address' }) => void;
+      s.issuer.onCheck = () => new Promise((resolve) => (answer = resolve));
+      const waits: Promise<unknown>[] = [];
+      const exec = { waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException: () => undefined } as unknown as ExecutionContext;
+      void login(s, await googleBody(s), { exec });
+      await vi.waitFor(() => expect(s.issuer.checks).toHaveLength(1), 5000);
+      answer({ v: 1, result: 'refused', reason: 'no_address' });
+      for (let n = 0; n !== waits.length; ) {
+        n = waits.length;
+        await Promise.allSettled([...waits]);
+      }
+      s.issuer.onCheck = null;
+      expect(await owner()).toBe(200);
+    });
+
+    it('refusals still count for the IP address that sends them', async () => {
+      const { s } = await small(100, 3);
+      const body = await googleBody(s, {}, `g${uid()}`);
+      const got: unknown[] = [];
+      for (let i = 0; i < 4; i++) got.push(await answered(await call('/v1/login', { headers: { ...hanaHeaders(s.app), 'cf-connecting-ip': '10.77.1.1' }, body, env: { ...emailEnv(), ...s.issuer.bindings } })));
+      expect(got).toEqual([...Array<unknown>(3).fill([409, 'google_address_needed']), [429, 'rate_limited']]);
+    });
+
+    it('a place that can’t be given back changes nothing in the answer', async () => {
+      const s = await setup();
+      const real = env.RATE_LIMITER;
+      const RATE_LIMITER = {
+        idFromName: (x: string) => x,
+        get: (x: string) => {
+          const stub = real.get(real.idFromName(x));
+          return { hit: (...a: Parameters<typeof stub.hit>) => stub.hit(...a), unhit: () => Promise.reject(new Error('limiter down')) };
+        },
+      } as unknown as typeof env.RATE_LIMITER;
+      expect(await answered(await login(s, await googleBody(s, {}, `g${uid()}`), { bindings: { RATE_LIMITER } }))).toEqual([409, 'google_address_needed']);
+    });
   });
 
   it('the result is sent again once after a failure, and never a third time', async () => {
@@ -483,9 +564,55 @@ describe('off, report and closing', () => {
     s.issuer.onCheck = () => new Response(null, { status: 500 });
     expect((await login(s, await googleBody(s))).status).toBe(200);
     expect(await listed(s.app.scope)).toHaveLength(1);
+    // `on` would have refused this person: counted as that, beside the list. Nobody is asked a second time.
+    expect(await counted(s.app.id)).toEqual({ new: 1, listed: 1, 'would:unavailable': 1 });
+    expect(s.issuer.trials).toEqual([]);
     const DB = dbWith((sql) => (sql.startsWith('INSERT INTO one_wallet_unchecked') ? new Error('D1 down') : undefined));
     expect(await answered(await login(s, await googleBody(s), { bindings: { DB } }))).toEqual([503, 'wallet_check_unavailable']);
     expect(s.near.sent).toHaveLength(1);
+  });
+
+  it('report: whether the check would have had an answer is tried beside the sign-in; if not, that is what is counted, once', async () => {
+    const s = await setup();
+    await setSwitch('report');
+    const wouldBe = { v: 1, result: 'open', marked: true, how: 'first', would: 'has_wallet' } as const;
+    s.issuer.onCheck = (body) => (s.issuer.write(body), wouldBe);
+    const none = { v: 1, result: 'open', marked: false, how: 'first', would: 'unavailable' } as const;
+    for (const trial of [() => none, () => new Response(null, { status: 500 }), () => Response.json({ v: 1 }), () => Promise.reject(new Error('gone'))]) {
+      s.issuer.onTrial = trial;
+      expect((await login(s, await googleBody(s))).status).toBe(200);
+    }
+    expect(await counted(s.app.id)).toEqual({ new: 4, 'would:unavailable': 4 });
+    // The same question as the check's, for the same attempt.
+    expect(s.issuer.trials).toEqual(s.issuer.checks.map((c) => ({ ...c, mode: 'trial' })));
+    s.issuer.onTrial = null;
+    expect((await login(s, await googleBody(s))).status).toBe(200);
+    expect(await counted(s.app.id)).toEqual({ new: 5, 'would:unavailable': 4, 'would:has_wallet': 1 });
+    expect(s.issuer.results.map((r) => r.outcome)).toEqual(Array(5).fill('has_wallet'));
+  });
+
+  it('report: the sign-in doesn’t wait for the trial, even one that never ends; it is counted after 2 seconds', async () => {
+    const s = await setup();
+    await setSwitch('report');
+    s.issuer.onTrial = () => new Promise(() => undefined);
+    const waits: Promise<unknown>[] = [];
+    const exec = { waitUntil: (p: Promise<unknown>) => void waits.push(p), passThroughOnException: () => undefined } as unknown as ExecutionContext;
+    const started = performance.now();
+    expect((await login(s, await googleBody(s), { exec })).status).toBe(200);
+    expect(performance.now() - started).toBeLessThan(1500);
+    expect(s.issuer.trials).toHaveLength(1);
+    await Promise.all(waits);
+    expect(performance.now() - started).toBeGreaterThan(1900);
+    expect(await counted(s.app.id)).toEqual({ new: 1, 'would:unavailable': 1 });
+  });
+
+  it('only report tries: not off, not on', async () => {
+    const s = await setup();
+    for (const state of ['off', 'on'] as const) {
+      await setSwitch(state);
+      expect((await login(s, await googleBody(s))).status).toBe(200);
+    }
+    expect(s.issuer.trials).toEqual([]);
   });
 
   it('closing: new wallets are refused for the moment, and nobody is asked', async () => {

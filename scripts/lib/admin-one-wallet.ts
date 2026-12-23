@@ -14,14 +14,17 @@
 // hourly job has sent the wallet directory's older sign-ins to the email service: their wallets opened when nobody marked
 // them, so the check would not see them.
 //
-// How `on` leaves no gap: it first closes the door (`closing`: no new wallets), waits a minute so that every request
-// that still held the old state has ended, copies the sign-ins listed while nobody checked into the issuer's marks,
-// counts both sides, and only then turns the check on. Stopped anywhere, the door stays closed and the same command
-// carries on: what was copied is not copied twice.
+// How `on` leaves no gap: with the door still open it copies the sign-ins listed while nobody checked into the issuer's
+// marks, however many, up to the last minute's. Then it closes the door (`closing`: no new wallets), waits a minute so that
+// every request that still held the old state has ended, copies the few left, counts both sides, and only then turns the
+// check on. So the door is closed for about a minute, whatever the list's length. Stopped before the door closed, nothing
+// changed; stopped later, it stays closed. Either way the same command carries on: what was copied is not copied twice.
+//
+// `off` and `reset` take effect at once. Outside a dev env (`local*`, `sandbox*`) they also ask for the environment's name.
 //
 // The list and the marks name sign-ins by pseudonym (a Google account id, `e1.…`): both databases are read and written
 // through the private executor (lib/d1.ts), and no output or error here carries one.
-import type { Manifest } from '@hana-id/env';
+import { type Manifest, isDevEnv } from '@hana-id/env';
 import { dueSignIns } from '../../apps/api/src/one-wallet-page.ts';
 import type { CliActor } from './admin-sql.ts';
 import { CliError } from './cli.ts';
@@ -51,6 +54,8 @@ export interface OneWalletDeps {
   wait: (ms: number) => Promise<void>;
   log: (line: string) => void;
   actor: CliActor;
+  /** One line typed by a person; throws without a terminal. */
+  typeLine: (prompt: string) => Promise<string>;
   newRequestId: () => string;
 }
 
@@ -69,12 +74,12 @@ export const ONE_WALLET_USAGE = `  one-wallet:status   the check before a new wa
                and always while the contract says unrecorded_wallets. Takes about a minute: new wallets are refused
                meanwhile. Stopped half-way: run it again
   one-wallet:off --reason "<why>" [--yes]   no check: for an outage only, with the Tech Lead's yes each time. Two
-               wallets a person opens meanwhile can't be made one again
+               wallets a person opens meanwhile can't be made one again. In production also type the env's name
   one-wallet:complete --scope <scope id> --reason "<why>" [--yes]   only while on: marks a scope nobody has ever used,
                so its new wallets need no read of NEAR. Refused with any sign of use
   one-wallet:reset --reason "<why>" [--yes]   after a restore or move of either database, a new EMAIL_SUB_KEY, and
                before and after running an API from before the check: no new wallets until 70 minutes later and the
-               next one-wallet:on`;
+               next one-wallet:on. In production also type the env's name`;
 
 const at = (ms: number): string => new Date(ms).toISOString();
 const NO_API_MIGRATION = 'This env\'s API database lacks migration 0062 (pnpm deploy:migrate <env>, docs/operations.md "One wallet per person")';
@@ -150,8 +155,14 @@ export async function oneWalletStatus(m: Pick<Manifest, 'name'>, where: string, 
   const today = now - (now % DAY_MS);
   const counts = await deps.api(sql`SELECT metric, SUM(CASE WHEN hour_ms >= ${today} THEN count ELSE 0 END) AS today, SUM(count) AS week FROM one_wallet_hours WHERE hour_ms >= ${today - 6 * DAY_MS} GROUP BY metric ORDER BY metric`);
   deps.log('  counts (today since 00:00 UTC / 7 days):');
+  // Said at 0 too while on report: that nobody would be turned away for it is what to look for before `on`.
+  if (s.state === 'report' && !counts.some((c) => c.metric === UNAVAILABLE)) counts.push({ metric: UNAVAILABLE, today: 0, week: 0 });
   if (counts.length === 0) deps.log('    none');
   for (const c of counts) deps.log(`    ${c.metric}: ${c.today} / ${c.week}`);
+  if (counts.some((c) => c.metric === UNAVAILABLE)) {
+    deps.log(`    (${UNAVAILABLE} is how many new people \`on\` would turn away because the check had no answer in time: the email service or NEAR`);
+    deps.log('    down or too slow. On report they got in. Each is counted under one would: only. Near zero before `on`)');
+  }
   deps.log(`  sign-ins listed and not yet copied to the email service: ${await waiting(deps)}`);
   const since = s.readyAt === null && s.state !== 'off' ? await markedSince(deps) : null;
   deps.log(`  wallet directory sign-ins not yet sent to the email service: ${await leftToSend(deps, now)}${since === null ? '' : `; ${await leftToSend(deps, since + OLD_SERVER_MS)} of them must go before one-wallet:on`}`);
@@ -162,12 +173,22 @@ export async function oneWalletStatus(m: Pick<Manifest, 'name'>, where: string, 
   for (const c of changes) deps.log(`    ${at(Number(c.at))} ${c.action} (${c.from_state} → ${c.to_state})${c.scope_id ? ` scope ${c.scope_id}` : ''} by ${c.actor}: ${JSON.stringify(c.reason)}`);
 }
 
+/** The count of report's sign-ins that got no answer. */
+const UNAVAILABLE = 'would:unavailable';
+
 /** Prints what would be written; true when it may be. */
 function mayWrite(line: string, o: OneWalletOptions, deps: OneWalletDeps): boolean {
   if (o.yes) return true;
   deps.log(`Dry run: ${line}`);
   deps.log('Run again with --yes to write it.');
   return false;
+}
+
+/** `off` and `reset` change what happens to people at once: in production `--yes` alone isn't enough. */
+async function askForName(m: Pick<Manifest, 'name'>, line: string, deps: OneWalletDeps): Promise<void> {
+  if (isDevEnv(m.name)) return;
+  deps.log(line);
+  if ((await deps.typeLine(`This takes effect at once. Type the environment's name (${m.name}) to go on: `)).trim() !== m.name) throw new CliError('That is not the environment’s name: nothing was written');
 }
 
 export async function oneWalletReport(m: Pick<Manifest, 'name'>, o: OneWalletOptions, deps: OneWalletDeps): Promise<boolean> {
@@ -187,6 +208,7 @@ export async function oneWalletOff(m: Pick<Manifest, 'name'>, o: OneWalletOption
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → off, reason: ${o.reason}`;
   deps.log('Off is for an outage only, with the Tech Lead’s yes each time: a person who opens two wallets meanwhile keeps two.');
   if (!mayWrite(line, o, deps)) return false;
+  await askForName(m, line, deps);
   await write(deps, o.reason, s.changedAt, { action: 'off', from: s.state, to: 'off' });
   deps.log(`${at(deps.now())} ${line}`);
   return true;
@@ -194,12 +216,14 @@ export async function oneWalletOff(m: Pick<Manifest, 'name'>, o: OneWalletOption
 
 /**
  * Copies the listed sign-ins into the issuer's marks, page by page; each page is counted there before it is ticked off
- * here. It stops when the switch has changed since the door closed: after a reset the whole list has to go again.
+ * here. It stops when the switch has changed since `since` (its `changed_at`): after a reset the whole list has to go
+ * again. With the door open (`open`) the last minute's entries stay: the attempts behind them may still be on their way,
+ * and one that sends nothing takes its entry back.
  */
-async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['issuer']>, closedAt: number): Promise<number> {
+async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['issuer']>, since: number, open: boolean): Promise<number> {
   let copied = 0;
   for (;;) {
-    const rows = await deps.api(`SELECT mark_id, scope_id, provider, sub, at, token_end_ms FROM one_wallet_unchecked WHERE copied_at IS NULL ORDER BY at, mark_id LIMIT ${COPY_PAGE}`);
+    const rows = await deps.api(`SELECT mark_id, scope_id, provider, sub, at, token_end_ms FROM one_wallet_unchecked WHERE copied_at IS NULL${open ? sql` AND at <= ${deps.now() - CLOSING_WAIT_MS}` : ''} ORDER BY at, mark_id LIMIT ${COPY_PAGE}`);
     if (rows.length === 0) return copied;
     const list = JSON.stringify(rows.map((r) => [r.mark_id, r.scope_id, r.provider, r.sub, r.at, r.token_end_ms]));
     const ids = JSON.stringify(rows.map((r) => r.mark_id));
@@ -214,8 +238,8 @@ async function copyList(deps: OneWalletDeps, issuer: NonNullable<OneWalletDeps['
       ].join(';\n'),
     );
     const n = Number(there.at(-1)?.n ?? 0);
-    if (n !== rows.length) throw new Error(`The email service holds ${n} of the ${rows.length} sign-ins just copied. New wallets stay closed: run one-wallet:on again`);
-    const still = sql`EXISTS (SELECT 1 FROM one_wallet WHERE id = 1 AND changed_at = ${closedAt})`;
+    if (n !== rows.length) throw new Error(`The email service holds ${n} of the ${rows.length} sign-ins just copied. ${open ? 'The switch is as it was' : 'New wallets stay closed'}. Run one-wallet:on again`);
+    const still = sql`EXISTS (SELECT 1 FROM one_wallet WHERE id = 1 AND changed_at = ${since})`;
     const ticked = await deps.api([`${sql`UPDATE one_wallet_unchecked SET copied_at = ${deps.now()} WHERE copied_at IS NULL AND mark_id IN (SELECT value FROM json_each(${ids}))`} AND ${still}`, `SELECT ${still} AS ok`].join(';\n'));
     if (Number(ticked.at(-1)?.ok ?? 0) !== 1) throw new Error(CHANGED);
     copied += rows.length;
@@ -249,13 +273,15 @@ export async function oneWalletOn(m: Pick<Manifest, 'name'>, o: OneWalletOptions
   // What this command read or wrote itself, never read again: a reset in between must not pass for it.
   let closedAt = s.changedAt;
   if (s.state !== 'closing') {
+    const copied = await copyList(deps, deps.issuer, s.changedAt, true);
+    if (copied > 0) deps.log(`${at(deps.now())} copied ${copied} listed sign-in(s) with new wallets still open.`);
     closedAt = await write(deps, o.reason, s.changedAt, { action: 'on', from: s.state, to: 'closing' });
-    deps.log(`${at(deps.now())} closing: no new wallets while the list is copied. If this command stops now, run it again.`);
+    deps.log(`${at(deps.now())} closing: no new wallets while the last minute’s sign-ins are copied. If this command stops now, run it again.`);
   }
   // From the moment the door closed, however often the command was started since.
   const left = closedAt + CLOSING_WAIT_MS - deps.now();
   if (left > 0) await deps.wait(left);
-  deps.log(`${at(deps.now())} copied ${await copyList(deps, deps.issuer, closedAt)} listed sign-in(s); both sides agree.`);
+  deps.log(`${at(deps.now())} copied ${await copyList(deps, deps.issuer, closedAt, false)} listed sign-in(s); both sides agree.`);
   await write(deps, o.reason, closedAt, { action: 'on', from: 'closing', to: 'on', only: 'NOT EXISTS (SELECT 1 FROM one_wallet_unchecked WHERE copied_at IS NULL)' });
   deps.log(`${at(deps.now())} ${line}`);
   return true;
@@ -295,6 +321,7 @@ export async function oneWalletReset(m: Pick<Manifest, 'name'>, o: OneWalletOpti
   const line = `one wallet per person in ${m.name} (${o.where}): ${s.state} → closing (reset), reason: ${o.reason}`;
   deps.log('A reset refuses new wallets until the next one-wallet:report or one-wallet:on, forgets which scopes are complete, and sends the list and the wallet directory to the email service again.');
   if (!mayWrite(line, o, deps)) return false;
+  await askForName(m, line, deps);
   await write(deps, o.reason, s.changedAt, {
     action: 'reset',
     from: s.state,

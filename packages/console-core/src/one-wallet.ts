@@ -40,7 +40,11 @@ export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
 export interface WalletCheckRequest {
   v: 1;
-  mode: 'report' | 'on';
+  /**
+   * `on`: the check decides. `report`: marked, never refused. `trial`: sent beside a sign-in that `report` has let in, to
+   * learn whether `on` would have had an answer for it: nothing is written, and only `would: 'unavailable'` can come back.
+   */
+  mode: 'report' | 'trial' | 'on';
   scopeId: string;
   /** Every wallet opened in this scope since it was created has a mark (the API's own record). */
   complete: boolean;
@@ -67,7 +71,7 @@ export type WalletCheckAnswer =
       /** A mark was written for this attempt. */
       marked: boolean;
       how: 'first' | 'replaced' | 'joined' | 'anyway' | 'known';
-      /** Report only: what the check would have refused with. */
+      /** Report and trial only: what the check would have refused with. */
       would?: RefusalReason;
       person?: true;
     }
@@ -121,7 +125,7 @@ const email = { provider: z.literal('email'), sub: emailSub };
 const checkRequest = z
   .object({
     v: v1,
-    mode: z.enum(['report', 'on']),
+    mode: z.enum(['report', 'trial', 'on']),
     scopeId: issuerScopeIdInput,
     complete: z.boolean(),
     markId,

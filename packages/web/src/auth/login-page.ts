@@ -55,7 +55,7 @@ import { type EmailContext, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequest } from './google.ts';
 import { type FollowEntry, addLoginTimings, storeLoginEntry, takeLogin } from './login-storage.ts';
 import { SIGNIN_FIRST_FOR_RETURNING, isReturning, markerStorage } from './signin-first.ts';
-import { appLogo } from './logo.ts';
+import { askerTile } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, ownPage } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -447,7 +447,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
       const intro = () =>
         // P11 (D934): a framed page's box says where the person is (dom.ts askerBox).
-        askerBox(d, [appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, windowAppName(msg.appName))], msg.parentOrigin, msg.frame);
+        askerBox(d, [task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, windowAppName(msg.appName))], msg.parentOrigin, msg.frame, askerTile(d, env, msg.logoUrl, shownAppName(msg.appName)));
       // D912: the other apps that use this wallet, as the vault sent them (none: nothing drawn, the screen as before).
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));

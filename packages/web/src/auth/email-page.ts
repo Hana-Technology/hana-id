@@ -123,7 +123,7 @@ import {
 import { BACKUP_TEXT } from './backup-text.ts';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
-import { appLogo } from './logo.ts';
+import { askerTile } from './logo.ts';
 import type { AuthApi } from './api.ts';
 import { type Child, type Dom, SIGN_IN_WINDOW, appWords, askerBox, dom, errorView, supportCode } from './dom.ts';
 import { APP_IN_LINE, appTitle, shownAppName } from './app-name.ts';
@@ -630,7 +630,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   };
 
   /** Who is asking: "Signing in to {App} at {address}"; the backup offer after a passkey sign-in: "Your wallet in" (D1084). */
-  const header = (lead: string = 'Signing in to ') => askerBox(d, [appLogo(d, env, ctx.logoUrl), lead, d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame);
+  const header = (lead: string = 'Signing in to ') => askerBox(d, [lead, d.h('strong', {}, appTitle(ctx.appName))], ctx.parentOrigin, ctx.frame, askerTile(d, env, ctx.logoUrl, ctx.appName));
   /**
    * D912: who is asking, then the shared-wallet line, on the screens that sign in to this app's wallet (the address,
    * the code, the busy screens between them, the chooser again and the way to Google); none when the app is alone, or

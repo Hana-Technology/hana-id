@@ -417,6 +417,58 @@ img.app-logo {
   border-radius: var(--jp-radius-sm);
 }
 
+/* The app's tile, where a window says who is asking: its first letter (or a plain app mark), its logo over it. Size,
+   shape and place are fixed here, whatever the logo is. */
+.app-tile {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--jp-radius-md);
+  background: var(--jp-surface);
+  border: 1px solid var(--jp-border);
+  color: var(--jp-fg-muted);
+  font-weight: var(--jp-weight-semibold);
+  font-size: var(--jp-text-lg);
+  line-height: 1;
+  overflow: hidden;
+}
+
+.app-tile[data-letter]::before {
+  content: attr(data-letter);
+}
+
+.app-tile > .ic {
+  width: 20px;
+  height: 20px;
+}
+
+.app-tile > img.app-logo {
+  position: absolute;
+  inset: 3px;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  background: var(--jp-surface);
+}
+
+/* The boxes that say it in a sentence: the tile at their start, room kept for it, the text centred beside it when short. */
+.asker[data-tile],
+header.app[data-tile] {
+  position: relative;
+  box-sizing: border-box;
+  min-height: calc(42px + 2 * var(--jp-space-3));
+  padding-left: calc(40px + 2 * var(--jp-space-3));
+  align-content: center;
+}
+
+[data-tile] .app-tile {
+  position: absolute;
+  left: var(--jp-space-3);
+  top: var(--jp-space-3);
+}
+
 /* Button rows: one primary, the others secondary (the confirm pattern: side by side, equal width). */
 .actions {
   display: flex;

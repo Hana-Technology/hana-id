@@ -191,7 +191,8 @@ describe('renderApproval: other Stellar classic operations', () => {
 
   it('renders partner-chosen strings as text, never markup, and invisible characters as hex', () => {
     const el = render([Operation.manageData({ name: '<img src=x onerror=alert(1)>', value: null }), Operation.setOptions({ homeDomain: `a${String.fromCodePoint(0x202e)}b` })]);
-    expect(el.querySelector('img')).toBeNull();
+    // The network's own logo is the only picture (marks.ts).
+    expect(el.querySelector('img:not(.net-mark)')).toBeNull();
     expect(el.textContent).toContain('<img src=x onerror=alert(1)>');
     expect(el.textContent).toContain(`(shown as hex) ${Buffer.from(`a${String.fromCodePoint(0x202e)}b`).toString('hex')}`);
     expect(el.textContent).not.toContain(String.fromCodePoint(0x202e));

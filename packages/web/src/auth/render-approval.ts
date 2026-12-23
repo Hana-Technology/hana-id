@@ -43,13 +43,15 @@ import {
   stellarAccountControl,
   stellarFlagNames,
 } from '@hana-id/core/decode';
-import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
+import { DEMO_CHECK_IN_CALLDATA, EVM_NATIVE_DECIMALS, type NearAction, type OwnAddresses, type ReviewedNearAccounts, type SolanaNetwork, type SolanaPlainTransfer, type SolanaTokenSend, type SuiNetwork, type SuiPlainSend, type SuiTokenSend, type TokenNetwork, evmChainInfo, evmNativeUnits, isDemoCheckInCall, toHex } from '@hana-id/core';
 import { BRAND } from '@hana-id/brand';
 import { base58 } from '@scure/base';
 import type { LabelDocument } from '@hana-id/core/partner-labels';
 import { APP_AT_START, APP_IN_LINE, appTitle } from './app-name.ts';
 import { type Child, type Dom, dom, row, rows, withoutEmptyLists } from './dom.ts';
 import { LABEL_MISMATCH, LABEL_NOT_LISTED, type LabelOutcome, type WindowLabelFacts, labelBox, labelOutcome } from './render-labels.ts';
+import { type TokenFace, coinMark, copyLine, faceName, isCopy, movementNetwork, networkMark, requestNetwork, tokenFace } from './marks.ts';
+import { networkMarkEl, tokenDisc } from './render-marks.ts';
 import { alert, icon } from './ui.ts';
 
 import { formatUnits } from './format-units.ts';
@@ -1578,6 +1580,8 @@ export const MOVE_TEXT = Object.freeze({
   unlisted: 'Unlisted token',
   unlistedSub: 'Not on Journear’s list',
   checked: (symbol: string) => `Real ${symbol}, checked by Journear`,
+  /** Under a bridge's copy or a wrapped coin ("Bridged USDT", "Wrapped ETH"): on the list, never "Real". */
+  checkedCopy: 'Checked by Journear',
   to: 'To',
   spender: 'Who can spend it',
   takesIt: 'Who can take it',
@@ -1590,15 +1594,24 @@ export const MOVE_TEXT = Object.freeze({
   partOf: (sent: string | null) => (sent === null ? 'Part of what you send' : `Part of the ${sent}`),
 } as const);
 
-/** The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on USDC". */
-export function movementName(m: SummaryMovement): string {
+/** What a listed token's row is called: its name on this network ("Bridged USDT"), found by its id; any other row's unit. */
+const shownUnit = (m: SummaryMovement, request: TokenNetwork | null): string => (m.token.kind === 'listed' ? faceName(faceOf(m, request), m.token.symbol) : m.unit);
+
+/** How a movement's listed token is shown on the network it moves on; null for any other token. */
+const faceOf = (m: SummaryMovement, request: TokenNetwork | null): TokenFace | null => (m.token.kind === 'listed' ? tokenFace(movementNetwork(request, m), m.token.id) : null);
+
+/**
+ * The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on Bridged USDT". `unit`: the
+ * row's own name for a listed token (`shownUnit`).
+ */
+export function movementName(m: SummaryMovement, unit: string = m.unit): string {
   const verb = MOVE_TEXT[m.direction];
   if (m.token.kind === 'collectible') {
     if (m.token.item === null) return `${verb} ${MOVE_TEXT.allCollectibles.toLowerCase()}`;
     return `${verb} ${m.amount !== null && m.amount !== '1' ? `${m.amount} of ` : ''}${MOVE_TEXT.collectible.toLowerCase()} ${m.token.item}`;
   }
-  const what = m.token.kind === 'unlisted' ? `${m.unit} of an unlisted token` : m.unit;
-  if (m.direction === 'allow' && m.amount === null) return `${verb} no limit on ${m.token.kind === 'unlisted' ? 'an unlisted token' : m.unit}`;
+  const what = m.token.kind === 'unlisted' ? `${m.unit} of an unlisted token` : unit;
+  if (m.direction === 'allow' && m.amount === null) return `${verb} no limit on ${m.token.kind === 'unlisted' ? 'an unlisted token' : unit}`;
   const bound = m.bound === 'at_most' ? `${MOVE_TEXT.atMost} ` : m.bound === 'at_least' ? `${MOVE_TEXT.atLeast} ` : m.further ? `${MOVE_TEXT.further} ` : m.direction === 'allow' ? 'up to ' : '';
   return `${verb} ${bound}${m.amount ?? ''} ${what}${m.maybeMore ? ` ${MOVE_TEXT.maybeMore}` : ''}`;
 }
@@ -1606,19 +1619,27 @@ export function movementName(m: SummaryMovement): string {
 /** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself), "#" for a collectible. */
 const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.kind === 'collectible' ? '#' : m.token.symbol.charAt(0).toUpperCase());
 
+/** What the card's rows are drawn with: the request's network, and whether the window has a red box (letters only). */
+interface MoveLook {
+  readonly request: TokenNetwork | null;
+  readonly letters: boolean;
+}
+
 /**
  * One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). `named` is its name
- * for screen readers, which says who it goes to or who may take it (`movementWho`).
+ * for screen readers, which says who it goes to or who may take it (`movementWho`); `partOf` a fee's sub-line.
  */
-function movementRow(d: Dom, m: SummaryMovement, named: string): HTMLElement {
+function movementRow(d: Dom, m: SummaryMovement, named: string, look: MoveLook, partOf: string | null): HTMLElement {
   const t = m.token;
-  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.symbol;
+  const face = faceOf(m, look.request);
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.kind === 'listed' ? faceName(face, t.symbol) : t.symbol;
+  const mark = look.letters ? null : t.kind === 'native' ? coinMark(movementNetwork(look.request, m), t.symbol) : (face?.mark ?? null);
   // Piece D: the fee row says what it is part of (the token is checked in the "You send" row above it).
   const sub: Child[] =
     m.direction === 'fee' && m.partOf !== undefined
-      ? [MOVE_TEXT.partOf(m.partOf)]
+      ? [MOVE_TEXT.partOf(partOf)]
       : t.kind === 'listed'
-        ? [icon(d, 'check', 'checked-mark'), MOVE_TEXT.checked(t.symbol)]
+        ? [icon(d, 'check', 'checked-mark'), isCopy(face) ? MOVE_TEXT.checkedCopy : MOVE_TEXT.checked(t.symbol)]
         : t.kind === 'unlisted'
           ? [MOVE_TEXT.unlistedSub]
           : t.kind === 'collectible' && t.item !== null
@@ -1644,7 +1665,7 @@ function movementRow(d: Dom, m: SummaryMovement, named: string): HTMLElement {
   return d.h(
     'div',
     { class: `move ${m.direction}${(m.amount ?? '').length > 14 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': named } },
-    d.h('span', { class: `tok ${t.kind}`, attrs: { 'aria-hidden': 'true' } }, discLetter(m)),
+    tokenDisc(d, t.kind, discLetter(m), mark),
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), sub.length > 0 ? d.h('span', { class: 'move-sub' }, ...sub) : null),
     amount,
   );
@@ -1667,9 +1688,9 @@ function whoLabel(m: SummaryMovement, sameWho: readonly SummaryMovement[]): stri
  * send 1,000 USDC, to GCI2FC…UNWJ"). A long value by its short form (D859: it is whole once, in the who-row), with its
  * number when two share one; the user's own account as "your account".
  */
-export function movementWho(m: SummaryMovement, label: string, me: string, number: string | null): string {
+export function movementWho(m: SummaryMovement, label: string, me: string, number: string | null, unit: string = m.unit): string {
   const who = m.direction === 'in' || (m.direction !== 'fee' && idKey(m.counterparty) === idKey(me)) ? MOVE_TEXT.yourAccount.toLowerCase() : isLongId(m.counterparty) ? `${shortId(m.counterparty)}${number ? ` (${number})` : ''}` : m.counterparty;
-  return `${movementName(m)}, ${label.toLowerCase()} ${who}`;
+  return `${movementName(m, unit)}, ${label.toLowerCase()} ${who}`;
 }
 
 /**
@@ -1679,7 +1700,7 @@ export function movementWho(m: SummaryMovement, label: string, me: string, numbe
  * readers says it too. Read only from the signed bytes (summary.movements): it repeats the sentences' facts in one
  * place, never replaces a warning or a row.
  */
-function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string): HTMLElement {
+function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, me: string, look: MoveLook): HTMLElement {
   // A path payment's "They get" names no one only when the card has exactly one "You send" recipient and exactly one
   // "They get" one, the same: then it plainly reaches the "To" right above. Otherwise each recipient is named. D859: a
   // long value is whole once, in the first row naming it; a later row names it by its short form, "(written out above)"
@@ -1689,6 +1710,12 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
   const arrived = whosOf('arrive');
   const arriveSilent = sent.length === 1 && arrived.length === 1 && sent[0] === arrived[0];
   const whole = new Set<string>();
+  const unitOf = (m: SummaryMovement): string => shownUnit(m, look.request);
+  // A fee is "Part of the 10 USDC": the sent row's own amount, by that row's name.
+  const partOf = (m: SummaryMovement): string | null => {
+    const of = moves.find((x) => x.direction === 'out' && x.token.kind === 'listed' && `${x.amount} ${x.unit}` === m.partOf);
+    return of ? `${of.amount} ${unitOf(of)}` : (m.partOf ?? null);
+  };
   const whoRow = (who: string, dir: SummaryMovement['direction'], label: string, m?: SummaryMovement): HTMLElement => {
     const n = book.number(who);
     // Piece 6 (D1078): what arrives on another network, at the user's own account there (a reviewed call's reading
@@ -1720,11 +1747,12 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
       else runs.push({ who: m.counterparty, label, ms: [m] });
     }
     const body = runs.flatMap((r) => {
-      const network = r.ms.find((m) => m.network !== undefined)?.network;
+      const elsewhere = r.ms.find((m) => m.network !== undefined);
+      const network = elsewhere?.network;
       return [
-        ...r.ms.map((m) => movementRow(d, m, m.noWho === true ? movementName(m) : movementWho(m, r.label, me, book.number(r.who)))),
+        ...r.ms.map((m) => movementRow(d, m, m.noWho === true ? movementName(m, unitOf(m)) : movementWho(m, r.label, me, book.number(r.who), unitOf(m)), look, partOf(m))),
         // Piece 6: where it arrives, when it isn't the request's own network ("On Stellar").
-        network !== undefined ? d.h('p', { class: 'move-network' }, MOVE_TEXT.on(network)) : null,
+        network !== undefined ? d.h('p', { class: 'move-network' }, networkMarkEl(d, networkMark(movementNetwork(look.request, elsewhere as SummaryMovement))), MOVE_TEXT.on(network)) : null,
         r.ms[0]?.noWho === true || (dir === 'arrive' && arriveSilent) ? null : whoRow(r.who, dir, r.label, r.ms[0]),
       ];
     });
@@ -2086,6 +2114,17 @@ function reviewedCallFacts(d: Dom, summary: ApprovalSummary, nowMs?: number): HT
   );
 }
 
+/**
+ * A "This is the real USDT token (0x…)." line as the window says it for a bridge's copy or a wrapped coin: "This is USDT
+ * brought to Base by a bridge (0x…).". Only the words before the address change; any other line is returned as it is.
+ */
+function tokenLine(line: SummaryText, request: TokenNetwork | null): SummaryText {
+  const id = line[1];
+  if (request === null || typeof id !== 'object' || id.kind !== 'code' || !isRealTokenLine(line, id.text)) return line;
+  const start = copyLine(request, tokenFace(request, id.text));
+  return start === null ? line : [start, ...line.slice(1)];
+}
+
 /** The body of the approval screen for a decoded request. */
 export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string, ctx: ApprovalRenderContext = { envNetwork: 'testnet', testApp: false }): HTMLElement {
   const summary: ApprovalSummary = summarizeApproval(decoded, {
@@ -2146,7 +2185,9 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   if (ctx.markRed && redBox) (redBox.querySelector('strong.risk-title') ?? redBox.querySelector('p.risk-lead'))?.setAttribute('id', RED_REASON_ID);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
   const amberBox = riskBox(d, 'warning', amber, appName, book);
-  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '') : null;
+  // The logos and the names of listed tokens: by the request's own network (marks.ts), never by anything it says.
+  const onNetwork = requestNetwork(decoded);
+  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '', { request: onNetwork, letters: red.length > 0 }) : null;
   // D976 phase 2: the test run's slot, after the exact card (never mixed into it), before everything else.
   const preview = previewPlace(ctx, summary);
   // The headline's rows are placed now, after the boxes and the card: only later sentences see them above.
@@ -2168,14 +2209,14 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   // with no network row (a message, raw signing, typed data naming no network), Stellar and NEAR.
   const evmNamed = network !== null && (decoded.kind === 'evm_tx' || decoded.kind === 'evm_sponsored' || decoded.kind === 'eip712');
   const accountFact = ctx.accountFact && evmNamed ? ctx.accountFact.filter((c) => !(typeof c === 'object' && c !== null && 'classList' in c && (c as Element).classList.contains('account-chain'))) : ctx.accountFact;
-  const whoWhere = [accountFact ? row(d, 'Your account', ...accountFact) : null, network && row(d, 'Network', ...network)];
+  const whoWhere = [accountFact ? row(d, 'Your account', ...accountFact) : null, network && row(d, 'Network', networkMarkEl(d, networkMark(onNetwork)), ...network)];
   const keyFacts = [paid];
   // D974 (amends D859): a listed token's "real token" line goes to the fold when its row in the card says so.
   const listed = moves.flatMap((m) => (m.token.kind === 'listed' ? [m.token.id] : []));
   const folded = (l: SummaryText) => listed.some((id) => isRealTokenLine(l, id));
-  const foldLines = summary.lines.filter(folded).map((l) => d.h('p', { class: 'summary-line folded' }, ...summaryNodes(d, l, appName)));
+  const foldLines = summary.lines.filter(folded).map((l) => d.h('p', { class: 'summary-line folded' }, ...summaryNodes(d, tokenLine(l, onNetwork), appName)));
   const reasons = summary.warnings.flatMap((w) => (w.reason ? [d.h('p', { class: 'why-unchecked' }, d.h('strong', {}, `${WHY_LABEL}: `), ...summaryNodes(d, w.reason, appName))] : []));
-  const lines = summary.lines.filter((l) => !folded(l)).flatMap((l) => {
+  const lines = summary.lines.filter((l) => !folded(l)).map((l) => tokenLine(l, onNetwork)).flatMap((l) => {
     const refs: IdRef[] = [];
     // A line with quoted words (D885): its label as a message's label is shown ("The note", "The message", as D886's
     // "The message"), then the words in their own box, never inside a sentence.

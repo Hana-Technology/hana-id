@@ -1,11 +1,11 @@
 # SDK release notes
 
-What changed in each SDK release before 0.10.1, newest first. New to Journear Passport? You don't need this page: start with
+What changed in each SDK release before 0.10.2, newest first. New to Journear Passport? You don't need this page: start with
 [the partner guide](integration.md), which has the current release.
 
 ## 0.10.0
 
-**0.10.0** (after 0.9.0, tagged `sdk-v0.10.0`, not on npm: use 0.10.1; same environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
+**0.10.0** (after 0.9.0, tagged `sdk-v0.10.0`, not on npm: use 0.10.2; same environments: `sandbox-dev`). **Only code that imports one of the six names under "Removed" below needs to change**;
 other code written for 0.9.0 builds and works as it is, unless it lists every network `hana.solana.signTransaction`,
 `hana.sui.signTransaction` or the Sodax Solana and Sui entries take in a type of its own: add `'mainnet'`. Update all the `@hana-id` packages you use together.
 
@@ -72,9 +72,9 @@ demo only. For any other app a mainnet request is still refused.
   Journear Passport, or closed it. Nothing was approved.", which `'rejected'`, `'window_closed'` and `'timed_out'`
   keep). `code`, `message` and `data` don't change ([section 13](integration.md#why-not-signed)).
 
-**Upgrading from 0.9.0 to 0.10.1:**
+**Upgrading from 0.9.0 to 0.10.2:**
 
-1. Install 0.10.1 of every `@hana-id` package you use from npm. Remove any `overrides` that point at tarballs. Then clear your bundler's cache (Vite: delete
+1. Install 0.10.2 of every `@hana-id` package you use from npm. Remove any `overrides` that point at tarballs. Then clear your bundler's cache (Vite: delete
    `node_modules/.vite`, or start once with `npm run dev -- --force`).
 2. If your code lists the networks those calls take (a `switch`, a union type), add `'mainnet'`.
 3. Nothing else: Solana and Sui stay off, and mainnet stays refused for your app.

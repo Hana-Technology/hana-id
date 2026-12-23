@@ -144,6 +144,7 @@ nodes without TEE attestation). sandbox-dev stays on domain 2 for now, as a test
 | `IDENTITY_SUB_KEY` | 32 random bytes (base64) | API Worker secret; `.secrets/<env>/identity-sub-key` (0600), with an offline backup alongside the council backup (D81) | Hana | Never rotated (it fixes every user's `sub` at every partner, which is also their User ID and Support ID, D346); never logged |
 | `IDENTITY_SEAL_KEY` (and `IDENTITY_SEAL_KEY_PREVIOUS` during a rotation) | AES-256-GCM, `<id>:<base64 of 32 bytes>` | API and email issuer Worker secrets (the same value); `.secrets/<env>/identity-seal-key` (0600), by `identity-key <env> email-keys` | Hana | Seals each verified address the issuer hands the vault for the API (D438); a rotation (not scripted yet) seals with a new id while the API opens the previous for a day; never logged |
 | `EMAIL_CONSENT_KEY` | 32 random bytes (base64), HMAC-SHA256 | API Worker secret; `.secrets/<env>/email-consent-key` (0600), by `identity-key <env> email-keys` | Hana | The consent rows' address MAC and the partner email search (D439); never rotated in normal operation (a new key asks every user again); never logged |
+| `SERVICE_CHECK_TARGETS` (D1239) | JSON: a partner app's publishable key and web addresses, and the demo pages | A GitHub Actions repository secret, given only to the check step of `service-check.yml` (scheduled or started by hand, never for a pull request) | Hana | Not a credential: kept out of the public repository and its public logs so they don't list a partner's set-up. The script never prints a value from it |
 | Identity tokens | ES256 JWT, ≤ 1 h | Vault memory (and its per-app channel), the partner page, the partner backend | the user's session, the partner | Not stored by Hana: no per-token record, never logged; refused by every Hana API (`bad_token`) |
 | Email issuer signing key `ISSUER_SIGNING_KEY` (signer `hana`) | RSA-2048 private JWK (RS256), testnet and `local*` only | The primary: an issuer Worker secret and `.secrets/<env>/email-issuer-signing-key.json`. The standby: `email-issuer-signing-key-standby.json` only, offline, never uploaded (D196). 0600, the only copies | Hana | `scripts/email-issuer.ts init` / `put` (wrangler stdin, never printed, never overwritten); public halves in `emailIssuer.publicKeys` (the JWKS, kid = RFC 7638 thumbprint, the watchdog's pin). On chain owner-posted only, after `governance_delay_ms`, pinned by the watchdog. **Whoever can read the Worker's secrets can mint any email user's token** (1-of-1, D121); mainnet: AWS KMS (adapter built, not wired, batch 10) |
 | `EMAIL_SUB_KEY` (K_sub) | 32 random bytes | Issuer Worker secret; `.secrets/<env>/email-sub-key` (0600) plus two offline backups (D81) | Hana | **Never rotated**: it fixes every email user's `sub` and so their address; losing it locks them all out. A leak lets the holder test guessed addresses against on-chain subs (privacy), never mint. K_sup = HMAC(K_sub, "hana-id/suppression-key/v1") keys the suppressions, so they last as long as K_sub (D199) |
@@ -9722,7 +9723,10 @@ Fixed:
   or branch protection may require it (`mainnet-readiness.md` 6.7; the org ruleset settings page wasn't checked, the
   Tech Lead looks at it by hand). As read through GitHub's API on 2026-12-17, no rule requires a review.
 - **OPER-4 (Low; D452, D1219)**: the OIDC permission is only in a `publish` job on the `npm-publish` environment,
-  which runs none of the repo's code; install, tests and packing are a separate job without it. Publishing uses npm
+  which runs none of the repo's code; install, tests and packing are separate jobs without it (D1243). The tarballs are
+  packed on a machine that has run no test, and only after the typecheck, every test group and the pack check each
+  succeeded: a failed, cancelled or skipped one stops the publish. That order is in the tag's own copy of the workflow,
+  so it guards against mistakes, not against whoever can push a release tag. Publishing uses npm
   trusted publishing (OIDC, no token; D1195), and only from an SDK tag `sdk-v<x.y.z>` whose version every package
   carries (D1219). npm's trusted publisher matches only the repository, the workflow file name and the environment,
   and a tag carries its own copy of the workflow, so the environment's tag rule alone would let anyone with write
@@ -9730,7 +9734,7 @@ Fixed:
   settings together**: a tag ruleset that lets only admins create, move or delete `sdk-v*` tags; the environment's
   deployment rule, the tag rule `sdk-v*`; and the environment's required reviewer (the Tech Lead), who approves each
   publish run, with the environment's administrator bypass off (GitHub's default is on). The `gate` job (`scripts/publish-gate.mjs`, tests in `scripts/test/release-supply-chain.test.ts` and
-  `scripts/test/npm-publish.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
+  `scripts/test/npm-publish.test.ts`; the workflow's shape is held by `scripts/test/workflows.test.ts`) fails the run on a repository-wide `NPM_TOKEN`, on any ref but an `sdk-v` tag,
   and, once the environment exists, unless all three settings hold (a ruleset's bypass list isn't shown to a workflow
   token: it is checked by hand; the environment's administrator bypass is shown, and the gate fails unless it is off). The gate runs from the tag's checkout, so it catches a lost setting, not an attacker.
   The publish job also checks the tarballs against the build job's SHA-256 sums and skips a version already on npm
@@ -9745,8 +9749,8 @@ Fixed:
   publishes and reads no npm settings), so no version with code is ever published outside the workflow, and "disallow
   tokens" is on from that day (D1221). A trusted publisher's link is made on the release day: npm drops one that
   hasn't published within 2 days. The npm set-up is done (2026-12-22; the "disallow tokens" setting as the Tech Lead
-  reports it, since it can't be read from outside). The trusted publishers were linked and 0.10.1 published from its
-  tag (0.10.0's publish of 2026-12-22 failed, D1237;
+  reports it, since it can't be read from outside). The trusted publishers were linked and 0.10.2 published from its
+  tag (the publishes of 0.10.0 and 0.10.1 failed, D1237, D1238;
   `docs/operations.md`, "Publish a version to npm").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy
@@ -9849,7 +9853,8 @@ Fixed:
   hana-guestbook, hana-stamps, mock-mpc and webauthn-probe keep wee_alloc (demo, sandbox or test contracts). Before mainnet the signer also needs a reproducible build (`operations.md` "Upgrading the signer to the standard allocator").
   Dependabot alerts: **on** since 2026-12-16 (turned on by the Tech Lead; off from 2026-11-09), alerts only, security
   updates (automatic PRs) off. Open decision: zod 3 → 4 (D451). Since 2026-12-18 `pnpm-workspace.yaml` `overrides`
-  lift dev-only ws (to 8.23.1, alert #68) and semver (to 7.8.6, alert #71); alert #53 (zod < 4.6.6) stays open for the
+  lift dev-only ws (to 8.23.1, alert #68) and semver (to 7.8.6, alert #71), and since 2026-12-23 e2e-only axios (to
+  1.22.0, alert #81) and es-toolkit (to 1.54.0, alert #80); alert #53 (zod < 4.6.6) stays open for the
   zod 3 copies in `apps/e2e`'s wallet kit (no zod 3 patch; our schemas use zod 4.6.7) (`operations.md` "Dependency
   advisories").
 - **APIW-4, APIV-3, APIV-7, OPER-5, OPER-6, OPER-11 (Low/Info)**: as in D100. APIV-5: a "KEK compromised" runbook

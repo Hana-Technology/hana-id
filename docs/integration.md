@@ -41,7 +41,7 @@ Google sign-in too? See [section 6](#6-google-client-shared-or-your-own).
 > get a Stellar and an EVM wallet and, with SDK 0.4.0, a NEAR account of their own ([section 8, NEAR](#near)), separate
 > from Journear Passport's NEAR accounts.
 
-Last verified against code with every change. Current release: SDK 0.10.1.
+Last verified against code with every change. Current release: SDK 0.10.2.
 "SDK releases after 0.2.0" marks what came after 0.2.0.
 
 ## How it works
@@ -345,8 +345,8 @@ at the top). A new environment means a new release.
 
 ### Release notes
 
-**0.10.1** (after 0.10.0; same environments: `sandbox-dev`). The same as 0.10.0, and the first version on npm. For apps
-with email sign-in only, nothing to change. If your code reads `AppConfig` from `@hana-id/core`, `google` can now be
+**0.10.2** (after 0.10.0; same environments: `sandbox-dev`). The same as 0.10.0, and the first version on npm (0.10.1 never
+came out). For apps with email sign-in only, nothing to change. If your code reads `AppConfig` from `@hana-id/core`, `google` can now be
 `null`.
 
 Older releases, and the steps to upgrade from one: [SDK release notes](sdk-release-notes.md).
@@ -668,7 +668,8 @@ button.addEventListener('click', async () => {
   - <a id="usable-while-it-loads"></a>**Usable while it loads: the recommended default** (what our sample and demo
     apps do). When `walletLoading` turns `true`, say "You’re signed in" and let people use your app. The user has done
     their part, so don't show "Loading your wallet", a list of steps or a Cancel button. A sign-out button works from
-    here on. Where the wallet's own content goes, show the [early addresses](#addresses-before-sign-in-finishes-opt-in) if your app gets
+    here on. Nothing should look like loading, a spinner beside "Connected" included, and buttons that need the wallet
+    stay enabled. Where the wallet's own content goes, show the [early addresses](#addresses-before-sign-in-finishes-opt-in) if your app gets
     them, else a grey placeholder. If the sign-in still fails, go back to your sign-in button and show the error. An
     action that needs the wallet opens Journear's window in the click and waits.
     If your page then announces "signed in" itself, pass `announce: false` so screen readers hear one status:
@@ -900,8 +901,8 @@ them yet. Almost always it does; if it doesn't, you are told to drop them.
 
 - **Do not show an unconfirmed address as a deposit address**, and never ask anyone to send funds to it.
 - **Do not let users copy it**: no copy button, no selectable text, no QR code, no link to a block explorer.
-- Show only its shortened `display` (`0x3623…fE72`), with a mark that it is still loading: a small spinner is
-  enough, no words needed.
+- Show only its shortened `display` (`0x3623…fE72`), dimmed until it is confirmed. No spinner and no words
+  are needed.
 - Use the full address (`readOnlyAddress`) only to read: balances, token lists, history.
 - Never sign with it, put it in a transaction, or keep it after the sign-in ends.
 - At `confirmed`, switch to the addresses `login()` and `accountsChanged` give (they are the same, now confirmed). At
@@ -923,8 +924,8 @@ const early = createHana({ publishableKey: 'pk_test_example', environment: 'sand
 early.on('unconfirmedAddresses', ({ attempt, addresses }) => {
   const evm: UnconfirmedAddress | undefined = addresses.evm;
   if (!evm) return;
-  // Show `display` only, marked as still loading, with nothing to copy.
-  showLoadingWallet(`${evm.display} (still loading)`);
+  // Show `display` only, dimmed, with nothing to copy.
+  showDimmedAddress(evm.display);
   // The full address, for reading a balance only.
   void prefetchBalance(attempt, evm.readOnlyAddress);
 });
@@ -2851,7 +2852,7 @@ React is optional: without it, use `createHana` ([section 3](#3-create-the-clien
 - `useHana().unconfirmedAddresses` (SDK 0.7.0) is `hana.unconfirmedAddresses`: the open sign-in's addresses before
   its key confirms them, beside and never inside `addresses`, or null. Only with `unconfirmedAddresses: 'read-only'`
   in the config and your app switched on ([section 4](#addresses-before-sign-in-finishes-opt-in)); `@hana-id/react`
-  has no component that shows addresses, so the same rules apply to yours: `display` only, marked as still loading,
+  has no component that shows addresses, so the same rules apply to yours: `display` only, dimmed,
   nothing to copy, never a deposit address until confirmed.
 - `useHana().loginStage` (SDK 0.7.0) is the running sign-in's last `loginProgress` step, else null; `wallet_found` /
   `wallet_new` let you word the wait ("Loading your wallet…" / "Creating your wallet…"); `passkey` (SDK 0.8.0)

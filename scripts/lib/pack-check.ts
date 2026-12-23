@@ -380,7 +380,7 @@ export const GUIDE_PARTS = [
     file: 'guide-early.ts',
     start: '### Addresses before sign-in finishes (opt-in)',
     end: "### When sign-in doesn't finish",
-    prelude: ['declare function showLoadingWallet(text: string): void;', 'declare function prefetchBalance(attempt: string, address: string): Promise<void>;', 'declare function dropPrefetched(attempt: string): void;'],
+    prelude: ['declare function showDimmedAddress(text: string): void;', 'declare function prefetchBalance(attempt: string, address: string): Promise<void>;', 'declare function dropPrefetched(attempt: string): void;'],
   },
   {
     file: 'guide-gas-free.ts',

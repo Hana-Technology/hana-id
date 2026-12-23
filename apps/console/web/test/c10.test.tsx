@@ -93,8 +93,9 @@ describe('a fresh sign-in, end to end in the SPA', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/actions/act_111111111111'));
     expect(bodyOf('/api/orgs/org_a/actions')).toEqual({ kind: 'origin.add', params: { appId: 'app_1', add: ['https://bücher.example'] }, returnTo: { page: 'origins', appId: 'app_1' } });
     expect(headerOf('/api/orgs/org_a/actions', 'x-hana-console')).toBe('1');
-    expect(await screen.findByText('Add web addresses')).toBeTruthy();
-    expect(screen.getByText('IDN')).toBeTruthy();
+    // The IDN flag first: the page being left has an "Add web addresses" too, and can still be drawn here.
+    expect(await screen.findByText('IDN')).toBeTruthy();
+    expect(screen.getByText('Add web addresses')).toBeTruthy();
     expect(screen.getByText('https://xn--bcher-kva.example')).toBeTruthy();
     expect(screen.getByText(/international letters \(an internationalised, punycode name\)/u)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with Google' }));

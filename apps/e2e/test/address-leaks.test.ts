@@ -3,13 +3,14 @@
 // the logo's path data).
 import { describe, expect, it } from 'vitest';
 import { PASSPORT_PATH, WORDMARK_PATH } from '../../../packages/brand/src/logo.ts';
+import { LOAD_WATCH_JS } from '../../../packages/web/src/auth/load-watch.ts';
 import { addressLeaks, readableMarkup } from '../tests/address-leaks.ts';
 
 const BUILD = '847eb004b222-dirty';
 const page = (body: string): string =>
   `<html lang="en"><head><meta charset="utf-8"><meta name="hana-build" content="${BUILD}">` +
   `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src http://127.0.0.1:5340">` +
-  `<link rel="stylesheet" href="/assets/auth-QVI57FTT.css"><script type="module" src="/assets/home-6DCWPNRZ.js"></script></head>` +
+  `<link rel="stylesheet" href="/assets/auth-QVI57FTT.css"><script type="module" src="/assets/home-6DCWPNRZ.js"></script><script>${LOAD_WATCH_JS}</script></head>` +
   `<body style="--home-bar-h: 64px;"><svg viewBox="35 38.5 482 114"><g transform="translate(22 33) scale(1.0625)">` +
   `<path d="${WORDMARK_PATH}"></path><path d="${PASSPORT_PATH}"></path></g></svg><img alt="" src="data:image/png;base64,iVBORw0KGgo=">${body}</body></html>`;
 /** A Stellar-shaped address (G and 55 base-32 characters) holding `piece`. */
@@ -37,6 +38,25 @@ describe('what only matched by chance: values no one reads', () => {
     for (const a of [stellarWith('6DCW'), stellarWith('QVI5'), evmWith('b004'), evmWith('847e')]) expect(addressLeaks(page(''), '', [a]), a).toEqual([]);
     const shown = readableMarkup(page(''));
     for (const gone of ['6DCWPNRZ', 'QVI57FTT', BUILD, WORDMARK_PATH.slice(0, 30), 'translate(22', '38.5 482', '--home-bar-h', 'iVBORw0K', 'connect-src']) expect(shown).not.toContain(gone);
+  });
+});
+
+describe('what only matched by chance: the page’s own capitals', () => {
+  it('the load watcher’s source (the failure of 2026-12-23: “CRIP” in its “SCRIPT”)', () => {
+    const shaped = allWords(LOAD_WATCH_JS).filter((w) => /^[A-Z2-7]+$/u.test(w));
+    expect(shaped).toContain('SCRIPT');
+    for (const w of shaped) expect(addressLeaks(page(''), '', [stellarWith(w)]), w).toEqual([]);
+  });
+
+  it('a Support ID and the network’s name, in the text and in a label', () => {
+    const body = '<p>Support ID <span>HANA-52AW-Y2TP</span></p><p>NEAR: hidden</p>';
+    for (const w of ['HANA', '52AW', 'Y2TP', 'NEAR']) expect(addressLeaks(page(body), 'Copy HANA-52AW-Y2TP\nNEAR', [stellarWith(w)]), w).toEqual([]);
+  });
+
+  it('the same letters anywhere else are still a leak: another script, the watcher changed, a word of its own', () => {
+    const a = stellarWith('CRIPTS');
+    for (const body of ['<script>var a="CRIP"</script>', `<script>${LOAD_WATCH_JS}var a="CRIP"</script>`, '<p>CRIP</p>']) expect(addressLeaks(page(body), '', [a]).length, body).toBeGreaterThan(0);
+    for (const body of ['<p>52AW</p>', '<p>HANA-52AW</p>', '<p>52AW-Y2TP</p>', '<p>NEAR52AW</p>']) expect(addressLeaks(page(body), '', [stellarWith('NEAR52AWY2TPHA')]).length, body).toBeGreaterThan(0);
   });
 });
 

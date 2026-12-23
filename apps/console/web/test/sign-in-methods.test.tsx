@@ -197,6 +197,8 @@ describe('an email-only app', () => {
       [screen.getByRole('button', { name: 'Turn shared login off' }), 'Turn it off at once (confirm with Google)', 'People who use Google to sign in will be locked out.', { method: 'disable_shared_login' }],
     ];
     for (const [open, confirm, warning, params] of stops) {
+      // Off while the step before is still being sent (Execute is not: it has its own), and a click on it does nothing then.
+      await waitFor(() => expect(open).toHaveProperty('disabled', false));
       fireEvent.click(open);
       expect(main.textContent).toContain(warning);
       vi.mocked(fetch).mockClear();
@@ -205,7 +207,6 @@ describe('an email-only app', () => {
         const sent = vi.mocked(fetch).mock.calls.find(([, i]) => i?.method === 'POST');
         expect(JSON.parse(String(sent?.[1]?.body))).toMatchObject({ kind: 'owner_action', params: { scopeId: 's1', ...params } });
       });
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Execute' })).toHaveProperty('disabled', false));
       const keep = screen.queryByRole('button', { name: 'Keep' });
       if (keep) fireEvent.click(keep);
     }

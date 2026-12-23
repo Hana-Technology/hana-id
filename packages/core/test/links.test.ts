@@ -11,6 +11,7 @@ import {
   type IdentityView,
   type LinkSide,
   FOLLOW_SLOTS,
+  PLAIN_FOLLOW_SLOTS,
   ViewShapeError,
   autoLinkNonce,
   followSlot,
@@ -231,6 +232,13 @@ describe('follow-up slots', () => {
     expect(() => followSlot(key, 0)).toThrow(RangeError);
     expect(() => followSlot(key, FOLLOW_SLOTS + 1)).toThrow(RangeError);
     expect(() => followSlot(new Uint8Array(16), 1)).toThrow();
+  });
+});
+
+describe('the slots kept for the one question of an added sign-in', () => {
+  it('two after the plain ones: a question and the vault’s last word', () => {
+    expect(FOLLOW_SLOTS - PLAIN_FOLLOW_SLOTS).toBe(2);
+    expect(PLAIN_FOLLOW_SLOTS).toBe(12);
   });
 });
 

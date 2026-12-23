@@ -15,7 +15,7 @@ import {
 } from '../src/api-types.ts';
 import { base64UrlDecode, base64UrlEncode } from '../src/bytes.ts';
 import { relayIdFor } from '../src/layouts.ts';
-import { decryptRelayPayload, encryptRelayPayload, isRelayPayload } from '../src/relay.ts';
+import { decryptRelayPayload, decryptRelayValue, encryptRelayPayload, encryptRelayValue, isFollowNotice, isRelayPayload } from '../src/relay.ts';
 
 const key = () => crypto.getRandomValues(new Uint8Array(32));
 const relayId = relayIdFor(new Uint8Array(32).fill(5));
@@ -97,6 +97,61 @@ describe('relay payload', () => {
 
   it('refuses a wrong-length relay key', async () => {
     await expect(encryptRelayPayload(new Uint8Array(16), relayId, { idToken: TOKEN })).rejects.toThrow(/32 bytes/);
+  });
+});
+
+describe('the notices of a first sign-in whose other sign-in may have the wallet', () => {
+  const challenge = { challengeId: 'c'.repeat(43), expiresAtMs: 1_800_000_000_000, to: 'a…@example.test' };
+  const good = [
+    { t: 'link_ask', canLink: true },
+    { t: 'link_ask', canLink: false },
+    { t: 'link_ask', canLink: true, challenge },
+    { t: 'use_other', method: 'google', why: 'in_use' },
+    { t: 'use_other', method: 'email', why: 'in_use' },
+    { t: 'use_other', method: 'google', why: 'has_wallet' },
+    { t: 'use_other', method: 'google', why: 'has_wallet', root: 'passkey' },
+    { t: 'google_before' },
+    { t: 'google_before', backup: true },
+    { t: 'google_before', backup: true, another: true },
+  ];
+
+  it('are taken, and cross a slot unchanged', async () => {
+    const k = key();
+    for (const n of good) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(true);
+      expect(await decryptRelayValue(k, relayId, await encryptRelayValue(k, relayId, n), isFollowNotice)).toEqual(n);
+    }
+  });
+
+  it('are strict: any other key or value is refused', () => {
+    for (const n of [
+      ...good.map((g) => ({ ...g, more: 1 })),
+      { t: 'link_ask' },
+      { t: 'google_before', another: true },
+      { t: 'google_before', backup: true, another: false },
+      { t: 'link_ask', canLink: 'yes' },
+      { t: 'link_ask', canLink: false, challenge },
+      { t: 'link_ask', canLink: true, challenge: { ...challenge, email: 'a@example.test' } },
+      { t: 'link_ask', canLink: true, challenge: { ...challenge, challengeId: 'short' } },
+      { t: 'link_ask', canLink: true, challenge: { challengeId: challenge.challengeId, to: challenge.to } },
+      { t: 'use_other', method: 'passkey', why: 'in_use' },
+      { t: 'use_other', method: 'google' },
+      { t: 'use_other', method: 'google', why: 'other' },
+      { t: 'use_other', method: 'email', why: 'has_wallet' },
+      { t: 'use_other', method: 'google', why: 'in_use', root: 'passkey' },
+      { t: 'use_other', method: 'google', why: 'has_wallet', root: 'google' },
+      { t: 'google_after' },
+    ]) {
+      expect(isFollowNotice(n), JSON.stringify(n)).toBe(false);
+    }
+  });
+
+  it('are answered by a choice of their own, alone', () => {
+    for (const choice of ['link', 'yes', 'no', 'other']) {
+      expect(isRelayPayload({ choice })).toBe(true);
+      expect(isRelayPayload({ choice, idToken: TOKEN })).toBe(false);
+    }
+    for (const choice of ['Yes', 'maybe', true, null, ['yes']]) expect(isRelayPayload({ choice })).toBe(false);
   });
 });
 

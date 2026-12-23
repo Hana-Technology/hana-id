@@ -50,7 +50,9 @@ function checked(method: string, app: unknown): IssuerApp | null {
     Number.isSafeInteger(a.perDay) &&
     (a.googleWebClientId === null || typeof a.googleWebClientId === 'string') &&
     // D1034: absent from an API before it (read as off), else a boolean.
-    (a.signupBackupOn === undefined || typeof a.signupBackupOn === 'boolean');
+    (a.signupBackupOn === undefined || typeof a.signupBackupOn === 'boolean') &&
+    // Absent from an API before the one-wallet check (read as not on), else both answers.
+    (a.oneWallet === undefined || (typeof a.oneWallet === 'object' && a.oneWallet !== null && typeof a.oneWallet.on === 'boolean' && typeof a.oneWallet.complete === 'boolean'));
   if (!ok) throw new ApiUnavailable(`${method}:malformed`);
   return a as IssuerApp;
 }
@@ -79,4 +81,11 @@ export async function scopeHasEmailApp(api: IssuerRpcClient | undefined, scopeId
   const r = await call('scopeHasEmailApp', () => (api ? api.scopeHasEmailApp({ scopeId }) : Promise.reject(new Error('no API binding'))));
   if (typeof r.hasEmailApp !== 'boolean') throw new ApiUnavailable('scopeHasEmailApp:malformed');
   return r.hasEmailApp;
+}
+
+/** Whether an undeleted app set `clientId` as its own Google web client (google-seen: whose tokens we may believe). */
+export async function isGoogleClient(api: IssuerRpcClient | undefined, clientId: string): Promise<boolean> {
+  const r = await call('isGoogleClient', () => (api ? api.isGoogleClient({ clientId }) : Promise.reject(new Error('no API binding'))));
+  if (typeof r.known !== 'boolean') throw new ApiUnavailable('isGoogleClient:malformed');
+  return r.known;
 }

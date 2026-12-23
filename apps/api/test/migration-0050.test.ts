@@ -13,7 +13,7 @@ const db = env.FRESH_DB;
 const FILE = '0050_sessions_floor.sql';
 const NEW_KIND = 'sessions_floor_raised';
 // D1132's 0054 adds one more kind after it.
-const LATER_KINDS: readonly string[] = ['usage_rollup_stale'];
+const LATER_KINDS: readonly string[] = ['usage_rollup_stale', 'one_wallet'];
 const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND && !LATER_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>

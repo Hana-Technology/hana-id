@@ -56,6 +56,8 @@ const ALLOWED: ReadonlySet<string> = new Set([
   // The Tech Lead's word for a test app, 2026-12-08 ("sandbox/testnet is mainly tested internally and not real users"):
   // Passport Home's row badge says "Sandbox" like the approval window's, and screen readers hear this, starting with it.
   'Sandbox: test app',
+  // The trademark notice Stellar's brand policy gives word for word: "sponsored" is its own word, not our network fees.
+  'This is independent software, not affiliated with, sponsored or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved. All trademarks are property of their respective owners.',
 ]);
 
 describe('plain words on the sign-in pages and Passport Home (D853)', () => {

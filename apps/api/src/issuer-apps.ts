@@ -1,10 +1,11 @@
-// The email issuer's three app reads (IssuerRpc, rpc/issuer.ts; D434), on the API's own D1. Moved here from
+// The email issuer's four app reads (IssuerRpc, rpc/issuer.ts; D434), on the API's own D1. Moved here from
 // apps/email-issuer/src/apps.ts, where they ran over the issuer's read-write `APP_DB` binding (D251), unchanged in
 // meaning. By the API gate's model (apps.ts getAppByKey, migration 0006; D206, D225): the key is an `app_keys` row not
 // revoked, or revoked with its rotation grace still running (`revoked_at` in the future); the app isn't deleted
 // (`deleted_at IS NULL`); it is active only with no suspension bit (`suspended_by = 0`) and the legacy `status` active.
 // The legacy `apps.publishable_key` column is never read. Email is on for an app only when its `login_methods` lists
-// `email` (login-methods.ts; migration 0010: until it is applied, email is off for every app).
+// `email` (login-methods.ts; migration 0010: until it is applied, email is off for every app). `issuerIsGoogleClient`
+// is newer than the move: the issuer asks it before it takes an address from a Google token.
 //
 // SELECTs only (a source test, scripts/test/issuer-rpc-source.test.ts): nothing the issuer calls writes.
 import type { IssuerApp } from '@hana-id/console-core';
@@ -22,6 +23,9 @@ interface Row {
   key?: string;
   google_web_client_id: string | null;
   login_methods?: string | null;
+  /** The switch of the check before a new wallet (one-wallet.ts), and whether the scope's wallets are all known to it. */
+  one_wallet?: string | null;
+  one_wallet_complete?: number;
   per_minute: number;
   per_day: number;
 }
@@ -52,19 +56,34 @@ const toApp = (row: Row, passkeys: boolean): IssuerApp => ({
   perDay: row.per_day,
   googleWebClientId: row.google_web_client_id,
   signupBackupOn: passkeys && passkeyOn(row.login_methods),
+  ...(row.one_wallet == null ? {} : { oneWallet: { on: row.one_wallet === 'on', complete: row.one_wallet_complete === 1 } }),
 });
 
 const COLUMNS = 'a.id, a.name, a.scope_id, a.status, a.suspended_by, a.google_web_client_id, p.per_minute, p.per_day';
 /** Before migration 0010 the column doesn't exist: no app has email on. */
 const noLoginMethods = (err: unknown): boolean => err instanceof Error && /no such column: (?:a\.)?login_methods/u.test(err.message);
 
+const SWITCH = 'SELECT state FROM one_wallet WHERE id = 1';
+const ALL_KNOWN = 'SELECT 1 FROM one_wallet_scopes w WHERE w.scope_id = a.scope_id';
+const ONE_WALLET = `(${SWITCH}) AS one_wallet, EXISTS (${ALL_KNOWN}) AS one_wallet_complete`;
+/** Before migration 0062 the switch's tables don't exist: it isn't on. */
+const noOneWallet = (err: unknown): boolean => err instanceof Error && /no such table: one_wallet/u.test(err.message);
+
 /** Runs `sql` with the login_methods column, or without it (every app Google-only) before migration 0010. */
 async function firstApp(db: D1Database, sql: (columns: string) => string, ...binds: unknown[]): Promise<Row | null> {
   try {
-    return await db
-      .prepare(sql(`${COLUMNS}, a.login_methods`))
-      .bind(...binds)
-      .first<Row>();
+    try {
+      return await db
+        .prepare(sql(`${COLUMNS}, a.login_methods, ${ONE_WALLET}`))
+        .bind(...binds)
+        .first<Row>();
+    } catch (err) {
+      if (!noOneWallet(err)) throw err;
+      return await db
+        .prepare(sql(`${COLUMNS}, a.login_methods`))
+        .bind(...binds)
+        .first<Row>();
+    }
   } catch (err) {
     if (!noLoginMethods(err)) throw err;
     const row = await db
@@ -112,4 +131,13 @@ export async function issuerScopeHasEmailApp(db: D1Database, scopeId: string): P
     if (noLoginMethods(err)) return false;
     throw err;
   }
+}
+
+/**
+ * Whether an undeleted app set `clientId` as its own Google client. The issuer takes an address from a Google token only
+ * when the token was made for a client we know, so a token some other site got can't be used here. A suspended app's
+ * client still counts: storing an address opens nothing, and the app's own gates refuse its sign-ins.
+ */
+export async function issuerIsGoogleClient(db: D1Database, clientId: string): Promise<boolean> {
+  return (await db.prepare('SELECT 1 AS known FROM apps WHERE google_web_client_id = ?1 AND deleted_at IS NULL LIMIT 1').bind(clientId).first()) !== null;
 }

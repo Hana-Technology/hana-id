@@ -21,6 +21,7 @@ import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, resetDom } from './helpers.ts';
 import { remoteWindow } from './helpers.ts';
 import { onGoldenDevice } from './golden-device.ts';
+import { withoutLogos } from './without-logos.ts';
 import { FIXTURES, type Fixture, type Req, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
 import { goldenOffWindows } from './reject-first-golden.ts';
 import { readFileSync } from 'node:fs';
@@ -223,7 +224,7 @@ describe('switch off: byte for byte the page before piece 3 (golden HTML written
 
   for (const name of Object.keys(GOLDEN)) {
     it(name, () => {
-      expect(today()[name]).toBe(GOLDEN[name]);
+      expect(withoutLogos(today()[name] as string)).toBe(GOLDEN[name]);
     });
   }
 });

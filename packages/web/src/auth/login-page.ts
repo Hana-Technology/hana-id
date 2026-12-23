@@ -52,10 +52,10 @@ import { PageError, STORAGE_BLOCKED, safetyStop, uncheckedStop } from './errors.
 /** Where a partner sign-in starts again (D853's stop sentences). */
 const FROM_APP = 'the app';
 import { type EmailContext, storeEmailContext } from './email-storage.ts';
-import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, loginGoogleRequest } from './google.ts';
+import { GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type FollowEntry, addLoginTimings, storeLoginEntry, takeLogin } from './login-storage.ts';
 import { SIGNIN_FIRST_FOR_RETURNING, isReturning, markerStorage } from './signin-first.ts';
-import { appLogo } from './logo.ts';
+import { askerTile } from './logo.ts';
 import { type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, ownPage } from './page-window.ts';
 import { markEmailShare } from './share-handoff.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -386,10 +386,15 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // The login's own Google request (auth/google.ts): token_first asks for the email access token first; on a
       // returning browser (D1057) the openid ID token comes first and the email permission second. None for an app
       // without Google (`clientId` null): this window then has no Google address to go to at all.
+      // A Google sign-in being added while each address may have one wallet only: Google's address first, then the ID token
+      // of the task's nonce from that same account (the callback asks for it).
+      const addressFirst = task?.prove.method === 'google' && task.prove.address === true;
       const googleRequest =
         clientId === null
           ? null
-          : loginGoogleRequest({
+          : addressFirst
+            ? { url: googleTokenFirstUrl({ clientId, authOrigin: env.authOrigin, state: msg.relayId }), tokenFirst: false, signinFirst: false }
+            : loginGoogleRequest({
               flow: deps.googleEmailFlow ?? GOOGLE_EMAIL_FLOW,
               clientId,
               authOrigin: env.authOrigin,
@@ -419,6 +424,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
                 followKey: follow,
                 ...(clientId !== null ? { clientId } : {}),
                 ...(task ? { task: true } : {}),
+                ...(addressFirst ? { seen: 'access' as const, nonce: googleNonce } : {}),
                 // token_first: the callback makes the ID token request after the access token, with this nonce.
                 ...(googleRequest?.tokenFirst ? { tokenFirst: true, nonce: googleNonce } : {}),
                 // D1057: the callback asks for the email permission after the ID token (and a cancel goes back to the
@@ -447,7 +453,7 @@ export function startLoginPage(deps: LoginPageDeps): LoginPage {
       // The app's logo (batch C11), when the preparer sent one on this build's files origin.
       const intro = () =>
         // P11 (D934): a framed page's box says where the person is (dom.ts askerBox).
-        askerBox(d, [appLogo(d, env, msg.logoUrl), task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, windowAppName(msg.appName))], msg.parentOrigin, msg.frame);
+        askerBox(d, [task ? 'Adding a sign-in method in ' : 'Signing in to ', d.h('strong', {}, windowAppName(msg.appName))], msg.parentOrigin, msg.frame, askerTile(d, env, msg.logoUrl, shownAppName(msg.appName)));
       // D912: the other apps that use this wallet, as the vault sent them (none: nothing drawn, the screen as before).
       // Not in export mode: that sign-in only confirms it's you for the key window, which has its own words.
       const shared = () => (mode === 'export' ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown));

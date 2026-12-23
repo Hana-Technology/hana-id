@@ -130,7 +130,7 @@ describe('the admin config', () => {
     expect(LOCAL_ADMIN_CONNECTION_STRING).toMatch(/\.invalid:/u);
   });
 
-  it('OPS_EVERY_MINUTES and NEON_PLAN (D872): sandbox-dev’s config gains exactly those two vars, the triggers unchanged', () => {
+  it('OPS_EVERY_MINUTES and NEON_PLAN: they add exactly those two vars to sandbox-dev’s config and nothing else, both cron triggers included; the default writes none', () => {
     const real = loadEnv('sandbox-dev');
     const sandbox = wranglerConfig(real) as Config;
     expect(sandbox.vars!.OPS_EVERY_MINUTES).toBe('15');
@@ -140,7 +140,7 @@ describe('the admin config', () => {
     const without = wranglerConfig({ ...real, admin: { ...real.admin!, opsEveryMinutes: undefined }, usage: { ...real.usage!, neonPlan: undefined } } as Manifest) as Config;
     const { OPS_EVERY_MINUTES: _ops, NEON_PLAN: _plan, ...rest } = sandbox.vars!;
     expect({ ...sandbox, vars: rest }).toEqual(without);
-    // The default (5, or nothing set) writes no var: a default env's config is what it was.
+    // The default (5, or nothing set) writes no var: the same config as with nothing set.
     expect(wranglerConfig(withAdmin({ opsEveryMinutes: 5 }), { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID })).toEqual(wranglerConfig(TEST_MANIFEST, { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID }));
     expect((wranglerConfig(withAdmin({ opsEveryMinutes: 15 }), { adminHyperdriveId: TEST_ADMIN_HYPERDRIVE_ID }) as Config).vars!.OPS_EVERY_MINUTES).toBe('15');
   });
@@ -295,10 +295,12 @@ describe('across Workers (config snapshots)', () => {
     expect(apiD1).toEqual(['api']);
   });
 
-  it('only the admin binds DirectoryRpc; the console binds only the issuer’s ConsoleIssuerRpc (D447); only the issuer binds its own D1 (partners never see it)', () => {
+  it('only the admin binds DirectoryRpc; the console binds only the issuer’s ConsoleIssuerRpc (D447); the API only its default entrypoint; only the issuer binds its own D1 (partners never see it)', () => {
     const issuer = m.emailIssuer!.cloudflare;
     const bindsIssuer = configs.filter(([, c]) => (c.services ?? []).some((s) => s.service === issuer.workerName || s.entrypoint === 'DirectoryRpc')).map(([n]) => n);
-    expect(bindsIssuer.sort()).toEqual(['admin', 'console']);
+    expect(bindsIssuer.sort()).toEqual(['admin', 'api', 'console']);
+    // The check before a new wallet and the removal notices: no entrypoint, so none of the readers of the directory.
+    expect(configs.find(([n]) => n === 'api')![1].services!.filter((s) => s.service === issuer.workerName)).toEqual([{ binding: 'EMAIL_ISSUER', service: issuer.workerName }]);
     expect(configs.find(([n]) => n === 'console')![1].services!.filter((s) => s.service === issuer.workerName).map((s) => s.entrypoint)).toEqual(['ConsoleIssuerRpc']);
     expect(configs.find(([n]) => n === 'admin')![1].services!.find((s) => s.binding === 'ISSUER')!.entrypoint).toBe('DirectoryRpc');
     const issuerD1 = configs.filter(([, c]) => (c.d1_databases ?? []).some((d) => d.database_name === issuer.d1Name)).map(([n]) => n);

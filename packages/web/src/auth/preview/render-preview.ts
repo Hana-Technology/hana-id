@@ -34,18 +34,24 @@
 //     view; arriving, like a token (collectibles last; past IN_VIEW_INFLOWS in the summary row and the folded card). An
 //     item number longer than ITEM_DIGITS is its first 6 and last 4 digits in view, whole once in the folded details.
 //     A collectible row never shows anything a collection says about itself: no picture, name or link is ever fetched
-//     or drawn (decision D1; `/approve`'s `img-src` allows `data:`, so the rule is here, and tested).
+//     or drawn (decision D1; `/approve`'s `img-src` allows `data:`, so the rule is here, and tested);
+//   - the only pictures are Journear's own logos of the coins on its list, picked by network and address (marks.ts), and
+//     none beside a red line. A bridge's copy or a wrapped coin says so in its name ("Bridged USDT"), and is never "Real".
 //   - D976 phase 5 (D1096), a window whose exact card already says what moves: the slot starts empty and hidden (no
 //     loading line) and stays so unless the test run did more than the card says (the red line, the card with its
 //     rows under it, as above), would fail, involved too many items, didn't agree, or couldn't be done because of the
 //     transaction itself (the amber "couldn't try this out first" line, alone: no card, since nothing was tried).
 // Every string reaches the page as text (dom.ts), the failing contract's own words included (the fold only).
+import type { TokenNetwork } from '@hana-id/core';
 import { checksumAddress, displayUnits, groupDigits, parseHex0x, shortId } from '@hana-id/core/decode';
 import type { EstimatedMovement, EstimatedPermission, PreviewLine, PreviewLineCode, PreviewView } from '@hana-id/core/evm-preview';
 import { BRAND } from '@hana-id/brand';
 import { APP_IN_LINE } from '../app-name.ts';
 import { type Child, type Dom, appWords, row, rows } from '../dom.ts';
+import { type TokenFace, coinMark, faceName, isCopy, tokenFace } from '../marks.ts';
+import type { MarkName } from '../marks-register.ts';
 import { DETAILS_LABELS, MOVE_TEXT, fullId } from '../render-approval.ts';
+import { showsLetters, tokenDisc } from '../render-marks.ts';
 import { alert } from '../ui.ts';
 
 /** "Journear couldn't try this out first.": the quiet line, and the lead of the amber one when the transaction stopped the run. */
@@ -79,6 +85,8 @@ export const PREVIEW_TEXT = Object.freeze({
    * phase 4 also a listed collection's, by its name on the list.
    */
   listed: (symbol: string) => `Real ${symbol} (on ${BRAND.company}’s list)`,
+  /** Under a bridge's copy or a wrapped coin ("Bridged USDT", "Wrapped ETH"): on the list, never "Real". */
+  listedCopy: `On ${BRAND.company}’s list`,
   /**
    * The Tech Lead's note on p3-6 (2026-12-09): a group's whole count, in a small pill beside its title ("You allow ·
    * 18 tokens"): "tokens" when each is a different token, "collections" likewise, else "permissions"; arrivals with the
@@ -170,6 +178,8 @@ export const PREVIEW_TEXT = Object.freeze({
 export interface PreviewSlotContext {
   readonly appName: string;
   readonly nativeSymbol: string;
+  /** The network the request is on: which logo and name a listed token gets (marks.ts). Absent: letters and symbols. */
+  readonly tokenNetwork?: TokenNetwork;
   /**
    * A summary row's button moved the page (it opened the details and scrolled to its card): the page restarts the
    * Approve guard, so a double-click's second click can't land on Approve if the jump brought it under the pointer
@@ -182,6 +192,22 @@ export interface PreviewSlotContext {
    */
   readonly quiet?: boolean;
 }
+
+/** What the rows are drawn with: the network their tokens are on, and whether the window shows letters only (red). */
+interface RowLook {
+  readonly net: TokenNetwork | null;
+  readonly letters: boolean;
+}
+
+/** How a listed token is shown (its name and its logo), by its id on the request's network; null for anything else. */
+const faceOf = (t: EstimatedMovement['token'] | EstimatedPermission['token'], net: TokenNetwork | null): TokenFace | null => (t.kind === 'listed' ? tokenFace(net, t.id) : null);
+
+/** The logo on a row's disc, or null for its letter: never on a window with a red box. */
+const markOf = (t: EstimatedMovement['token'] | EstimatedPermission['token'], look: RowLook): MarkName | null =>
+  look.letters ? null : t.kind === 'native' ? coinMark(look.net, t.symbol) : (faceOf(t, look.net)?.mark ?? null);
+
+/** The line under a listed token's name. */
+const listedLine = (d: Dom, symbol: string, face: TokenFace | null): HTMLElement => d.h('span', { class: 'move-sub' }, isCopy(face) ? PREVIEW_TEXT.listedCopy : PREVIEW_TEXT.listed(symbol));
 
 /** The test-run slot on one window, and the place in its folded details for a failing contract's own words. */
 export interface PreviewSlot {
@@ -383,18 +409,19 @@ function allowAmount(p: EstimatedPermission & { units: bigint }): { small: strin
  * A permission's words for screen readers: "Estimate: You allow up to 25 USDC", "Estimate: You allow no limit on an
  * unlisted token through Permit2", "Estimate: You allow all your collectibles". Who may take it is the row after it.
  */
-export function estimateAllowName(p: EstimatedPermission): string {
+export function estimateAllowName(p: EstimatedPermission, net: TokenNetwork | null = null): string {
   // "through Permit2": Permit2 is a name, so only the first letter goes small.
   const via = p.via === 'permit2' ? ` ${PREVIEW_TEXT.viaPermit2.charAt(0).toLowerCase()}${PREVIEW_TEXT.viaPermit2.slice(1)}` : '';
   const t = p.token;
-  const unit = t.kind === 'listed' ? ` ${t.symbol}` : ' of an unlisted token';
+  const listed = t.kind === 'listed' ? faceName(faceOf(t, net), t.symbol) : '';
+  const unit = t.kind === 'listed' ? ` ${listed}` : ' of an unlisted token';
   // Phase 4 (W5): "Estimate: You allow collectible 42".
   if (t.kind === 'collectible') return `${PREVIEW_TEXT.rowPrefix}${MOVE_TEXT.allow} ${MOVE_TEXT.collectible.toLowerCase()} ${itemShort(t.item)}`;
   const what =
     t.kind === 'collection'
       ? MOVE_TEXT.allCollectibles.toLowerCase()
       : p.units === null
-        ? `no limit on ${t.kind === 'unlisted' ? 'an unlisted token' : t.symbol}`
+        ? `no limit on ${t.kind === 'unlisted' ? 'an unlisted token' : listed}`
         : (({ small, main }) => `${small} ${main}${unit}`)(allowAmount({ ...p, units: p.units }));
   return `${PREVIEW_TEXT.rowPrefix}${MOVE_TEXT.allow} ${what}${via}`;
 }
@@ -406,12 +433,13 @@ const allowWho = (p: EstimatedPermission): string => (p.token.kind === 'collecti
  * One permission's row, in the exact card's look for "You allow": the disc, the token (or "All your collectibles"), and
  * "up to" an amount or "No limit" with "all of it, now or later" ("all of them" for a collection's items).
  */
-function allowRow(d: Dom, p: EstimatedPermission, pointer: string | null = null): HTMLElement {
+function allowRow(d: Dom, p: EstimatedPermission, look: RowLook, pointer: string | null = null): HTMLElement {
   const t = p.token;
-  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.kind === 'collectible' ? MOVE_TEXT.collectible : t.symbol;
+  const face = faceOf(t, look.net);
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collection' ? MOVE_TEXT.allCollectibles : t.kind === 'collectible' ? MOVE_TEXT.collectible : faceName(face, t.symbol);
   const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collection' || t.kind === 'collectible' ? '#' : t.symbol.charAt(0).toUpperCase();
   const subs: Child[] = [
-    t.kind === 'listed' ? d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol)) : t.kind === 'unlisted' ? d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub) : t.kind === 'collectible' ? itemLine(d, t.item) : null,
+    t.kind === 'listed' ? listedLine(d, t.symbol, face) : t.kind === 'unlisted' ? d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub) : t.kind === 'collectible' ? itemLine(d, t.item) : null,
     p.via === 'permit2' ? d.h('span', { class: 'move-sub preview-via' }, PREVIEW_TEXT.viaPermit2) : null,
   ];
   const sr = [pointer, t.kind === 'collectible' && isLongItem(t.item) ? PREVIEW_TEXT.itemIn : null].filter(Boolean).join(' ');
@@ -422,44 +450,45 @@ function allowRow(d: Dom, p: EstimatedPermission, pointer: string | null = null)
       : d.h('span', { class: 'amt allow' }, limited.small ? d.h('small', {}, limited.small) : null, d.h('span', { class: 'amt-main' }, limited.main));
   return d.h(
     'div',
-    { class: `move preview-row allow${limited !== null && limited.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateAllowName(p) } },
-    d.h('span', { class: `tok ${t.kind === 'collection' || t.kind === 'collectible' ? 'collectible' : t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    { class: `move preview-row allow${limited !== null && limited.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateAllowName(p, look.net) } },
+    tokenDisc(d, t.kind === 'collection' || t.kind === 'collectible' ? 'collectible' : t.kind, letter, markOf(t, look)),
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, sr ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${sr}`) : null),
     amount,
   );
 }
 
 /** A permission's rows: the row, its token's or collection's contract (not for a listed token), and who may take it. */
-const allowRows = (d: Dom, ps: readonly EstimatedPermission[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
+const allowRows = (d: Dom, ps: readonly EstimatedPermission[], look: RowLook, at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
   ps.flatMap((p) => [
-    allowRow(d, p),
+    allowRow(d, p, look),
     p.token.kind === 'listed' ? null : idRow(d, p.token.kind === 'collection' || p.token.kind === 'collectible' ? PREVIEW_TEXT.collection : PREVIEW_TEXT.token, p.token.id, at, written, 'preview-allow-id'),
     idRow(d, allowWho(p), p.spender, at, written, 'preview-allow-id'),
   ]);
 
 /** The row's words for screen readers, after "Estimate: ": "You send 25 USDC", "You get 5 units of an unlisted token". */
-export function estimateName(m: EstimatedMovement): string {
+export function estimateName(m: EstimatedMovement, net: TokenNetwork | null = null): string {
   const verb = MOVE_TEXT[m.direction];
   // Phase 4 (W5): "Estimate: You send collectible 42", "Estimate: You get 3 of collectible 7".
   if (m.token.kind === 'collectible') return `${PREVIEW_TEXT.rowPrefix}${verb} ${m.units === 1n ? '' : `${groupDigits(m.units.toString())} of `}${MOVE_TEXT.collectible.toLowerCase()} ${itemShort(m.token.item)}`;
   if (m.token.kind === 'unlisted') return `${PREVIEW_TEXT.rowPrefix}${verb} ${groupDigits(m.units.toString())} ${m.units === 1n ? 'unit' : 'units'} of an unlisted token`;
-  return `${PREVIEW_TEXT.rowPrefix}${verb} ${displayUnits(m.units, m.token.decimals, m.direction)} ${m.token.symbol}`;
+  return `${PREVIEW_TEXT.rowPrefix}${verb} ${displayUnits(m.units, m.token.decimals, m.direction)} ${m.token.kind === 'listed' ? faceName(faceOf(m.token, net), m.token.symbol) : m.token.symbol}`;
 }
 
 /**
  * One estimated row, in the exact card's look (approval.css `.move`), marked as an estimate. `pointer`: for screen
  * readers, where the token's contract is written out (an arriving unlisted token in view: its contract isn't next to it).
  */
-function estimateRow(d: Dom, m: EstimatedMovement, pointer: string | null = null): HTMLElement {
+function estimateRow(d: Dom, m: EstimatedMovement, look: RowLook, pointer: string | null = null): HTMLElement {
   const t = m.token;
-  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? MOVE_TEXT.collectible : t.symbol;
+  const face = faceOf(t, look.net);
+  const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? MOVE_TEXT.collectible : t.kind === 'listed' ? faceName(face, t.symbol) : t.symbol;
   const letter = t.kind === 'unlisted' ? '?' : t.kind === 'collectible' ? '#' : t.symbol.charAt(0).toUpperCase();
   // A collectible (phase 4): "Item 42", then whether its collection is on Journear's list (by the list's name only).
   const subs: HTMLElement[] =
     t.kind === 'collectible'
       ? [itemLine(d, t.item), d.h('span', { class: 'move-sub' }, t.name === null ? MOVE_TEXT.unlistedSub : PREVIEW_TEXT.listed(t.name))]
       : t.kind === 'listed'
-        ? [d.h('span', { class: 'move-sub' }, PREVIEW_TEXT.listed(t.symbol))]
+        ? [listedLine(d, t.symbol, face)]
         : t.kind === 'unlisted'
           ? [d.h('span', { class: 'move-sub' }, MOVE_TEXT.unlistedSub)]
           : [];
@@ -467,8 +496,8 @@ function estimateRow(d: Dom, m: EstimatedMovement, pointer: string | null = null
   const a = amountText(m);
   return d.h(
     'div',
-    { class: `move preview-row ${m.direction}${a.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateName(m) } },
-    d.h('span', { class: `tok ${t.kind}`, attrs: { 'aria-hidden': 'true' } }, letter),
+    { class: `move preview-row ${m.direction}${a.main.length > 16 ? ' stack' : ''}`, attrs: { role: 'group', 'aria-label': estimateName(m, look.net) } },
+    tokenDisc(d, t.kind, letter, markOf(t, look)),
     d.h('span', { class: 'what' }, d.h('span', { class: 'name' }, name), ...subs, sr ? d.h('span', { class: 'sr-only preview-pointer' }, ` ${sr}`) : null),
     d.h('span', { class: `amt ${m.direction}` }, a.words ? d.h('small', {}, a.words) : null, d.h('span', { class: 'amt-main' }, a.main)),
   );
@@ -529,7 +558,7 @@ function lineEl(d: Dom, code: Exclude<PreviewLineCode, 'loading' | 'unavailable'
 }
 
 /** The card for a view with rows or lines (anything but loading and unavailable). */
-function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotContext, slot: HTMLElement, fold: HTMLElement): HTMLElement {
+function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotContext, look: RowLook, slot: HTMLElement, fold: HTMLElement): HTMLElement {
   const lines = view.lines as readonly PreviewLine[];
   const alerts = [
     ...(changed ? [lineEl(d, 'changed', 'warning', ctx)] : []),
@@ -544,13 +573,13 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   const outs = inView.filter((m) => m.direction === 'out');
   const groups: HTMLElement[] = [];
   // Outflows: each unlisted one with its contract.
-  if (outs.length > 0) groups.push(group('out', rowsWithTokens(d, outs, slot, written), null));
+  if (outs.length > 0) groups.push(group('out', rowsWithTokens(d, outs, look, slot, written), null));
   // "You allow" (phase 3): each permission in view with its contract and who may take it; allowances on unlisted
   // tokens the user doesn't have, two or more, are one summary row here and listed in the folded details. The title
   // carries the whole group's count when it holds more than one.
   const allowed = splitPermissions(view.permissions);
   if (view.permissions.length > 0) {
-    const shown = allowed.inView.flatMap((p) => (allowed.folded.includes(p) ? [allowRow(d, p, PREVIEW_TEXT.allowIn)] : allowRows(d, [p], slot, written)));
+    const shown = allowed.inView.flatMap((p) => (allowed.folded.includes(p) ? [allowRow(d, p, look, PREVIEW_TEXT.allowIn)] : allowRows(d, [p], look, slot, written)));
     const summary = allowed.rest.length > 0 ? allowSummary(d, allowed.rest, allowed.inView.some((p) => allowed.folded.includes(p)), allowed.folded.length, fold, ctx.onJump) : null;
     const count = view.permissions.length > 1 ? PREVIEW_TEXT.groupCount(view.permissions.length, allowNoun(view.permissions)) : null;
     groups.push(d.h('div', { class: 'group allow' }, groupTitle(d, MOVE_TEXT.allow, count), ...shown, summary));
@@ -564,7 +593,7 @@ function card(d: Dom, view: PreviewView, changed: boolean, ctx: PreviewSlotConte
   const allIns = [...ins, ...rest];
   const insNoun = allIns.some((m) => m.token.kind === 'collectible') ? 'items' : allIns.some((m) => m.token.kind === 'native') ? 'coins and tokens' : 'tokens';
   const insCount = rest.length > 0 ? PREVIEW_TEXT.groupCount(allIns.length, insNoun) : null;
-  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, notNamed(m) && m.token.kind !== 'native' ? PREVIEW_TEXT.addressIn(pointer((m.token as { id: string }).id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold, ctx.onJump) : null, insCount));
+  if (allIns.length > 0) groups.push(group('in', ins.map((m) => estimateRow(d, m, look, notNamed(m) && m.token.kind !== 'native' ? PREVIEW_TEXT.addressIn(pointer((m.token as { id: string }).id)) : null)), rest.length > 0 ? arrivingSummary(d, rest, ins.length > 0, allIns.length, fold, ctx.onJump) : null, insCount));
   return d.h(
     'section',
     { class: 'preview-card', attrs: { 'data-basis': 'estimate', 'data-complete': String(view.complete), 'aria-label': `${PREVIEW_TEXT.title} (${PREVIEW_TEXT.tag.toLowerCase()})` } },
@@ -582,14 +611,14 @@ const cardHead = (d: Dom, title: string): HTMLElement => d.h('div', { class: 'pr
  * Rows, each unlisted token's followed by its contract; a collection's collectibles (consecutive: the view orders them
  * by collection) followed once by their collection (phase 4).
  */
-const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
+const rowsWithTokens = (d: Dom, ms: readonly EstimatedMovement[], look: RowLook, at: HTMLElement, written: Set<string>): (HTMLElement | null)[] =>
   ms.flatMap((m, i) => {
     const t = m.token;
-    if (t.kind === 'unlisted') return [estimateRow(d, m), idRow(d, PREVIEW_TEXT.token, t.id, at, written)];
-    if (t.kind !== 'collectible') return [estimateRow(d, m)];
+    if (t.kind === 'unlisted') return [estimateRow(d, m, look), idRow(d, PREVIEW_TEXT.token, t.id, at, written)];
+    if (t.kind !== 'collectible') return [estimateRow(d, m, look)];
     const next = ms[i + 1]?.token;
     const last = !(next?.kind === 'collectible' && next.id.toLowerCase() === t.id.toLowerCase());
-    return [estimateRow(d, m), last ? idRow(d, PREVIEW_TEXT.collection, t.id, at, written, 'preview-collection') : null];
+    return [estimateRow(d, m, look), last ? idRow(d, PREVIEW_TEXT.collection, t.id, at, written, 'preview-collection') : null];
   });
 
 /**
@@ -617,24 +646,24 @@ export function splitInflows(rows: readonly EstimatedMovement[], sample: number 
  * The folded details' card: every inflow (the coin and listed tokens first, as in view), each unlisted one with its
  * contract. An estimate too, with its tag and first line.
  */
-function moreCard(d: Dom, ins: readonly EstimatedMovement[], fold: HTMLElement, written: Set<string>): HTMLElement {
+function moreCard(d: Dom, ins: readonly EstimatedMovement[], look: RowLook, fold: HTMLElement, written: Set<string>): HTMLElement {
   return d.h(
     'section',
     { class: 'preview-card preview-more', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreTitle} (${PREVIEW_TEXT.tag.toLowerCase()})`, tabindex: '-1' } },
     cardHead(d, PREVIEW_TEXT.moreTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, fold, written)),
+    d.h('div', { class: 'group in' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.in), ...rowsWithTokens(d, ins, look, fold, written)),
   );
 }
 
 /** The folded details' card for the permissions folded away (review L3 of PR 270), each with its contract and who may take it. */
-function moreAllowedCard(d: Dom, ps: readonly EstimatedPermission[], fold: HTMLElement, written: Set<string>): HTMLElement {
+function moreAllowedCard(d: Dom, ps: readonly EstimatedPermission[], look: RowLook, fold: HTMLElement, written: Set<string>): HTMLElement {
   return d.h(
     'section',
     { class: 'preview-card preview-more preview-more-allowed', attrs: { 'data-basis': 'estimate', 'aria-label': `${PREVIEW_TEXT.moreAllowedTitle} (${PREVIEW_TEXT.tag.toLowerCase()})`, tabindex: '-1' } },
     cardHead(d, PREVIEW_TEXT.moreAllowedTitle),
     d.h('p', { class: 'preview-intro muted' }, PREVIEW_TEXT.intro),
-    d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, ps, fold, written)),
+    d.h('div', { class: 'group allow' }, d.h('h4', { class: 'group-title' }, MOVE_TEXT.allow), ...allowRows(d, ps, look, fold, written)),
   );
 }
 
@@ -672,8 +701,10 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       // The card is built inside the slot's place (the last view's card and fold cleared first), so a token's contract
       // can be matched against the rows around it.
       el.dataset.state = changed ? 'changed' : 'result';
+      // Letters beside a red line: the window's own box, or one this view brings (the page clears the rest of the window).
+      const look: RowLook = { net: ctx.tokenNetwork ?? null, letters: showsLetters(el) || view.lines.some((l) => l.level === 'danger') };
       el.replaceChildren();
-      el.append(card(d, view, changed, ctx, el, fold));
+      el.append(card(d, view, changed, ctx, look, el, fold));
       // Every inflow again in the folded details, when some aren't in view or an unlisted one's contract is written
       // out nowhere else on the window.
       const { inView, rest } = splitInflows(view.rows);
@@ -682,10 +713,10 @@ export function previewSlot(d: Dom, ctx: PreviewSlotContext): PreviewSlot {
       // included: wholeElsewhere looks outside the fold only).
       const foldWritten = new Set<string>();
       const idOf = (m: EstimatedMovement) => (m.token.kind === 'native' ? '' : m.token.id);
-      if (rest.length > 0 || ins.some((m) => notNamed(m) && !wholeElsewhere(idOf(m), el, fold) && !wholeIn(el, idOf(m)))) fold.append(moreCard(d, ins, fold, foldWritten));
+      if (rest.length > 0 || ins.some((m) => notNamed(m) && !wholeElsewhere(idOf(m), el, fold) && !wholeIn(el, idOf(m)))) fold.append(moreCard(d, ins, look, fold, foldWritten));
       // The permissions folded away (review L3 of PR 270).
       const allowed = splitPermissions(view.permissions);
-      if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, fold, foldWritten));
+      if (allowed.folded.length > 0) fold.append(moreAllowedCard(d, allowed.folded, look, fold, foldWritten));
       // Phase 4 (D6 of D1076): every item number shortened anywhere above, whole once.
       const long = [...new Set([...view.rows.map((m) => (m.token.kind === 'collectible' ? m.token.item : '')), ...view.permissions.map((p) => (p.token.kind === 'collectible' ? p.token.item : ''))].filter(isLongItem))];
       if (long.length > 0) fold.append(rows(d, long.map((item) => row(d, MOVE_TEXT.item, fullId(d, item))), 'jp-kv id-rows preview-item-ids'));

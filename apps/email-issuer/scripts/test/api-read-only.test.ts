@@ -3,7 +3,7 @@
 //   - the generated config (every committed manifest with an issuer, and the tests') binds its own D1 only, and the
 //     API only at IssuerRpc;
 //   - the Worker's Env declares one D1 binding (DB) and no APP_DB;
-//   - every use of the API binding goes through apps.ts's three readers, which call only IssuerRpc's three methods.
+//   - every use of the API binding goes through apps.ts's four readers, which call only IssuerRpc's four methods.
 // The API side (IssuerRpc prepares SELECTs only) is apps/api/scripts/test/issuer-rpc-source.test.ts.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,10 +65,10 @@ describe('the issuer binds no API D1 (D434)', () => {
       .flatMap(({ f, text }) => text.split('\n').map((l, i) => ({ f, i, l })))
       .filter(({ l }) => /\benv\??\.API\b/u.test(l));
     expect(uses.length).toBeGreaterThan(0);
-    for (const u of uses) expect(u.l, `${u.f}:${u.i + 1}`).toMatch(/\b(appByKey|appById|scopeHasEmailApp)\(\S*env\.API\b/u);
+    for (const u of uses) expect(u.l, `${u.f}:${u.i + 1}`).toMatch(/\b(appByKey|appById|scopeHasEmailApp|isGoogleClient)\(\S*env\.API\b/u);
   });
 
-  it('apps.ts calls IssuerRpc’s three methods and nothing else on the binding', () => {
+  it('apps.ts calls IssuerRpc’s four methods and nothing else on the binding', () => {
     const text = code(readFileSync(join(SRC, 'apps.ts'), 'utf8'));
     const called = new Set([...text.matchAll(/\bapi\.([A-Za-z]+)\(/gu)].map((m) => m[1]));
     expect([...called].sort()).toEqual([...ISSUER_RPC_METHODS].sort());

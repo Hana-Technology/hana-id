@@ -28,6 +28,7 @@ import { GOLDEN_ENVS, GOLDEN_T0, consentMessage, goldenConsentWindows } from './
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS } from './reject-first-fixtures.ts';
 import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, resetDom } from './helpers.ts';
 import { onGoldenDevice } from './golden-device.ts';
+import { withoutLogos } from './without-logos.ts';
 import { plainAboveFold, retiredWording } from './plain-words.ts';
 
 const T0 = GOLDEN_T0;
@@ -171,7 +172,7 @@ describe('the switch off: byte for byte the window before piece 5 (golden HTML w
 
   for (const name of Object.keys(GOLDEN)) {
     it(name, () => {
-      expect(today()[name]).toBe(GOLDEN[name]);
+      expect(withoutLogos(today()[name] as string)).toBe(GOLDEN[name]);
     });
   }
 
@@ -190,7 +191,7 @@ describe('the switch off: byte for byte the window before piece 5 (golden HTML w
         const m = f.make();
         m.id = 'f'.repeat(32);
         win.message(m, ENV.vaultOrigin, vault);
-        expect((document.getElementById('app') as HTMLElement).innerHTML, f.name).toBe(golden[f.name]);
+        expect(withoutLogos((document.getElementById('app') as HTMLElement).innerHTML), f.name).toBe(golden[f.name]);
         page.stop();
       }
     } finally {

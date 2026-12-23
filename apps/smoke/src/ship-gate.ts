@@ -2,7 +2,8 @@
 // testnet median of create_session_and_derive saves less than 1.5 s over the split flow (create_session, then
 // derive_key), the combined method is removed before the audit. Both sides are API round trips, measured on this page:
 // - combined: the vault's `chain` stage (POST /v1/login, from a pk_test_ app's LoginResult.timings);
-// - split: the direct page's create_session + derive_key round trips of a session's first derive.
+// - split: the direct page's create_session + derive_key round trips of a session's first derive, as logged until the
+//   page moved to POST /v1/login: it adds no more of them.
 // Both sides must have run against the same API: the vault always calls the apiUrl it was built with (the env
 // manifest's), so only direct-page runs that called that URL count. A run against a VITE_HANA_API_URL override (a
 // local `wrangler dev`), or one logged before runs recorded their API, is left out and counted in the note.
@@ -66,7 +67,7 @@ export function shipGate(env: string, signer: string, apiUrl: string, vaultRuns:
   if (combined.runs < SHIP_GATE_RUNS || split.runs < SHIP_GATE_RUNS) {
     const need = [
       combined.runs < SHIP_GATE_RUNS ? `${SHIP_GATE_RUNS - combined.runs} more vault login(s)` : null,
-      split.runs < SHIP_GATE_RUNS ? `${SHIP_GATE_RUNS - split.runs} more direct-page session(s)` : null,
+      split.runs < SHIP_GATE_RUNS ? `${SHIP_GATE_RUNS - split.runs} more direct-page session(s) of the split flow, which the page no longer runs` : null,
     ].filter(Boolean);
     return { combined, split, savedMs: null, verdict: 'pending', note: `Needs ${need.join(' and ')} on ${env}${excludedNote}` };
   }

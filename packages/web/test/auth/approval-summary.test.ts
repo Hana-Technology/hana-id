@@ -244,7 +244,7 @@ describe('hostile values stay text', () => {
   it('an app name with markup is text in the headline and in every warning', () => {
     const name = '<img src=x onerror=alert(1)>';
     const el = render(evm({ to: TOKEN, value: '0x0', data: '0xdeadbeef' }), name);
-    expect(el.querySelector('img')).toBeNull();
+    expect(el.querySelector('img:not(.net-mark)')).toBeNull();
     expect(shownText(el.querySelector('h2.summary-headline'))).toBe('Use an unknown program');
     // The red line names no app (its ending is "If you’re not sure, reject it."); an amber one does, as text.
     expect(el.querySelector('p.cannot-explain')?.textContent).toContain('If you’re not sure, reject it.');

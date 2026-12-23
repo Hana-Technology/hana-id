@@ -1223,7 +1223,7 @@ describe('Neon compute on the free plan (D872)', () => {
     world.over = { NEON_PLAN: PLAN, OPS_EVERY_MINUTES: '15' };
   };
 
-  it('without NEON_PLAN: not measured, and the page opens the ledger as before (one connection)', async () => {
+  it('without NEON_PLAN: Neon’s hours are not measured, and the page reads the ledger itself, over one connection', async () => {
     const a = await read();
     expect(tile(a, 'neon-compute')).toMatchObject({ state: 'not_measured', detail: 'Not tracked here: this env’s Neon plan has no monthly allowance in its manifest (usage.neonPlan)' });
     expect(counts.hyperdrive).toBe(1);

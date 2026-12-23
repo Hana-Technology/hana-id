@@ -34,7 +34,7 @@ const NEW_OBJECTS = [
   'wallet_lookups_session',
 ];
 // Kinds a later migration adds (0041, the alerts piece): not in 0040's CHECK.
-const LATER_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised', 'usage_rollup_stale'];
+const LATER_KINDS: readonly string[] = ['fingerprint_record_unverified', 'fingerprint_write_volume', 'passkey_removal_burst', 'sessions_floor_raised', 'usage_rollup_stale', 'one_wallet'];
 const KINDS_AT_0040 = SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k));
 const OLD_KINDS = KINDS_AT_0040.filter((k) => !NEW_KINDS.includes(k));
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };

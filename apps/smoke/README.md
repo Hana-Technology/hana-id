@@ -10,11 +10,11 @@ checks every page links it and names the product Journear Passport. Their behavi
 | Page | Flow | Use it for |
 |---|---|---|
 | `/` (`index.html`, `src/vault-page.ts`) | The real partner client, `@hana-id/web`: vault iframe → Hana login popup → Google (openid only) → `POST /v1/login` (`create_session_and_derive`) → CKD decryption and derivation v1 **inside the vault** | Everything a partner gets: login, timings, persistence and unlock, logout, export, approval and the auto-approve demo |
-| `/direct.html` (`src/direct.ts`) | The in-page flow from before the vault: Google, `scope=openid` only (a popup through `direct-callback.html`) → `POST /v1/sessions` → `POST /v1/derive` → CKD decryption in the page | The split-flow baseline for the ship gate, and what the vault can't do: `key_index` ≠ 0, choosing the Google client, derive again, revoke, replays |
+| `/direct.html` (`src/direct.ts`) | The in-page flow from before the vault: Google, `scope=openid` only (a popup through `direct-callback.html`) → `POST /v1/login` → CKD decryption in the page. **Wallets that exist only** (D1231): it asks Google for no address, so the API refuses a new one; make it on `/` first | What the vault can't do: `key_index` ≠ 0, choosing the Google client, derive again, revoke, replays |
 
 The vault page sees only what a partner sees: status, addresses, expiry, persistence, events and, for `pk_test_`
 apps, the login's and the unlock's per-stage timings (names and durations only, [Timings](#timings)). The Google token, the session key, the CKD secret and the chain keys stay in the
-Hana pages. The direct page sends the Google token only to `POST /v1/sessions` (kept in memory for the replay button),
+Hana pages. The direct page sends the Google token only to `POST /v1/login` (kept in memory for the replay button),
 never one with a claim outside the API's allow-list, and zeroes the CKD secret and derived keys inside one function call; neither page displays, logs, stores or sends
 them anywhere else. Partners integrate through `@hana-id/web` like the vault page, never like the direct
 page: see [`docs/integration.md`](../../docs/integration.md).
@@ -226,6 +226,7 @@ unlock stages; the table shows them as they are.
 
 The *Ship gate* panel compares the median of the latest 10 vault logins' **chain** stage (`create_session_and_derive`
 round trip) with the median of the latest 10 direct-page sessions' create_session + derive_key round trips (counter 1).
+The verdict is in (D76, passed), and since D1231 the direct page logs no split sessions, so the panel compares older logs only.
 If the combined call saves less than 1.5 s, it is removed before the audit (session keys go to allowlist state 3;
 otherwise state 2). Both sides must have run against the same API: the vault always calls the manifest's `apiUrl`,
 so direct-page runs against a `VITE_HANA_API_URL` override (a local `wrangler dev`), and runs logged before runs
@@ -265,15 +266,15 @@ gets the popup; raw signing is always 4100 here: this page's apps are `pk_test_`
    `prompt=select_account`, the session nonce, a random `state`) and returns through `/direct-callback.html` (to the
    page by `postMessage`, or a same-origin `BroadcastChannel` when Google's pages severed the opener; nothing is
    stored). The page takes only the fragment with its own `state`, checks the token's `nonce` and `aud` and that every
-   claim is in the allow-list (otherwise it logs the claim and sends nothing), calls `POST /v1/sessions`, then immediately derives
-   (counter 1): fresh BLS12-381 key, session signature over
-   `"hana-id-session-v1:" ‖ counter u64 LE ‖ sha256("hana-id-ckd-v1:{pk1}:{pk2}")`, `POST /v1/derive`, decryption, pairing
+   claim is in the allow-list (otherwise it logs the claim and sends nothing), calls `POST /v1/login`, which opens the session and
+   derives (counter 1): fresh BLS12-381 key, session signature over
+   `"hana-id-session-v1:" ‖ counter u64 LE ‖ sha256("hana-id-ckd-v1:{pk1}:{pk2}")`, the session's path from NEAR (`get_session`), decryption, pairing
    check against the pinned `ckdNetworkKey`, derivation v1 addresses and `app_id`.
-4. Buttons: *Derive again* (counter + 1), *Revoke session* (signature over `"revoke"`), *Replay last create_session*,
+4. Buttons: *Derive again* (counter + 1), *Revoke session* (signature over `"revoke"`), *Replay the login*,
    *Replay last derive*, *New session* (then change key index, client or publishable key).
 
-Timings: **Google** is from rendering the button to the token, so it includes your clicks; **create_session** and
-**derive_key** are API round trips (relay + execution); **decrypt+verify** is local; **total** runs from *Start session*
+Timings: **Google** is from rendering the button to the token, so it includes your clicks; **login or
+derive_key** is the API's round trip (relay + execution; **create_session** only in runs logged before D1231); **decrypt+verify** is local; **total** runs from *Start session*
 (or *Derive again*) to the addresses. Gas is read afterwards from the RPC `tx` call (sender = the manifest's `relayer`)
 and sums the transaction and all its receipts, including the MPC's. Its results log compares runs by path: same path
 must give the same addresses and `app_id`, a different path must give different ones.
@@ -436,8 +437,7 @@ API keep refusing any ID token with a claim outside the allow-list (`token_has_p
 - [ ] **Safari/WebKit storage retention**: in Safari, log in, then reload after 10 min, 1 h and a day idle, and after
       quitting and reopening Safari: each reload gives an unlock run, or a logged-out load (no unlock run) if Safari
       dropped the vault's partitioned IndexedDB. Record which in `docs/context.md`.
-- [ ] **Ship gate**: 10 vault logins and 10 direct-page sessions, with no `VITE_HANA_API_URL` override: the panel's
-      verdict. Record it, the gas of a few
+- [ ] **Login cost**: record the gas of a few
       `create_session_and_derive` transactions (nearblocks) and the unlock total in `docs/context.md`.
 - [ ] **BLS precheck CPU time** (D64, before `BLS_PRECHECK` is turned on in any env): on a scratch deploy only, on the
       Workers Paid plan, set the var `BLS_PRECHECK = "1"`, do a few vault logins and read the `/v1/login` CPU time
@@ -447,7 +447,7 @@ API keep refusing any ID token with a claim outside the allow-list (`token_has_p
 ### Direct page
 
 - [ ] **openid-only sign-in**: DevTools → Network shows the popup's `accounts.google.com/o/oauth2/v2/auth` request with
-      `scope=openid` and `response_type=id_token` (no `gsi/client` script anywhere), and `POST /v1/sessions` succeeds.
+      `scope=openid` and `response_type=id_token` (no `gsi/client` script anywhere), and `POST /v1/login` succeeds for an account with a wallet.
       A token with any other claim would be logged as "… outside the allow-list (openid only): not sent".
 
 - [ ] **Real MPC**: a derive succeeds and the pairing check passes against the pinned `ckdNetworkKey` (a wrong pinned
@@ -465,7 +465,7 @@ API keep refusing any ID token with a claim outside the allow-list (`token_has_p
 - [ ] **Derive again**: counter 2 gives the same addresses; *Derive again* past `max_uses` fails with
       `409 session_exhausted` (refused by the API, no transaction).
 - [ ] **Revoke**: *Revoke session* succeeds; *Derive again* afterwards fails (`404 unknown_session`).
-- [ ] **Replay rejected**: *Replay last create_session* → `409 session_exists`; *Replay last derive* → `409
+- [ ] **Replay rejected**: *Replay the login* → `409 session_exists`; *Replay last derive* → `409
       counter_used` (refused by the API, no transaction), `409 session_exhausted` once `max_uses` is reached, or `404`
       after a revoke. "REPLAY ACCEPTED" in the event log is a failure.
 - [ ] **Latency and gas**: copy the results JSON for a few runs and note create_session / derive_key gas against the

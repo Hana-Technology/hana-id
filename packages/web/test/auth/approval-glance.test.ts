@@ -194,7 +194,9 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       const card = el.querySelector(':scope > section.moves');
       expect(card !== null).toBe(moves.length > 0);
       for (const m of moves) {
-        const g = [...el.querySelectorAll(`section.moves .group.${m.direction} > .move`)].find((x) => x.getAttribute('aria-label')?.startsWith(`${movementName(m)}, `));
+        // A wrapped coin's row says so ("Wrapped NEAR"); every other row has the summary's own unit.
+        const unit = m.token.kind === 'listed' && m.token.symbol === 'wNEAR' ? 'Wrapped NEAR' : m.unit;
+        const g = [...el.querySelectorAll(`section.moves .group.${m.direction} > .move`)].find((x) => x.getAttribute('aria-label')?.startsWith(`${movementName(m, unit)}, `));
         expect(g, movementName(m)).toBeDefined();
         expect(g?.getAttribute('role')).toBe('group');
         expect(inFold(g ?? null)).toBe(false);

@@ -842,7 +842,8 @@ button.addEventListener('click', async () => {
     passkeys, or the browser can't use passkeys), `wrong_account` (another passkey answered); `busy` while one of your
     signing requests waits; `login_cancelled` when the user cancels. After a failure the popup shows why, and the
     call settles when the person closes the popup (at most 5 minutes; at once if the user signs out). Meanwhile
-    another `linkAccount()` or `requestEmailSharing()` is not refused with `busy`. `api_unavailable` with `data.reason: 'link_unknown'`: the answer was
+    another `linkAccount()` or `requestEmailSharing()` is not refused with `busy`. On any other wallet the popup may
+    also stay open to say why it stopped: the call then settles the same way, mostly with `login_cancelled`. `api_unavailable` with `data.reason: 'link_unknown'`: the answer was
     lost and the chain doesn't show the link yet; read `hana.account()`.
 - <a id="support-id"></a>**Support ID** (SDK 0.2.0 or later). While a user is logged in,
   `hana.supportId` is their Support ID, `HANA-XXXX-XXXX` (`useHana().supportId` in React; `supportIdChanged` when it

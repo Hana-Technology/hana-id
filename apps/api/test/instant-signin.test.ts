@@ -664,6 +664,7 @@ describe('POST /v1/wallets/lookup', () => {
     s.near.paused = false;
     clearViewCaches();
     // Links open but the identity view unreadable: the path isn't the chain's, so no answer.
+    delete s.near.views.get_identity;
     const config = s.near.views.get_config!;
     s.near.views.get_config = (a) => ({ ...(config(a) as object), unrecorded_wallets: false });
     clearViewCaches();

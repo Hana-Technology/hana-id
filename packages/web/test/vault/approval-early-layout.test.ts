@@ -4,11 +4,12 @@
 //   next one that needs the user and comes without a new click, once, until 8 s after the wallet is ready;
 // - a new click ends that; an automatically approved request is never touched; a window closing itself is no Cancel.
 // Switched off, every message and outcome is as before (the last describe; approval-wait.test.ts runs without it).
-import { identityKey, parseWindowMessage } from '@hana-id/core';
+import { type ApprovalSubject, identityKey, parseWindowMessage, utf8 } from '@hana-id/core';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AFTER_CANCEL_MS, APPROVE_LABEL } from '../../src/vault/approvals.ts';
+import { AFTER_CANCEL_MS, APPROVE_LABEL, Approvals } from '../../src/vault/approvals.ts';
+import { Launcher } from '../../src/vault/launcher.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
-import { Browser, EMAIL_ENV, ENV, type EmailIssuer, FakeWindow, type Google, PARTNER, SCOPE, SUB, type Tab, answer, apiError, emailIssuer, enableEmail, google, partnerApproval, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
+import { Browser, EMAIL_ENV, ENV, type EmailIssuer, FakeLauncherView, FakeWindow, type Google, PARTNER, SCOPE, SUB, type Tab, TestTimers, answer, apiError, emailIssuer, enableEmail, google, partnerApproval, persisted, popupHello, readyTab, sleepReal, tokenClaims, waitLauncher } from './harness.ts';
 
 let g: Google;
 let issuer: EmailIssuer;
@@ -75,6 +76,13 @@ const closeByHand = async (t: Tab, w: FakeWindow) => {
   while (windowSeen(t).at(-1) !== false) await sleepReal(2);
 };
 const message = (t: Tab, text = 'after', flagged = false) => t.request('stellar_signMessage', { message: text }, flagged ? { popupOpened: true } : undefined);
+/** The vault has the request queued to be asked (or answered it, and the test then fails on its answer). */
+const asked = async (t: Tab, reply: Promise<unknown>) => {
+  let done = false;
+  void reply.then(() => (done = true));
+  const queue = (t.vault as unknown as { approvals: { pending: number } }).approvals;
+  while (!done && queue.pending === 0) await sleepReal(2);
+};
 const refused = { code: 4001, data: { reason: 'rejected' } };
 
 describe('who is asking, told to a waiting window', { retry: 0 }, () => {
@@ -206,7 +214,7 @@ describe('after Cancel, or closing the waiting window', { retry: 0 }, () => {
     expect((await sign).error).toBeUndefined();
   });
 
-  it('a request sent to the window while Cancel was on its way is refused by that Cancel, which is then spent', async () => {
+  it('a request sent to the window while Cancel was on its way is refused by that Cancel, and so is the next one that comes by itself; the one after is asked', async () => {
     const { t, ready } = await loading();
     const w = partnerApproval(t);
     await ready();
@@ -214,11 +222,23 @@ describe('after Cancel, or closing the waiting window', { retry: 0 }, () => {
     await w.next('hana:approve-request');
     await cancel(t, w);
     expect((await sign).error).toMatchObject(refused);
+    expect((await message(t, 'by itself')).error).toMatchObject(refused);
     expect(t.launcher.history).not.toContain(APPROVE_LABEL);
     const next = message(t, 'later');
     await waitLauncher(t, APPROVE_LABEL);
     await t.request('hana_logout');
     await next;
+  });
+
+  it('a flagged request is a new click by itself: asked with no window’s hello yet (the card’s button after the wait for one)', async () => {
+    const { t, ready } = await loading();
+    await cancel(t, partnerApproval(t));
+    await ready();
+    const sign = message(t, 'pressed again', true);
+    await asked(t, sign);
+    const w2 = partnerApproval(t);
+    answer(t, w2, await w2.next('hana:approve-request'), true);
+    expect((await sign).error).toBeUndefined();
   });
 
   it('two requests of one load: Cancel ends both', async () => {
@@ -233,6 +253,74 @@ describe('after Cancel, or closing the waiting window', { retry: 0 }, () => {
     expect((await one).error).toMatchObject(refused);
     expect((await two).error).toMatchObject(refused);
     expect(t.launcher.history).not.toContain(APPROVE_LABEL);
+  });
+
+  for (const [how, end] of [['Cancel', cancel], ['closed by hand', closeByHand]] as const) {
+    it(`${how} with two requests still in the vault’s own checks: both are refused when they come to be asked`, async () => {
+      const { t, ready } = await loading();
+      const w = partnerApproval(t);
+      await ready();
+      await persisted(t);
+      // The minute's check that this device is still signed in, held: the requests wait in it.
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      let reads = 0;
+      const hold = async () => {
+        reads += 1;
+        await gate;
+        return undefined;
+      };
+      t.browser.backend.overrides.set('/v1/vault/share-status', hold);
+      t.browser.backend.overrides.set('/v1/app', hold);
+      t.browser.timers.advance(61_000);
+      const one = message(t, 'one', true);
+      const two = message(t, 'two');
+      const { arrivals } = (t.vault as unknown as { approvals: { arrivals: Set<unknown> } }).approvals;
+      while (reads === 0 || arrivals.size < 2) await sleepReal(2);
+      await end(t, w);
+      open();
+      expect((await one).error).toMatchObject(refused);
+      expect((await two).error).toMatchObject(refused);
+      expect(t.launcher.history).not.toContain(APPROVE_LABEL);
+      while (arrivals.size > 0) await sleepReal(2);
+    });
+  }
+
+  it('the requests already here at the Cancel are all refused, and only the next new one after them, in any order', async () => {
+    const timers = new TestTimers();
+    const parent = new FakeWindow('partner');
+    const approvals = new Approvals({
+      authOrigin: ENV.authOrigin,
+      parentWindow: parent,
+      appName: 'Partner',
+      parentOrigin: PARTNER,
+      open: () => null,
+      launcher: new Launcher(new FakeLauncherView(), () => undefined, timers),
+      timers,
+      now: () => timers.now,
+      onStop: () => undefined,
+      signinWait: () => 'loading',
+      earlyLayout: true,
+    });
+    const subject = (text: string): ApprovalSubject => ({ kind: 'personal_sign', chain: 'evm', address: '0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD', context: {}, bytes: utf8(text) });
+    const ask = (text: string, a: ReturnType<Approvals['arrive']>) => approvals.requestApproval(subject(text), undefined, undefined, undefined, undefined, a);
+    const from = (w: FakeWindow, m: string) => approvals.handleMessage({ data: { v: 1, t: m }, origin: ENV.authOrigin, source: w, ports: [] });
+    const w = new FakeWindow(`${ENV.authOrigin}/approve`, 'p', '', parent);
+    from(w, 'hana:approve-hello');
+    approvals.signinChanged('done');
+    const here = [approvals.arrive(), approvals.arrive(), approvals.arrive()];
+    from(w, 'hana:approve-cancel');
+    from(w, 'hana:approve-bye');
+    expect(await ask('here 1', here[0]!)).toBe('rejected');
+    expect(await ask('here 2', here[1]!)).toBe('rejected');
+    expect(await ask('the next new one', approvals.arrive())).toBe('rejected');
+    // Still one of those the person cancelled, though its checks took longest.
+    expect(await ask('here 3', here[2]!)).toBe('rejected');
+    const after = ask('the one after', approvals.arrive());
+    expect(approvals.pending).toBe(1);
+    approvals.cancelAll();
+    expect(await after).toBe('cancelled');
+    timers.dispose();
   });
 
   it('after a refused flagged request, the next click’s window is not told to close', async () => {

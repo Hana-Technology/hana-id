@@ -176,6 +176,61 @@ test.describe('the layout while the wallet loads', () => {
   });
 });
 
+// Every browser: this is about which presses each one reports, on a button that is off too. The clock is the test's own
+// (it moves only when told to), so the time between two presses is 200 ms on any machine.
+test.describe('impatient presses on Approve', () => {
+  test.describe.configure({ retries: 0 });
+  for (const input of ['mouse', 'touch'] as const) {
+    test.describe(input, () => {
+      if (input === 'touch') test.use({ hasTouch: true });
+      test(`${input}: presses every 200 ms that run on from the picture of Approve never approve the request; after a pause it is approved as usual`, async ({ page, google }) => {
+        test.setTimeout(120_000);
+        const undelay = await loading(page, google as never, input === 'mouse' ? 'EI' : 'ET');
+        const win = await windowOf(page, 'sign', 'prepared', TX);
+        await expect(cancel(win)).toBeVisible();
+        await animationsDone(win);
+        const [x, y, w, h] = (await places(win))[1] as [number, number, number, number];
+        await page.clock.install({ time: Date.now() });
+        await page.clock.pauseAt(Date.now() + 1_000);
+        let n = 0;
+        const press = async () => {
+          await page.clock.runFor(200);
+          n += 1;
+          const at = [x + w / 2 + (n % 2), y + h / 2] as const;
+          if (input === 'touch') return win.touchscreen.tap(...at);
+          await win.mouse.move(...at);
+          await win.mouse.click(...at);
+        };
+        const button = win.getByRole('button', { name: 'Approve', exact: true });
+        await expect(async () => {
+          await press();
+          expect(await button.count()).toBe(1);
+        }).toPass({ timeout: 60_000, intervals: [50] });
+        await undelay();
+        expect((await places(win))[1]).toEqual([x, y, w, h]);
+        for (let i = 0; i < 25; i++) await press();
+        expect(win.isClosed()).toBe(false);
+        await expect(button).toBeDisabled();
+        await expect(win.locator('#guard-hint')).toHaveText('One moment…');
+        expect((await peek(page, 'sign'))?.state).toBe('pending');
+
+        // The pause. Then a move (or a first tap) turns it on, and a press approves.
+        await page.clock.runFor(1_000);
+        if (input === 'touch') await win.touchscreen.tap(20, 200);
+        else {
+          await win.mouse.move(100, 200);
+          await win.mouse.move(120, 210, { steps: 3 });
+        }
+        await expect(button).toBeEnabled();
+        if (input === 'touch') await win.touchscreen.tap(x + w / 2, y + h / 2);
+        else await win.mouse.click(x + w / 2, y + h / 2);
+        await page.clock.resume();
+        expect((await okValue<{ raw: string }>(page, 'sign')).raw).toMatch(/^0x02/u);
+      });
+    });
+  }
+});
+
 test.describe('pictures', () => {
   test.skip(({ browserName }) => !SHOTS || browserName !== 'chromium', 'HANA_SHOTS_DIR, Chromium only');
   for (const kind of ['message', 'transaction'] as const) {

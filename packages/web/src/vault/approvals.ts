@@ -41,7 +41,7 @@
 // The early layout (the build's `earlyLayout`; off: nothing of this runs): the waiting window is also told who is asking
 // (hana:approve-app), so it shows its normal layout with a Cancel. An app that called prepareApproval() can't hear that
 // its window was cancelled and goes on to ask. So once the window was cancelled, or closed before it was sent a
-// request, the next request that needs the user and comes without a new click is refused, once (`rejected`), until
+// request, every request the vault already has is refused when it comes to be asked (arrive), and the next request that needs the user and comes without a new click is refused, once (`rejected`), until
 // AFTER_CANCEL_MS after the wallet is ready. A new click (a window's hello, a flagged request) ends that at once; a
 // request approved automatically never gets here.
 // Reject, a popup closed while a request is on show, or a request older than 5 min ends it unapproved (4001), each
@@ -275,6 +275,14 @@ export interface PopupClaim {
   release(): void;
 }
 
+/** The early layout: a request in the vault, from its arrival until it ends, asked about or not (vault.ts). */
+export interface Arrival {
+  /** The waiting window was cancelled while the request was here: it is refused instead of asked. */
+  readonly cancelled: boolean;
+  /** The request ended. Idempotent. */
+  release(): void;
+}
+
 export interface ApprovalDeps {
   authOrigin: string;
   /** window.parent: a partner-opened popup's opener must be this window. */
@@ -349,6 +357,8 @@ export class Approvals {
   private fresh = false;
   /** Flagged requests in flight; `waiting` while their popup hasn't said hello and POPUP_WAIT_MS hasn't passed. */
   private readonly claims = new Set<{ waiting: boolean; timer: unknown; cancelled?: true }>();
+  /** The early layout: the requests in the vault now (arrive). Empty with it off. */
+  private readonly arrivals = new Set<{ cancelled: boolean }>();
   /** Until when a partner-opened popup arriving with nothing to show is closed at once (LATE_CLOSE_MS). */
   private lateCloseUntil = 0;
   private windowOpen = false;
@@ -381,7 +391,7 @@ export class Approvals {
   constructor(private readonly d: ApprovalDeps) {}
 
   /** Queues a sign request for approval. */
-  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean, ownAddresses?: OwnAddresses | WindowOwnAddresses | null): Promise<ApprovalOutcome> {
+  requestApproval(subject: ApprovalSubject, note?: AutoApproveNote, demoPrices?: MainnetDemoPriceBook, paused?: () => boolean, ownAddresses?: OwnAddresses | WindowOwnAddresses | null, arrival?: Arrival | null): Promise<ApprovalOutcome> {
     // A bare OwnAddresses is today's form only (its two keys), for every window.
     const own: WindowOwnAddresses | null = !ownAddresses ? null : 'needsTakes' in ownAddresses ? ownAddresses : { narrow: ownAddresses, wide: null, needsTakes: false };
     const narrow = own?.narrow ? { evm: own.narrow.evm, stellar: own.narrow.stellar } : null;
@@ -396,16 +406,16 @@ export class Approvals {
       ...(own?.wide ? { ownAddressesWide: copyOwn(own.wide) } : {}),
       ...(own?.wide && own.sodaxData !== undefined ? { needsTakes: 3 as const, sodaxData: own.sodaxData } : own?.needsTakes ? { needsTakes: 2 as const } : {}),
       ...(own?.needsTakes && own.wide && own.suiWholeCoin ? { suiWholeCoin: own.suiWholeCoin } : {}),
-    }));
+    }), arrival);
   }
 
   /**
    * Queues the consent screen for a policy, ending at `expiresAtMs`. D1064: for an Allow taken, the window waits for
    * the caller's `saved` (see ConsentOutcome).
    */
-  async requestConsent(policy: AutoApprovePolicyV1, policyId: string, expiresAtMs: number): Promise<ConsentOutcome> {
+  async requestConsent(policy: AutoApprovePolicyV1, policyId: string, expiresAtMs: number, arrival?: Arrival | null): Promise<ConsentOutcome> {
     const made: { item: ConsentItem | null } = { item: null };
-    const outcome = await this.enqueue((base) => (made.item = { ...base, type: 'consent', policy, policyId, expiresAtMs }));
+    const outcome = await this.enqueue((base) => (made.item = { ...base, type: 'consent', policy, policyId, expiresAtMs }), arrival);
     let told = false;
     return {
       outcome,
@@ -419,14 +429,30 @@ export class Approvals {
   }
 
   /**
+   * The early layout: a request arrived (before its `claim`, when it has one). Until its release, a Cancel of the waiting
+   * window marks it, however long the vault's own checks take before it would be asked. Null with the layout off.
+   */
+  arrive(): Arrival | null {
+    if (!this.d.earlyLayout) return null;
+    this.noticeClosed(); // What came after the window closed wasn't here when it did.
+    const a = { cancelled: false };
+    this.arrivals.add(a);
+    return {
+      get cancelled() {
+        return a.cancelled;
+      },
+      release: () => void this.arrivals.delete(a),
+    };
+  }
+
+  /**
    * A request flagged `popupOpened` arrived: the SDK opened an approval popup for it in the user's click. Until that
    * popup's hello (or POPUP_WAIT_MS) the launcher stays hidden. Release the claim when the request ends.
    */
   claim(): PopupClaim {
-    // A flagged request is a new click: what an earlier Cancel would have refused is asked again. A cancelled window whose
-    // closing wasn't seen yet is no longer this click's.
+    // A flagged request is a new click: what an earlier Cancel would have refused is asked again.
+    this.noticeClosed();
     this.cancelled = null;
-    if (this.unfilled && !this.popupUsable()) this.unfilled = false;
     const c: { waiting: boolean; timer: unknown; cancelled?: true } = { waiting: true, timer: null };
     c.timer = this.d.timers.setTimeout(() => {
       c.waiting = false;
@@ -504,18 +530,16 @@ export class Approvals {
   }
 
   /**
-   * The early layout: the waiting window was cancelled, or closed before it was sent a request. Requests already here
-   * for it (sent while the Cancel was on its way, or waiting for a read) end `rejected`; with none, the next one that
-   * comes by itself will (refusedByCancel).
+   * The early layout: the waiting window was cancelled, or closed before it was sent a request. Every request already here
+   * is refused: those asked about now (sent while the Cancel was on its way, or waiting for a read), those still in the
+   * vault's checks when they come to be asked (arrive). So is the next one that comes by itself (refusedByCancel).
    */
   private windowCancelled(): void {
     const items = [...(this.current ? [this.current] : []), ...this.queue];
     this.unfilled = false;
     for (const c of this.claims) c.cancelled = true;
-    if (items.length === 0) {
-      this.cancelled = { until: this.readyAt === null ? null : this.readyAt + AFTER_CANCEL_MS };
-      return;
-    }
+    for (const a of this.arrivals) a.cancelled = true;
+    this.cancelled = { until: this.readyAt === null ? null : this.readyAt + AFTER_CANCEL_MS };
     this.current = null;
     this.queue.length = 0;
     this.labelWait = null;
@@ -529,14 +553,15 @@ export class Approvals {
 
   /** The early layout: whether a request arriving now is the one refused after a Cancel (once). */
   private refusedByCancel(): boolean {
-    this.noticeClosed();
     const c = this.cancelled;
     this.cancelled = null;
     return c !== null && (c.until === null || this.d.now() < c.until);
   }
 
-  private enqueue(make: (base: BaseItem) => Item): Promise<ApprovalOutcome> {
-    if (this.refusedByCancel()) return Promise.resolve('rejected');
+  private enqueue(make: (base: BaseItem) => Item, arrival?: Arrival | null): Promise<ApprovalOutcome> {
+    this.noticeClosed();
+    // One that was here at the Cancel doesn't use up the refusal of the next new one.
+    if (arrival?.cancelled || this.refusedByCancel()) return Promise.resolve('rejected');
     if (this.pending >= MAX_PENDING_APPROVALS) {
       return Promise.reject(new VaultError(ErrorCode.unauthorized, 'Too many requests are waiting for approval', { reason: 'too_many_pending' }));
     }
@@ -693,6 +718,7 @@ export class Approvals {
       }
       return;
     }
+    this.noticeClosed();
     // A window that closed before the 0.5 s poll saw it: its request on show ends as the poll would have ended it.
     const shown = this.popup && !this.popupUsable() ? this.current : null;
     if (shown) {

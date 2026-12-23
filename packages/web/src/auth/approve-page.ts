@@ -658,6 +658,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       return true;
     }
   };
+  let inFront = focusedAtStart !== null;
   const guard = new ApproveGuard(now, focusedAtStart, (armed) => {
     if (primary) primary.disabled = !armed || held();
     quietly(() => hint.armed(armed && !held()));
@@ -714,13 +715,28 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const input = guardInputOf(type, e);
     guard.gesture(input);
     quietly(() => hint.input(input, e));
+    if (type !== 'pointermove') holdOff();
   };
+  /**
+   * A window that waited (early-layout.ts) showed a picture of Approve in the place of the real one, so people may still
+   * be pressing it when their request arrives. There a press that finds the guard not armed (any pointer or key, held
+   * keys too, anywhere in the window) starts its second again, as the window gaining focus does: Approve turns on only
+   * after a full second with no press. The input that ends that pause may arm it, as ever. Only while the window has
+   * focus: without it the guard is off, and its return starts the second anyway.
+   */
+  function holdOff(): void {
+    if (!waited || !inFront || guard.armed()) return;
+    guard.focused();
+    quietly(() => hint.focused());
+  }
   // The guard first, always; then the hint, which can't throw past `quietly`.
   const onFocus = () => {
+    inFront = true;
     guard.focused();
     quietly(() => hint.focused());
   };
   const onBlur = () => {
+    inFront = false;
     guard.blurred();
     quietly(() => hint.blurred());
   };
@@ -861,7 +877,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /**
    * Shows a request's or consent's screen. In a window that waited, its buttons stay at the bottom; on the one that
    * fills the waiting layout in, a focus on Cancel moves to the button in its place, and Approve keeps its spinner for
-   * the guard's first second (the guard itself is unchanged: it starts now).
+   * the guard's first second (the guard starts now, and again at each press before it arms: `holdOff`).
    */
   function showScreen(screen: HTMLElement): void {
     if (!waited) {

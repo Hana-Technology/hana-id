@@ -5830,13 +5830,17 @@ they were, drawn for the live session's own account.
   button.
 - **When the request arrives** it is drawn as always, by the same code. In a window that waited (`.waited`) the button
   row sits at the bottom, before and after, so Reject is where Cancel was; a request taller than the window (in a
-  wide one, than the 720 px card) pushes the row down. The guard starts at that draw, as before; Approve keeps the spinner for the guard's first second.
+  wide one, than the 720 px card) pushes the row down. The guard starts at that draw, as before; Approve
+  keeps the spinner for the guard's first second. People may still be pressing the picture then, so in a window that
+  waited every press (mouse, touch, pen or key, held keys too, anywhere in it) before Approve is on starts the guard's
+  second again (`approve-page.ts` `holdOff`): Approve turns on only after a full second with no press. The guard itself
+  (`approve-guard.ts`) and every window that didn't wait are unchanged.
   A press that began before the content came, or in the 500 ms after (`NEW_CONTENT_MS`), does nothing on anything new
   except Reject. A focus on Cancel moves to Reject. Screen readers hear one status: the wait's words, then the request's
   title.
 - **After Cancel.** The window posts `hana:approve-cancel`, then its bye. That, or the window seen closed before it was
-  sent a request, ends the requests already in the vault for it (`rejected`); with none there, the vault refuses the
-  next request that needs the user and comes without a new click, once (4001, `rejected`), until 8 s after the wallet is
+  sent a request, refuses (4001, `rejected`) every request the vault already had, those still in its own checks included
+  (`arrive`), and the next new one that needs the user and comes without a new click, once, until 8 s after the wallet is
   ready (`AFTER_CANCEL_MS`, `approvals.ts` `refusedByCancel`). It is needed because an app that called
   `prepareApproval()` is not told its window closed. A new click (a request the SDK opened a window for, or a new
   window's hello), a failed sign-in and a sign-out end it. A request approved automatically never reaches it. A window

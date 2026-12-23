@@ -54,8 +54,8 @@ const picture = () => $('.actions.decide > span.jp-btn-primary');
 const spoken = () => document.getElementById(ANNOUNCE_ID)?.textContent ?? '';
 const press = (b: Element | null, pointerType = 'mouse') => win.dispatch('pointerdown', { pointerType, target: b });
 const release = (b: Element | null) => b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
-const click = (b: Element | null) => {
-  press(b);
+const click = (b: Element | null, pointerType = 'mouse') => {
+  press(b, pointerType);
   return release(b);
 };
 const move = () => win.dispatch('pointermove', { pointerType: 'mouse', movementX: 3, movementY: 1 });
@@ -217,7 +217,7 @@ describe('the request fills it in', () => {
       vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
       move();
       expect(approve()?.disabled).toBe(true);
-      click(approve());
+      release(approve());
       expect(results()).toEqual([]);
       expect(approve()?.querySelector('.spin')).not.toBeNull();
       vi.advanceTimersByTime(1);
@@ -228,6 +228,40 @@ describe('the request fills it in', () => {
       click(approve());
       expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: digest(r) }]);
     });
+
+    for (const type of ['mouse', 'touch', 'pen'] as const) {
+      it(`a ${kind}: impatient ${type} presses that run on from the picture of Approve never approve it; after a pause it is approved as usual`, () => {
+        send(app());
+        wait('loading');
+        const impatient = (n: number) => {
+          for (let i = 0; i < n; i++) {
+            vi.advanceTimersByTime(200);
+            if (type === 'mouse') move();
+            click(approve() ?? picture(), type);
+          }
+        };
+        impatient(5);
+        wait('done');
+        const r = kinds[kind]();
+        send(r);
+        impatient(50);
+        expect(approve()?.disabled).toBe(true);
+        expect(results()).toEqual([]);
+        expect($('#guard-hint')?.textContent).toBe(GUARD_HINT_TEXT.wait);
+        // The pause: one full second from the last press, not less.
+        vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
+        move();
+        expect(approve()?.disabled).toBe(true);
+        vi.advanceTimersByTime(1);
+        move();
+        expect(approve()?.disabled).toBe(false);
+        // Once on, presses no longer turn it off.
+        press($('header.app'), type);
+        expect(approve()?.disabled).toBe(false);
+        click(approve(), type);
+        expect(results()).toEqual([{ v: 1, t: 'hana:approve-result', id: r.id, approved: true, digest: digest(r) }]);
+      });
+    }
 
     it(`a ${kind}: apart from the button row's place, the screen is the one a window that never waited shows`, () => {
       const r = kinds[kind]();
@@ -331,6 +365,51 @@ describe('the request fills it in', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('a person who reads first approves by touch with two taps: the first turns it on, the second approves', () => {
+    send(app());
+    wait('loading');
+    const r = message();
+    send(r);
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    click($('.own-account'), 'touch');
+    expect(approve()?.disabled).toBe(false);
+    expect(results()).toEqual([]);
+    click(approve(), 'touch');
+    expect(results()).toMatchObject([{ id: r.id, approved: true }]);
+  });
+
+  it('keys pressed on and on, or held down, never turn it on; nor on the request after it', () => {
+    send(app());
+    wait('loading');
+    send(message());
+    for (const request of [1, 2]) {
+      for (let i = 0; i < 30; i++) {
+        vi.advanceTimersByTime(200);
+        win.dispatch('keydown', { key: i % 2 ? 'Tab' : 'Enter' });
+      }
+      expect(approve()?.disabled, `request ${request}, pressed`).toBe(true);
+      for (let i = 0; i < 60; i++) {
+        vi.advanceTimersByTime(50);
+        win.dispatch('keydown', { key: 'Tab', repeat: true });
+      }
+      win.dispatch('keydown', { key: 'Tab' });
+      expect(approve()?.disabled, `request ${request}, held`).toBe(true);
+      if (request === 1) send(transaction());
+    }
+    expect(results().some((m) => m.approved === true)).toBe(false);
+  });
+
+  it('a press while the window isn’t in front turns nothing on', () => {
+    send(app());
+    wait('loading');
+    send(message());
+    win.dispatch('blur');
+    press(approve(), 'touch');
+    vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+    press(approve(), 'touch');
+    expect(page.guard.armed()).toBe(false);
+  });
+
   it('the keyboard rule is unchanged: Tab after the second, then a moment on Approve, then Enter', () => {
     send(app());
     wait('loading');
@@ -375,6 +454,23 @@ describe('switched off: the window byte for byte as before', () => {
     send(r);
     expect($('#app')!.innerHTML).toBe(after);
   });
+
+  for (const env of ['off', 'on, a window that didn’t wait'] as const) {
+    it(`today’s guard exactly (${env}): presses don’t start its second again`, () => {
+      page.stop();
+      start(env === 'off' ? OFF : ON);
+      if (env === 'off') wait('loading');
+      const r = message();
+      send(r);
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(200);
+        press(approve(), 'touch');
+      }
+      expect(approve()?.disabled).toBe(false);
+      click(approve(), 'touch');
+      expect(results()).toMatchObject([{ id: r.id, approved: true }]);
+    });
+  }
 
   it('a press in the first half second still opens the details', () => {
     page.stop();

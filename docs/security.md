@@ -7656,13 +7656,15 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
     header gets, taken only from the authenticated vault and never over a request), and the rest is grey. No address, not
     even an unconfirmed one.
   - Its Approve is a picture with nothing behind it. The real one appears with the request and its guard starts then:
-    time, moves and presses on the layout never arm it.
+    time, moves and presses on the layout never arm it. Presses that run on into the request don't either: in a window
+    that waited each press before Approve is on starts its second again, so it needs a full second with no press
+    (`apps/e2e/tests/approval-early-layout.spec.ts` "impatient presses", three browsers, mouse and touch).
   - The primed click: Reject takes Cancel's place and means the same; a press that began before the content came, or
     within 500 ms after, does nothing on anything else that is new.
   - What is decoded, shown, hashed and signed is unchanged: the request goes through the same message, drawing code and
     digest check.
   - `hana:approve-cancel` can only refuse: the vault takes it from the window in use, from the auth origin, and ends or
-    refuses requests with it. The refusal after it is one request, and ends 8 s after the wallet is ready.
+    refuses requests with it. It refuses what the vault already had and one request after it, which ends 8 s after the wallet is ready.
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account

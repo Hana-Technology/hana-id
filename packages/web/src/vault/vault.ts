@@ -145,7 +145,7 @@ import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSh
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
 import { type ActivitySession, ActivityReporter } from './activity.ts';
-import { Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses, demoOwnAddresses } from './approvals.ts';
+import { type Arrival, Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses, demoOwnAddresses } from './approvals.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -1118,6 +1118,8 @@ export class Vault {
   /** When a register last failed (server-corrected), so a covered request doesn't re-offer the consent screen at once. */
   private consentRegisterFailedAt = Number.NEGATIVE_INFINITY;
   private readonly seenIds = new Set<string>();
+  /** The early layout: each request in progress as the approvals know it (approvals.ts arrive). */
+  private readonly arrivals = new WeakMap<PortRequest, Arrival>();
   /** Google's keys as last fetched; `early` when the fetch was started before a token needed it (D979). */
   private jwksCache: { keys: Jwk[]; at: number; early: boolean } | null = null;
   /** D979: the fetch a login started as it headed to Google, while it runs (never rejects). */
@@ -2416,6 +2418,9 @@ export class Vault {
     if (!this.claimId(request.id)) return;
     // Any request from the page is activity for the background read's pace (D694); it extends nothing.
     this.noteStatusActivity();
+    // The early layout: from here on a Cancel in the waiting window refuses this request too, if it comes to be asked.
+    const arrival = this.approvals?.arrive() ?? null;
+    if (arrival) this.arrivals.set(request, arrival);
     // The SDK opened an approval popup for this request in the user's click (D99): hold the launcher for its hello, and
     // close it if the request ends without an approval screen (auto-approved under the policy, or refused).
     const claim = request.popupOpened === true ? (this.approvals?.claim() ?? null) : null;
@@ -2430,6 +2435,7 @@ export class Vault {
       this.replyError(request.id, e);
     } finally {
       claim?.release();
+      arrival?.release();
     }
   }
 
@@ -2505,7 +2511,7 @@ export class Vault {
         return a ? [a.evm] : [];
       }
       case 'hana_requestAutoApprove':
-        return this.requestAutoApprove();
+        return this.requestAutoApprove(r);
       case 'hana_autoApproveStatus':
         return this.autoApproveStatusResult();
       case 'hana_revokeAutoApprove':
@@ -5227,7 +5233,7 @@ export class Vault {
           if (would.ok) {
             let granted: boolean;
             try {
-              granted = await this.askConsent(s, policy);
+              granted = await this.askConsent(s, policy, request);
             } catch (e) {
               if (!isConsentNotRecorded(e)) throw e;
               // Fail closed (D98): no consent. The request itself still goes to the approval popup.
@@ -5280,7 +5286,7 @@ export class Vault {
     if (suiSodax?.wholeCoin && ownAddresses.wide === null) throw new VaultError(ErrorCode.unauthorized, SUI_TRANSACTION_REFUSALS.sui_reload, { reason: 'sui_reload', chain: 'sui' });
     // M5g: a whole coin's amount (only as both providers gave it, and only for a Sodax deposit the network check passed)
     // goes to the window beside the wide form (windowOwnAddresses), so it can show it and its value against the cap.
-    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses);
+    const outcome = await this.approvals!.requestApproval(subject, note, mainnetDemo?.prices, paused, ownAddresses, this.arrivals.get(request));
     // D1144 with D1156: every outcome that ends in a 4001 (rejected, window closed, timed out, unmatched) counts `rejected`.
     if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(subject, 'rejected');
     if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
@@ -5575,7 +5581,7 @@ export class Vault {
       await this.shareConfirmed(s);
       if (this.live() !== s) throw sessionEnded(s);
       // Never auto-approved (D839): no policy is read, every action shows its window.
-      const outcome = await this.approvals!.requestApproval(approval);
+      const outcome = await this.approvals!.requestApproval(approval, undefined, undefined, undefined, undefined, this.arrivals.get(r));
       // D1144 with D1156: every outcome that ends in a 4001 counts `rejected`.
       if (outcome !== 'approved' && outcome !== 'cancelled' && outcome !== 'reload') this.countActivity(approval, 'rejected');
       if (outcome === 'cancelled' || this.live() !== s) throw sessionEnded(s);
@@ -6008,10 +6014,10 @@ export class Vault {
    * The consent screen; on Allow, records the consent with the API and only then stores it. Fails closed. D1064: the
    * window is told "Allowed" only after both, and "Not allowed" when either failed (or the register timed out).
    */
-  private async askConsent(s: Session, policy: PolicyInForce): Promise<boolean> {
+  private async askConsent(s: Session, policy: PolicyInForce, request: PortRequest): Promise<boolean> {
     // The end the Allow is for, bounded by the session and by the share's absolute end (the API's rule).
     const expiresAtMs = Math.min(consentEnd(policy, this.clock.now(), s.expiresAtMs), s.share?.absExpiresAtMs ?? Number.POSITIVE_INFINITY);
-    const answer = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs);
+    const answer = await this.approvals!.requestConsent(policy.policy, policy.policyId, expiresAtMs, this.arrivals.get(request));
     let saved = false;
     try {
       saved = await this.saveConsent(s, policy, answer.outcome, expiresAtMs);
@@ -6070,7 +6076,7 @@ export class Vault {
     return true;
   }
 
-  private async requestAutoApprove(): Promise<PortResultMap['hana_requestAutoApprove']> {
+  private async requestAutoApprove(request: PortRequest): Promise<PortResultMap['hana_requestAutoApprove']> {
     const s = this.live();
     if (!s) throw notLoggedIn();
     // The consent first, so the policy read below also asks about it (this tab may hold none in memory after a reload).
@@ -6087,7 +6093,7 @@ export class Vault {
     if (active) return { granted: true, policyId: policy.policyId, expiresAtMs: active.expiresAtMs };
     // Only a consent screen actually shown counts as activity (D112).
     this.noteActivity();
-    const granted = await this.askConsent(s, policy);
+    const granted = await this.askConsent(s, policy, request);
     if (!granted) return { granted: false };
     const now = await this.withConsent(s, async (c) => ({ value: c }));
     return now ? { granted: true, policyId: policy.policyId, expiresAtMs: now.expiresAtMs } : { granted: false };

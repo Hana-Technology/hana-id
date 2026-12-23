@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalSubject } from '@hana-id/core';
-import { MAINNET_DEMO_BANNER, startApprovePage } from '../../src/auth/approve-page.ts';
+import { MAINNET_DEMO_WHY, startApprovePage } from '../../src/auth/approve-page.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, pageText, remoteWindow, resetDom } from './helpers.ts';
 import { EVM_USER, FIXTURE_FEE_RECEIVER, NOW, WALLETS, baseDepositTo, baseSwapWith, bridgeFixture, evmSubject, feeEntry, subjectOf, swapFixture } from '../../../core/test/sodax-subjects.ts';
@@ -318,49 +318,26 @@ describe('piece D: the partner fee’s "Fee" row (D1089)', () => {
   });
 });
 
-describe('the mainnet demo’s banner (D1078: its two lines move into the card)', () => {
+describe('under the mainnet demo: its own short view, whatever the reviewed list says', () => {
   const demo = { testApp: true, mainnetDemo: true };
 
-  it('keeps its warning and drops "Swaps on Sodax. Receiver on …" and "Minimum you receive: …" when the card shows them', () => {
-    shown(ON, BASE_SWAP, demo, SIGNED);
-    expect(pageText()).toContain(MAINNET_DEMO_BANNER);
-    expect(document.querySelector('.demo-swap')).toBeNull();
-    expect(document.querySelector('.demo-swap-minimum')).toBeNull();
-    expect(title()).toBe('Swap on Sodax');
-  });
-
-  it('keeps them when there is no card: the switch off, or the entries unsigned', () => {
-    shown(ENV, BASE_SWAP, demo, SIGNED);
-    expect(document.querySelector('.demo-swap')).not.toBeNull();
-    expect(document.querySelector('.demo-swap-minimum')).not.toBeNull();
-    shown(ON, BASE_SWAP, demo);
-    expect(document.querySelector('.demo-swap')).not.toBeNull();
-  });
-
-  it('reads the clock once for the card and the view: the lines go only with the card, whenever the deadline comes', () => {
-    // A clock a second later at every read, started at each second before the swap's deadline (the fixtures' NOW + 10
-    // minutes): if the card check and the view read it apart, the deadline could come between them.
-    const deadlineMs = NOW + 600_000;
-    const seen = new Set<boolean>();
-    for (let before = 1; before <= 40; before++) {
-      let t = deadlineMs - before * 1000;
-      clock = () => (t += 1000) - 1000;
-      shown(ON, BASE_SWAP, demo, SIGNED);
-      const card = title() === 'Swap on Sodax';
-      seen.add(card);
-      expect(document.querySelector('.demo-swap') === null, `${before} s before`).toBe(card);
+  it('the same view with the entries signed, unsigned or the switch off, and no Program row', () => {
+    for (const s of [BASE_SWAP, BASE_BRIDGE]) {
+      const seen = [shown(ON, s, demo, SIGNED), shown(ON, s, demo), shown(ENV, s, demo, SIGNED)];
+      expect(title()).toBe(s === BASE_SWAP ? 'Swap on Sodax' : 'Move USDC to Stellar');
+      expect(new Set(seen).size).toBe(1);
+      expect(document.querySelector('.program-named')).toBeNull();
+      expect(document.querySelector('.moves')?.textContent).toContain('You get');
+      expect(document.querySelector('details p.test-app-details')?.textContent).toBe(MAINNET_DEMO_WHY);
     }
-    expect([...seen].sort()).toEqual([false, true]);
   });
 
-  it('drops the bridge’s line the same way', () => {
-    shown(ON, BASE_BRIDGE, demo, SIGNED);
-    expect(document.querySelector('.demo-bridge')).toBeNull();
-    shown(ENV, BASE_BRIDGE, demo, SIGNED);
-    expect(document.querySelector('.demo-bridge')).not.toBeNull();
+  it('a live app keeps the reviewed card, with its Program row', () => {
+    shown(ON, BASE_SWAP, {}, SIGNED);
+    expect(title()).toBe('Swap on Sodax');
+    expect(document.querySelector('.program-named')).not.toBeNull();
   });
 });
-
 
 describe('the shipped list and the e2e fixture', () => {
   // happy-dom's import.meta.url isn't a file URL: the package's folder is vitest's working directory.

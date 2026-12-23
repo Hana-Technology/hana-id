@@ -776,6 +776,7 @@ async fn the_v5_to_v7_upgrade_keeps_every_byte_session_and_path_and_then_passkey
     take_v7_view_fields(&mut after);
     assert_ne!(before["governance"]["pending_upgrade"], Value::Null);
     before["governance"]["pending_upgrade"] = Value::Null;
+    let before = views_rolled_to_hour_of(before, &after);
     for (key, value) in before.as_object().context("views")? {
         assert_eq!(&after[key], value, "the view {key}");
     }
@@ -1313,6 +1314,7 @@ async fn the_v5_to_v6_to_v7_upgrades_keep_every_byte_session_and_path_and_then_a
     after["governance"]["state_version"] = json!(6);
     take_v7_view_fields(&mut after);
     before["governance"]["pending_upgrade"] = Value::Null;
+    let before = views_rolled_to_hour_of(before, &after);
     assert_eq!(after, before);
     let mut passkey_after = passkey_views(&w.signer).await?;
     take_v7_view_fields(&mut passkey_after);

@@ -47,7 +47,7 @@ import {
   suspensionWrite,
   writeCommand,
 } from './admin-sql.ts';
-import { APP_USER_IDS_COLUMN_SQL, ONE_WALLET_TABLE_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint } from './admin-settings.ts';
+import { APP_USER_IDS_COLUMN_SQL, ONE_WALLET_TABLE_SQL, PASSKEY_LOGIN_METHOD_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint, loginMethodsOf, signInWords } from './admin-settings.ts';
 import { parseLoginMethodsArg, signInOfScopeSql } from './admin-sign-in.ts';
 import { type Args, CliError } from './cli.ts';
 import { newAppId } from './pk.ts';
@@ -358,21 +358,33 @@ interface ListRow {
   plan: string;
   deleted_at: number | null;
   environment: string;
+  /** null: the database is from before migration 0048. */
+  login_methods: string | null;
   origins: string | null;
   keys: string | null;
   pending: string | null;
 }
 
-/** app:list: every app with its scope, org, suspension, keys, origins in force and pending changes. */
-export function appList(where: string, deps: AppCmdDeps): void {
+/**
+ * app:list [--email-only]: every app, or only those whose one way to sign in is email, with its scope, org, suspension,
+ * keys, origins in force, ways to sign in and pending changes.
+ */
+export function appList(args: Args, where: string, deps: AppCmdDeps): void {
   const now = deps.now();
-  const rows = deps.d1(listAppsSql(now)) as unknown as ListRow[];
-  if (!rows.length) return void deps.log(`No apps in ${where}.`);
+  const known = Number(deps.d1(PASSKEY_LOGIN_METHOD_SQL)[0]?.n ?? 0) > 0;
+  const all = deps.d1(listAppsSql(now, known)) as unknown as ListRow[];
+  if (!all.length) return void deps.log(`No apps in ${where}.`);
+  const emailOnly = args.flag('email-only');
+  // Not an empty list, which would read as "there are none".
+  if (emailOnly && !known) return void deps.log(`Can't tell which apps are email only in ${where}: sign-in methods ${signInWords(null)}.`);
+  const rows = emailOnly ? all.filter((r) => loginMethodsOf(r.login_methods).join(',') === 'email') : all;
+  if (!rows.length) return void deps.log(`No email-only apps in ${where}.`);
   for (const r of rows) {
     const state = r.deleted_at !== null ? 'deleted' : r.suspended_by !== 0 || r.status !== 'active' ? `suspended(${suspensionBits(r.suspended_by)})` : 'active';
     deps.log(`${r.id}  ${state.padEnd(9)} org=${r.org_id} ${r.environment} scope=${r.scope_id} plan=${r.plan}  "${printable(r.name)}"`);
     deps.log(`    keys: ${printable(r.keys ?? '(none)')}`);
     deps.log(`    origins: ${printable(r.origins ?? '(none)')}`);
+    deps.log(`    sign-in methods: ${signInWords(r.login_methods)}`);
     const pending = JSON.parse(r.pending ?? '[]') as { id: string; kind: string; origin: string | null; policyId: string | null; activeFrom: number | null; waiver: string | null }[];
     for (const p of pending) {
       const what = p.kind === 'origin_add' ? printable(p.origin ?? '') : p.kind === 'policy_set' ? `policy ${p.policyId}` : 'raw signing approval';

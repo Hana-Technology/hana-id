@@ -224,9 +224,10 @@ export function openChangesSql(appId: string): string {
   return `SELECT ${CHANGE_COLUMNS} FROM guarded_changes WHERE ${sql`app_id = ${appId}`} AND status IN ('pending', 'active') ORDER BY proposed_at, id`;
 }
 
-export function listAppsSql(now: number): string {
+/** `loginMethods` false: a database without the column's newer values, or without the column, whose value is not read. */
+export function listAppsSql(now: number, loginMethods: boolean): string {
   return (
-    `SELECT a.id, a.name, a.scope_id, a.org_id, a.status, a.suspended_by, a.plan, a.created_at, a.deleted_at, s.environment,
+    `SELECT a.id, a.name, a.scope_id, a.org_id, a.status, a.suspended_by, a.plan, a.created_at, a.deleted_at, s.environment, ${loginMethods ? 'a.login_methods' : 'NULL'} AS login_methods,
        (SELECT group_concat(origin, ' ') FROM (SELECT origin FROM app_origins WHERE app_id = a.id AND active_from IS NOT NULL AND ${sql`active_from <= ${now}`} ORDER BY origin)) AS origins,
        (SELECT group_concat(k, ' ') FROM (SELECT key || CASE WHEN revoked_at IS NULL THEN '' WHEN ${sql`revoked_at > ${now}`} THEN ' (revoked from ' || revoked_at || ')' ELSE ' (revoked)' END AS k
                                             FROM app_keys WHERE app_id = a.id ORDER BY created_at, id)) AS keys,

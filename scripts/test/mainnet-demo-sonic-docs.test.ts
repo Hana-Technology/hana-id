@@ -22,7 +22,8 @@ describe('the mainnet demo runbook names Sonic’s watched contracts', () => {
     const ops = readFileSync(new URL('../../docs/operations.md', import.meta.url), 'utf8');
     const start = ops.indexOf('Before each demo session on Sonic:');
     expect(start).toBeGreaterThan(-1);
-    const steps = ops.slice(start, ops.indexOf('\n\n', start));
+    // Its lines' breaks as spaces: a sentence is checked, not where it wraps.
+    const steps = ops.slice(start, ops.indexOf('\n\n', start)).replace(/\s+/gu, ' ');
     expect(steps).toContain('`eth_getCode`');
     expect(steps).toContain('must answer `0x`');
     // And no leftover allowance to the user's router wallet (the bridge from Sonic's approval), from both providers.

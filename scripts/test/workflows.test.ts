@@ -33,8 +33,8 @@ function onlyRead(p: unknown): boolean {
 }
 
 describe('every workflow', () => {
-  it('finds the three workflows', () => {
-    expect(files).toEqual(['ci.yml', 'identity-probe.yml', 'publish-sdk.yml']);
+  it('finds the four workflows', () => {
+    expect(files).toEqual(['ci.yml', 'identity-probe.yml', 'publish-sdk.yml', 'service-check.yml']);
   });
 
   for (const f of files) {
@@ -109,6 +109,22 @@ describe('every workflow', () => {
       });
     });
   }
+});
+
+describe('service-check.yml', () => {
+  const w = load('service-check.yml');
+
+  it('runs hourly and by hand only, never for a pull request (it reads a secret)', () => {
+    expect(triggers(w.on).sort()).toEqual(['schedule', 'workflow_dispatch']);
+    expect((w.on as { schedule: { cron: string }[] }).schedule).toEqual([{ cron: '43 * * * *' }]);
+  });
+
+  it('gives its one secret to the check step alone, and leaves no credentials in the checkout', () => {
+    expect([...code('service-check.yml').matchAll(/secrets\.(\w+)/gu)].map((m) => m[1])).toEqual(['SERVICE_CHECK_TARGETS']);
+    const holders = steps(w).filter(({ s }) => JSON.stringify(s).includes('secrets.'));
+    expect(holders.map(({ s }) => s.run)).toEqual(['pnpm --filter @hana-id/scripts run service-check sandbox-dev']);
+    for (const { s } of steps(w)) if (s.uses?.startsWith('actions/checkout@')) expect(s.with?.['persist-credentials']).toBe(false);
+  });
 });
 
 describe('ci.yml', () => {

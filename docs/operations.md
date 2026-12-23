@@ -278,7 +278,50 @@ Register on each client:
 Changes in Google Cloud can take a few minutes to apply. Changing `authOrigin` later breaks every own-client
 partner's redirect registration (not addresses).
 
-### What sandbox-dev runs (2026-12-18; the pieces since M4, 2026-11-06)
+### What sandbox-dev runs (2026-12-23; the pieces since M4, 2026-11-06)
+
+**2026-12-23 (the day's second deploy): `develop` @ `e70c0762fae0`** (`e70c0762fae0a73b3b5381489b349adb99ed5356`, the merge
+of release PR 742). Tagged `sandbox-dev-2026-12-23b` and `sdk-v0.10.2`.
+
+- **What it adds:** SDK 0.10.2's version, nothing else (D1238).
+- **Databases:** no migration. **Contract:** unchanged. No address change.
+- **SDK:** 0.10.2 is on npm since 05:34 UTC, published from its tag with provenance (run 51252293411; the build job took
+  30 minutes, the publish 25 seconds).
+- **Sodax's app:** `app_3KUNHoHRPk5rWYCLt` (scope `s7`), email only, with early addresses on since 06:59 UTC. The hosted
+  demos run on it, on 0.10.2 from npm.
+- **Hand test** (the Tech Lead): a new app built from the npm packages alone, with a swap from ETH on Base to S on Sonic.
+- **The outside service check** (D1239): its first run on GitHub, 07:11 UTC, passed.
+
+**2026-12-23: `develop` @ `025c1dc9261d`** (`025c1dc9261dad3a47487375bd84d77bb8edc1c8`, the merge of release PR 738).
+Tagged `sandbox-dev-2026-12-23` and `sdk-v0.10.1`.
+
+- **What it adds:** apps with email sign-in only (D1228), with their pages, and SDK 0.10.1's version.
+- **Databases:** no migration. **Contract:** unchanged. No address change.
+- **COOP check:** passed after the deploy. **Live smoke:** 11 passed.
+- **Hand test** (the Tech Lead): an email-only app (scope `s6`, the sample app) signed in, kept its addresses over a
+  reload and a new sign-in, signed a message and exported its key; Passport Home listed it by email.
+- **SDK:** 0.10.1 tagged. Its npm publish failed on a slow test and nothing went out (D1238).
+
+**2026-12-22 (the day's second deploy): `develop` @ `ff406b4f8ef4`** (`ff406b4f8ef4b49b914c9cabcae5e5a4bc2578e7`, the
+merge of release PR 732). Tagged `sandbox-dev-2026-12-22b` and `sdk-v0.10.0`.
+
+- **What it adds:** simpler approval windows and Sodax swaps (PR 728, D1232), SDK 0.10.0 called released (PR 703) and
+  two SDK texts (PR 719).
+- **Databases:** no migration. **Contract:** unchanged. No address change.
+- **COOP check:** passed 2026-12-22 09:02:05 UTC.
+- **Hand tests** (the Tech Lead, after this deploy): four Sonic swaps and bridges, all received in full
+  (`sodax-sdk-integration.md`, "Sonic, live on sandbox-dev"). The other tests in "Sonic switch-on" step 6 have no
+  recorded result.
+- **SDK:** 0.10.0 tagged. Its npm publish failed and nothing went out (D1237).
+
+**2026-12-22 (first deploy): `develop` @ `3568552da043`** (`3568552da043c9e5af5bb30b23b4baba6ad56cac`, the merge of
+release PR 718). Tagged `sandbox-dev-2026-12-22`.
+
+- **What it adds** to `3ab7bedae124` (below): 151 pull requests (the tag's message). **Sonic is switched on** in the
+  staff mainnet demo, with real money, at most $9.99 per request.
+- **Databases:** one migration, the API's D1 `0061_solana_sui_mainnet_signatures.sql`. **Contract:** no upgrade. No new
+  secret.
+- **Before it:** `verify --full` passed, and the COOP check passed in all three browsers.
 
 **2026-12-18: `develop` @ `3ab7bedae124`** (the merge of release PR 563). Every Worker and site runs it. Tagged
 `sandbox-dev-2026-12-18` on this commit (message: "sandbox-dev deploy 2026-12-18: 69 pull requests merged since
@@ -903,7 +946,7 @@ the signer is part of every address. Dev-only privileges (loopback origins, part
      pages would open it by email alone. The usual order puts the API out first; never roll back the API alone while
      these pages are out.
    - *Rolling back* with such an app live: it can't sign in until the pages are back. Roll back the vault before or
-     together with the sign-in pages.
+     together with the sign-in pages. `admin <env> app:list --email-only --remote` lists these apps.
 
    **Adding or removing a second NEAR provider** (`rpcFallbackSpares`, D1209): edit the list in `envs/<env>.json`
    (order is the order asked; at most 2 after `rpcFallback`; another operator than `rpc`'s, and on a production
@@ -3239,7 +3282,7 @@ Solana or Sui report (`network` `mainnet`; `docs/api.md`), only for an app with 
 are built (M3d) and send one, and Sui's (M3e) the same; both stay off until the Tech Lead's switch-on sets the env's
 `demoSends` flag (`envs/README.md`), which must wait until the test-send check (D1165) is deployed to the env and
 seen working (a devnet and a testnet send still sign, and each is refused with a mainnet provider blocked), and until
-the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`, and the balance line read from the pinned Solana and Sui mainnet providers; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`). Migration
+the rest of M3 merged and deployed first: M3g's window pieces (built: Approve held when the agreed Solana setup fee is above `SOLANA_TOKEN_SETUP_MAX_LAMPORTS`; and the end-to-end test of one Solana and one Sui mainnet send through the popup, `apps/e2e/tests/mainnet-demo-solsui.spec.ts`). Migration
 `apps/api/migrations/0061_solana_sui_mainnet_signatures.sql` rebuilds `user_events` as 0053 did (same columns, rows,
 ids and three indexes; the copy checks itself before the old table is dropped, and the file rolls back whole if it
 differs). Two CHECKs widen: a `mainnet_signature` row may name `solana` or `sui` (never `near`, D726), and the address
@@ -4899,10 +4942,13 @@ ok). On Base it then runs on every such request (sends, token moves, Sodax depos
 test network. It never blocks Approve: a press may wait up to 2 to 3 s for a run, and is asked once more
 when the result got worse.
 
-With the block, `/approve`'s `connect-src` gains the pair's origins (on Base, `https://mainnet.base.org` is already
-there for the balance line, as are both of Sonic's; new is `https://base-rpc.publicnode.com`).
+With the block, `/approve`'s `connect-src` gains the pair's origins.
 
 ### Sonic switch-on on sandbox-dev (the Tech Lead's steps, in order)
+
+**Done on 2026-12-22**: Sonic is live on sandbox-dev. The Tech Lead changed the order: a second deploy carried the
+simpler windows (D1232) and the release texts together, the hand tests followed it, then the tag
+("What sandbox-dev runs"). The npm publishes of 0.10.0 and 0.10.1 failed; 0.10.2 is the first version on npm (D1238). The steps below are the plan as written; step 7 is still how to switch Sonic off.
 
 The block in `envs/sandbox-dev.json` is Sonic's one switch. Once the switch-on PR is merged **and deployed**, on
 sandbox-dev only and only for a test app staff have switched the mainnet demo on for ("Which apps can have it" under
@@ -5129,9 +5175,9 @@ price is fixed) and PR 680 (Sonic's 3-block gap, the vault settings on the watch
     READMEs on `develop` install by name, while npm still has only the empty `0.0.0`. There is no GitHub pre-release and
     no tarball step (D1225).
 12. **After the publish.**
-    - The sample partner app installs 0.10.0 from npm: in `hana-id-sample-partner`, the "Release day" steps of
+    - The sample partner app installs 0.10.2 from npm (D1238): in `hana-id-sample-partner`, the "Release day" steps of
       `docs/sdk-0.10.0-upgrade.md` (on its branch `chore/sdk-0.10.0-dryrun`), then its `main`.
-    - In a PR into `next`: the docs say 0.10.0 is on npm (the lines listed in "npm set-up, once", step 9), the two 0.10.0
+    - In a PR into `next`: the docs say 0.10.2 is on npm (the lines listed in "npm set-up, once", step 9), the two 0.10.0
       entries leave `UNRELEASED_SDK_MINIMUMS` (and their tests in `scripts/test/sdk-pack.test.ts`), and both deploys are
       recorded in "What sandbox-dev runs".
 
@@ -6047,8 +6093,8 @@ reviewed calls off and deploys the pages (`security.md` open issue (u)).
    boolean, and `true` outside `local*`/`sandbox*`.
 2. Deploy the env's page Workers (`pnpm deploy:env <env> --dry-run`, then without): only the auth pages change.
 3. Check from the Sodax sample (with a signed entry): a 10 USDC swap from Base to Stellar shows "Swap on Sodax", "−10
-   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; the demo
-   banner keeps its warning but not its "Swaps on Sodax…" and "Minimum you receive…" lines. The e2e suite shows the same
+   USDC" to Sodax Asset Manager, and "+ at least … XLM · On Stellar · To: Your account" with no red line; a
+   mainnet demo request has its own short card either way (D1232). The e2e suite shows the same
    with a test-only fixture (`apps/e2e/tests/approval-reviewed-programs.spec.ts`, REVIEWED_PROGRAMS_ENV).
 
 To switch it off: remove the key (or set it to `false`) and deploy again.
@@ -6881,9 +6927,9 @@ Merged into `develop` (from `feat/mainnet-demo-key-export`); live on sandbox-dev
 may sign on **Base (8453)**, **Arbitrum (42161; the page's SDK at 0.9.0 or later)** and **Stellar's public network**, on
 **Sonic (146)** where the env's switch is on ("Sonic mainnet (146)" below; SDK 0.10.0 or later), and nothing else (Solana and
 Sui only where their own switches are on: none today), **at most $9.99 per transaction** (its
-maximum fee included), each request through the approval popup with a red "Real money, test system: you could lose it." banner, the
-value, and the wallet's balance (a warning above $10, never a block). Anything Hana can't value is refused (4100
-`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`; a Sodax deposit bound for anyone but the user `mainnet_demo_wrong_destination`; a Sodax swap whose minimum output is worth under 80% of its deposit, when both prices are live, `mainnet_demo_low_minimum`, D1174; a swap that starts or ends on Sonic while either side's price is on the fixed table, `mainnet_demo_unknown_call`, "The demo can’t value this, so it won’t sign it", D1216, D1223). It exists only in a
+maximum fee included), each request through the approval popup, which shows what goes in and out and no limit, value or
+balance (D1232). Anything Hana can't value is refused (4100
+`mainnet_demo_unknown_call` / `mainnet_demo_unpriced`; over the cap `mainnet_demo_over_cap`). A Sodax swap or bridge is not refused for its price, its receiver or a missing live price (D1232). It exists only in a
 dev env (`local*`, `sandbox*`) on testnet: the CLI, the admin console, the API and the vault's own build all refuse it
 anywhere else. Requests are valued with CoinGecko's live prices when the API can get them, see below; the fixed price
 table (`packages/core/src/mainnet-demo.ts` `MAINNET_DEMO`) stands in per asset and expires on **2027-01-28** (re-reviewed 2026-12-14, D1066; on sandbox-dev's pages since 2026-12-15): after
@@ -6901,33 +6947,22 @@ asset alone on the fixed table. The Cache API entry's name is versioned (`…/v3
 older build's entry is never read. A token is priced by its price asset, never its symbol: wS as S, WETH on Sonic as
 ETH.
 
-**The balance line's endpoints.** The popup reads the wallet's balance from public endpoints Hana pins
-(`packages/core/src/demo-config.ts` `MAINNET_DEMO_BALANCE_ENDPOINTS`), never the partner's RPC: one each for Base
-(`mainnet.base.org`), Arbitrum (`arb1.arbitrum.io/rpc`) and Stellar (`horizon.stellar.org`), and a pair for Sonic
-mainnet (146): Sonic Labs (`rpc.soniclabs.com`) and PublicNode (`sonic-rpc.publicnode.com`); dRPC is not used. Sonic's
-two are read at one block: each must answer chain id 146 and its latest block, both are read at the lower one (at most
-20 blocks apart), and the coin S plus wS, USDC, USDT and WETH must come back the same from both, or the line says
-"Couldn’t read the balance." Only the address goes out. All five origins are in `/approve`'s `connect-src` in a dev testnet build
-only. The popup reads Sonic's pair only on a 146 request in the demo, so only under the Sonic switch below.
-
 **Sonic mainnet (146): built, on in sandbox-dev's manifest, live there from the switch-on's deploy, off in every other env (D1213).** One switch: the manifest's `evm.mainnet.preview.chains."146"`
 block AND the page's SDK at 0.10.0 or later, on top of the demo's own rules. With it, the vault signs on 146 through
 the popup (a plain S send; `approve(Sodax Intents, exact amount)` and transfers of a listed Sonic token; a swap from
 Sonic through Intents' `createIntent`, paying out on Base, Arbitrum or Stellar; payouts on Sonic from Base, Arbitrum
-and Stellar: Stellar ↔ Sonic both ways, under the same rules as the other chains), tells the SDK 146 in
+and Stellar: Stellar ↔ Sonic both ways), tells the SDK 146 in
 `evmChains`, passes `mainnetDemoSonic` to the popup, and `gen api` writes `MAINNET_DEMO_SONIC=on` so the API takes the
-demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`) and a payout on Sonic is "a swap to a
-chain the demo doesn't list". Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
+demo event for 146. Without it 146 is any other mainnet (`mainnet_not_allowed`), and a swap or bridge from another
+network to Sonic is signed with the window's red "Journear can’t check what this does." ("This pays someone else, not you." when it goes to anyone else). Sui → Sonic and Solana → Sonic stay refused even with it. Only tokens moved from
 `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (same address, symbol and decimals) are listed; a deleted row
 keeps its token out. Since the Tech Lead's check of 2026-12-22 all four are listed (wS, USDC, USDT, WETH, beside S), and
 146's Permit2 pin is re-derived, so the page build, `gen api` and deploy:env take the block. `envs/sandbox-dev.json` has
 it, alone; the order (a person's probe run on both providers first) is "Sonic switch-on on sandbox-dev". Swaps from Sonic that pay out on
 Solana or Sui are held back too (the Tech Lead's answer to the C1 review's L1), so every Solana and Sui leg on Sonic
-comes later together. While the price of either side of a swap that starts or ends on Sonic is on the fixed table (a
-`mainnet_demo_price_unusable` warning for that asset, or no live book), the swap is refused ("The demo can’t value this,
-so it won’t sign it", D1216, D1223): with a price fixed there is no 80% floor. It signs again once the API reads both
-live; plain S sends and the bridges carry on. Swaps between Base, Arbitrum and Stellar keep the older rule (signed
-without a floor while a price is fixed).
+comes later together. While a price is on the fixed table (a `mainnet_demo_price_unusable` warning for that asset, or
+no live book) swaps still sign, valued at the table's price (D1232). S's is $0.15, about six times its market, so then a
+swap of more than about 66 S is over the limit.
 
 **The USDC bridge to and from Sonic: built, behind the same switch.** With it, the demo also reads a USDC bridge from
 Base, Arbitrum or Stellar to the user's own EVM address on Sonic (a deposit on that network, as every bridge today) and a
@@ -6944,7 +6979,7 @@ page, row "Sonic"), so with the switch on they are read; without it, refused.
 Sodax's USDT vault: Base or Arbitrum to Sonic, Sonic to Base or Arbitrum, and directly between Base and Arbitrum, under
 the same cap, one move per request. Base's and Arbitrum's USDT join the demo for the bridge only (a swap of them, or
 a plain deposit, is refused); the approval before a bridge from Sonic may be Sonic's USDT, on USDC's terms. The window
-says "Moves 1 USDT from Base to Sonic. The same amount arrives…". All of it waits for all three USDT rows (Sonic's,
+says "Move USDT to Sonic". All of it waits for all three USDT rows (Sonic's,
 Base's, Arbitrum's) to be moved from `KNOWN_TOKENS_AWAITING_TECH_LEAD` onto `KNOWN_TOKENS` (as USDT, 6 decimals, at
 the same address): with any one still awaiting, or deleted instead, every USDT request is refused, Sonic's USDT
 swaps included. Since the Tech Lead's check of 2026-12-22 all three are listed: Sonic's from Sonic Labs' page ("USDT
@@ -6992,7 +7027,7 @@ In the window, a preview check that can't run shows the amber "Journear couldn�
 - **Logs**: `mainnet_demo_prices_refreshed`, `mainnet_demo_prices_attempt` (a refused or failed attempt, with
   `priceSource` and CoinGecko's status and code), `mainnet_demo_price_clamped` (`what`: the asset, `code`: floor or
   ceiling), `mainnet_demo_price_unusable`, `mainnet_demo_prices_unavailable`. Never a key, a URL or a price.
-- **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK tarballs. Any order
+- **Deploy order**: the secret, the API, then the vault and auth pages together, then the SDK. Any order
   degrades safely: an older vault ignores the API's field, and when the asset list changes (six to eight assets) a
   vault and an API on either side of it refuse each other's book whole and use the fixed table, the strictest values.
 
@@ -7003,9 +7038,9 @@ database (Time Travel)"), then:
 ```sh
 corepack pnpm --dir apps/api exec wrangler d1 migrations list hana-id-sandbox-dev --remote     # 0013_mainnet_demo_events.sql pending
 corepack pnpm --dir apps/api exec wrangler d1 migrations apply hana-id-sandbox-dev --remote
-corepack pnpm --filter @hana-id/api gen sandbox-dev                                            # the auth Worker's MAINNET_DEMO_BALANCE var
+corepack pnpm --filter @hana-id/api gen sandbox-dev
 corepack pnpm --filter @hana-id/api run deploy                                                 # GET /v1/app mainnetDemo, the events endpoint, key_exported
-corepack pnpm --filter @hana-id/api run deploy:pages                                           # the vault, the banner, the export window
+corepack pnpm --filter @hana-id/api run deploy:pages                                           # the vault, the approval window, the export window
 corepack pnpm --filter @hana-id/admin run deploy                                               # the switch and the events table
 corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev --d1
 ```
@@ -7039,22 +7074,6 @@ or the admin console: the app's page, **Signing settings** → "Turn the mainnet
 it can be set, and only for a test app). Each is immediate, an `app_changes` row (`mainnet_demo.on` / `.off`) and a
 `settings_version` bump; open vaults follow within 10 s. `--mainnet-demo` goes alone (no other setting flag in the
 same call).
-
-**Before the Solana and Sui mainnet switch-on: check the swap floor's units against real quotes (M3f, D1174).** The
-floor reads a swap intent's `minOutputAmount` as a whole number of the destination token's smallest unit, at that
-token's listed decimals. Nothing offline proves Sodax encodes it that way for every destination, so before the switch-on
-a person gets one real Sodax quote (a swap built by `@sodax/sdk`, not signed) per destination-decimals class. Then
-`minOutputAmount / 10^decimals` must match the quote's minimum in whole tokens:
-
-| Class | Destination to quote | Decimals |
-|---|---|---|
-| 7 | Stellar USDC or XLM | 7 |
-| 9 | Solana SOL and Sui SUI (one each) | 9 |
-| 18 | ETH on Base or Arbitrum | 18 |
-
-A mismatch (a hub-side 18-decimal amount, for example) would make the floor refuse honest swaps or pass bad ones.
-Don't switch on: fix the reading first. Record each quote's pair, amount and decoded minimum in the switch-on notes
-(`mainnet-readiness.md` row 7.32).
 
 **Seeing the usage.** Each demo signature and each key export is a row in `user_events` (no key, token, signature or
 path): the admin console's **Users** detail and **Support ID lookup** list them under "Key exports and mainnet demo
@@ -10020,8 +10039,7 @@ A step whose "see" doesn't match is the place to stop. Walked end to end on sand
 6. **Create an app** with that scope id: **Test**, the app name, the partner's origins.
 7. The partner sees the app in their console: App ID, publishable key, **Getting started**.
 8. The partner turns on **Email login** for their testers (two steps; an on-chain owner for the second).
-9. Send `docs/partner-start-here.md`, `docs/integration.md` and the sample app. The partner installs the SDK from npm
-   once 0.10.0 is published; until then also send the SDK tarballs with `SHA256SUMS`.
+9. Send `docs/partner-start-here.md`, `docs/integration.md`, `docs/sdk-release-notes.md` (the guide links to it) and the sample app. The partner installs the SDK from npm.
    For a partner who is to run real Sodax swaps on sandbox (the Sodax pilot), also switch the **mainnet demo** on for
    their test app ("Mainnet demo and key export events", "Turning it on for an app") and send the sample's settings
    file filled in with their publishable key and app id.
@@ -10047,7 +10065,7 @@ the people who sign in to the partner console and the few testers who must try G
 | 6 | Staff | Admin console → the organisation → Apps → **Create an app** | the scope id from step 5, environment **Test**, the app name users see, the partner's first origins (space or comma separated; include `http://localhost:5173` if they will run the sample app) | "Created app_…" with its publishable key `pk_test_…` (it stays on screen; the Apps table above lists the new app at once). The origins wait for the next 5-minute notice run, which emails the security contacts ("New allowed origin proposed for {app}"); on a scope nobody has used yet they are in force at that announcement (the `no_session` waiver), otherwise `appChangeDelayMs` after it. A `scope_conflict` means an on-chain owner isn't an owner of the organisation (step 3/4 out of step); `no_security_contact` means step 3 |
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
 | 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/integration.md` section 6 ("Setting up with Google sign-in") open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
-| 9 | Staff | this repo, [Tarballs for a partner](#releasing-the-sdk-packages) | Once 0.10.0 is on npm there is nothing to pack: the partner installs by name. Until then: `pack:check`, then pack the four SDK packages and write `SHA256SUMS` beside them: `(cd /tmp/hana-sdk && shasum -a 256 *.tgz > SHA256SUMS)` | `hana-id-{core,web,react,sodax}-<version>.tgz` and `SHA256SUMS`. Send them directly ([Tarballs for a partner](#releasing-the-sdk-packages)), with the release commit, `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). Send the sums again by a second channel (email or chat). The partner checks the files with `shasum -a 256 -c SHA256SUMS` and compares the sums with that copy |
+| 9 | Staff | email | Send `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`, with `docs/sdk-release-notes.md`, which it links to) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). There is nothing to pack: the partner installs the SDK from npm | the partner has both pages and the sample |
 | 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
 | 12 | Partner (and staff) | partner console → **Users**, **Usage**, **Audit**; admin console → the organisation's **Recent app changes**, Support → **Users** | look for the tester and the changes | the tester under **Users** with a User ID and a Support ID (sandbox-dev has the screen on, `console.usersScreen`, D702); their logins under **Usage**; each change above under **Audit**, with a request ID to quote; the same app changes on the admin's organisation page |
@@ -10119,11 +10137,17 @@ panel:
    It prints `Registered scope: sN`.
 
 3. Admin console → the organisation → **Create an app**, with that scope id. The app is email only by itself.
-4. Check: `sign-in methods: email`.
+4. Check: `sign-in methods: Email only`.
 
    ```sh
    pnpm --filter @hana-id/scripts run admin sandbox-dev app:settings <app id> --remote
    ```
+
+To see every email-only app (this only reads):
+
+```sh
+pnpm --filter @hana-id/scripts run admin sandbox-dev app:list --email-only --remote
+```
 
 **To undo**
 
@@ -10190,7 +10214,7 @@ admin <env> app:origins:add    --app <app id | publishable key> --origin <origin
 admin <env> app:origins:remove --app <app id | publishable key> --origin <origin> [--origin …] [--remote]
 admin <env> app:suspend        --app <app id | publishable key> [--remote]
 admin <env> app:resume         --app <app id | publishable key> [--remote]
-admin <env> app:list [--remote]
+admin <env> app:list [--email-only] [--remote]
 admin <env> app:changes:announce <change id> [--remote]
 admin <env> app:origins:park [--yes] [--remote]      # before running an API from before batch C3 (rollback floor)
 admin <env> app:origins:unpark [--yes] [--remote]    # after redeploying batch C3 or later
@@ -10345,8 +10369,11 @@ above.
   Logins, relays, `GET /v1/app` and new vault page loads see a suspension or an origin removal at once; the vault
   endpoints (unlock, touch, revoke, share creation) cache the app per Worker isolate, so there it takes up to 30 s
   (D78).
-- `app:list`: each app's org, environment, suspension bits, keys (revoked ones marked), origins in force and pending
-  changes.
+- `app:list`: each app's org, environment, suspension bits, keys (revoked ones marked), origins in force, sign-in methods and
+  pending changes. The sign-in methods read as in the admin portal ("Google", "Email only", "Google and email", with
+  "and passkey" where the app has it), here and in `app:settings <app>`; "unknown" on a database from before migration
+  0048. `--email-only` lists only the apps with email sign-in and nothing else, deleted ones included (marked). Whether
+  an app's scope has its own Google client or shared login is on chain, not in this database, so the list doesn't show it.
 - `app:*` need `apps/api/wrangler.jsonc` for the env (`gen <env>` first) and run `wrangler d1 execute` from `apps/api`.
 - `app:settings` (app positionally or with `--app`, not both; no setting flags: show them, with any proposals): ranges
   as the migration's CHECKs; `--raw-sign approval` (refused for a test app: test apps never sign raw, D39 as amended 2026-10-28) and a new
@@ -12228,7 +12255,7 @@ HANA_E2E_PORT_BASE=4510 corepack pnpm --filter @hana-id/e2e e2e   # only to pick
   passes only on the retry fails the job (`failOnFlakyTests`). The report and traces are uploaded on failure.
 - Solana and Sui mainnet sends in the staff mainnet demo (`tests/mainnet-demo-solsui.spec.ts`, every browser, as every
   spec in `pnpm verify --full`): one Solana and one Sui mainnet send approved through the popup ("Solana mainnet",
-  "Sui mainnet", the red banner, the balance line), each signed once with its `mainnet_signature` row written; a send
+  "Sui mainnet"), each signed once with its `mainnet_signature` row written; a send
   over the $9.99 cap refused before any popup; the staff switch turned off while the popup is open refused after
   Approve. Its env (`SOLSUI_ENV`, `apps/e2e/src/stack.ts`) is the only one with `demoSends` on: its vault, auth pages
   and an API with the Solana and Sui wallets on are served on base + 46 to base + 48, as if at the e2e origins, and
@@ -13134,6 +13161,45 @@ pending change's `unlock_at_ms`), since OIDC owners couldn't cancel while paused
 immediate but slows every key change to `governance_delay_ms` unless another watchdog confirms (D86). Likewise a key
 change proposed while no watchdog may confirm yet (none, or only ones added less than `governance_delay_ms` ago)
 waits `governance_delay_ms`: after adding the first watchdog, rotations go slow until its `confirm_from_ms`.
+
+### The outside service check
+
+`.github/workflows/service-check.yml` runs `scripts/service-check.ts` for sandbox-dev **every hour at :43** on GitHub's
+machines, so it works while every laptop is off (D1239). It only reads. It checks that these answer:
+
+- the API's `/v1/health`, the identity token's and the email issuer's published keys;
+- the sign-in, email sign-in and approval pages, and Passport Home;
+- each partner app in its list, from each of the app's web addresses, with a sign-in method on, and its wallet frame;
+- the extra pages in its list (the hosted demos);
+- the relayer and the NEAR relay account: 5 NEAR or more;
+- the four SDK packages on npm: a latest version, not deprecated.
+
+Each check gets three tries, 10 seconds apart. **A problem fails the run, and GitHub emails the user who last changed the
+workflow's schedule**, once per failed run, so every hour until it is fixed. GitHub runs schedules only from the default
+branch (`develop`), can start them late or skip one when it is busy, and turns them off after 60 days without activity in
+the repository.
+
+**What it doesn't see:** whether a sign-in email arrives, a whole sign-in, a swap, or Sodax's own service. The live smoke
+covers the first two when a person runs it.
+
+- **Its list** is the repository secret `SERVICE_CHECK_TARGETS`, JSON:
+  `{"apps":[{"key":"pk_…","origins":["https://…"]}],"pages":["https://…"]}`. Nothing in it is a credential (a publishable
+  key is public), but the repository and its logs are public, so the script prints only places in the list ("app 1,
+  address 2"). Change it with `gh secret set SERVICE_CHECK_TARGETS < <file>`; a missing or malformed value fails the run.
+- **Run it now:** `gh workflow run service-check.yml`. From a laptop, with `SERVICE_CHECK_TARGETS` set:
+  `corepack pnpm --filter @hana-id/scripts run service-check sandbox-dev`.
+- **Pause it** (for example during planned downtime): `gh workflow disable service-check.yml`, then `enable`.
+
+**When it emails:** open the run and read the `PROBLEM` lines.
+
+| Line | Look at |
+|---|---|
+| `API`, `… keys`, or a page: `HTTP 5xx` or no answer | Cloudflare's status page, then the last deploy (`corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev`) |
+| `app N, address M: HTTP 403` | The address or the app was removed or suspended: `app:list` |
+| `app N, address M: HTTP 409`, or no sign-in method is on | The app has no usable sign-in method, or its scope isn't registered: `app:settings` |
+| `balance of …: N NEAR left` | Send testnet NEAR to that account |
+| `balance of …: no RPC answered` | Both public NEAR RPCs were down; nothing of ours changed, unless sign-ins fail too |
+| `… on npm` only | npm's status page; nothing of ours changed |
 
 ## Email issuer (`apps/email-issuer`)
 
@@ -15826,11 +15892,9 @@ so far.
 ## Releasing the SDK packages
 
 `@hana-id/core`, `@hana-id/web`, `@hana-id/react` and `@hana-id/sodax` are built for installation outside this
-repository (D71). **Only an empty `0.0.0` is on npm**: the Tech Lead's [npm set-up](#npm-set-up-once) created the four
-names (2026-12-22), and no code goes there before 0.10.0's [publish from its tag](#publish-a-version-to-npm) (D1221;
-they have no `"private": true`, and `publishConfig.access` is `public`, D1219). Until then a partner gets tarballs, sent
-directly; from 0.10.0 partners install from public npm under `@hana-id` ("Publishing to npm", below), with no GitHub
-pre-release (D1225). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
+repository (D71). **0.10.2 is on npm** (2026-12-23, [published from its tag](#publish-a-version-to-npm), D1221, D1238): partners
+install it from public npm under `@hana-id` ("Publishing to npm", below), with no tarballs and no GitHub pre-release
+(D1225). Their licences (D747, `LICENSING.md`): `web`, `react` and `sodax` are
 Apache-2.0, each with the Apache text as its own `LICENSE`; `core` stays `BUSL-1.1` (the user's decision, 2026-11-13), and its tarball carries the
 root `LICENSE` (pnpm copies the workspace root's `LICENSE` into a package that has none).
 
@@ -15861,15 +15925,19 @@ this repository at the package's directory (npm provenance checks it), no `works
 no internal reference in a `.d.ts` comment: a decision number of 2 to 4 digits, a repo doc or path, a batch;
 packed `exports`, version and `@hana-id/*` ranges), installs them with plain npm into a fresh project in the
 system temp dir with the peer versions this repo tests, type-checks `scripts/pack-smoke/` there (NodeNext and Bundler
-resolution, `skipLibCheck` off) together with the partner guide's samples, one module per part (`GUIDE_PARTS` in
+resolution, `skipLibCheck` off) together with the partner guide's samples that build on one another, one module per part (`GUIDE_PARTS` in
 `scripts/lib/pack-check.ts`, D778, D870): `guide-login.ts` (section 4, "When sign-in doesn't finish"),
 `guide-gas-free.ts` (section 8, "Gas sponsorship", with `viem` at `@hana-id/core`'s devDependency version),
 `guide-near.ts` (section 8, from `### NEAR` to `### Raw signing`; `@near-js/crypto`, `transactions` and `utils` at
-the versions in `scripts/package.json`) and `guide-errors.ts` (section 13), each every `ts` block of its part after a
+the versions in `scripts/package.json`), each every `ts` block of its part after a
 prelude that declares the client (`hana`, with Base Sepolia in `evm.chains`) and the page's own buttons and
 functions; and runs `scripts/pack-smoke/run.mjs` in Node. A renamed heading fails `scripts/test/sdk-pack.test.ts`
 before any pack. A sample may use only
-one-line `import { … } from '…';` imports, and may use what an earlier sample declared. `--keep` leaves the temp dir.
+one-line `import { … } from '…';` imports, and may use what an earlier sample declared. The guide's other samples (the
+Sodax quick start and sections 3, 4, 8, 10, 11 and 13; `GUIDE_APP_PARTS`) are type-checked as written, each block a file of
+its own, in a second project with `@sodax/sdk` and the other packages they import (`GUIDE_APP_PACKAGES`): a missing
+import or a name declared twice fails. A block may use only the names its part's `given` lists (`hana`, the page's
+buttons). `--keep` leaves the temp dir.
 
 When it refuses internal wording, move the note out of the JSDoc into a `//` comment. `ALLOWED_WORDING`
 (`scripts/lib/pack-check.ts`) lists the three exact texts that are code, not notes: the export
@@ -15877,7 +15945,7 @@ When it refuses internal wording, move the note out of the JSDoc into a `//` com
 signed review carries; the Tech Lead decided on 2026-12-22 that these exports stay as they are). Decision numbers and milestones are
 looked for with long base64, base58, hex and UUID text blanked, since random text can hold one.
 
-**Tarballs for a partner (until 0.10.0 is on npm).** From the deploy console: **Build tarballs** in the Release box, after the SDK tag
+**Tarballs (partners install from npm).** Only for a private copy, such as a test before a release. From the deploy console: **Build tarballs** in the Release box, after the SDK tag
 (the deploy console's "The SDK tag and tarballs from the console"): the four files and `SHA256SUMS` land in
 `~/Documents/hana-id-releases/sdk-<version>/`. By hand, from a checkout of the tag (never for a version listed in
 `HELD_SDK_VERSIONS`, `scripts/lib/sdk-version.ts`: the console refuses those, and these commands don't check; the hold
@@ -15892,12 +15960,12 @@ done
 
 `pack:check` must pass. The four files are `hana-id-{core,web,react,sodax}-<version>.tgz`.
 
-Send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
+If you send them to someone, send the four files with their SHA-256 as a `SHA256SUMS` file (and the sums again by a second channel: sums that travel
 with the files only catch damage, not a swap) (`(cd /tmp/hana-sdk && shasum -a 256 *.tgz >
 SHA256SUMS)`; the partner checks them with `shasum -a 256 -c SHA256SUMS`) and the release commit, and with them
 `docs/partner-start-here.md` ("Onboarding a partner on testnet" step 9).
 
-**No GitHub pre-release (D1225, the Tech Lead 2026-12-22).** SDK 0.10.0 goes out on npm only: no release on the GitHub
+**No GitHub pre-release (D1225, the Tech Lead 2026-12-22).** SDK 0.10.0 and later go out on npm only (the publishes of 0.10.0 and 0.10.1 failed; 0.10.2 is the first there, D1238): no release on the GitHub
 repository with tarballs attached, and the sample partner app installs from npm too. This replaces the pre-release of
 D1195 point 1 and D1202.
 
@@ -15927,13 +15995,12 @@ D1195 point 1 and D1202.
    without those checks, as an older SDK drops the whole book, or the whole demo event once it names 146.
    `sdk-version` refuses a version below any constant in `UNRELEASED_SDK_MINIMUMS` (`scripts/lib/sdk-version.ts`,
    tested in `scripts/test/sdk-pack.test.ts`), the minimums whose SDK side has landed but not shipped, by the vault's
-   rule (`sdkAtLeast`: a pre-release such as `0.10.0-rc.1` is below 0.10.0). Add a constant there when its SDK side
-   lands before its release, and take it out once that release is tagged; both 0.10.0 gates stay in it until
-   `sdk-v0.10.0`. The deploy console's SDK tag step and tarball step both refuse a listed version, naming why ("SDK
+   rule (`sdkAtLeast`: a pre-release such as `0.11.0-rc.1` is below 0.11.0). Add a constant there when its SDK side
+   lands before its release, and take it out once that release is on npm; it is empty since 0.10.0. A version in
+   `HELD_SDK_VERSIONS` (same file) is refused by the deploy console's SDK tag and tarball steps, naming why ("SDK
    <version> is held: …"; tested in `apps/deploy-console/test/release.test.ts`), checked against the list as the
-   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step. A tarball built from a commit before the Sonic price
-   and SDK checks would call itself 0.10.0, expect six assets, and drop the vault's eight-asset book and any demo state
-   naming 146. Say what changed for partners in the PR. Merge it into `next`, and
+   console's own checkout has it; a hand-made tag of a held version is still refused by the tarball step.
+   Say what changed for partners in the PR. Merge it into `next`, and
    `next` into `develop` (D1024: there is no `main` branch yet; creating it is revisited before the
    first release to an outside partner or before mainnet).
    - **If the bump was merged before its release**, the PR that
@@ -15941,20 +16008,22 @@ D1195 point 1 and D1202.
      install lines and the current-release line in `docs/integration.md` to that version; the docs tests fail until all
      of it agrees. The four `packages/*/README.md` ship in the tarballs and on npm: they install by name from npm
      (`npm install @hana-id/core @hana-id/web`) and name no tarball (`packages/core/test/integration-doc.test.ts`).
-2. Tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
+2. First the two checks of [Publish a version to npm](#publish-a-version-to-npm) step 1, on the commit to be tagged. Then
+   tag the `develop` commit that was deployed to sandbox-dev and passed the canary as `sdk-v<x.y.z>` and push the
    tag (D1024; 0.7.0 is `e907409b58e0`, the deploy tagged `sandbox-dev-2026-12-11`). From the deploy console (D1180):
    the COOP check, then **Tag sdk-v<x.y.z>** in the Release box, which refuses anything but that commit, after the
    deploy's checks and a COOP check passed on it.
 3. npm: from the workflow, against the tag (D1219): [Publish a version to npm](#publish-a-version-to-npm). The same
-   steps for every version, 0.10.0 included, once the [npm set-up](#npm-set-up-once) is done. From 0.10.0 this is how a
+   steps for every version. The [npm set-up](#npm-set-up-once) is done. From 0.10.2 this is how a
    partner gets the SDK: no tarballs to build and no GitHub pre-release (D1225).
 
 **Publishing to npm (D1195, D1219, D1221).** Public npm under `@hana-id`; the Tech Lead holds the scope (claimed 2026-12-21,
 D1204, own account, 2FA). **The release point is the SDK tag**: the workflow publishes only when run against a tag
-`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). Only an empty `0.0.0` is on npm: each package's was published by
-hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package that exists (npm
-also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every version with code,
-from 0.10.0, with provenance (D1221).
+`sdk-v<x.y.z>` (the Tech Lead, 2026-12-22, D1219). 0.10.2 is the first version with code on npm; 0.10.0 and 0.10.1 are
+tagged but were never published (D1237, D1238). Each package also has an empty, deprecated
+`0.0.0`, published by hand in the [npm set-up](#npm-set-up-once), because npm links a trusted publisher only to a package
+that exists (npm also made a `0.0.0-stage` stub of each, with no code and no dist-tag). The workflow publishes every
+version with code, from 0.10.2, with provenance (D1221).
 
 **The controls are three GitHub settings**, because a tag carries its own copy of the workflow (and of the gate
 script), so anything written in those files can be changed by whoever pushes the tag:
@@ -16009,7 +16078,7 @@ byte-identical (`.pnpmfile.mjs` sorts the dependency keys at pack time; `pack:ch
 compares), so they match what is on npm. If it fails with "already on npm with other contents", the tarballs built
 this time differ from the ones published (the tag moved, or the build changed): never unpublish. Cut the next patch version
 (`sdk-version`, a new tag) and publish all four at it; `@hana-id/*` dependencies are `^` ranges, so the new version
-installs together. If 0.10.0 stops half-way, finish it within the 2 days npm gives a new trusted publisher
+installs together. If the first publish (0.10.2) stops half-way, finish it within the 2 days npm gives a new trusted publisher
 ([Publish a version to npm](#publish-a-version-to-npm) step 4): a package that is still at `0.0.0` after that needs a new link.
 
 The packages. The four have no `"private": true` and `"access": "public"` in `publishConfig`; `@hana-id/env`,
@@ -16019,7 +16088,8 @@ package folder would skip pnpm's rewrite and ship `workspace:^` and the `src/` e
 script, and `pnpm pack` doesn't run it either. `scripts/test/npm-publish.test.ts` checks all of this, the four
 versions agree, every workspace dependency on `@hana-id/*` uses `workspace:` (so `pnpm install` here never asks npm
 for them), no package script is or runs a publish, no other workflow publishes, and the workflow's shape (tag gate,
-manual trigger only, no expression inside a `run` block, the sums, the skip). `pnpm pack` rewrites `workspace:^` to
+manual trigger only, no expression inside a `run` block, the sums, the skip), and runs its Publish step as a dry run with
+the real npm. `pnpm pack` rewrites `workspace:^` to
 `^<version>`; `pack:check` refuses a tarball that still has one, or whose dependency keys aren't sorted, or that a second
 pack doesn't reproduce byte for byte, and a bare import in a packed `.js` or `.d.ts` that
 its `dependencies` or `peerDependencies` don't list (so `@hana-id/web` lists `@scure/base`, at core's exact version).
@@ -16032,7 +16102,7 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
   `LICENSE`.
 - **Provenance**: npm accepts it only from a public source repository (`Hana-Technology/hana-id`, public since
   2026-11-13) whose address matches the package's `repository` (each names it, with its directory; `pack:check`
-  checks). npm signs provenance only in CI, so every version the workflow publishes has it, 0.10.0 included; the empty
+  checks). npm signs provenance only in CI, so every version the workflow publishes has it, 0.10.2 included; the empty
   `0.0.0`, published by hand, has none.
 
 ### npm set-up, once
@@ -16040,8 +16110,8 @@ Tech Lead's) or a linked trusted publisher, and the workflow skips while the env
 **Done on 2026-12-22: all nine steps.** The publishing-access setting of step 6 can't be read from outside; the Tech
 Lead reports it on for all four packages.
 
-The Tech Lead, by hand, once, on any day before 0.10.0 is released (D1221). It creates the four names on npm with an
-empty `0.0.0`, so 0.10.0 itself is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
+The Tech Lead, by hand, once, on any day before the first release with code (D1221). It creates the four names on npm with an
+empty `0.0.0`, so the first version with code (0.10.2) is published by the workflow. **It doesn't link the trusted publishers**: npm drops a new
 link that hasn't published within 2 days, so that is step 4 of [Publish a version to npm](#publish-a-version-to-npm), on
 the release day.
 
@@ -16132,7 +16202,7 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    npm deprecate @hana-id/sodax@0.0.0 "Empty placeholder. Install a later version."
    ```
 
-   Always with `@0.0.0`. The message stays on that version only, so 0.10.0 is not deprecated and becomes `latest` as
+   Always with `@0.0.0`. The message stays on that version only, so 0.10.2 is not deprecated and becomes `latest` as
    usual. Until then npm's search may leave the packages out.
 6. **Disallow tokens.** On npmjs.com, for each of `@hana-id/core`, `web`, `react` and `sodax`: the package → Settings →
    Publishing access → **Require two-factor authentication and disallow tokens** → **Update Package Settings**. Trusted
@@ -16159,7 +16229,7 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
    git worktree remove ../hana-id-npm-setup
    ```
 
-9. **Docs** (done 2026-12-22). These lines say that only an empty `0.0.0` is on npm:
+9. **Docs** (done 2026-12-22, and again for 0.10.2's publish). These lines say what is on npm:
    - this file, "Releasing the SDK packages": its first paragraph and "Publishing to npm";
    - `docs/system-overview.md`, what would bite a partner pilot;
    - `docs/roadmap.md`, the "SDK publishing" row;
@@ -16170,20 +16240,40 @@ the login (3); the logout (8) is last. Step 1 can be done at any point before th
 
 ### Publish a version to npm
 
-Every version, 0.10.0 included; steps 4 and 7 are for 0.10.0 only. `<x>` is the version, for example `0.10.0`. No npm
+Every version; steps 4 and 7 are for the first version on npm (0.10.2) only. `<x>` is the version, for example `0.10.2`. No npm
 login on your machine and no token.
 
-1. **The tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
-2. **Dry run.** GitHub → Actions → **Publish SDK packages** → Run workflow:
+**0.10.0 is not on npm.** Its publish on 2026-12-22 failed at the Publish step, before any package went out: the workflow
+ran `npm publish "packs/…"`, and npm reads a bare `packs/<name>` as the GitHub repository of that name. The line now says
+`./packs/…`, but the tag `sdk-v0.10.0` holds the old one: a run uses the workflow file of its tag, and a pushed tag
+can't change. So running it again on that tag fails the same way.
+
+**0.10.1 is not on npm either.** Its runs on 2026-12-23 failed in the build job, before any package went out: a test of
+`scripts/verify.mjs` that starts pnpm (`scripts/test/verify.test.ts`, "pnpm --no-bail …") passed its 5-second limit. The
+limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238).
+
+1. **Before tagging, on the commit to be tagged**, both must pass:
+
+   ```sh
+   corepack pnpm --filter @hana-id/scripts exec vitest run test/npm-publish.test.ts
+   corepack pnpm run pack:check
+   ```
+
+   The first runs the workflow's own Publish step as a dry run with the real npm and made-up tarballs. The dry run in
+   step 2 finds the same kind of mistake, but only once the tag is pushed, and then it takes a new version to fix.
+
+   **Then the tag.** "A release" steps 0 to 2 are done: `sdk-v<x>` is pushed, on the deployed `develop` commit.
+2. **Dry run.** Never skip it. GitHub → Actions → **Publish SDK packages** → Run workflow:
    - **Use workflow from** → Tags → `sdk-v<x>` (a branch is refused);
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-3. **Approve it and read it.** When the build is done (up to 30 minutes), open the run → **Review deployments** → tick
-   `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you made. In the Publish job's log:
-   four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is published. A dry run doesn't show
-   whether the trusted publishers are linked.
-4. **0.10.0 only: link the trusted publishers, on the day you do step 5.** npm drops a new link that hasn't published
+3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
+   **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
+   made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
+   published. A dry run doesn't show whether the trusted publishers are linked.
+4. **0.10.2 only: link the trusted publishers, on the day you do step 5** (linked on 2026-12-22 for 0.10.0: if that was
+   more than 2 days ago, delete the four links and make them again). npm drops a new link that hasn't published
    within 2 days. First check that nothing else was published:
 
    ```sh
@@ -16213,7 +16303,7 @@ login on your machine and no token.
    published: wait and run the checks again before concluding that it failed.
 
    ```sh
-   X=0.10.0
+   X=0.10.2
    for p in core web react sodax; do npm view @hana-id/$p dist-tags.latest; done
    for p in core web react sodax; do npm view @hana-id/$p@$X dist.attestations.provenance.predicateType; done
    ```
@@ -16222,9 +16312,9 @@ login on your machine and no token.
 
    Each package page on npmjs.com shows `<x>`, not deprecated, with a green check mark by the version: it links to this
    run and the tag's commit.
-7. **0.10.0 only: docs, in the next PR.** `docs/partner-start-here.md` and `docs/integration.md` install by name from npm
+7. **0.10.2 only (done): docs, in the next PR.** `docs/partner-start-here.md` and `docs/integration.md` install by name from npm
    (`npm install @hana-id/core @hana-id/web`; no pnpm `overrides` needed), and the lines the set-up's step 9 lists say
-   that 0.10.0 is on npm.
+   that 0.10.2 is on npm.
 
 ## CI and git
 
@@ -16352,7 +16442,8 @@ login on your machine and no token.
   the rest (run 50926539523). With it pnpm runs every package, lists each failed one under "Summary: N fails, M
   passes" at the end of the step's log, and exits non-zero. The anvil lanes also run after a failed typecheck (not
   after a failed install, not in a cancelled run), and a failed step still fails the job: no `continue-on-error`.
-  Locally `pnpm -r test` still stops at the first failed package; add `--no-bail` to see them all.
+  `pnpm verify` runs its packages the same way. A plain local `pnpm -r test` still stops at the first failed package;
+  add `--no-bail` to see them all.
   `scripts/test/workflows.test.ts` holds the steps' shape.
 - **A test never looks for a short piece in random text**: an "isn't there" check (`not.toContain`, `not.toMatch`)
   whose text holds ciphertext, a signature, a hash, a generated id or a time in ms fails by chance when the piece is
@@ -16546,6 +16637,20 @@ login on your machine and no token.
     the repository's is enough here. Not checked: the exact label of the read-only token option in today's UI.
   - `actionlint` 1.7.12 with shellcheck 0.11.0 passes `ci.yml` (one info-level note on `publish-sdk.yml`'s
     intentional word splitting of the npm flags).
+- **A long check starts only on a green GitHub run (D1236).** The long checks are the merge check (`pnpm verify` on a
+  batch of PRs) and the release check (`pnpm verify --full`).
+  - **Before one starts**, GitHub's CI must be green on the exact commit: each PR's last commit for a merge check, the
+    release branch's for a release check. The coordinator's scripts (kept outside this repository) ask GitHub and refuse
+    otherwise. Going on without it (GitHub down) takes a written reason, which is kept with the result. `pnpm verify`
+    itself doesn't ask GitHub.
+  - **Builders use GitHub for full runs**: locally the typecheck and the tests they are working on, then push, wait for
+    green on that commit, and hand in the PR.
+  - **Every long check's result and cause is kept**, one line each; a failed check's cause is written down before the
+    next long check starts.
+  - **A failing check finishes what is running** and starts nothing new (the order below), so one run shows more.
+  - **Turned down**: a short check first (a failure gets cheaper, not rarer; it adds minutes to every pass, and it has to
+    guess which browser tests a change needs), and skipping steps whose files didn't change (it saves 2 to 4 minutes, and
+    one file missing from a hand-kept list would let an old pass cover a changed contract).
 - **The local gate: `pnpm verify`** (D413, `scripts/verify.mjs`), from the root of the checkout being checked:
 
   | Command | Runs | When |
@@ -16687,9 +16792,16 @@ login on your machine and no token.
     when the pack check ends (the pack check's `build:lib` rewrites `@hana-id/web`'s generated envs and `dist/` while a
     stack's build bundles them). Playwright beside the sandbox nodes is safe since D942 because nothing builds there
     any more: in 2026-11 Firefox's linking spec timed out beside the sandbox step while it compiled on every core
-    (D423's amendment); the nodes themselves use under a core. The run stops at the first failure: running steps are
-    stopped, nothing else starts, the failing log's last 60 lines are printed; every step's log is in the system temp
-    dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
+    (D423's amendment); the nodes themselves use under a core. **When a step fails** (since 2026-12-22, D1236), what
+    failed in it is printed at once and nothing new starts, but the steps already running go on to their end and report:
+    each may fail too, and one that passes is a pass as ever (`--resume` can carry it). Before, they were stopped, and one
+    failure hid the next. pnpm's runs over several packages (the typecheck, the unit tests, the docs packages) go through
+    every package (`--no-bail`). At the end come the last lines of each failed log (of each failed package, when there
+    were several) and, last, one list headed `FAILED: N steps`: every failed step with its failing tests and its log. The
+    exit code is 1 and no pass is recorded, whatever passed beside the failure. A run that passes is unchanged. A failed
+    run can take minutes longer (a failure beside the browsers waits for them): Ctrl-C ends it, and then `--resume` is
+    refused, as after any interrupted run. A step still running **15 minutes after the first failure** (one that hangs)
+    is stopped: `stopped` in the table, `STOP` in the list, never a pass. Every step's log is in the system temp dir. The summary table gives each step's start (from the run's start) and duration, the wall-clock total and the
     steps' durations added up. `--plan` prints the phases and lanes. The unit tests run 4 packages at a time in all,
     with `CI=true` (vitest then fails a stray `.only`): `@hana-id/api`'s suite, the longest by far, in a lane of its own
     from the start, the rest 3 at a time beside it (pnpm's dependency order used to start the API's suite last); never
@@ -16777,18 +16889,22 @@ login on your machine and no token.
       racing can't pass, a token relayed once, a lock that lets one through, two settlements of one row) sets
       `{ retry: 0 }` on itself or its describe, about 90 of them across the API, the email issuer, the console, the
       admin app, the watchdog, the web SDK and the scripts, and `apps/api/test-anvil/halts.test.ts` 9c. A pass on the
-      second try there is the race lost once, a regression. `scripts/test/no-retry-races.test.ts` fails when a test that
-      looks like one (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
+      second try there is the race lost once, a regression. A test that only looks like one needs no list and no label
+      (since 2026-12-22, D1236): it just has no retry to lean on. When a test without `{ retry: 0 }` passes only on its retry, verify reads its source (`scripts/race-tests.mjs`). If it looks
+      like a race test (a title about concurrency, racing, interleaving or atomicity, with its describes'; or a body that
       waits on calls at once through `Promise.all`, `allSettled` or `race`: copies of one call, or two or more promises
-      it had already started) neither sets it nor is on its list of the ones that aren't, each named by its whole title
-      with why (setup made side by side, read sharing, pure functions).
+      it had already started), the pass doesn't count: the step fails, and `--resume` is refused, as for a race test. A
+      name no title in the file fits (built at run time), or only a title with a placeholder in a file with tests verify can't read, is judged by the
+      whole file, and a file that can't be read
+      counts as a race. `scripts/test/no-retry-races.test.ts` holds known race tests to their `{ retry: 0 }`. A race test
+      the look misses still needs its `{ retry: 0 }` by hand.
     - **Playwright**: `--retries=1` and a JSON report beside the step's log; the report's `flaky` tests are the ones
       named, and its own counts (`stats.flaky`, `stats.unexpected`) must match what verify finds in it, or the step
       fails. Beside it, `scripts/playwright-tests.mjs` (a reporter verify adds) writes each test attempt's result as
       that attempt ends, so a run that verify had to stop, or that died, still says which tests had failed by then
-      (Playwright writes its JSON report only at the end). verify stops a step with SIGINT first, on which Playwright
-      ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s later, or
-      as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
+      (Playwright writes its JSON report only at the end). verify stops a step at that limit with SIGINT first, on which
+      Playwright ends its run, writes its report and stops its web servers; whatever is still running gets SIGTERM 15 s
+      later, or as soon as the command itself has ended. The traces and screenshots of each failed attempt (of a test that
       passed on its retry or failed twice) are copied beside the step's log (`<step>.log.evidence/`) as soon as the
       run ends, before the next run of that stack empties `test-results`; the `!!!` block and a failed step's tail say
       where. That log folder is verify's own, made in the OS temp folder for each run (`hana-verify-*`, printed as
@@ -16823,7 +16939,8 @@ login on your machine and no token.
     each step's pass, as it passes, in `<git common dir>/hana-verify/parts-<tree>.json` (beside the full-pass record),
     and at its end what failed: each failed step (and each stopped one that had a failed test of its own) with its
     failed tests as far as they can be named (Playwright's report and attempts file, the vitest records, cargo's own
-    list; else the step's log), the log's path and the traces kept. While a run goes, the record says it hasn't
+    list; else the step's log), the log's path and the traces kept. The vitest records name every failure only when each
+    package pnpm says failed has a failed test in them (one that crashed has none). While a run goes, the record says it hasn't
     finished: a run ended by Ctrl-C, a crash or a kill leaves that mark, which refuses the next resume (what failed in
     it is not known). After an interrupted run (Ctrl-C, a kill, a crash), `--resume` stays refused until one run passes
     every step by itself. After a failure that wasn't the code's (a flaky test that failed

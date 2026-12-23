@@ -536,7 +536,7 @@ describe('a backup chosen, nothing added (D1090)', () => {
     await s.vaultSays(4, { t: 'done', banners: [], noBackup: true });
     await vi.waitFor(() => expect(notAdded()?.textContent).toBe(NOT_ADDED));
     click('backup-close');
-    expect(s.win.location.assigned).toEqual([`${SHARE_PATH}?from=login`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${SHARE_PATH}?from=login`]);
     expect(s.win.closed).toBe(false);
   });
 

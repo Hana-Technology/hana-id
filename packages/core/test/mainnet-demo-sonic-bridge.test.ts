@@ -19,7 +19,6 @@ import {
   MAINNET_DEMO_RULE,
   MAINNET_DEMO_WITH_SONIC,
   type MainnetDemoConfig,
-  assessMainnetDemo,
   fixedMainnetDemoPrices,
   mainnetDemoConfig,
   mainnetDemoSonicListing,
@@ -28,6 +27,7 @@ import {
   sonicPreviewTarget,
   usdOf,
 } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { SODAX_SONIC, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import BRIDGES from './fixtures/sodax-sonic-bridges.json' with { type: 'json' };
 import USDT_BRIDGES from './fixtures/sodax-usdt-bridges.json' with { type: 'json' };
@@ -143,7 +143,7 @@ const depositTx = (b: ToSonic): Tx => ({ to: b.tx.to, value: BigInt(b.tx.value),
 const TO_SONIC_NOW = Number(BRIDGES.nowSeconds.evm) * 1000;
 const BASE_TO_SONIC = toSonic('Base USDC → Sonic USDC (1000000)');
 
-type Recipients = Parameters<typeof assessMainnetDemo>[3];
+type Recipients = Parameters<typeof assessFullReading>[3];
 interface Options {
   demo?: MainnetDemoConfig;
   recipients?: Recipients | null;
@@ -152,7 +152,7 @@ interface Options {
   address?: string;
 }
 const assess = (s: ApprovalSubject, o: Options = {}): DemoAssessment =>
-  assessMainnetDemo(s, o.now ?? NOW, fixedMainnetDemoPrices(), o.recipients === null ? undefined : (o.recipients ?? { wallets: WALLETS }), undefined, undefined, o.demo ?? FULL);
+  assessFullReading(s, o.now ?? NOW, fixedMainnetDemoPrices(), o.recipients === null ? undefined : (o.recipients ?? { wallets: WALLETS }), undefined, undefined, o.demo ?? FULL);
 const onSonic = (tx: Tx, o: Options = {}) => assess(subject(tx, 146, o.gas, o.address), o);
 const onBase = (tx: Tx, o: Options = {}) => assess(subject(tx, 8453, o.gas, o.address), { now: TO_SONIC_NOW, ...o });
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
@@ -169,7 +169,7 @@ describe('without the Sonic switch, all of it is refused', () => {
       const r = onSonic(tx, { demo: MAINNET_DEMO });
       expect(refusal(r)).toEqual(['mainnet_not_allowed', MAINNET_DEMO_RULE]);
       // MAINNET_DEMO is the default.
-      expect(assessMainnetDemo(subject(tx, 146), NOW, fixedMainnetDemoPrices(), { wallets: WALLETS })).toEqual(r);
+      expect(assessFullReading(subject(tx, 146), NOW, fixedMainnetDemoPrices(), { wallets: WALLETS })).toEqual(r);
     }
   });
 
@@ -227,20 +227,21 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     expect(onSonic(txOf(fromSonic('Base')), { recipients: { wallets: { ...WALLETS, evm: OTHER } } }).ok).toBe(false);
     expect(onSonic(stranger, { recipients: 'shown' })).toMatchObject({ ok: true, bridge: { toChain: 'Base', recipient: OTHER } });
     expect(refusal(onSonic(txOf(fromSonic('Base')), { recipients: null }))).toEqual(unknownCall('a bridge whose recipient can’t be checked'));
-    // Another signer: the router wallet the route pulls into is the fixture user's, not this signer's.
-    expect(refusal(onSonic(txOf(fromSonic('Base')), { address: OTHER }))).toEqual(wrongDestination('a bridge from another wallet'));
+    // Another signer: the route pulls nothing from this one.
+    expect(refusal(onSonic(txOf(fromSonic('Base')), { address: OTHER }))).toEqual(unknownCall('a bridge of nothing'));
   });
 
   it('one move per request: two bridges in one route, or a swap through the router, are refused', () => {
     const calls = callsOf(fromSonic('Base').tx.data);
     const base = txOf(fromSonic('Base'));
-    expect(refusal(onSonic({ ...base, data: routeOf([...calls, ...calls]) }))).toEqual(NOT_A_BRIDGE);
+    // Both pulls count: over the limit together.
+    expect(refusal(onSonic({ ...base, data: routeOf([...calls, ...calls]) }))[0]).toBe('mainnet_demo_over_cap');
     // A swap's calls through the router (approve the intents contract, then a call on it), alone or with the bridge's.
     const swap: Call[] = [
       { addr: USDC, value: 0n, data: encodeFunctionData({ abi: CALLS, functionName: 'approve', args: [INTENTS, 1_000_000n] }) },
       { addr: INTENTS, value: 0n, data: '0x' },
     ];
-    expect(refusal(onSonic({ ...base, data: routeOf(swap) }))).toEqual(NOT_A_BRIDGE);
+    expect(refusal(onSonic({ ...base, data: routeOf(swap) }))).toEqual(unknownCall('a bridge of nothing'));
     expect(refusal(onSonic({ ...base, data: routeOf([...calls, ...swap]) }))).toEqual(NOT_A_BRIDGE);
     expect(refusal(onSonic({ ...base, data: routeOf([calls[0]!, ...swap, calls[3]!, calls[4]!]) }))[0]).toBe('mainnet_demo_unknown_call');
     // Any other call to the router, a plain S send to it included.
@@ -264,10 +265,10 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     }
   });
 
-  it('a USDC route with Sonic’s USDT pulled in its place is refused, with USDT listed (its calls name the USDC vault)', () => {
+  it('a USDC route with Sonic’s USDT pulled in its place is refused: no price while its row awaits', () => {
     expect(Object.hasOwn(FULL.evm[146]!.tokens, USDT)).toBe(true);
     const calls = callsOf(fromSonic('Base').tx.data).map((c, i) => (i <= 1 ? { ...c, addr: USDT } : c));
-    expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))?.[0]).toBe('mainnet_demo_unknown_call');
+    expect(refusal(onSonic({ ...txOf(fromSonic('Base')), data: routeOf(calls) }))?.[0]).toBe('mainnet_demo_unpriced');
   });
 
   it('with the held list (all three USDT awaiting), a USDT route is refused even with both ends listed (the shared reader would read it)', () => {
@@ -278,7 +279,7 @@ describe('a bridge from Sonic, with the Sonic config', () => {
     const tx: Tx = { to: route.tx.to as Hex, value: BigInt(route.tx.value), data: route.tx.data as Hex };
     // The shared reader, given this listing as is, reads it as a USDT bridge; the demo doesn't.
     expect(readSodaxSonicBridge((decodeApprovalRequest(subject(tx, 146)) as Extract<DecodedApproval, { kind: 'evm_tx' }>).tx as DecodedEvmTx, USER, { listing: demo, receivers: { wallets: WALLETS } })).toMatchObject({ kind: 'bridge', bridge: { symbol: 'USDT' } });
-    expect(refusal(onSonic(tx, { demo }))).toEqual(unknownCall('a bridge of an asset other than USDC'));
+    expect(refusal(onSonic(tx, { demo }))[0]).toBe('mainnet_demo_unpriced');
   });
 
   it('with the held lists, every USDT bridge in every direction and the USDT approval are refused, in both Sonic configs', () => {

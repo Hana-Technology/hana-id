@@ -126,7 +126,7 @@ export function evmChainHeading(d: Dom, chainId: number, tag: 'h2' | 'h3' = 'h2'
 }
 
 /**
- * D1058 (T4): an EVM chain's heading in the shorter window's main view: Hana's own name alone ("Base (real money)"),
+ * D1058 (T4): an EVM chain's heading in the shorter window's main view: Hana's own name alone ("Base (mainnet)"),
  * its number in the fold; a chain Hana can't name keeps the number, the only thing that tells it apart.
  */
 function evmChainName(d: Dom, chainId: number): HTMLElement {
@@ -142,7 +142,7 @@ function nativeAmountShort(chainId: number, wei: string): string {
 
 /** A Stellar network's plain name in front of its passphrase (D853: the raw value stays, with a plain label). */
 const stellarNetworkName = (passphrase: string): string =>
-  passphrase === STELLAR_MAINNET_PASSPHRASE ? 'Stellar (real money)' : passphrase === STELLAR_TESTNET_PASSPHRASE ? 'Stellar (test network)' : `A Stellar network ${BRAND.company} doesn’t know`;
+  passphrase === STELLAR_MAINNET_PASSPHRASE ? 'Stellar (mainnet)' : passphrase === STELLAR_TESTNET_PASSPHRASE ? 'Stellar (test network)' : `A Stellar network ${BRAND.company} doesn’t know`;
 
 /** An absolute time in the user's locale, with the date: "28 Oct 2026, 21:30". */
 export function formatEndTime(ms: number): string {

@@ -177,35 +177,9 @@ describe('auth origin Worker', () => {
     }
   });
 
-  it('the approval popup reaches the mainnet demo’s balance endpoints (Sonic’s pair, Base, Arbitrum, Stellar) only in a dev testnet env (D429)', async () => {
-    expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org`);
-    expect(csp(await call(authWorker, authEnv(), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
-    // No other page gets them.
-    for (const path of ['/login', '/login/callback', '/export']) {
-      for (const origin of ['mainnet.base.org', 'arb1.arbitrum.io', 'horizon.stellar.org']) expect(csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`)), path).not.toContain(origin);
-    }
-  });
-
-  it('Sonic’s two balance providers are in /approve’s header only with MAINNET_DEMO_BALANCE set, and on no other page', async () => {
-    const sonic = ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'];
-    const on = csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`));
-    for (const origin of sonic) expect(on).toContain(origin);
-    for (const vars of [{}, { MAINNET_DEMO_BALANCE: undefined }, { EVM_PREVIEW_ORIGINS: 'https://a.preview.test' }]) {
-      const off = csp(await call(authWorker, authEnv(vars), `${AUTH}/approve`));
-      for (const origin of sonic) expect(off).not.toContain(origin);
-    }
-    for (const path of AUTH_PAGE_PATHS.filter((p) => p !== '/approve')) {
-      const header = csp(await call(authWorker, authEnv({ MAINNET_DEMO_BALANCE: '1' }), `${AUTH}${path}`));
-      for (const origin of sonic) expect(header, path).not.toContain(origin);
-    }
-  });
-
-  it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set, after the demo’s origins', async () => {
+  it('D976 phase 2: /approve reaches the EVM preview’s providers only with EVM_PREVIEW_ORIGINS set', async () => {
     const preview = 'https://a.preview.test https://b.preview-two.test';
     expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://a.preview.test https://b.preview-two.test`);
-    expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: preview, MAINNET_DEMO_BALANCE: '1' }), `${AUTH}/approve`))).toBe(
-      `${AUTH_BASE}; frame-ancestors 'none'; connect-src https://rpc.soniclabs.com https://sonic-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io https://horizon.stellar.org https://a.preview.test https://b.preview-two.test`,
-    );
     // Off (unset or empty): /approve as before.
     for (const off of [undefined, '']) expect(csp(await call(authWorker, authEnv({ EVM_PREVIEW_ORIGINS: off }), `${AUTH}/approve`))).toBe(`${AUTH_BASE}; frame-ancestors 'none'`);
     // No other page gets them.
@@ -317,7 +291,7 @@ describe('auth origin Worker', () => {
     for (const demo of [false, true]) {
       const e = { ...hanaEnv, evmPreview: preview, devEnv: demo, network: 'testnet' as const };
       for (const page of AUTH_PAGES) {
-        const header = csp(await call(authWorker, authEnv({ ...vars, EVM_PREVIEW_ORIGINS: 'https://a.preview.test https://b.preview-two.test https://c.preview-three.test', ...(demo ? { MAINNET_DEMO_BALANCE: '1' } : {}) }), `${AUTH}${page.path}`));
+        const header = csp(await call(authWorker, authEnv({ ...vars, EVM_PREVIEW_ORIGINS: 'https://a.preview.test https://b.preview-two.test https://c.preview-three.test' }), `${AUTH}${page.path}`));
         expect(directives(header), `${page.path} preview demo=${demo}`).toEqual(directives(authPageMetaCsp(e, page.name)));
       }
     }

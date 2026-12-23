@@ -28,8 +28,8 @@ talked to Sodax (D913); the spec is `partner-platform-spec.md`.
 | One wallet across partner sites | **Works** (one scope); the sign-in and approval windows say the wallet is also used on other apps (D912) |
 | A switch in Sodax's portal | **Built, on sandbox-dev since 2026-12-01, switched on for no organisation**: the platform API (`partner-platform-spec.md`), with the guide for Sodax's backend team, `platform-guide.md` (section 3) |
 | A per-partner-app usage report for Sodax's backend | **Built, deployed nowhere yet** (D1132 phases 1 and 2): counts per app and UTC day or month (sign-ins, wallet opens, new and active users, failures), read with the platform key, `GET /v1/platform/usage` (`platform-guide.md` "The usage report"); never billed on; approvals and pilot signatures are phases 3 and 4, not built |
-| Our SDK on npm | **No**: only an empty `0.0.0` (tarballs, D706) |
-| Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum and Stellar, $9.99 a transaction); real launch needs live keys |
+| Our SDK on npm | **Yes**: 0.10.2 (2026-12-23) |
+| Real swaps for Sodax partners | Only through the staff-only mainnet demo (Base, Arbitrum, Sonic and Stellar, $9.99 a transaction); real launch needs live keys |
 | Sodax's chains | EVM chains (all 14 named in our windows, D910) and Stellar covered; Solana and Sui built in the add-on on devnet and testnet, and on mainnet for Journear's staff mainnet demo only (the vault refuses every other app), plain and token sends, Sodax's own actions refused (section 6); Bitcoin, Injective, ICON and Stacks planned (below); NEAR: not planned for the swap |
 
 **Disconnect, chain by chain (D949; read in source of `@sodax/wallet-sdk-react` 2.3.0 as the sample patches it, not
@@ -104,7 +104,7 @@ published code; "inferred" means neither.
 | Connect EVM through Sodax's own connect | Our sign-in window opens; after the pretend Google, Sodax has the address and its own `EvmWalletProvider` |
 | Send on Base (8453) through Sodax's `EvmWalletProvider`, test key | Refused before any window: `4100`, "Test apps can sign only for test networks" |
 | Sign a Stellar public-network payment through Sodax's `StellarWalletProvider`, test key | Refused, but Sodax reports only "Failed to sign transaction" and drops our code (tested in the two cases tried: this refusal and a Reject, next row) |
-| A test app with the mainnet demo on, Base, Arbitrum and Stellar through Sodax's providers | The approval shows the red "Real money, test system" banner, the value and the $9.99 limit; Reject reaches Sodax as `4001` (EVM) or "Failed to sign transaction" (Stellar) |
+| A test app with the mainnet demo on, Base, Arbitrum and Stellar through Sodax's providers | The approval shows what goes in, what comes out, the network and the fee; over $9.99 is an error before any window; Reject reaches Sodax as `4001` (EVM) or "Failed to sign transaction" (Stellar) |
 | Two apps on one scope, two web addresses, the same Google account | The same EVM and Stellar addresses on both |
 
 Not checked: Firefox and Safari (Safari blocks a window opened after Sodax's own waits, so the sign-in goes through our
@@ -189,13 +189,10 @@ minified, 31 kB gzipped, loaded only when on. Tested: bundling Sodax's kit with 
 for the browser needed stand-ins for Node's `crypto` and `stream`; inferred: a partner already using Sodax's kit has
 its bundler set up for that.
 
-**npm.** Only an empty `0.0.0` is on npm: `@hana-id/core`, `web`, `react` and `sodax` hold no code there
-(checked 2026-12-22). Sodax gets SDK 0.10.0, not 0.9.0, from npm: there is no GitHub pre-release (D1225, the Tech Lead
-2026-12-22; it amends D1195 and D1202). 0.10.0 is held so it ships with Sonic, so Sodax has no new SDK until then.
-0.10.0's own checks are ready for Sonic (the demo's `mainnetDemo` event may name chain 146, and the price book has
-eight assets, S and USDT included); it stays untagged, and nothing signs on Sonic yet. 0.10.0 is called released, tagged and published only after Sonic's
-hand tests pass (D1225). Public npm under `@hana-id` comes with 0.10.0, with provenance (D1221); `@hana-id/core` stays BUSL-1.1 (D747).
-The Tech Lead claimed the `hana-id` npm organisation on 2026-12-21 (D1204), to stop a look-alike package (`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
+**npm.** `@hana-id/core`, `web`, `react` and `sodax` 0.10.2 are on npm (published 2026-12-23 from the tag
+`sdk-v0.10.2`, with provenance, D1221). It is the first version there: 0.10.0 and 0.10.1 are tagged but their publishes failed (D1237, D1238). Sodax installs them by name; there is no tarball and no GitHub pre-release
+(D1225). `@hana-id/core` stays BUSL-1.1 (D747). The Tech Lead holds the `hana-id` npm organisation (D1204;
+`operations.md`, "Publishing to npm"). npm publishing runs only from `sdk-v*` tags (D1219).
 
 ## 3. The portal switch: what our side lacks
 
@@ -328,8 +325,8 @@ we lack are planned, with no dates. NEAR is not planned for the Sodax swap (the 
 
 **Covered:** every EVM chain through one secp256k1 key and our EIP-1193 provider: Sonic, Ethereum, Arbitrum, Base,
 BNB Chain, Optimism, Polygon, Avalanche, HyperEVM (999), LightLink (1890), Redbelly (151), Kaia (8217), Hedera (295)
-and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen with their own coin, as real-money
-networks (D910): "HyperEVM (real money)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
+and Robinhood Chain (4663); and Stellar. Our approval window names all fourteen with their own coin, as real
+networks (D910): "HyperEVM (mainnet)" and HYPE, "LightLink" and ETH, "Redbelly Network" and RBNT, "Kaia" and KAIA,
 "Hedera" and HBAR, "Robinhood Chain" and ETH, each checked against the chain's own docs and the public chain
 registries. Naming a chain is display only: test apps still refuse all of them, the mainnet demo stays Base,
 Arbitrum and Stellar, and an unknown token or call on a named chain is still unknown. A transaction counts HBAR in 18 decimals
@@ -349,7 +346,7 @@ router's own answers), the router on the upgrade watch, and S plus four Sonic to
 Circle's page; wS (with a look at its code), USDT and WETH from Sonic Labs' contract addresses page, which names no
 issuer for USDT or WETH and is accepted as their source. The `createIntent` reader is built too (`packages/core/src/sodax-sonic-intent.ts`,
 read against the five swaps the SDK builds in raw mode), and the staff
-demo calls it behind the Sonic switch (sandbox-dev's manifest alone); a partner's app without the demo signs nothing on
+demo calls it behind the Sonic switch (on in sandbox-dev alone, live since 2026-12-22); a partner's app without the demo signs nothing on
 Sonic mainnet.
 
 **A swap that pays out on Sonic itself (piece B2).** The SDK builds it as any other swap from the source network,
@@ -578,6 +575,21 @@ at the tags; what a wallet of ours on that chain would have to plug into):
 | NEAR | `@hot-labs/near-connect` (its wallet manifest) | not planned for the swap (the Tech Lead, 2026-11-12) |
 | Tron, XRP, TON, Zcash, Cardano | in `@sdks@2.4.0-rc.1` and `main`, not in 2.3.0: TIP-6963 or `window.tron`; GemWallet; TonConnect; Noir Wallet; Lace | not covered or planned yet (new since this page's chain list; to add to the plan) |
 
+### Sonic, live on sandbox-dev
+
+Since 2026-12-22, for the staff demo app: real money, at most $9.99 per request.
+
+- **Deploys:** `sandbox-dev-2026-12-22` (`3568552da043`, Sonic switched on) and `sandbox-dev-2026-12-22b`
+  (`ff406b4f8ef4`, simpler windows, D1232; tagged `sdk-v0.10.0`).
+- **Hand tests** (the Tech Lead, 2026-12-22): all four passed, received in full.
+
+| Test | Sent | Arrived |
+|---|---|---|
+| Swap 1.6 USDC on Base to S on Sonic | Base `0xacba58d6da40e4fd426e853102281e67d4cee06485f863cf6818d92867763084` | 66.0688 S, Sonic `0x37aaa7914d66d4b56da3dab842f1c108215c107bda2974ee4fd05d2d0bd6745f` |
+| Bridge 0.3 USDC, Base to Sonic | Base `0x7ad3b1d7504fa1c22eb94ed2c45332c8158b3fddccf6201bfc612269eecffcb7` | Sonic `0xede5b69f4f4652c1fdc783a1fa0288fb842642535ae5980ce569ff9c924e44c2` |
+| Swap 50 S to 1.197321 USDC on Base | Sonic `0xffd1e64707de377402d21982da85bca81922762e87d3ec69dddf70e604a01b4f` | Base `0x0822f071ec5a2201e971a1cff3bd4ccede1df70c37363abbfa1338c75a05dd1b` |
+| Bridge 0.3 USDC, Sonic to Base | Sonic `0xcc0193565d6f7c721e6095a6f5e9e84dd42527f7bbe5d6adf1a160fabd917523` | Base `0xb3207ff800a5e5a5f080fa747fa2fca3d3a8d664f5a5a9cca6577a41e33c6e95` |
+
 ## 7. Who builds what
 
 | Who | What |
@@ -607,7 +619,7 @@ at the tags; what a wallet of ours on that chain would have to plug into):
 3. How does Sodax know each partner's real web addresses, and can a partner prove them (a DNS record or a file on the
    site)?
 4. Does Sodax want each partner's backend to get the same User ID for a person, or one per partner?
-5. Can Sodax load our SDK only for partners with the switch on, from npm, once we publish?
+5. Can Sodax load our SDK only for partners with the switch on, from npm?
 6. Should partners see their own users in our portal (needs per-app access), or only through Sodax?
 7. Would Sodax take the change in their usual way (a spec issue, a maintainer's plan and `plan-approved`, then a pull
    request from a fork), or prefer to write it themselves from the spec?
@@ -626,7 +638,7 @@ Answered by the Tech Lead on 2026-11-24 (D913): the mainnet demo stays a staff s
 shared scope gets its own User ID, with linking for Sodax and staff; the service API is built now on the origin
 recommendation, to be adjusted after the talk with Sodax. Still open:
 
-- Publishing the SDK, needed before Sodax can depend on it: public npm under `@hana-id` from SDK 0.10.0 (held for Sonic, D1202), with no GitHub pre-release (D1225, 2026-12-22); 0.9.0 has its tag only; `@hana-id/core` stays BUSL-1.1.
+- Publishing the SDK: done. 0.10.2 is on npm (D1225, D1238); `@hana-id/core` stays BUSL-1.1.
 - The spec's own questions N1 to N9: answered by the Tech Lead on 2026-11-25 (D914; `partner-platform-spec.md`,
   "Decided by the Tech Lead (2026-11-25)"), with who may confirm (an owner, with a fresh Google sign-in) and a rule
   for platform keys (a second owner confirms on real money) decided the same day; several design points proposed and

@@ -17,6 +17,8 @@ function part(start: string, end: string): string {
   if (from < 0 || to < 0) throw new Error(`No part from ${start} to ${end}`);
   return guide.slice(from, to);
 }
+/** Its line breaks as spaces: a sentence is checked, not where it wraps. */
+const flat = (text: string): string => text.replace(/\s+/gu, ' ');
 
 const gasFree = part('### Gas sponsorship (not live)', '### NEAR');
 
@@ -53,15 +55,15 @@ describe('docs/integration.md "Gas sponsorship"', () => {
     }
     expect([...listed].sort()).toEqual([...SPONSOR_REASON_NAMES].sort());
     // The guide says the sentences may be reworded at any time, and to branch on code and reason only.
-    expect(gasFree).toContain('may be reworded at any time');
+    expect(flat(gasFree)).toContain('may be reworded at any time');
     expect(new Set(listed).size).toBe(listed.length);
   });
 
   it("quotes the SDK's own refusal for a chain it doesn't sponsor, and the EIP-5792 codes and version", () => {
     expect(SPONSOR_REASONS.chain_not_sponsored).toBe(NOT_OFFERED);
-    expect(gasFree).toContain('`sendSponsored()` refuses with `4100` (`chain_not_sponsored`) before any window');
-    expect(gasFree).toContain("`sponsorship()` answers `{ available: false, reason: 'chain_not_enabled' }`");
-    expect(gasFree).toContain(`Version \`${CALLS_VERSION}\` only`);
+    expect(flat(gasFree)).toContain('`sendSponsored()` refuses with `4100` (`chain_not_sponsored`) before any window');
+    expect(flat(gasFree)).toContain("`sponsorship()` answers `{ available: false, reason: 'chain_not_enabled' }`");
+    expect(flat(gasFree)).toContain(`Version \`${CALLS_VERSION}\` only`);
     for (const [name, code] of Object.entries({ duplicateId: '5720', unknownBundle: '5730', unsupportedCapability: '5700', unsupportedChain: '5710', bundleTooLarge: '5740' })) {
       expect(String(EIP5792[name as keyof typeof EIP5792])).toBe(code);
       expect(gasFree).toContain(`\`${code}\``);

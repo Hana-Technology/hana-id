@@ -1,0 +1,6 @@
+### D1240. A page shows the user as signed in the moment the sign-in window closes: the default everywhere
+- Date 2026-12-23 · Status: **decided by the Tech Lead 2026-12-23; in the sample app and the partner guide; amended by D1241 (no spinner)** · Branch: `docs/roadmap-popup-logos`
+- **Decision.** The default for every page we build or recommend: once Journear's window has closed (`walletLoading` turns true), the page says "You're signed in" and lets the user go on. No "Loading your wallet", no list of steps, no Cancel. A returning user's short address and balances show at once where early addresses are on; a small spinner beside them is the only sign that the wallet is still on its way. Where there is nothing to show yet, a grey placeholder stands in. Log out works throughout. An address can be copied, and a deposit shown, only once the wallet is ready.
+- **Why.** The Tech Lead asked for it after trying the hosted Sodax demo: words about loading make a finished sign-in feel unfinished. It is honest, because the user has done their part, and an action pressed meanwhile waits for the wallet by itself (SDK 0.7.0).
+- **Rejected.** Saying "signed in" before the window closes: the user may still have a code to type. Making an early address copyable: it isn't confirmed yet (D982).
+- Address impact: **none**.

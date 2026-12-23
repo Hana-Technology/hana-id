@@ -6,7 +6,8 @@ import { Address, Asset, Networks, Operation, xdr } from '@stellar/stellar-base'
 import { type Hex, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, serializeTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalSubject } from '../src/approval.ts';
-import { MAINNET_DEMO, MAINNET_DEMO_BALANCE_ORIGINS, assessMainnetDemo, fixedMainnetDemoPrices, formatUsd, mainnetDemoState, sodaxHubWallet, sodaxHubWalletOf, usdOf } from '../src/mainnet-demo.ts';
+import { MAINNET_DEMO, fixedMainnetDemoPrices, formatUsd, mainnetDemoState, sodaxHubWallet, sodaxHubWalletOf, usdOf } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { MAINNET_DEMO_STELLAR_PASSPHRASE } from '../src/demo-config.ts';
 import { MAINNET_DEMO_EVM_CHAINS, STELLAR_MAINNET_PASSPHRASE } from '../src/networks.ts';
 import { parsePortEvent } from '../src/protocol.ts';
@@ -113,12 +114,12 @@ const deposit = (token: Hex, amount: bigint, data: Hex = '0x', to: Hex = BASE_HU
 const ZERO = '0x0000000000000000000000000000000000000000' as Hex;
 
 const ok = (s: ApprovalSubject, now = NOW) => {
-  const r = assessMainnetDemo(s, now, fixedMainnetDemoPrices(), { wallets: WALLETS });
+  const r = assessFullReading(s, now, fixedMainnetDemoPrices(), { wallets: WALLETS });
   if (!r.ok) throw new Error(`refused: ${r.reason} ${r.message}`);
   return r;
 };
 const refused = (s: ApprovalSubject, now = NOW) => {
-  const r = assessMainnetDemo(s, now, fixedMainnetDemoPrices(), { wallets: WALLETS });
+  const r = assessFullReading(s, now, fixedMainnetDemoPrices(), { wallets: WALLETS });
   if (r.ok) throw new Error('allowed');
   return r;
 };
@@ -146,11 +147,9 @@ describe('the reviewed config', () => {
     }
   });
 
-  it('caps a transaction under $10, warns above $10, and expires 45 days after review', () => {
+  it('caps a transaction under $10 and expires 45 days after review', () => {
     expect(MAINNET_DEMO.txCapUsdMicros).toBe(9_990_000n);
-    expect(MAINNET_DEMO.balanceWarnUsdMicros).toBe(10_000_000n);
     expect(MAINNET_DEMO.validUntilMs - Date.parse(`${MAINNET_DEMO.reviewedAt}T00:00:00Z`)).toBe(45 * 86_400_000);
-    expect(MAINNET_DEMO_BALANCE_ORIGINS).toEqual(['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com', 'https://mainnet.base.org', 'https://arb1.arbitrum.io', 'https://horizon.stellar.org']);
   });
 
   it('states its rules to the SDK in the mainnetDemo event, which accepts only the demo’s own chains and network', () => {
@@ -418,8 +417,8 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
   const stellarToBase = (over: Partial<Build> = {}): Hex => bridgeHubCalls({ srcHub: STELLAR_HUB, dstHub: BASE_HUB, srcDec: 7, dstDec: 6, amount: 10_000_000n, recipient: BASE_RECIPIENT, ...over });
 
   const baseDeposit = (data: Hex, amount = 1_000_000n, to: Hex = BASE_HUB_WALLET) => evmTx({ to: ASSET_MANAGER, value: 0n, data: deposit(USDC_BASE as Hex, amount, data, to) });
-  const assess = (s: ApprovalSubject, recipients: Parameters<typeof assessMainnetDemo>[3] = { wallets: WALLETS }) => assessMainnetDemo(s, NOW, fixedMainnetDemoPrices(), recipients);
-  const bridgeOk = (s: ApprovalSubject, recipients?: Parameters<typeof assessMainnetDemo>[3]) => {
+  const assess = (s: ApprovalSubject, recipients: Parameters<typeof assessFullReading>[3] = { wallets: WALLETS }) => assessFullReading(s, NOW, fixedMainnetDemoPrices(), recipients);
+  const bridgeOk = (s: ApprovalSubject, recipients?: Parameters<typeof assessFullReading>[3]) => {
     const r = assess(s, recipients);
     if (!r.ok) throw new Error(`refused: ${r.reason} ${r.message}`);
     return r;
@@ -494,7 +493,7 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
   });
 
   it('refuses a bridge when no wallets were given to check the recipient, and lets the popup read it to show it', () => {
-    const noWallets = assessMainnetDemo(baseDeposit(SDK_BASE_TO_STELLAR), NOW);
+    const noWallets = assessFullReading(baseDeposit(SDK_BASE_TO_STELLAR), NOW);
     expect(noWallets.ok ? null : noWallets.reason).toBe('mainnet_demo_unknown_call');
     // `shown` (the popup, which holds one address): the recipient is read, not bound; the vault binds it.
     expect(bridgeOk(baseDeposit(baseToStellar({ recipient: recipientOf(OTHER) })), 'shown').bridge?.recipient).toBe(OTHER);
@@ -701,11 +700,11 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
 
       it('needs the wallets for a swap, not for an empty-data deposit, which has no recipient', () => {
         for (const make of [baseSwap, stellarSwap]) {
-          const r = assessMainnetDemo(make(), NOW);
+          const r = assessFullReading(make(), NOW);
           expect(r.ok ? null : r.reason).toBe('mainnet_demo_unknown_call');
         }
         for (const make of [baseEmpty, stellarEmpty, baseNative, stellarNative]) {
-          const r = assessMainnetDemo(make(), NOW);
+          const r = assessFullReading(make(), NOW);
           expect(r.ok ? r.swap : 'refused').toBeUndefined();
         }
       });
@@ -729,7 +728,7 @@ describe('the Sodax USDC ⇄ USDC bridge between Base and Stellar (D476)', () =>
 
       it('refuses a wrong `to` with no wallets given, so no caller can skip the check', () => {
         for (const s of [baseSwap(FRIEND as Hex), baseEmpty(FRIEND as Hex), stellarSwap(FRIEND as Hex), stellarEmpty(FRIEND as Hex)]) {
-          const r = assessMainnetDemo(s, NOW);
+          const r = assessFullReading(s, NOW);
           expect(r.ok ? null : r.reason).toBe('mainnet_demo_wrong_destination');
         }
       });

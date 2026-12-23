@@ -80,7 +80,7 @@ import { type TakenLogin, ZeroedKeyError, fitRelayTimings, liveFollowSlot, refus
 import { SIGNIN_FIRST_FOR_RETURNING, clearReturning, markReturning, markerStorage, pauseReturning } from './signin-first.ts';
 import { BTN, alert } from './ui.ts';
 import { LOAD_FAILED_TEXT } from './load-watch.ts';
-import { type PageWindow, isFramed } from './page-window.ts';
+import { type PageWindow, isFramed, ownPage } from './page-window.ts';
 import { closeOrShare } from './share-handoff.ts';
 import { type SignalTimers, type VaultSignals, vaultSignals } from './vault-signal.ts';
 
@@ -376,7 +376,7 @@ function goBack(deps: CallbackRun, taken: TakenLogin, slot: string, loginHint: s
   const d = dom(win.document, SIGN_IN_WINDOW);
   d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, 'Sign in'), d.h('p', { class: 'muted' }, 'Google sign-in was cancelled.')));
   // `back` may not be acked yet (nothing awaited since it went out).
-  return deps.signals.leave(() => win.location.assign(`${FOLLOW_PATH}#${slot}`)).then(() => 'cancelled' as const);
+  return deps.signals.leave(() => win.location.assign(ownPage(win, `${FOLLOW_PATH}#${slot}`))).then(() => 'cancelled' as const);
 }
 
 /** Why token_first's checks, or the claim allow-list, ended a login here: the relayed code and what this window says. */
@@ -819,7 +819,7 @@ async function relayLeg(deps: CallbackRun, fragment: Exclude<CallbackFragment, {
     } finally {
       zeroTaken(taken);
     }
-    await deps.signals.leave(() => win.location.assign(`${FOLLOW_PATH}#${home}`));
+    await deps.signals.leave(() => win.location.assign(ownPage(win, `${FOLLOW_PATH}#${home}`)));
     return 'relayed';
   }
   zeroTaken(taken);

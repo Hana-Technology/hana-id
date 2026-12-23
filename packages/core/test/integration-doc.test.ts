@@ -7,12 +7,14 @@ import { MAX_PER_DAY_COUNT, MIN_CONSENT_MS, POLICY_LABEL_MAX, policyId, validate
 import { supportIdFromSub } from '../src/support-id.ts';
 import { NEP413_TAG } from '../src/near/codec.ts';
 import { NEAR_DELEGATE_MAX_BLOCKS } from '../src/near/delegate.ts';
-import { readText } from './helpers.ts';
+import { flat, readText } from './helpers.ts';
 import { PARTNER_POINTER, RELEASED_SDK_VERSION, integrationPointer } from '../../../scripts/lib/docs-records.mjs';
 
 const guide = readText('../../../docs/integration.md');
 /** The partner's first page, sent with the SDK files beside the guide. */
 const startHere = readText('../../../docs/partner-start-here.md');
+/** What changed in the SDK releases before the current one; the guide links to it. */
+const releaseNotes = readText('../../../docs/sdk-release-notes.md');
 /** The network's guide to the platform API (its code is checked against the API in apps/api/test/platform-guide.test.ts). */
 const platformGuide = readText('../../../docs/platform-guide.md');
 
@@ -26,6 +28,12 @@ function examplePolicy(): unknown {
 }
 
 describe('docs/integration.md', () => {
+  it('a sentence is found wherever its lines wrap, and missed when a word of it changes', () => {
+    const sentence = 'Use the same version of every `@hana-id` package.';
+    expect(flat('x\n  Use the same version\n  of every\t`@hana-id` package. y')).toContain(sentence);
+    expect(flat('Use the same version\nof each `@hana-id` package.')).not.toContain(sentence);
+  });
+
   it('the example auto-approve policy passes the validator the CLI, the API and the vault use', () => {
     const policy = examplePolicy();
     const r = validateAutoApprovePolicy(policy, { sessionTtlMs: 12 * 3_600_000 });
@@ -42,9 +50,9 @@ describe('docs/integration.md', () => {
 
   it('states the policy limits the validator enforces', () => {
     expect(MIN_CONSENT_MS).toBe(60_000);
-    expect(guide).toContain('1 min up to your session limit');
-    expect(guide).toContain(`1 to ${MAX_PER_DAY_COUNT}`);
-    expect(guide).toContain(`≤ ${POLICY_LABEL_MAX} characters`);
+    expect(flat(guide)).toContain('1 min up to your session limit');
+    expect(flat(guide)).toContain(`1 to ${MAX_PER_DAY_COUNT}`);
+    expect(flat(guide)).toContain(`≤ ${POLICY_LABEL_MAX} characters`);
   });
 
   it("lists sandbox-dev's partner portal, identity issuer and identity key pins as the manifest sets them", () => {
@@ -53,10 +61,10 @@ describe('docs/integration.md', () => {
       identityToken: { iss: string };
       watchdog: { pinnedIdentityKeys: string[] };
     };
-    expect(guide).toContain(`(sandbox-dev: \`${m.console.origin}\`)`);
+    expect(flat(guide)).toContain(`(sandbox-dev: \`${m.console.origin}\`)`);
     expect(guide).toContain(`| \`HANA_IDENTITY_ISSUER\` | \`${m.identityToken.iss}\` |`);
     expect(guide).toContain(`| \`HANA_IDENTITY_PINS\` | \`${m.watchdog.pinnedIdentityKeys.join(',')}\``);
-    expect(readText('../../web/README.md')).toContain(`(sandbox-dev: \`${m.console.origin}\`)`);
+    expect(flat(readText('../../web/README.md'))).toContain(`(sandbox-dev: \`${m.console.origin}\`)`);
   });
 
   it("the Support ID vector it gives is supportIdFromSub's", () => {
@@ -81,6 +89,7 @@ describe('docs/integration.md', () => {
   it.each([
     ['docs/integration.md', guide],
     ['docs/partner-start-here.md', startHere],
+    ['docs/sdk-release-notes.md', releaseNotes],
     ['docs/platform-guide.md', platformGuide],
     ['packages/core/README.md', readText('../README.md')],
     ['packages/web/README.md', readText('../../web/README.md')],
@@ -88,7 +97,8 @@ describe('docs/integration.md', () => {
     ['packages/sodax/README.md', readText('../../sodax/README.md')],
   ])('%s points at nothing a partner cannot open', (_name, text) => {
     const internal = [
-      /\bD\d{2,3}\b/u,
+      /\bD\d{2,4}\b/u,
+      /\bPR \d+/u,
       /(?<![\w@/.-])(docs|apps|examples|scripts|contracts|envs|legacy)\/[\w.-]/u,
       /\bpackages\/\w/u,
       // Journear's internal docs by bare file name (PR 160's review, M2): a partner can't open them either. The
@@ -106,30 +116,49 @@ describe('docs/integration.md', () => {
   it('onboarding: the owners accept before the scope is set up, and the changes the contract checks name on-chain owners', () => {
     const s1 = guide.slice(guide.indexOf('## 1. Your app and the partner portal'), guide.indexOf('## 2. Install'));
     expect(s1.indexOf('Sign in with Google to accept')).toBeLessThan(s1.indexOf('Hana registers your scope'));
-    expect(s1).toContain('<a id="on-chain-owners"></a>**On-chain owners.**');
-    expect(s1).toContain('**Propose: set the on-chain owners to your organisation\'s owners**');
+    expect(flat(s1)).toContain('<a id="on-chain-owners"></a>**On-chain owners.**');
+    expect(flat(s1)).toContain('**Propose: set the on-chain owners to your organisation\'s owners**');
     expect(s1).toMatch(/- \*\*Add\*\*: on-chain owners/u);
     // The policy and raw signing name who proposes them; the client id goes to Hana only before the scope exists.
-    expect(guide).toMatch(/An on-chain owner of your scope \(\[section 1\]\(#on-chain-owners\)\) writes the policy/u);
-    expect(guide).toContain('An on-chain owner of your scope turns it on');
-    expect(guide).not.toMatch(/Or send Hana the client ID\./u);
-    expect(guide).not.toMatch(/send its client ID|Sending Hana the client ID/u);
-    expect(guide).toContain('Hana never registers a client ID you send');
-    expect(s1).toContain('An on-chain owner stays one even after leaving your organisation');
+    expect(flat(guide)).toMatch(/An on-chain owner of your scope \(\[section 1\]\(#on-chain-owners\)\) writes the policy/u);
+    expect(flat(guide)).toContain('An on-chain owner of your scope turns it on');
+    expect(flat(guide)).not.toMatch(/Or send Hana the client ID\./u);
+    expect(flat(guide)).not.toMatch(/send its client ID|Sending Hana the client ID/u);
+    expect(flat(guide)).toContain('Hana never registers a client ID you send');
+    expect(flat(s1)).toContain('An on-chain owner stays one even after leaving your organisation');
   });
 
   it("platform-guide.md: sandbox-dev's values as the manifest sets them, never called final, plain punctuation, one short Last verified line", () => {
     const m = JSON.parse(readText('../../../envs/sandbox-dev.json')) as { name: string; signer: string; apiUrl: string; network: string };
     expect(m.network).toBe('testnet');
-    expect(platformGuide).toContain(`\`${m.apiUrl}\`, \`${m.name}\` and \`${m.signer}\``);
+    expect(flat(platformGuide)).toContain(`\`${m.apiUrl}\`, \`${m.name}\` and \`${m.signer}\``);
     // Since the 2026-12-01 deploy: on the test setup, switched off for every organisation (approved 2026-12-02).
-    expect(platformGuide).toContain('It is **deployed** on the test setup (`sandbox-dev`)');
-    expect(platformGuide).toContain('it is **not switched on** for any organisation');
-    expect(platformGuide).not.toMatch(/not deployed/u);
-    expect(platformGuide).toContain("the API's address changes to a stable");
+    expect(flat(platformGuide)).toContain('It is **deployed** on the test setup (`sandbox-dev`)');
+    expect(flat(platformGuide)).toContain('it is **not switched on** for any organisation');
+    expect(flat(platformGuide)).not.toMatch(/not deployed/u);
+    expect(flat(platformGuide)).toContain("the API's address changes to a stable");
     expect(platformGuide.match(/[–—]/u)?.[0] ?? null).toBeNull();
     // Fixed text since D1015: what each change checked is in Journear's own notes, not in the partner's copy.
     expect(platformGuide.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
+  });
+
+  it('every link in the partner pages goes to a heading or anchor that is there', () => {
+    const pages: Record<string, string> = { 'integration.md': guide, 'partner-start-here.md': startHere, 'sdk-release-notes.md': releaseNotes };
+    // GitHub's heading ids: lower case, no punctuation, each space a hyphen.
+    const slug = (h: string) => h.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/gu, '-');
+    const ids = Object.fromEntries(
+      Object.entries(pages).map(([name, text]) => {
+        const prose = text.replace(/^ *```[\s\S]*?^ *```$/gmu, '');
+        return [name, new Set([...[...prose.matchAll(/^#{1,6} (.+)$/gmu)].map((m) => slug(m[1]!)), ...[...prose.matchAll(/<a id="([^"]+)"/gu)].map((m) => m[1]!)])];
+      }),
+    );
+    const broken = Object.entries(pages).flatMap(([name, text]) =>
+      [...text.matchAll(/\]\(([\w.-]*)(?:#([^)\s]+))?\)/gu)]
+        .filter(([, file, id]) => (file || id) && (!ids[file || name] || (id && !ids[file || name]!.has(id))))
+        .map(([link]) => `${name}: ${link}`),
+    );
+    expect(broken).toEqual([]);
+    expect(guide).toContain('](sdk-release-notes.md)');
   });
 
   it('starts with the content: one short Last verified line, not a changelog', () => {
@@ -146,14 +175,14 @@ describe('docs/integration.md', () => {
     // A passkey needs Google beside it today, so the page doesn't offer one.
     expect(startHere).not.toMatch(/passkey/iu);
     expect(guide.slice(guide.indexOf('## 6. Google client'), guide.indexOf('## 7. App settings'))).toContain(`\`${m.console.origin}\``);
-    expect(startHere).toContain(`\`${m.vaultOrigin}\``);
+    expect(flat(startHere)).toContain(`\`${m.vaultOrigin}\``);
     // Hana Home, on the auth origin (nothing links to it yet, so the page gives its address).
-    expect(startHere).toContain(`\`${m.authOrigin}/home\``);
+    expect(flat(startHere)).toContain(`\`${m.authOrigin}/home\``);
     // The signed_out reason ships in SDK 0.3.1.
-    expect(startHere).toContain("`reason: 'signed_out'` (SDK 0.3.1 or later)");
+    expect(flat(startHere)).toContain("`reason: 'signed_out'` (SDK 0.3.1 or later)");
     // "1 minute after the announcement" is the manifest's appChangeDelayMs.
     expect(m.appChangeDelayMs).toBe(60_000);
-    expect(startHere).toContain('1 minute after the announcement');
+    expect(flat(startHere)).toContain('1 minute after the announcement');
     expect(startHere).toContain("environment: 'sandbox-dev'");
     expect(startHere.match(/[–—]/u)?.[0] ?? null).toBeNull();
     expect(startHere.split('\n').filter((l) => l.startsWith('Last verified'))).toEqual([PARTNER_POINTER]);
@@ -170,9 +199,9 @@ describe('docs/integration.md', () => {
     ]) {
       expect(s2).toContain(`\n${command}\n`);
     }
-    expect(s2).toContain('Use the same version of every `@hana-id` package.');
+    expect(flat(s2)).toContain('Use the same version of every `@hana-id` package.');
     expect(startHere).toContain('`npm install @hana-id/core @hana-id/web`');
-    expect(startHere).toContain('Use the same version of every `@hana-id` package.');
+    expect(flat(startHere)).toContain('Use the same version of every `@hana-id` package.');
     // Every install command in either page: all its @hana-id packages unversioned, or all at the released version.
     const installed = [guide, startHere].flatMap((doc) =>
       [...doc.matchAll(/npm install [^`\n]+/gu)].flatMap((line) => [...line[0].matchAll(/@hana-id\/[a-z]+(?:@([\w.^~-]+))?/gu)].map((x) => x[1] ?? '')),
@@ -199,7 +228,7 @@ describe('docs/integration.md', () => {
       const text = readText(doc);
       expect(text).toContain(`\nnpm install ${packages}\n`);
       expect(tarballs(text)).toEqual([]);
-      expect(text).not.toMatch(/on a registry|isn't released|isn't published/u);
+      expect(flat(text)).not.toMatch(/on a registry|isn't released|isn't published/u);
     }
     expect(guide.split('\n').find((l) => l.startsWith('Last verified'))).toContain(`SDK ${RELEASED_SDK_VERSION}.`);
     const s2 = guide.slice(guide.indexOf('## 2. Install'), guide.indexOf('## 3. Create the client'));
@@ -225,10 +254,10 @@ describe('docs/integration.md: NEAR (section 8)', () => {
       expect(client).toMatch(new RegExp(`\\n  async ${m}\\(p: `, 'u'));
     }
     // activate takes no argument: the user's own account.
-    expect(s8).toContain('hana.near.activate()');
+    expect(flat(s8)).toContain('hana.near.activate()');
     expect(client).toContain('\n  async activate(): Promise<NearActivateResult> {');
     expect(client).toContain('/v1/near/${path}');
-    expect(s8).toContain('POST /v1/near/activate');
+    expect(flat(s8)).toContain('POST /v1/near/activate');
     for (const reason of ['near_block_unknown', 'near_network_mismatch', 'near_relayed_delegate', 'near_key_unknown', 'near_delegate_nonce_used', 'near_delegate_nonce_stale', 'near_delegate_test_app_action', 'near_delegate_test_app_receiver', 'near_rpc_single_provider', 'near_delegate_nonce_too_large', 'near_delegate_expiry', 'near_rpc_unavailable']) {
       expect(s8).toContain(reason);
       expect(vault).toContain(`'${reason}'`);
@@ -237,12 +266,12 @@ describe('docs/integration.md: NEAR (section 8)', () => {
 
   it("states NEP-413's tag and the delegate expiry bound the vault enforces", () => {
     expect(NEP413_TAG).toBe(2 ** 31 + 413);
-    expect(s8).toContain('`u32le(2^31 + 413)`');
+    expect(flat(s8)).toContain('`u32le(2^31 + 413)`');
     expect(NEAR_DELEGATE_MAX_BLOCKS).toBe(10_000);
     expect(s8).toMatch(/^import \{ [^}]*\bnearDelegateNonce\b[^}]* \} from '@hana-id\/core\/near';$/mu);
     expect(s8).toContain('nonce: nearDelegateNonce({ keyNonce, blockHeight }),');
     expect(vault).toContain('near_delegate_nonce_stale');
-    expect(s8).toContain('by at most 10,000 blocks');
+    expect(flat(s8)).toContain('by at most 10,000 blocks');
   });
 
   // Hana's relay as sandbox-dev runs it: the manifest's `near.relay` and the API's fixed limits.
@@ -263,13 +292,13 @@ describe('docs/integration.md: NEAR (section 8)', () => {
     const { demoGuestbook, demoStamps, relay } = manifest.near;
     expect(relay.receivers).toEqual([demoGuestbook, demoStamps]);
     expect(s8).toContain(`const GUESTBOOK = '${demoGuestbook}';`);
-    expect(s8).toContain(`it holds only Journear's two demo contracts, the guestbook \`${demoGuestbook}\` and the passport stamps\n  \`${demoStamps}\``);
-    expect(s8).toContain(`its calls attach at most **${relay.maxGasTgas} Tgas** together on sandbox-dev`);
+    expect(flat(s8)).toContain(`it holds only Journear's two demo contracts, the guestbook \`${demoGuestbook}\` and the passport stamps \`${demoStamps}\``);
+    expect(flat(s8)).toContain(`its calls attach at most **${relay.maxGasTgas} Tgas** together on sandbox-dev`);
     expect(s8).toContain(`gas: ${n(relay.maxGasTgas * 1e12).replaceAll(',', '_')}n, deposit: 0n }`);
     // The quick start's expiry fits the relay's (and so the vault's) bound.
     expect(s8).toContain('maxBlockHeight: blockHeight + 600n,');
     expect(600).toBeLessThanOrEqual(fixed('maxBlocksAhead'));
-    expect(s8).toContain(`at most **${n(fixed('maxBlocksAhead'))} blocks** ahead`);
+    expect(flat(s8)).toContain(`at most **${n(fixed('maxBlocksAhead'))} blocks** ahead`);
   });
 
   it("the limits table is sandbox-dev's", () => {

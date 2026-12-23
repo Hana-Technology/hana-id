@@ -1,8 +1,7 @@
-import { sdkAtLeast } from '@hana-id/core';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fileListProblems, guideModule, docPathProblems, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
+import { GUIDE_APP_PACKAGES, GUIDE_APP_PARTS, GUIDE_PARTS, SDK_PACKAGES, codeBlocks, fencedBlocks, fileListProblems, guideAppFiles, guideModule, docPathProblems, internalWordingProblems, localPathProblems, manifestProblems, sampleModule, scriptCommentProblems, typeCommentProblems } from '../lib/pack-check.ts';
 import { buildPackage, outDirOf, publishedJs, rewriteDtsSpecifiers, sameCode } from '../lib/sdk-build.ts';
 import { UNRELEASED_SDK_MINIMUMS, checkSdkMinimums, checkVersion, setSdkVersion, withPackageVersion, withVersionConstant } from '../lib/sdk-version.ts';
 
@@ -445,25 +444,16 @@ describe('sdk-version', () => {
   });
 
   // A check ships only at or above its gate: the release step refuses a lower version from a source that carries it.
-  it('holds both 0.10.0 gates until sdk-v0.10.0 is tagged: SOL and SUI’s book, and Sonic', () => {
-    expect(UNRELEASED_SDK_MINIMUMS).toEqual({ MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0', MAINNET_DEMO_SONIC_SDK_MIN: '0.10.0' });
-    for (const v of ['0.9.0', '0.9.9', '0.10.0-rc.1', '0.1.0']) expect(() => checkSdkMinimums(v), v).toThrow(/is below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
-    const sonicOnly = { MAINNET_DEMO_SONIC_SDK_MIN: UNRELEASED_SDK_MINIMUMS.MAINNET_DEMO_SONIC_SDK_MIN! };
-    for (const v of ['0.9.0', '0.9.9', '0.10.0-rc.1', '0.10.0-beta.1']) expect(() => checkSdkMinimums(v, sonicOnly), v).toThrow(/is below MAINNET_DEMO_SONIC_SDK_MIN \(0\.10\.0\)/u);
-    for (const v of ['0.10.0', '0.10.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v), v).not.toThrow();
+  it('has no SDK minimum waiting for a release, and the packages are at least any that is', () => {
+    expect(UNRELEASED_SDK_MINIMUMS).toEqual({});
+    const own = (JSON.parse(readFileSync(new URL('../../packages/core/package.json', import.meta.url), 'utf8')) as { version: string }).version;
+    expect(() => checkSdkMinimums(own)).not.toThrow();
   });
 
-  it('refuses a version below an unreleased SDK minimum (the SOL and SUI price gate, 0.10.0)', () => {
-    // Each entry names a real minimum.
-    for (const [name, min] of Object.entries(UNRELEASED_SDK_MINIMUMS)) expect(() => checkVersion(min), name).not.toThrow();
-    const gate = { MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN: '0.10.0' };
-    for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1', '0.10.0-rc.1']) expect(() => checkSdkMinimums(v, gate), v).toThrow(/below MAINNET_DEMO_SOLSUI_PRICES_SDK_MIN \(0\.10\.0\)/u);
+  it('refuses a version below an unreleased SDK minimum, naming it', () => {
+    const gate = { SOME_SDK_MIN: '0.10.0' };
+    for (const v of ['0.9.0', '0.9.9', '0.1.0', '0.9.10-rc.1', '0.10.0-rc.1']) expect(() => checkSdkMinimums(v, gate), v).toThrow(/below SOME_SDK_MIN \(0\.10\.0\)/u);
     for (const v of ['0.10.0', '0.10.1', '0.10.1-rc.1', '0.11.0', '1.0.0']) expect(() => checkSdkMinimums(v, gate), v).not.toThrow();
-    // The packages' own version: refused while it is below the gate (a release from this source moves it there first).
-    const own = (JSON.parse(readFileSync(new URL('../../packages/core/package.json', import.meta.url), 'utf8')) as { version: string }).version;
-    const below = Object.values(UNRELEASED_SDK_MINIMUMS).some((min) => !sdkAtLeast(own, min));
-    if (below) expect(() => checkSdkMinimums(own)).toThrow(/below/u);
-    else expect(() => checkSdkMinimums(own)).not.toThrow();
   });
 
   it('sets the VERSION constant', () => {
@@ -499,7 +489,7 @@ describe('sdk-version', () => {
 describe("the partner guide's samples (pack check)", () => {
   it('every part the pack check type-checks is in docs/integration.md, with samples, one module file each', () => {
     const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
-    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-early.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-solana.ts', 'guide-sui.ts', 'guide-errors.ts']);
+    expect(GUIDE_PARTS.map((p) => p.file)).toEqual(['guide-login.ts', 'guide-early.ts', 'guide-gas-free.ts', 'guide-near.ts', 'guide-solana.ts', 'guide-sui.ts']);
     for (const part of GUIDE_PARTS) {
       expect(codeBlocks(guide, part.start, part.end).length, part.start).toBeGreaterThan(0);
       const module = guideModule(part, guide);
@@ -514,6 +504,36 @@ describe("the partner guide's samples (pack check)", () => {
     expect(codeBlocks(md, '### Part', '### Next')).toEqual(["import { a } from 'm';\na();", "import type { T } from 'm';\nimport { b, type U } from 'n';\nconst t: T = b();"]);
     expect(() => codeBlocks(md, '### Missing', '### Next')).toThrow(/No part/u);
     expect(() => codeBlocks('### A\n```ts\nx\n### B', '### A', '### B')).toThrow(/unclosed/u);
+  });
+
+  it('fencedBlocks also takes a block indented in a list, without its indent, and names each language', () => {
+    const list = ['### A', '1. Do', '', '   ```ts', '   if (x) {', '     y();', '   }', '   ```', '```tsx', '<X />', '```', '### B'].join('\n');
+    expect(fencedBlocks(list, '### A', '### B')).toEqual([
+      { lang: 'ts', text: 'if (x) {\n  y();\n}' },
+      { lang: 'tsx', text: '<X />' },
+    ]);
+  });
+
+  it('guideAppFiles gives every sample of its parts as written, under its own path where the first line names one', () => {
+    const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
+    const files = guideAppFiles(guide);
+    const paths = files.map((f) => f.path);
+    for (const path of ['client/vite.config.ts', 'react/src/App.tsx', 'sodax/src/polyfills.ts', 'sodax/src/journear.ts', 'sodax/src/swap.ts', 'sodax/src/main.ts']) expect(paths).toContain(path);
+    for (const part of GUIDE_APP_PARTS) {
+      for (const block of fencedBlocks(guide, part.start, part.end).filter((b) => b.lang.startsWith('ts'))) {
+        expect(files.some((f) => f.path.startsWith(`${part.name}/`) && f.text.startsWith(block.text)), block.text.slice(0, 60)).toBe(true);
+      }
+    }
+    // A given name is declared only where the sample uses it without declaring it.
+    expect(files.find((f) => f.path === 'client/sample-1.ts')!.text).not.toContain('declare const hana');
+    expect(files.find((f) => f.path === 'client/sample-2.ts')!.text).toContain("declare const hana: import('@hana-id/web').HanaClient;");
+    // The swap samples get nothing: they are complete.
+    for (const f of files.filter((x) => x.path.startsWith('sodax/'))) expect(f.text).not.toContain('declare ');
+  });
+
+  it('the guide installs the Sodax packages at the versions its samples are checked with', () => {
+    const guide = readFileSync(new URL('../../docs/integration.md', import.meta.url), 'utf8');
+    expect(guide).toContain(`\nnpm install @sodax/sdk@${GUIDE_APP_PACKAGES['@sodax/sdk']} buffer@${GUIDE_APP_PACKAGES.buffer}\n`);
   });
 
   it('sampleModule merges the imports per module, a value import covering its type, then the prelude and the code in order', () => {

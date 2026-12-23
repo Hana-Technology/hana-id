@@ -115,7 +115,9 @@ function start(env: HanaEnv, mainnet: PreviewSource): void {
   win.dispatch('focus');
 }
 const send = (m: unknown) => win.message(m, ENV.vaultOrigin, vault);
-const bridgeLine = () => document.querySelector('.demo-bridge')?.textContent ?? null;
+const heading = () => document.querySelector('.summary-headline')?.textContent ?? '';
+const card = () => document.querySelector('.moves')?.textContent ?? '';
+const warnings = () => [...document.querySelectorAll('.jp-alert, .risk-box')].filter((e) => !e.closest('details') && !e.closest('.preview-slot'));
 const named = () => document.querySelector('.spender-named')?.textContent ?? null;
 
 beforeEach(() => {
@@ -130,40 +132,42 @@ afterEach(() => {
 });
 
 describe('the bridge to and from Sonic in the window, under the Sonic switch', () => {
-  it('Sonic → Base: the bridge line, and the route previewed on 146', async () => {
+  it('Sonic → Base: the short view with no warning, and the route previewed on 146', async () => {
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
     start(WITH_SONIC, mainnet);
     send(request(146, SONIC_ON, fromSonic()));
-    expect(pageText()).toContain('Real money, test system');
-    expect(bridgeLine()).toBe(`Moves 5 USDC from Sonic to Base. The same amount arrives. Receiver on Base: ${ME}`);
+    expect(heading()).toContain('Move USDC to Base');
+    expect(card()).toContain('−5');
+    expect(card()).toContain('+5On Base');
+    expect(warnings()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
     expect(mainnet.calls).toBe(1);
   });
 
-  it('Base → Sonic: the bridge line, and the deposit previewed on Base', async () => {
+  it('Base → Sonic: the short view with no warning, and the deposit previewed on Base', async () => {
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
     start(WITH_SONIC, mainnet);
     send(request(8453, SONIC_ON, toSonic()));
-    expect(bridgeLine()).toBe(`Moves 1 USDC from Base to Sonic. The same amount arrives. Receiver on Sonic: ${ME}`);
+    expect(heading()).toContain('Move USDC to Sonic');
+    expect(card()).toContain('−1');
+    expect(card()).toContain('+1On Sonic');
+    expect(warnings()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([8453]);
     expect(mainnet.calls).toBe(1);
   });
 
-  it('the approval to the user’s own router wallet: named “your Sodax wallet on Sonic” as checked, its address whole, and previewed', async () => {
+  it('the approval to the user’s own router wallet: what Sodax may use, no warning, previewed', async () => {
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
     start(WITH_SONIC, mainnet);
-    const wallet = sodaxSonicRouterWallet(ME);
-    send(request(146, SONIC_ON, approval(wallet)));
+    send(request(146, SONIC_ON, approval(sodaxSonicRouterWallet(ME))));
     expect(OWN_ROUTER_WALLET_NAME).toBe('your Sodax wallet on Sonic');
-    // The sentence names it as a checked spender; Sonic's USDC listed, the "What changes" card shows the permission
-    // ("You allow"), its "Who can spend it" row the address whole (as for a verified contract).
-    expect(pageText()).toContain(`Your Sodax wallet on Sonic (${wallet.slice(0, 6)}…${wallet.slice(-4)} (written out below), checked by Journear) can take up to 5 USDC`);
+    expect(heading()).toContain('Let Sodax use your USDC');
+    expect(card()).toContain('You allow');
+    expect(card()).toContain('up to5');
+    expect(warnings()).toHaveLength(0);
     expect(pageText()).not.toContain('not checked by Journear');
-    const card = document.querySelector('.moves');
-    expect(card?.textContent).toContain('You allow');
-    expect(card?.textContent).toContain(`Who can spend it${wallet}`);
     await vi.advanceTimersByTimeAsync(0);
     expect(asked).toEqual([146]);
   });
@@ -173,7 +177,7 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
       resetDom();
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(146, SONIC_ON, approval(spender)));
-      expect(pageText(), spender).toContain('Real money, test system');
+      expect(heading().includes('Let Sodax use your USDC'), spender).toBe(spender === INTENTS);
       expect(named(), spender).toBeNull();
       expect(pageText()).not.toContain(OWN_ROUTER_WALLET_NAME);
       page.stop();
@@ -188,7 +192,8 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
       resetDom();
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(8453, SONIC_ON, { ...approval(wallet), to: token }));
-      expect(pageText(), token).toContain('Real money, test system');
+      expect(heading(), token).not.toContain('Let Sodax');
+      expect(warnings().length, token).toBeGreaterThan(0);
       expect(pageText(), token).toContain(wallet);
       expect(named(), token).toBeNull();
       expect(pageText(), token).not.toContain(OWN_ROUTER_WALLET_NAME);
@@ -197,14 +202,14 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
     expect(pageText()).toContain('Who gets the permission');
   });
 
-  it('a bridge from Sonic to Sui or Solana (held back): no bridge line, no preview', async () => {
+  it('a bridge from Sonic to Sui or Solana (held back): not read as one, no preview', async () => {
     for (const to of ['Sui', 'Solana']) {
       resetDom();
       asked = [];
       const b = FROM_SONIC.bridges.find((x) => x.name === `Sonic USDC → ${to} USDC`)!;
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(146, SONIC_ON, { to: b.tx.to, value: '0x0', data: b.tx.data }));
-      expect(bridgeLine(), to).toBeNull();
+      expect(heading(), to).not.toMatch(/Move USD|Let Sodax/u);
       await vi.advanceTimersByTimeAsync(0);
       expect(asked, to).toEqual([]);
       page.stop();
@@ -213,7 +218,7 @@ describe('the bridge to and from Sonic in the window, under the Sonic switch', (
 });
 
 describe('USDT, its three rows held awaiting the Tech Lead, under the Sonic switch', () => {
-  it('every USDT bridge, and the approval of Sonic’s USDT to the router wallet: no bridge line, no USDT line', async () => {
+  it('every USDT bridge, and the approval of Sonic’s USDT to the router wallet: not read as one', async () => {
     const ids: Record<string, number> = { sonic: 146, base: 8453, arbitrum: 42161 };
     const usdtApproval = { ...approval(sodaxSonicRouterWallet(ME)), to: '0x6047828dc181963ba44974801FF68e538dA5eaF9' };
     const cases: [number, TxFields][] = [...USDT_BRIDGES.evm, ...USDT_BRIDGES.sonic].map((b) => [ids[b.chain]!, { to: b.tx.to, value: '0x0', data: b.tx.data }]);
@@ -221,7 +226,7 @@ describe('USDT, its three rows held awaiting the Tech Lead, under the Sonic swit
       resetDom();
       start(WITH_SONIC, scripted({ kind: 'unavailable', why: 'network' }));
       send(request(chainId, SONIC_ON, tx));
-      expect(bridgeLine()).toBeNull();
+      expect(heading()).not.toMatch(/Move USD|Let Sodax/u);
       // A bridge names no router wallet (the approval's spender keeps its true name, as for any token on Sonic).
       if (tx !== usdtApproval) expect(named()).toBeNull();
       expect(pageText()).not.toMatch(/Moves [0-9.]+ USDT/u);
@@ -232,7 +237,7 @@ describe('USDT, its three rows held awaiting the Tech Lead, under the Sonic swit
 });
 
 describe('without the Sonic switch', () => {
-  it('without the vault’s flag, or in a build whose block lacks 146: no bridge line and no Sonic preview, no name', async () => {
+  it('without the vault’s flag, or in a build whose block lacks 146: not read as one, and no Sonic preview, no name', async () => {
     for (const [env, extra] of [
       [WITH_SONIC, DEMO],
       [BASE_ONLY, SONIC_ON],
@@ -246,7 +251,7 @@ describe('without the Sonic switch', () => {
         asked = [];
         start(env, scripted({ kind: 'unavailable', why: 'network' }));
         send(request(chainId, extra, tx));
-        expect(bridgeLine()).toBeNull();
+        expect(heading()).not.toMatch(/Move USD|Let Sodax/u);
         expect(named()).toBeNull();
         await vi.advanceTimersByTimeAsync(0);
         expect(asked).not.toContain(146);

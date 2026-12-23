@@ -198,7 +198,7 @@ describe('the sign-in window (/login)', () => {
     s.win.message(params, ENV.vaultOrigin, s.vault);
     await s.page.done;
     (document.getElementById('continue-email') as HTMLButtonElement).click();
-    expect(s.win.location.assigned).toEqual([`${EMAIL_PATH}#${params.relayId}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}${EMAIL_PATH}#${params.relayId}`]);
     expect(readEmailContext(s.win.sessionStorage, params.relayId, NOW)!.context.otherApps).toEqual(TWO);
   });
 

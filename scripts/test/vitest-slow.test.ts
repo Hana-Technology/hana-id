@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { verifyRetry } from '../vitest-retry.mjs';
 import { SUMMARY_PER_RUN, WAITS_ON_PURPOSE, WARNINGS_PER_RUN, limitOf, markdownText, slowTestReporter, slowTestReporters, warningLine } from '../vitest-slow.mjs';
 import { testTempDir } from './temp.ts';
-import { testsOf } from './tests-of.ts';
+import { testsOf } from '../race-tests.mjs';
 
 type Case = Parameters<ReturnType<typeof slowTestReporter>['onTestCaseResult']>[0];
 const FILE = 'packages/x/test/a.test.ts';

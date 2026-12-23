@@ -140,7 +140,7 @@ export class FakeHistory {
 
 export class FakeWindow implements PageWindow {
   readonly document: Document = document;
-  readonly location: { search: string; hash: string; pathname: string; assigned: string[]; assign(url: string): void; reloads: number; reload(): void };
+  readonly location: { readonly origin: string; search: string; hash: string; pathname: string; assigned: string[]; assign(url: string): void; reloads: number; reload(): void };
   readonly history: FakeHistory = new FakeHistory(this);
   readonly replaced: string[] = [];
   readonly sessionStorage: Storage = window.sessionStorage;
@@ -154,11 +154,14 @@ export class FakeWindow implements PageWindow {
 
   constructor(path = '/login', search = '', hash = '') {
     const loc = {
+      origin: ENV.authOrigin,
       search,
       hash,
       pathname: path,
       assigned: [] as string[],
       assign(url: string) {
+        // As WebKit may resolve a bare path against another window's page (page-window.ts `ownPage`).
+        if (!/^https?:\/\//u.test(url)) throw new Error(`location.assign with a bare path: ${url}`);
         loc.assigned.push(url);
       },
       reloads: 0,

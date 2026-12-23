@@ -496,7 +496,7 @@ describe('/login/callback, the swapped order’s first leg', () => {
     const a = api();
     expect(await run(s.win, a, marked())).toBe('cancelled');
     expect(a.writeRelay).not.toHaveBeenCalled();
-    expect(s.win.location.assigned).toEqual([`/login/email#${s.state}`]);
+    expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/login/email#${s.state}`]);
     // Parked as token_first's cancel is: Google again from there is today's order (a fresh attempt, D341).
     expect(entryOf(s.win, s.state)).toMatchObject({ x: 1, tf: 1, bk: 'c', n: NONCE });
   });
@@ -519,7 +519,7 @@ describe('/login/callback, the swapped order’s silent email request', () => {
     const s = await toAccessLeg((slot1) => `#access_token=${ACCESS}&token_type=Bearer&scope=email&state=${slot1}`);
     expect(await run(s.win, s.a, s.markers)).toBe('relayed');
     expect(await decrypt(s.relayKey, s.slot1, s.a)).toEqual({ accessToken: ACCESS });
-    expect(s.win.location.assigned[1]).toBe(`/login/email#${s.state}`);
+    expect(s.win.location.assigned[1]).toBe(`${ENV.authOrigin}/login/email#${s.state}`);
     expect(markerOf(s.markers)).toEqual({ v: 1, at: NOW });
     expect(JSON.stringify(markerOf(s.markers))).not.toContain(ACCESS);
     noExplainer();
@@ -534,7 +534,7 @@ describe('/login/callback, the swapped order’s silent email request', () => {
       expect(await decrypt(s.relayKey, s.slot1, s.a)).toEqual({ error: 'access_denied' });
       // No interactive request: the window never goes back to Google, and waits for no click.
       expect(s.win.location.assigned).toHaveLength(2);
-      expect(s.win.location.assigned[1]).toBe(`/login/email#${s.state}`);
+      expect(s.win.location.assigned[1]).toBe(`${ENV.authOrigin}/login/email#${s.state}`);
       expect(entryOf(s.win, s.state)).toMatchObject({ next: 2 });
       expect(markerOf(s.markers)).toEqual({ v: 1, nb: NOW + NOT_BEFORE_MS });
       expect(isReturning(s.markers, CLIENT_ID, NOW + DAY)).toBe(false);
@@ -579,7 +579,7 @@ describe('/login/callback, the swapped order’s silent email request', () => {
     s.win.location.hash = `#error=consent_required&state=${s.slot1}`;
     expect(await run(s.win, a, throwing())).toBe('relayed');
     expect(await decrypt(s.relayKey, s.slot1, a)).toEqual({ error: 'access_denied' });
-    expect(s.win.location.assigned[1]).toBe(`/login/email#${s.state}`);
+    expect(s.win.location.assigned[1]).toBe(`${ENV.authOrigin}/login/email#${s.state}`);
   });
 
   it('the follow-up mode’s entry can’t be stored after slot 1: the vault hears storage_unavailable', async () => {

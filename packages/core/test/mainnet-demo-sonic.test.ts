@@ -1,10 +1,10 @@
 // Sonic mainnet (146) in the staff mainnet demo (piece C1 of the Sonic swaps plan), built and off: every Sonic behaviour
 // sits behind the one Sonic switch, which the vault turns into the Sonic config (mainnetDemoConfig(true)). Here:
-// - without the config (MAINNET_DEMO, what every caller passes today) 146 is any other mainnet, and a payout on Sonic is
-//   a swap to a chain the demo doesn't list; the switch itself (mainnetDemoSonicOn) needs the build's 146 block and
+// - without the config (MAINNET_DEMO, what every caller passes today) 146 is any other mainnet, and a payout on Sonic
+//   isn't read; the switch itself (mainnetDemoSonicOn) needs the build's 146 block and
 //   SDK 0.10.0;
 // - with it: a swap from Sonic (`createIntent`) valued on its own at the cent for each of the five tokens, its fee at its
-//   most, each reader refusal mapped to the demo's reason, the 80% floor both ways, the approval rule, a plain S send,
+//   most, each reader refusal mapped to the demo's reason, no price floor, the approval rule, a plain S send,
 //   typed data refused, the stale-prices rule with S and USDT; the `hub` member holds only reviewed tokens;
 // - Base, Arbitrum and Stellar read the same with or without it (every SDK fixture).
 import { type Hex, decodeFunctionData, encodeFunctionData, maxUint256, parseAbi, serializeTransaction } from 'viem';
@@ -23,7 +23,6 @@ import {
   MAINNET_DEMO_WITH_SONIC,
   type MainnetDemoConfig,
   type MainnetDemoPriceBook,
-  assessMainnetDemo,
   fixedMainnetDemoPrices,
   mainnetDemoConfig,
   mainnetDemoSonicListing,
@@ -32,6 +31,7 @@ import {
   mainnetDemoWithSonic,
   sonicPreviewTarget,
 } from '../src/mainnet-demo.ts';
+import { assessFullReading } from './full-reading.ts';
 import { MAINNET_DEMO_PRICE_BOUNDS } from '../src/mainnet-demo-prices.ts';
 import { SODAX_SONIC, SODAX_SONIC_TOKENS, sodaxSonicRouterWallet } from '../src/sodax-sonic.ts';
 import PAYOUTS from './fixtures/sodax-sonic-payouts.json' with { type: 'json' };
@@ -137,8 +137,8 @@ const live = (): MainnetDemoPriceBook => {
 };
 /** A minimum far above any floor: the cases about something else than the floor (a Sonic swap always has one, or is refused). */
 const FAIR = 10n ** 30n;
-const assess = (tx: Tx, o: { demo?: MainnetDemoConfig; prices?: MainnetDemoPriceBook; now?: number; recipients?: Parameters<typeof assessMainnetDemo>[3]; address?: string; chainId?: number } = {}): DemoAssessment =>
-  assessMainnetDemo(subject(tx, o.chainId ?? 146, o.address ?? USER), o.now ?? NOW, o.prices ?? live(), o.recipients ?? { wallets: WALLETS }, undefined, undefined, o.demo ?? FULL);
+const assess = (tx: Tx, o: { demo?: MainnetDemoConfig; prices?: MainnetDemoPriceBook; now?: number; recipients?: Parameters<typeof assessFullReading>[3]; address?: string; chainId?: number } = {}): DemoAssessment =>
+  assessFullReading(subject(tx, o.chainId ?? 146, o.address ?? USER), o.now ?? NOW, o.prices ?? live(), o.recipients ?? { wallets: WALLETS }, undefined, undefined, o.demo ?? FULL);
 const refusal = (a: DemoAssessment) => (a.ok ? ['ok'] : [a.reason, a.message]);
 const unknownCall = (why: string) => ['mainnet_demo_unknown_call', `Journear can’t tell how much this moves (${why}), so the mainnet demo won’t sign it`];
 const wrongDestination = (why: string) => ['mainnet_demo_wrong_destination', `This sends funds somewhere other than your own wallet (${why}), so the mainnet demo won’t sign it`];
@@ -156,7 +156,7 @@ describe('the one Sonic switch', () => {
     const { evm: _c, ...before } = MAINNET_DEMO;
     expect(rest).toEqual(before);
     const sonic = MAINNET_DEMO_WITH_SONIC.evm[146]!;
-    expect(sonic).toMatchObject({ chainId: 146, name: 'Sonic', sodaxIntents: SODAX_SONIC.intents, balanceRpc: ['https://rpc.soniclabs.com', 'https://sonic-rpc.publicnode.com'] });
+    expect(sonic).toMatchObject({ chainId: 146, name: 'Sonic', sodaxIntents: SODAX_SONIC.intents });
     expect(sonic.sodaxAssetManager).toBeUndefined();
     expect(sonic.native).toEqual({ symbol: 'S', priceAsset: 'S', decimals: 18, priceUsdMicros: S_PRICE });
     expect(Object.isFrozen(MAINNET_DEMO_WITH_SONIC) && Object.isFrozen(MAINNET_DEMO_WITH_SONIC.evm) && Object.isFrozen(sonic)).toBe(true);
@@ -234,7 +234,7 @@ describe('the one Sonic switch', () => {
       const r = assess(tx, { demo: MAINNET_DEMO });
       expect(refusal(r)).toEqual(['mainnet_not_allowed', MAINNET_DEMO_RULE]);
       // The default is MAINNET_DEMO.
-      expect(assessMainnetDemo(subject(tx), NOW, fixedMainnetDemoPrices(), { wallets: WALLETS })).toEqual(r);
+      expect(assessFullReading(subject(tx), NOW, fixedMainnetDemoPrices(), { wallets: WALLETS })).toEqual(r);
     }
     // Another mainnet with the Sonic config: still refused, the rule then naming Sonic.
     expect(refusal(assess(send(1n), { demo: MAINNET_DEMO_WITH_SONIC, chainId: 1 }))).toEqual(['mainnet_not_allowed', MAINNET_DEMO_RULE_WITH_SONIC]);
@@ -306,11 +306,12 @@ describe('a swap from Sonic, with the Sonic config', () => {
     expect(refusal(assess(swapTx(name, (i) => ({ ...i, solver: OTHER as Hex }))))).toEqual(unknownCall('a swap only a named solver can fill'));
     expect(refusal(assess(swapTx(name, (i) => ({ ...i, allowPartialFill: true }))))).toEqual(unknownCall('a swap that can be partly filled'));
     expect(refusal(assess(swapTx(name, (i) => ({ ...i, deadline: BigInt(NOW / 1000) + 3601n }))))).toEqual(unknownCall('a swap with no deadline, a past one, or one more than an hour away'));
-    expect(refusal(assess(swapTx(name, (i) => ({ ...i, data: '0x01' }))))).toEqual(unknownCall('a swap carrying a fee or delivery data'));
+    expect(refusal(assess(swapTx(name, (i) => ({ ...i, data: '0x01' }))))).toEqual(unknownCall('a swap whose fee can’t be read'));
+    expect(refusal(assess(swapTx(name, (i) => ({ ...i, data: '0x03' }))))).toEqual(unknownCall('a swap carrying a fee or delivery data'));
     // An input the listing doesn't have: no price for it.
     expect(assess(swapTx(name, (i) => ({ ...i, inputToken: OTHER as Hex }))).ok ? 'ok' : 'refused').toBe('refused');
     // Without receivers (never from the vault) a swap is refused.
-    expect(refusal(assessMainnetDemo(subject(swapTx(name)), NOW, fixedMainnetDemoPrices(), undefined, undefined, undefined, FULL))).toEqual(unknownCall('a swap whose recipient can’t be checked'));
+    expect(refusal(assessFullReading(subject(swapTx(name)), NOW, fixedMainnetDemoPrices(), undefined, undefined, undefined, FULL))).toEqual(unknownCall('a swap whose recipient can’t be checked'));
   });
 
   it('the signer is the request’s own address: a swap built for one user is refused for another signer', () => {
@@ -335,18 +336,6 @@ describe('a swap from Sonic, with the Sonic config', () => {
     expect(refusal(assess({ to: INTENTS, value: 0n, data: '0xdeadbeef' }))).toEqual(unknownCall('a Sodax call other than a swap'));
   });
 
-  it('the 80% floor with live prices, both directions: from Sonic, and paid out on Sonic', () => {
-    const name = 'Sonic USDC → Arbitrum ETH';
-    // 5 USDC in; ETH at the book's price: 80% of $5.00 in ETH, then one wei less.
-    const eth = BigInt(live().assets.ETH.usdMicros);
-    const usdcIn = (5_000_000n * BigInt(live().assets.USDC.usdMicros)) / 1_000_000n;
-    const atFloor = (usdcIn * 8n * 10n ** 18n + 10n * eth - 1n) / (10n * eth);
-    expect(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: atFloor })), { prices: live() }).ok).toBe(true);
-    expect(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: atFloor - 10n ** 12n })), { prices: live() })).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
-    // On the fixed table there is no floor, so it is refused whatever its minimum.
-    for (const min of [1n, atFloor, FAIR]) expect(refusal(assess(swapTx(name, (i) => ({ ...i, minOutputAmount: min })), { prices: fixedMainnetDemoPrices() })), String(min)).toEqual(['mainnet_demo_unknown_call', DEMO_CANT_VALUE_WORDS]);
-  });
-
   it('a plain S send on 146: valued as a send, fee included', () => {
     const r = assess(send(10n ** 18n));
     expect(r.ok && r.movements).toEqual([
@@ -364,12 +353,12 @@ describe('a swap from Sonic, with the Sonic config', () => {
       context: { chainId: 146 },
       bytes: Buffer.from(JSON.stringify({ domain: { name: 'Permit2', chainId: 146, verifyingContract: '0x000000000022D473030F116dDEE9F6B43aC78BA3' }, types: { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], X: [{ name: 'a', type: 'uint256' }] }, primaryType: 'X', message: { a: '1' } })),
     };
-    const r = assessMainnetDemo(typed, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, FULL);
+    const r = assessFullReading(typed, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, FULL);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toBe('mainnet_demo_unknown_call');
     // EIP-7702 (type 4, delegate code): the decoder refuses the type, so nothing can put code on the user's address here.
     const auth = serializeTransaction({ type: 'eip7702', chainId: 146, nonce: 1, maxFeePerGas: MAX_FEE, maxPriorityFeePerGas: 1n, gas: GAS, to: USER as Hex, value: 0n, data: '0x', authorizationList: [{ address: OTHER as Hex, chainId: 146, nonce: 2, r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, yParity: 0 }] });
-    const r2 = assessMainnetDemo({ kind: 'evm_tx', chain: 'evm', address: USER, context: { chainId: 146 }, bytes: Buffer.from(auth.slice(2), 'hex') }, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, FULL);
+    const r2 = assessFullReading({ kind: 'evm_tx', chain: 'evm', address: USER, context: { chainId: 146 }, bytes: Buffer.from(auth.slice(2), 'hex') }, NOW, fixedMainnetDemoPrices(), { wallets: WALLETS }, undefined, undefined, FULL);
     expect(r2.ok).toBe(false);
     if (!r2.ok) expect(r2.reason).toBe('mainnet_demo_unknown_call');
   });
@@ -437,20 +426,20 @@ describe('a payout on Sonic, from another network', () => {
 
   it('read with the Sonic config (Base, Arbitrum and Stellar), refused without it as a chain the demo doesn’t list', () => {
     for (const c of [fixture(EVM, 'Base USDC → Sonic USDC'), fixture(EVM, 'Arbitrum ETH → Sonic S'), fixture(STELLAR, 'Stellar XLM → Sonic S')]) {
-      const off = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
+      const off = assessFullReading(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
       expect(refusal(off), c.name).toEqual(wrongDestination('a swap to a chain the demo doesn’t list'));
-      const on = assessMainnetDemo(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
+      const on = assessFullReading(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, FULL);
       expect(on.ok ? on.swap?.toChain : refusal(on), c.name).toBe('Sonic');
     }
     // The held Sonic config lists S alone on Sonic: a payout into USDC there isn't read yet.
-    expect(assessMainnetDemo(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
-    expect(assessMainnetDemo(fairSubjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
+    expect(assessFullReading(subjectOf(fixture(EVM, 'Base USDC → Sonic USDC')), PAYOUT_NOW, fixedMainnetDemoPrices(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
+    expect(assessFullReading(fairSubjectOf(fixture(EVM, 'Base USDC → Sonic S')), PAYOUT_NOW, live(), { wallets: BASE_WALLETS }, undefined, undefined, MAINNET_DEMO_WITH_SONIC).ok).toBe(true);
   });
 
   it('from Stellar: refused with the held Sonic config into USDC, with an SDK below 0.10.0, and to another user’s EVM wallet', () => {
     const xlmToS = fixture(STELLAR, 'Stellar XLM → Sonic S');
     const xlmToUsdc = fixture(STELLAR, 'Stellar XLM → Sonic USDC');
-    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessMainnetDemo(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets }, undefined, undefined, demo);
+    const at = (c: Captured, demo: MainnetDemoConfig, wallets: { evm: string; stellar: string } = BASE_WALLETS) => assessFullReading(fairSubjectOf(c), PAYOUT_NOW, live(), { wallets }, undefined, undefined, demo);
     expect(at(xlmToUsdc, FULL)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
     expect(at(xlmToUsdc, MAINNET_DEMO_WITH_SONIC).ok).toBe(false);
     expect(at(xlmToS, MAINNET_DEMO_WITH_SONIC)).toMatchObject({ ok: true, swap: { toChain: 'Sonic' } });
@@ -458,17 +447,6 @@ describe('a payout on Sonic, from another network', () => {
     expect(refusal(at(xlmToS, FULL, { ...BASE_WALLETS, evm: OTHER }))[0]).toBe('mainnet_demo_wrong_destination');
   });
 
-  it('L1 of B2’s review: a payout on Sonic whose minimum is worth under 80% is mainnet_demo_low_minimum (live prices)', async () => {
-    const { baseSwapWith, evmSubject } = await import('./sodax-subjects.ts');
-    const c = fixture(EVM, 'Base USDC → Sonic S');
-    // 1 USDC in; S at its book price: 80% of it, then 10^15 wei less.
-    const s = BigInt(book.assets.S.usdMicros);
-    const usdcIn = BigInt(book.assets.USDC.usdMicros);
-    const atFloor = (usdcIn * 8n * 10n ** 18n + 10n * s - 1n) / (10n * s);
-    const at = (min: bigint) => assessMainnetDemo(evmSubject(baseSwapWith(c, (i) => ({ ...i, minOutputAmount: min })), 8453), PAYOUT_NOW, book, { wallets: BASE_WALLETS }, undefined, undefined, FULL);
-    expect(at(atFloor).ok).toBe(true);
-    expect(at(atFloor - 10n ** 15n)).toMatchObject({ ok: false, reason: 'mainnet_demo_low_minimum' });
-  });
 });
 
 describe('Base, Arbitrum and Stellar: the same with or without the Sonic config', () => {
@@ -477,8 +455,8 @@ describe('Base, Arbitrum and Stellar: the same with or without the Sonic config'
     expect(all.length).toBeGreaterThan(10);
     for (const c of all) {
       for (const book of [fixedMainnetDemoPrices(), live()]) {
-        const off = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
-        const on = assessMainnetDemo(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS }, undefined, undefined, FULL);
+        const off = assessFullReading(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS });
+        const on = assessFullReading(subjectOf(c), PAYOUT_NOW, book, { wallets: BASE_WALLETS }, undefined, undefined, FULL);
         expect(on, c.name).toEqual(off);
       }
     }

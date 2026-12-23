@@ -576,6 +576,7 @@ async fn the_v4_to_v5_upgrade_through_the_council_keeps_every_byte_and_path_then
     assert_eq!(after["governance"]["state_version"], json!(7));
     after["governance"]["state_version"] = json!(4);
     take_v7_view_fields(&mut after);
+    let before = views_rolled_to_hour_of(before, &after);
     assert_eq!(after, before);
 
     // The session opened before the upgrade: its opening time is visible, it derives on its path, then it writes.

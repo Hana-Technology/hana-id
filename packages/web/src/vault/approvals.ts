@@ -197,6 +197,14 @@ export interface WindowOwnAddresses {
   readonly sodaxData?: SodaxDataHex;
 }
 
+/**
+ * What the window of a Sodax swap or bridge in the mainnet demo is told. `wide`: the call names someone on Solana or
+ * Sui. Then both of the session's addresses there, as it may name someone on each.
+ */
+export function demoOwnAddresses(own: OwnAddresses, wide: boolean): WindowOwnAddresses {
+  return { narrow: { evm: own.evm, stellar: own.stellar }, wide: wide && (own.sui !== undefined || own.solana !== undefined) ? copyOwn(own) : null, needsTakes: false };
+}
+
 const copyOwn = (o: OwnAddresses): OwnAddresses => ({ evm: o.evm, stellar: o.stellar, ...(o.sui !== undefined ? { sui: o.sui } : {}), ...(o.solana !== undefined ? { solana: o.solana } : {}) });
 
 /** `item.paused()`, as a plain boolean: a check that throws shows no line. */

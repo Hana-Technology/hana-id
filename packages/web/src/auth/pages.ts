@@ -5,7 +5,6 @@
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { SAFE_NEAR_ORIGIN_RE } from '../near-origin.ts';
-import { MAINNET_DEMO_BALANCE_ORIGINS } from '@hana-id/core/demo-config';
 import { GOOGLE_TOKENINFO_ORIGIN } from './google-origins.ts';
 import { LOAD_WATCH_HASH } from './load-watch.ts';
 
@@ -109,9 +108,6 @@ export function previewOrigins(env: Partial<Pick<HanaEnv, PreviewFields | 'devEn
   return [...new Set(all)].sort();
 }
 
-/** Whether this build may show the mainnet demo's balance line (D428): a dev env on testnet only. */
-export const demoBalanceBuild = (env: CspEnv): boolean => env.devEnv === true && env.network === 'testnet';
-
 /**
  * The pages that show the app's name, and so its logo beside it (batch C11): the sign-in chooser, the email step, the
  * approval and consent popup, the export window and Hana Home's app list. The callback shows no app, so it loads no image from elsewhere.
@@ -170,12 +166,10 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
       // The relay write to the API, nothing else: no tokeninfo (no email scope is ever asked for here).
       return [originOf(env.apiUrl)];
     case 'approve':
-      // The popup decodes and renders what the vault sent. In a dev testnet build it also reads a mainnet demo wallet's
-      // balance from Hana's pinned public endpoints: one each for Base, Arbitrum and Stellar, and Sonic's pair (Sonic
-      // Labs and PublicNode, which must agree; read only where the manifest names Sonic, `evm.mainnet.preview`). With the
-      // EVM transaction preview switched on (manifest `evm.preview`) it also asks the preview's providers, and only those; switched off, nothing more. A production build without the preview fetches nothing.
+      // The popup decodes and renders what the vault sent. With the transaction preview switched on (the manifest's
+      // `preview` blocks) it asks the preview's providers, and only those; otherwise it fetches nothing.
       // The header policy (apps/api host.ts) lists the same, in the same order.
-      return [...new Set([...(demoBalanceBuild(env) ? MAINNET_DEMO_BALANCE_ORIGINS : []), ...previewOrigins(env)])];
+      return previewOrigins(env);
     case 'share':
       // D411: the sheet reads the sealed address from the API (`/v1/identity/email-consent/preview`); nothing else.
       return [originOf(env.apiUrl)];

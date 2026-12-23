@@ -14,7 +14,7 @@
 // doc, section 13; reviewed-programs.ts SODAX_SONIC_BRIDGE_READING, held equal to the upgrade watch's records by test).
 // In that code `route` takes the wallet from the sender alone, runs every call from it and reverts whole if any call
 // reverts; a call that returns `false` without reverting, or a call to an address with no code, is not caught. So the
-// reader holds exactly five calls, each with value 0, each on a pinned contract that reverts on failure (the Sonic
+// reader holds exactly five calls (six with a partner fee, where the caller reads one: the demo's window), each with value 0, each on a pinned contract that reverts on failure (the Sonic
 // token bridged, its Sodax vault, Sodax's hub asset manager), and the transaction's value 0. The Sonic token is one of
 // SODAX_SONIC_BRIDGE_TOKENS: Sonic's USDC (the sodaUSDC vault's member there) or Sonic's USDT (the sodaUSDT vault's),
 // each pinned by its address only: upgradeable proxies whose code is their issuers' and which the upgrade watch
@@ -87,7 +87,7 @@ export const SODAX_SONIC_BRIDGE_TOKENS: readonly SodaxSonicBridgeToken[] = Objec
 /** `route((address,uint256,bytes)[])` on the wallet router: the calls its sender's own router wallet runs. */
 const ROUTE = parseFunctionSignature('route((address,uint256,bytes)[])');
 const ERC20_TRANSFER_FROM = parseFunctionSignature('transferFrom(address,address,uint256)');
-/** Exactly this many calls: the pull into the router wallet, then the bridge's four vault calls. */
+/** Exactly this many calls: the pull into the router wallet, then the bridge's four vault calls (one more with a fee). */
 const ROUTE_CALLS = 5;
 
 /** A read bridge from Sonic: the deposit reader's bridge, from Sonic. */
@@ -118,6 +118,8 @@ export interface SodaxSonicBridgeOptions<H extends SodaxListedAsset = SodaxListe
   readonly listing: SodaxAssetListing & { readonly hub?: SodaxHubListing<H> };
   /** Who the bridge may deliver to (SodaxReceivers); without it a bridge is `unread`. */
   readonly receivers?: SodaxReceivers;
+  /** `'read'`: the bridge may carry exactly one partner fee (SodaxBridgeFee), as a sixth call. Omitted: `unread`. */
+  readonly bridgeFee?: 'read';
 }
 
 const eq = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -142,7 +144,7 @@ export function readSodaxSonicBridge<H extends SodaxListedAsset>(tx: DecodedEvmT
     if (!tokens.some((t) => Object.keys(listed).some((a) => eq(a, t.address)))) tokenOf(listed, SODAX_SONIC_USDC.address);
     if (tx.selector !== ROUTE.selector || tx.value !== 0n) unknownCall('a Sodax call other than a bridge');
     const [list] = decodeOr(ROUTE, from0xHex(tx.data), 'a Sodax call other than a bridge');
-    if (!list || list.kind !== 'array' || list.items.length !== ROUTE_CALLS) return unknownCall('a Sodax call other than a bridge');
+    if (!list || list.kind !== 'array' || (list.items.length !== ROUTE_CALLS && !(options.bridgeFee === 'read' && list.items.length === ROUTE_CALLS + 1))) return unknownCall('a Sodax call other than a bridge');
     if (!options.receivers) return unknownCall('a bridge whose recipient can’t be checked');
     const receivers = options.receivers;
 
@@ -161,8 +163,8 @@ export function readSodaxSonicBridge<H extends SodaxListedAsset>(tx: DecodedEvmT
 
     // Calls 2 to 5: the deposit reader's own bridge check, from that token and bound to its vault, for exactly the
     // amount pulled.
-    const read = checkBridgeVaultCalls(vaultCalls, { hubAsset: token.address, decimals: token.decimals, network: 'sonic', vault: token.vault }, amount, receivers, options.listing);
-    const bridge: SodaxSonicBridge = { symbol: read.symbol, amount: read.amount, fromChain: 'Sonic', toChain: read.toChain, recipient: read.recipient };
+    const read = checkBridgeVaultCalls(vaultCalls, { hubAsset: token.address, decimals: token.decimals, network: 'sonic', vault: token.vault }, amount, receivers, options.listing, options.bridgeFee);
+    const bridge: SodaxSonicBridge = { symbol: read.symbol, amount: read.amount, fromChain: 'Sonic', toChain: read.toChain, recipient: read.recipient, ...(read.fee ? { fee: read.fee } : {}) };
     return { kind: 'bridge', asset, amount, routerWallet, maxFee: tx.maxFeeWei, bridge };
   });
 }

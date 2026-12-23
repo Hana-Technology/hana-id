@@ -15943,7 +15943,8 @@ Required reviewers on an environment and repository rulesets are free only while
 private repository they need a paid plan). If it goes private, publishing stops (the gate fails) until the plan
 changes.
 
-`.github/workflows/publish-sdk.yml`, manual dispatch only, three jobs:
+`.github/workflows/publish-sdk.yml`, manual dispatch only. `gate`, then `tag`, then the checks side by side (`typecheck`,
+`tests` in four groups, `pack-check`), then `build`, then `publish` (D1243):
 
 - `gate` (in no environment; `scripts/publish-gate.mjs`): refuses any ref but `refs/tags/sdk-v<x.y.z>` and hands the
   tag's version to the other jobs (there is no version input); fails the run on a repository or organisation secret
@@ -15955,10 +15956,16 @@ changes.
   permission every workflow token has (`contents: read` and `actions: read` are its only permissions). GitHub
   doesn't show a ruleset's bypass list to a workflow token, so the gate checks the list only when it is returned:
   the npm set-up's step 1 checks it by hand. Anything it can't read, once the environment exists, fails the run.
-- `build`: refuses a pre-release version with `dist_tag` `latest`; refuses the run unless the tag's commit is on
-  `develop` (full history; this catches a tag on the wrong commit, not an attacker, whose tag could drop the step) and
-  every package's `version` equals the tag's; then `pnpm -r typecheck`, `pnpm -r test`, `pack:check`, packs the four
-  and hands their SHA-256 sums to the publish job as a job output.
+- `tag` (installs nothing, so a wrong run stops within a minute or so): refuses a pre-release version with `dist_tag`
+  `latest`; refuses the run unless the tag's commit is on `develop` (full history; this catches a tag on the wrong
+  commit, not an attacker, whose tag could drop the step) and every package's `version` equals the tag's.
+- `typecheck` (`pnpm -r typecheck`), `tests` (every package's tests, in the same four groups and with the same command
+  as CI) and `pack-check` (`pack:check`): each on a machine of its own, side by side. One failing doesn't stop the
+  others, so one run shows every failure. `scripts/test/workflows.test.ts` fails when the groups differ from CI's or a
+  package with tests is in no group.
+- `build`: starts only when every job above succeeded; one that failed, was cancelled or was skipped stops it. On a
+  machine that has run no test, it installs, packs the four and hands their SHA-256 sums to the publish job as a job
+  output. No job uses a pnpm cache.
 - `publish` (environment `npm-publish`, `id-token: write`; runs none of the repo's code): checks the downloaded
   tarballs against the build job's sums (exactly four), and that each holds the package and version it is named for;
   Node 24 (its npm must be 11.5.1 or later, checked); checks all four against npm before the first one goes out; then,
@@ -15972,6 +15979,11 @@ changes.
   version. **No token**: npm trusted publishing swaps the job's OIDC token for a short-lived
   credential, accepted only for a package whose trusted publisher names this repository, `publish-sdk.yml` and
   `npm-publish`.
+
+**A check failed** (`typecheck`, `tests` or `pack-check`; nothing is packed or published). If the cause was the machine or
+the network, use **Re-run failed jobs** on that run (top right), or start a new run on the same tag. Never re-run one
+test group by its own button: we haven't checked how GitHub then counts the other groups. If the code or a test is at
+fault, a re-run can't fix it: the tag holds the old files, so it takes a new version.
 
 **A half-finished publish** (the run stopped after some packages went out: a network error, a timeout). First use
 **Re-run failed jobs** on that same run (the run's page, top right): it re-runs only the publish job, with the
@@ -16172,7 +16184,8 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
    - the **npm dist-tag** box: replace `next` with `latest` (a pre-release version keeps `next`; it is refused under
      `latest`);
    - **Dry run**: leave it ticked → **Run workflow**.
-3. **Approve it and read it.** When the build is done (usually 25 to 35 minutes, at most an hour), open the run →
+3. **Approve it and read it.** When **Build and pack** is done (about 15 minutes, estimated from CI's times: not yet run on
+   a real tag; the single build job took 30 for 0.10.2), open the run →
    **Review deployments** → tick `npm-publish` → **Approve and deploy**. Approve only a run you started, for a tag you
    made. In the Publish job's log: four packages at `<x>`, each "with tag latest and public access (dry-run)". Nothing is
    published. A dry run doesn't show whether the trusted publishers are linked.
@@ -16293,6 +16306,14 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
   Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
   those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
   `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
+  **Dependabot alerts #81 and #80, 2026-12-23** (branch `fix/dep-alerts-2026-12-23`): test tooling only again. Every
+  path starts at `apps/e2e`'s dev dependencies `swk1` and `swk2` (Stellar Wallets Kit), so `pnpm deps:audit` never
+  listed them. Two more `overrides`: `axios@>=1.7.6 <1.21.0` to `^1.21.0` (#81, GHSA-6746-99mh-37fc; 1.20.0 came in
+  through @stellar/stellar-sdk and Coinbase's cdp-sdk; now 1.22.0, published 2026-12-02) and
+  `es-toolkit@>=1.26.0 <1.53.1` to `^1.53.1` (#80, GHSA-mc5p-3gj7-h877; 1.39.3 and 1.44.0 came in through
+  WalletConnect's core and universal-provider; now 1.54.0, published 2026-12-11). Overrides, because those packages
+  pin exact versions. zod (#53) was checked again and stays open for the same reason: appkit-wallet pins 3.22.4,
+  cdp-sdk asks for `^3.25.76`, abitype 1.0.6 takes zod 3 only, and there is still no patched zod 3.
 - **Heavy combinatorial tests are split, not given more time**: a test that loops over a product (fixture × outcome,
   every byte × every mask, a table of cases) is written as one test per combination (`it.each` over the product) so
   each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a

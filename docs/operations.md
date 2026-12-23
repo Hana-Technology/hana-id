@@ -16272,6 +16272,14 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
   Kit's reown, Coinbase, Base and abitype packages, and zod 3 has no patched release; clearing it would mean forcing
   those packages onto zod 4, a major change (the open zod 3 to 4 decision, D451). Our own schemas (`@hana-id/env`,
   `@hana-id/console-core`, `apps/console`) run on zod 4.6.7, which has the fix.
+  **Dependabot alerts #81 and #80, 2026-12-23** (branch `fix/dep-alerts-2026-12-23`): test tooling only again. Every
+  path starts at `apps/e2e`'s dev dependencies `swk1` and `swk2` (Stellar Wallets Kit), so `pnpm deps:audit` never
+  listed them. Two more `overrides`: `axios@>=1.7.6 <1.21.0` to `^1.21.0` (#81, GHSA-6746-99mh-37fc; 1.20.0 came in
+  through @stellar/stellar-sdk and Coinbase's cdp-sdk; now 1.22.0, published 2026-12-02) and
+  `es-toolkit@>=1.26.0 <1.53.1` to `^1.53.1` (#80, GHSA-mc5p-3gj7-h877; 1.39.3 and 1.44.0 came in through
+  WalletConnect's core and universal-provider; now 1.54.0, published 2026-12-11). Overrides, because those packages
+  pin exact versions. zod (#53) was checked again and stays open for the same reason: appkit-wallet pins 3.22.4,
+  cdp-sdk asks for `^3.25.76`, abitype 1.0.6 takes zod 3 only, and there is still no patched zod 3.
 - **Heavy combinatorial tests are split, not given more time**: a test that loops over a product (fixture × outcome,
   every byte × every mask, a table of cases) is written as one test per combination (`it.each` over the product) so
   each stays far under vitest's 5 s default on a 2-CPU CI runner with the other packages' suites beside it; only a

@@ -121,16 +121,15 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
     expect(SDK_PACKAGES.map((p) => p.name.slice('@hana-id/'.length)).join(' ')).toBe('core web react sodax');
   });
 
-  it('the gate reads the environment, its rules and the tag rulesets; the build checks the tag and packs after pack:check', () => {
+  it('the gate reads the environment, its rules and the tag rulesets; the tag job checks the tag and the inputs; the build hands on the sums', () => {
     expect(yml).toContain('repos/$GITHUB_REPOSITORY/environments/npm-publish/deployment-branch-policies');
     expect(yml).toContain('repos/$GITHUB_REPOSITORY/rulesets?targets=tag&includes_parents=true');
     expect(yml).toContain('export ENVIRONMENT_JSON BRANCH_POLICIES_JSON RULESETS_JSON');
     const build = yml.slice(yml.indexOf('\n  build:\n'), yml.indexOf('\n  publish:\n'));
-    expect(build).toContain('- run: pnpm run pack:check');
-    expect(build.indexOf('pnpm run pack:check')).toBeLessThan(build.indexOf('pnpm pack --pack-destination'));
-    expect(build).toContain('fetch-depth: 0');
-    expect(build).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/develop');
-    expect(build).toContain('case "$VERSION" in *-*) [ "$DIST_TAG" != latest ]');
+    const tag = yml.slice(yml.indexOf('\n  tag:\n'), yml.indexOf('\n  typecheck:\n'));
+    expect(tag).toContain('fetch-depth: 0');
+    expect(tag).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/develop');
+    expect(tag).toContain('case "$VERSION" in *-*) [ "$DIST_TAG" != latest ]');
     expect(build).toContain("{ echo 'sums<<SUMS_END'; sha256sum hana-id-*.tgz; echo 'SUMS_END'; } >> \"$GITHUB_OUTPUT\"");
   });
 
@@ -145,7 +144,7 @@ describe('publish-sdk.yml runs only from sdk-v tags', () => {
   });
 
   it('gates the publish job on the tag, takes the version from it and checks every package against it', () => {
-    expect(yml).toContain("if: needs.gate.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/sdk-v')");
+    expect(yml).toContain("if: needs.gate.outputs.ready == 'true' && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/sdk-v')");
     expect(yml).not.toContain('refs/heads/');
     expect(yml).not.toContain('inputs.version');
     expect(yml.match(/VERSION: \$\{\{ needs\.gate\.outputs\.version \}\}/gu)).toHaveLength(2);

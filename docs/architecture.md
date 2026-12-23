@@ -5828,8 +5828,8 @@ they were, drawn for the live session's own account.
   fee or guess. Without `hana:approve-app` (an older vault) the header is grey too. The picture of Approve is not a
   button.
 - **When the request arrives** it is drawn as always, by the same code. In a window that waited (`.waited`) the button
-  row sits at the bottom, before and after, so Reject is where Cancel was; a request taller than the window pushes the
-  row below its edge. The guard starts at that draw, as before; Approve keeps the spinner for the guard's first second.
+  row sits at the bottom, before and after, so Reject is where Cancel was; a request taller than the window (in a
+  wide one, than the 720 px card) pushes the row down. The guard starts at that draw, as before; Approve keeps the spinner for the guard's first second.
   A press that began before the content came, or in the 500 ms after (`NEW_CONTENT_MS`), does nothing on anything new
   except Reject. A focus on Cancel moves to Reject. Screen readers hear one status: the wait's words, then the request's
   title.

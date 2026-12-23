@@ -1324,11 +1324,11 @@ html:has(div.consent-simple) body {
   margin-top: auto;
 }
 
-/* Wider than a popup (a tablet's tab): the card, a popup's height. */
+/* Wider than a popup (a tablet's tab): the card, tall enough for an ordinary request. */
 @media (min-width: 432px) {
   .popup-modal:has(> main > .panel.waited) {
-    min-height: min(632px, 100vh - 2 * var(--jp-space-6));
-    min-height: min(632px, 100svh - 2 * var(--jp-space-6));
+    min-height: min(720px, 100vh - 2 * var(--jp-space-6));
+    min-height: min(720px, 100svh - 2 * var(--jp-space-6));
   }
 }
 

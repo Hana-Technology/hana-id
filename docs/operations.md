@@ -3335,6 +3335,7 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 | `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two. In production (every env but `local*` and `sandbox*`) it also asks for the environment's name, typed in a terminal |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
 | `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent. An `on` that is running stops with "changed meanwhile". In production it asks for the name too |
+| `pairs [--limit 500] [--support-ids]` | how many people already have two wallets ("Counting people with two wallets" below). Reads only, and needs neither migration |
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
@@ -3368,6 +3369,49 @@ and links are refused meanwhile; everybody else signs in as before.
 
 **Before an API rollback to a build without the check:** `one-wallet:reset`. That older API opens wallets nobody lists, so
 run `reset` **again** once the newer build is back, then wait as after a restore, then `on`.
+
+### Counting people with two wallets
+
+The check stops new second wallets; it does nothing for a person who already has two. This counts them:
+
+```sh
+corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:pairs --remote
+```
+
+It reads the email issuer's D1, NEAR and the API's D1, and writes nowhere (`scripts/lib/admin-one-wallet-pairs.ts`). It works whatever
+the switch says, and on databases without migration 0062 or the issuer's 0007.
+
+A **pair** is a Google sign-in and an email sign-in used in the same scope at the same address, by the email login's own rule
+(Gmail's dots don't count, `googlemail.com` is `gmail.com`, each `+tag` is its own address). The user directory and the match
+records only say whom to look at; each sign-in's wallet is then read from the contract (`get_identity`). Per scope, then for all:
+
+| Line | What it counts |
+|---|---|
+| two wallets | each sign-in opens a wallet of its own: **the number to look at**. "Both used in the last 30 days": both wallets had a sign-in since, by the wallet directory; "not known": the directory lacks one of them |
+| one shared wallet | both open the same wallet, or will once an added sign-in's wait is over |
+| only one wallet, or none | both proved the address, but at least one never opened a wallet |
+| couldn't be checked | NEAR gave no usable answer; never guessed |
+
+**A count that isn't whole says `NOT COMPLETE`** above and below the numbers, with "at least" in each scope it touches. `--limit`
+(500, at most 10,000) is how many pairs are looked up on NEAR, all scopes together, five at a time with two reads each; the message
+names the limit that takes them all. After three batches in a row without an answer it stops asking: run it again later.
+
+It prints totals and scope ids, never an address, a Google id, an account id or a key. `--support-ids` adds the two Support IDs of
+each person with two wallets, for `support:lookup`.
+
+**What it can miss**, even when every pair was checked:
+
+- Sign-ins the issuer never recorded: from before its user directory (on sandbox-dev, 2026-11-04), or whose record was
+  lost (it is written after the answer, best effort); and those of deleted apps, whose rows are removed.
+- Two different addresses of one person, and a Google account that changed its address before our records began.
+- An address Google hasn't verified: anybody can claim one, so it is left out.
+- A wallet from before contract v3 whose owner hasn't signed in since: NEAR doesn't show it as opened.
+- Passkey wallets nobody added a Google or email sign-in to, and wallets in two scopes (separate by design).
+
+It can also count too many: two Google accounts with one address are two pairs, and an address that passed to somebody else makes a
+pair of two people. "Used" means signed in; opening the page again without signing in doesn't count.
+
+### Alerts of the check
 
 **Alerts.** The job writes a `one_wallet` security event (emailed by the admin's feed; playbook `one-wallet-check`), one for
 each reason and hour, with counts and scopes only:
@@ -10249,6 +10293,7 @@ admin <env> user:list [--app <app id>] [--provider email|google] [--search <part
 admin <env> user:find [--email <address> | --sub <sub> | --address <G…|0x…|NEAR account|Solana address> | --user <u1_…|hu_…|HANA-XXXX-XXXX>] [--provider email|google] [--json] [--remote]   # none: read from stdin
 admin <env> retention:issuer [--yes] [--remote]      # the issuer's part of the monthly retention (C13, D365)
 admin <env> support:lookup <HANA-XXXX-XXXX | u1_… | hu_… | -> [--request-id <id>]… [--days 30] [--json] [--remote]   # C15, D397
+admin <env> one-wallet:pairs [--limit 500] [--support-ids] [--remote]   # people with two wallets, per scope; reads only ("One wallet per person")
 admin <env> watchdog:test-page [--yes]   # a labelled test critical page through the deployed watchdog, D449 (dry run without --yes)
 admin <env> floor:refresh                # "refresh now" after set_sessions_valid_from_ms: the API reads it from the chain and ends the browsers unlocked from before it (D1077)
 ```

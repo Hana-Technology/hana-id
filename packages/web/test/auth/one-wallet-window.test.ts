@@ -351,7 +351,7 @@ describe('an app without email sign-in never offers it', () => {
     await shown(s, 2, { t: 'link_ask', canLink: false }, 'link_home');
     click('go-home');
     expect(await s.answerIn(3)).toEqual({ error: 'email_cancelled' });
-    await vi.waitFor(() => expect(s.win.location.assigned).toEqual(['/home']));
+    await vi.waitFor(() => expect(s.win.location.assigned).toEqual([`${ENV.authOrigin}/home`]));
   });
 
   it('Google’s permission screen: no email button, and the other account’s own line', async () => {

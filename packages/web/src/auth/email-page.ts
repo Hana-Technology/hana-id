@@ -135,7 +135,7 @@ import { BACKUP_OFFER_KEY, type BackupSeen, backupOfferDue, readBackupSeen } fro
 import { type BackupStarted, type BannerAction, type RemovalKeep, EMAIL_STEP_LIMIT_MS, type EmailContext, deviceTicketFor, dropEmailContext, dropUnlockTokenFor, liveUnlockToken, readEmailContext, saveDeviceTicket, storeEmailContext } from './email-storage.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow, googleAccessUrl, googleAuthUrl, googleTokenFirstUrl, loginGoogleRequest } from './google.ts';
 import { type TakenLogin, fitRelayTimings, peekLogin, storeLoginEntry, takeLogin, zeroTaken } from './login-storage.ts';
-import { type PageWindow, childFrame, isFramed } from './page-window.ts';
+import { type PageWindow, childFrame, isFramed, ownPage } from './page-window.ts';
 import { closeOrShare, markEmailShare, takeEmailShare } from './share-handoff.ts';
 import { ONE_WALLET_TEXT } from './one-wallet-text.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
@@ -1840,7 +1840,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           .finally(() => {
             if (f) zeroTaken({ relayKey: f.relayKey, followKey: f.followKey });
             endFollow();
-            win.location.assign('/home');
+            win.location.assign(ownPage(win, '/home'));
           });
       },
     });

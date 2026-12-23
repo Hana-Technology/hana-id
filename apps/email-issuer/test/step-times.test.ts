@@ -41,7 +41,7 @@ class Slow {
   }
 }
 
-const MS = { limit: 44, app: 45, get_scope: 238, get_config: 200, jwks: 60, tokeninfo: 100, userinfo: 130, hint: 45, get_identity: 233, get_account: 340, signers: 7 };
+const MS = { limit: 44, app: 45, get_scope: 238, get_config: 200, jwks: 60, tokeninfo: 100, userinfo: 130, hint: 45, get_identity: 233, get_account: 340, signers: 7, box: 40 };
 
 /** A harness whose outside answers take `MS`, read through the real NearChain over two providers. */
 async function slow(): Promise<{ h: Harness; clock: Slow; down: Set<string>; ms: typeof MS }> {
@@ -89,7 +89,7 @@ async function slow(): Promise<{ h: Harness; clock: Slow; down: Set<string>; ms:
     ...real,
     API: { appByKey: async (i: { pk: string }) => (await clock.wait(ms.app), real.API!.appByKey(i)), appById: async (i: { appId: string }) => (await clock.wait(ms.app), real.API!.appById(i)) },
     DB: slowCall(real.DB, { batch: ms.hint }),
-    RATE_LIMITER: { idFromName: (n: string) => real.RATE_LIMITER.idFromName(n), get: (id: DurableObjectId) => slowCall(real.RATE_LIMITER.get(id), { hit: ms.limit }) },
+    RATE_LIMITER: { idFromName: (n: string) => real.RATE_LIMITER.idFromName(n), get: (id: DurableObjectId) => slowCall(real.RATE_LIMITER.get(id), { hit: ms.limit, refundGuess: ms.box, releaseLive: ms.box, noteVerified: ms.box, registerTicket: ms.box }) },
   } as unknown as Env;
   Object.assign(h0.deps, {
     env: slowEnv,
@@ -122,31 +122,31 @@ const account = (): GoogleAccount => ({ sub: `1${Math.floor(Math.random() * 1e15
 describe('google-match', () => {
   it('a first sign-in: every step, the reads side by side counted once in the total; then a second one, its caches held', async () => {
     const { h, clock } = await slow();
-    // Shared Google clients: `get_config` is needed, and starts once the gate has read `get_scope`.
+    // Shared Google clients: `get_config` is needed. It and Google's keys start once the app has passed, beside `get_scope`.
     const app = await seedApp(h, SHARED);
     const first = await google(h, clock, app, account());
     expect(first.res.status).toBe(200);
     expect(first.line).toEqual({
       level: 'info', ts: expect.any(String), service: 'email-issuer', event: 'request', requestId: expect.any(String), endpoint: '/v1/email/google-match', outcome: 'ok', status: 200, appId: app.id, decision: first.body.decision,
-      latencyMs: 44 + 45 + 238 + 200 + 60 + 130 + 340,
-      phases: { limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, hint: 45, identities: 340, config: 200 },
+      latencyMs: 44 + 45 + 238 + 130 + 340,
+      phases: { limit: 44, app: 45, scope: 238, keys: 0, tokeninfo: 100, userinfo: 130, hint: 45, identities: 340, config: 200 + 200 },
       firstInInstance: true, scopeCached: false, rpcFailover: false,
     });
     const second = await google(h, clock, app, account());
     expect(second.line).toMatchObject({ latencyMs: 44 + 45 + 130 + 340, firstInInstance: false, scopeCached: true, rpcFailover: false });
-    expect(second.line.phases).toEqual({ limit: 44, app: 45, scope: 0, keys: 0, tokeninfo: 100, userinfo: 130, hint: 45, identities: 340, config: 0 });
-    // The cache ran out: the scope is read beside the app lookup, so the two overlap in the total.
+    expect(second.line.phases).toEqual({ limit: 44, app: 45, scope: 0, keys: 0, tokeninfo: 100, userinfo: 130, hint: 45, identities: 340, config: 200 });
+    // The cache ran out: the scope is read beside the app lookup, so the two overlap in the total; `get_config` starts after it.
     clock.t += 61_000;
     const third = await google(h, clock, app, account());
-    expect(third.line).toMatchObject({ latencyMs: 44 + 238 + 200 + 130 + 340, scopeCached: false });
-    expect(third.line.phases).toMatchObject({ app: 45, scope: 238, config: 200 });
+    expect(third.line).toMatchObject({ latencyMs: 44 + 45 + 200 + 130 + 340, scopeCached: false });
+    expect(third.line.phases).toMatchObject({ app: 45, scope: 238, config: 200 + 200 });
   });
 
   it('an app with no shared Google clients does not wait for `get_config`; still on its way at the answer, it is left out', async () => {
     const { h, clock, ms } = await slow();
     const app = await seedApp(h);
     const r = await google(h, clock, app, account());
-    expect([r.line.latencyMs, r.line.phases!.config]).toEqual([44 + 45 + 238 + 60 + 130 + 340, 200]);
+    expect([r.line.latencyMs, r.line.phases!.config]).toEqual([44 + 45 + 238 + 130 + 340, 200 + 200]);
     clock.t += 61_000;
     ms.get_config = 5000;
     const late = await google(h, clock, app, account());
@@ -154,7 +154,7 @@ describe('google-match', () => {
     expect(late.line.phases).not.toHaveProperty('config');
   });
 
-  it('a match that links: the second get_config adds to `config`, and `sign`', async () => {
+  it('a match that links: the second get_config runs beside the judgement and adds to `config`; then `sign`', async () => {
     const { h, clock } = await slow();
     const app = await seedApp(h);
     const acc = account();
@@ -162,7 +162,7 @@ describe('google-match', () => {
     const r = await google(h, clock, app, acc);
     expect(r.body).toMatchObject({ decision: 'case_a', emailToken: expect.any(String) });
     expect(r.line.phases).toMatchObject({ config: 200 + 200, sign: 7 });
-    expect(r.line.latencyMs).toBe(44 + 45 + 238 + 60 + 130 + 340 + 200 + 7);
+    expect(r.line.latencyMs).toBe(44 + 45 + 238 + 130 + 340 + 7);
   });
 
   it('`rpcFailover` when the first provider fails and the second answers', async () => {
@@ -202,8 +202,8 @@ it('google-record: its own steps only', async () => {
   const app = await seedApp(h, { methods: 'google' });
   const r = await google(h, clock, app, account(), { path: 'record' });
   expect(r.body).toMatchObject({ accepted: true });
-  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130, scopeCached: false });
-  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, config: 200 });
+  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 130, scopeCached: false });
+  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 0, tokeninfo: 100, userinfo: 130, config: 200 });
 });
 
 it('google-record while the wallet check is on: the address is stored before the answer (`hint`), so a link asked for right after it finds it', async () => {
@@ -221,8 +221,8 @@ it('google-record while the wallet check is on: the address is stored before the
     },
   };
   const r = await google(h, clock, app, account(), { path: 'record' });
-  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 60 + 130 + 45, scopeCached: false });
-  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 60, tokeninfo: 100, userinfo: 130, hint: 45, config: 200 });
+  expect(r.line).toMatchObject({ latencyMs: 44 + 45 + 238 + 130 + 45, scopeCached: false });
+  expect(r.line.phases).toEqual({ limit: 44, app: 45, scope: 238, keys: 0, tokeninfo: 100, userinfo: 130, hint: 45, config: 200 });
 });
 
 describe('verify', () => {
@@ -240,10 +240,15 @@ describe('verify', () => {
     const plain = await verifyLine(h, app, acc.email);
     expect(plain.status).toBe(200);
     expect(plain.line.phases).toEqual({ limit: 44, app: 45, hint: 0, sign: 7 });
+    // The app is looked up beside the first of the mailbox's three counts, not after the last.
+    expect(plain.line.latencyMs).toBe(44 + 3 * 40 + 40 + 7);
     expect(plain.line).not.toHaveProperty('scopeCached');
     await google(h, clock, app, acc);
     await google(h, clock, app, { ...account(), email: acc.email });
-    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
+    const known = (await verifyLine(h, app, acc.email)).line;
+    expect(known.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
+    // The Google accounts are read and judged beside the device ticket's registration.
+    expect(known.latencyMs).toBe(44 + 3 * 40 + 340 + 7);
   });
 });
 

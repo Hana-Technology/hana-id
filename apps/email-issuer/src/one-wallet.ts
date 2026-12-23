@@ -74,6 +74,11 @@ const WRITE_EMAIL = `INSERT INTO wallet_marks (scope_id, sign_in, mark_id, how, 
 SELECT ?1, 'email:' || ?2, ?3, 'check', ?4, ?6
  WHERE (?7 = 1 OR NOT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND no_address = 1 AND sign_in <> ?8)) AND ${setOf('email')} = ?5`;
 /**
+ * `WRITE_EMAIL` before anything was looked up, in a scope where a wallet may have no mark: only while no Google account is
+ * known at the address. One that is known has to be read on NEAR first, mark or not.
+ */
+const WRITE_EMAIL_UNKNOWN = `${WRITE_EMAIL} AND NOT EXISTS (SELECT 1 FROM google_addresses WHERE email_sub = ?2)`;
+/**
  * NEAR unread by the API, and this sign-in has a mark that says "has a wallet": its owner comes in, if nothing stands
  * against it. A mark of its own is written all the same: the old one stays when a sign-in is removed from a wallet, and
  * then it opens a new one, which the other sign-in has to see.
@@ -104,7 +109,7 @@ const COUNT_UNKNOWN = `SELECT scope_id, COUNT(*) AS n FROM wallet_marks INDEXED 
  WHERE has_wallet = 0 AND at_ms >= ?1 AND at_ms < ?2 AND how IN ('check', 'report') GROUP BY scope_id ORDER BY scope_id`;
 
 /** The SQL as the tests run it, statement by statement. */
-export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT, FIRST_BLOCKED, COUNT_UNKNOWN, WRITE_KNOWN };
+export const SQL = { WRITE_GOOGLE, WRITE_EMAIL, WRITE_EMAIL_UNKNOWN, DROP_OVER, WRITE_REPORT, RESULT_WALLET, RESULT_NOT_SENT, FIRST_BLOCKED, COUNT_UNKNOWN, WRITE_KNOWN };
 
 /**
  * Google confirmed `emailSubValue` for `googleSub`, asked by a request that started at `seenMs`. Both statements always
@@ -267,11 +272,14 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   let noQuestion = req.noGoogleHere;
   const batch = <T>(statements: D1PreparedStatement[], take: (r: D1Result[]) => T): Promise<T> => timed(times, 'marks', async () => take(await db.batch(statements)));
   const read = (): Promise<Snapshot> => batch(readStatements(db, req), (r) => snapshotOf(req, r, now));
-  /** The write on the judged sets, with the marks that are over; passed only if every sign-in's own mark was written. */
-  const write = async (sets: readonly string[], over: readonly string[], unasked: boolean): Promise<{ passed: boolean; after: Snapshot }> => {
+  /**
+   * The write on the judged sets, with the marks that are over; passed only if every sign-in's own mark was written.
+   * `unknown`: nothing was judged, so an email sign-in passes only while no Google account is known at its address.
+   */
+  const write = async (sets: readonly string[], over: readonly string[], unasked: boolean, unknown = false): Promise<Looked> => {
     const writes = req.marks.map((m, i) => {
       const base = [req.scopeId, m.sub, req.markId, now, sets[i]!, m.tokenEndMs] as const;
-      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(WRITE_EMAIL).bind(...base, unasked ? 1 : 0, joinedGoogle(req));
+      return m.provider === 'google' ? db.prepare(WRITE_GOOGLE).bind(...base) : db.prepare(unknown ? WRITE_EMAIL_UNKNOWN : WRITE_EMAIL).bind(...base, unasked ? 1 : 0, joinedGoogle(req));
     });
     const drop = over.length > 0 ? [db.prepare(DROP_OVER).bind(req.scopeId, JSON.stringify(over), req.markId)] : [];
     const r = await batch([...writes, ...drop, ...readStatements(db, req)], (x) => x);
@@ -289,10 +297,16 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
     if (r.meta.changes === 1) return open('known');
   }
 
-  // The usual new person, in a scope where every wallet has a mark: one write, nothing read on NEAR.
+  // The usual new person has nothing to be judged against, so the write is tried before anything is looked up: one trip,
+  // nothing read on NEAR. It passes exactly where looking first would have ended in the same write: no mark against the
+  // sign-in, nobody to ask, and (where a wallet may have no mark) no other sign-in known at the address. That last one
+  // never holds for a Google sign-in, whose own address names one. If it doesn't pass, nothing was written, and the same
+  // trip has read what the judgement needs. Two sign-ins are looked up first: one mark written and the other not would
+  // have to be taken back.
+  const writeFirst = req.marks.length === 1 && (req.complete || req.marks[0]!.provider === 'email') ? () => write([''], [], noQuestion, !req.complete) : null;
   let state: Snapshot;
-  if (req.complete && !req.joins) {
-    const first = await write(req.marks.map(() => ''), [], noQuestion);
+  if (writeFirst) {
+    const first = await writeFirst();
     if (first.passed) return open('first');
     state = first.after;
   } else {
@@ -303,9 +317,11 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   const calls = { left: MAX_NEAR_CALLS };
   for (let judged = 0, turn = 0; turn < 4 && !signal.aborted; turn++) {
     if (state.seen.some((s) => !s.fresh)) {
-      const waited = await timed(times, 'address', () => waitForAddress(read, state, signal));
-      if (waited.seen.some((s) => !s.fresh)) return refused('no_address');
-      state = waited;
+      // Looked for with that same first write, where there is one: it passes in the very trip that finds the address.
+      const waited = await timed(times, 'address', () => waitForAddress(writeFirst ?? (async () => ({ passed: false, after: await read() })), state, signal));
+      if (waited.passed) return open('first');
+      if (waited.after.seen.some((s) => !s.fresh)) return refused('no_address');
+      state = waited.after;
     }
     // In a scope where a wallet may have no mark, every sign-in known at the address is read on NEAR too.
     const others = state.seen.map((s) => othersOf(s, req.complete));
@@ -349,15 +365,23 @@ async function decide(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   return refused('unavailable');
 }
 
+/** What the database says, and whether the attempt's marks were written in the same trip. */
+interface Looked {
+  passed: boolean;
+  after: Snapshot;
+}
+
 /** Google's answer about the address may still be on its way: look again for up to a second. */
-async function waitForAddress(read: () => Promise<Snapshot>, from: Snapshot, signal: AbortSignal): Promise<Snapshot> {
-  let state = from;
-  for (let waited = 0; waited < ADDRESS_WAIT_MS && !signal.aborted; waited += ADDRESS_POLL_MS) {
+async function waitForAddress(look: () => Promise<Looked>, from: Snapshot, signal: AbortSignal): Promise<Looked> {
+  let last: Looked = { passed: false, after: from };
+  for (let waited = 0; waited < ADDRESS_WAIT_MS; waited += ADDRESS_POLL_MS) {
     await new Promise((resolve) => setTimeout(resolve, ADDRESS_POLL_MS));
-    state = await read();
-    if (state.seen.every((s) => s.fresh)) break;
+    // Out of time meanwhile: nothing more is looked for, and nothing written.
+    if (signal.aborted) break;
+    last = await look();
+    if (last.passed || last.after.seen.every((s) => s.fresh)) break;
   }
-  return state;
+  return last;
 }
 
 /** The other sign-ins to judge, each with its marks. */

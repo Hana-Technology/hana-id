@@ -350,6 +350,9 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // `audScope`, `audIssuer`: parts of `scope` and `chainGate`, not added up; the whole's clock starts first, timedCall).
     // The link token's check is not timed.
     const part = <T>(name: string, p: Promise<T>): Promise<T> => timed(ctx, name, p);
+    // What 6b judges about a link, read beside them: it takes only what both tokens' checks have settled. Its answer
+    // (never a rejection) counts only at 6b, after every refusal above it, as when it was read there.
+    const linkRead = link ? timed(ctx, 'link', passkey ? precheckSignupLink(env, app.scope_id, session, token, link) : precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate)) : null;
     const [scope, inUse, gov, linkScope, standing] = await Promise.all([
       settle(timedCall(ctx, 'scope', () => checkClientScope(env, token.provider, token.aud, app.scope_id, now, exec, part))),
       settle(timed(ctx, 'sessionKey', sessionKeyInUse(env, req.sessionPublicKey, now))),
@@ -381,8 +384,8 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // 6b. The link the token commits to is the one the contract would make now (link-precheck.ts, D133). It also
     //     says whose account root's path the session opens once linked (the Support ID's input below).
     let linkedRoot: { provider: string; sub: string } | null = null;
-    if (link) {
-      const judged = await timed(ctx, 'link', passkey ? precheckSignupLink(env, app.scope_id, session, token, link) : precheckLoginLink(env, app.scope_id, session, token, link, req.linkImmediate));
+    if (linkRead) {
+      const judged = await linkRead;
       if ('refusal' in judged) {
         const refusal = judged.refusal;
         return done(ctx, refusal.status, { error: refusal.error, code: refusal.code, ...(refusal.reason ? { reason: refusal.reason } : {}) });
@@ -402,7 +405,7 @@ async function login(request: Request, env: Env, ctx: Ctx, exec?: ExecutionConte
     // trip, overlapping, not added up): `tokenCheck` (the token check: a JWKS fetch when the keys aren't cached; a link
     // token's is added to it; never named `token`, a field name the log drops, D473), `standing` (`get_identity`),
     // `counter` (a copy of this request in flight in this isolate), `scope`, `sessionKey`, `chainGate` (the chain reads
-    // of step 5) and `link` (the link precheck's reads). The nonce and the signatures are CPU only: 0 on the Workers
+    // of step 5) and `link` (the link precheck's reads, beside them). The nonce and the signatures are CPU only: 0 on the Workers
     // clock. `quota` (the app's limiter object) is inside `relay`, which runs from here to the relay's answer.
     lap(ctx, 'checks');
     // 8b. A first-time passkey proof counts against its own limits, per IP address and per app, now that a relay is

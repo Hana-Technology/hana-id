@@ -19,7 +19,7 @@ import type { HanaEnv } from '../../src/hana-env.ts';
 import { oneWalletOn } from '../../src/vault/early-wire.ts';
 import { API_FAILED_MESSAGE, apiErrorToVault } from '../../src/vault/errors.ts';
 import { parseGoogleMatch } from '../../src/vault/issuer.ts';
-import { NEW_WALLET_CODES, WALLET_CHECK_WAIT_MS, refusalOf } from '../../src/vault/one-wallet.ts';
+import { NEW_WALLET_CODES, NEW_WALLET_MARKS, WALLET_CHECK_WAIT_MS, refusalOf } from '../../src/vault/one-wallet.ts';
 import {
   Browser,
   EMAIL_ENV,
@@ -97,8 +97,8 @@ function browser(o: Opts = {}): Browser {
   return b;
 }
 
-async function tab(b: Browser): Promise<Tab> {
-  const t = await readyTab(b, { googleJwk: g.jwk, env: ENV2, sdk: '0.6.0', options: { googleEmailFlow: 'token_first', popupWatch: { pollMs: 5, graceMs: 20 } } });
+async function tab(b: Browser, marks: string[] = []): Promise<Tab> {
+  const t = await readyTab(b, { googleJwk: g.jwk, env: ENV2, sdk: '0.6.0', options: { googleEmailFlow: 'token_first', popupWatch: { pollMs: 5, graceMs: 20 }, earlyMark: (n) => void marks.push(n) } });
   tabs.push(t);
   return t;
 }
@@ -202,6 +202,45 @@ function record(b: Browser): string[] {
   };
   return out;
 }
+
+describe('the marks of a new person’s sign-in, for measuring with the browser’s tools', () => {
+  const ours = (marks: readonly string[]): string[] => marks.filter((m) => m.startsWith('hana-wallet:'));
+  const { sent, refused, clear } = NEW_WALLET_MARKS;
+  const run = async (o: Opts, match: () => unknown): Promise<{ marks: string[]; timings: Record<string, number> }> => {
+    const b = browser(o);
+    b.backend.googleMatch = match as typeof b.backend.googleMatch;
+    const marks: string[] = [];
+    const t = await tab(b, marks);
+    const { leg, pending } = await start(t);
+    await leg.google();
+    const reply = await pending;
+    expect(reply.error).toBeUndefined();
+    return { marks: ours(marks), timings: (reply.result as { timings: Record<string, number> }).timings };
+  };
+
+  it('every login sent, a refusal between two, and the match that lets the window go; fixed names only', async () => {
+    expect(Object.isFrozen(NEW_WALLET_MARKS)).toBe(true);
+    let open!: () => void;
+    const cleared = new Promise<void>((r) => (open = r));
+    const plain = await run({ login: () => cleared.then(() => sleepReal(20)).then(() => undefined) }, () => (open(), base));
+    expect(plain.marks).toEqual([sent, clear]);
+    // The match ran beside the login, not in `verify`, and its round trip is still reported.
+    expect(plain.timings.matchRtt).toBeGreaterThanOrEqual(0);
+    const late = await run({ login: (_b, n) => (n === 1 ? refuse('google_address_needed') : undefined) }, () => ({ ...base, check: 'unsure' }));
+    expect(late.marks).toEqual([sent, refused, sent]);
+  });
+
+  it('none without the check, nor for a person whose wallet is open', async () => {
+    expect((await run({ on: false }, () => base)).marks).toEqual([]);
+    const b = browser();
+    b.backend.opened.add(hex(G));
+    const marks: string[] = [];
+    const { leg, pending } = await start(await tab(b, marks));
+    await leg.google();
+    expect((await pending).error).toBeUndefined();
+    expect(ours(marks)).toEqual([]);
+  });
+});
 
 describe('without the check (`oneWallet` not true): exactly the sign-in before it', () => {
   it('a first Google sign-in, with email login: google-match is waited for, then one login, no new field', async () => {

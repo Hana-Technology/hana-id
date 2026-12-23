@@ -13,6 +13,15 @@ import { ApiError, type FollowNotice, type LinkBody, type RelayPayload } from '@
 /** Every answer of the check, besides `link_pending` (an older code with its own words). */
 export const NEW_WALLET_CODES = ['other_sign_in_has_wallet', 'other_sign_in_in_use', 'google_address_needed', 'google_wallet_unknown', 'match_first', 'wallet_check_unavailable', 'wallet_not_open'] as const;
 
+/**
+ * User Timing marks of a new person's sign-in while the check is on, in the wallet page's own frame beside `hana-signin:*`
+ * and `hana-early:*`: `sent` (a login that would open a wallet left for the API), `refused` (the check answered it
+ * instead: nothing went to NEAR, and a `sent` after it is the same sign-in's next try), `clear` (google-match said that
+ * the window may leave early). For measuring with the browser's tools: fixed names only, never whose sign-in or why it
+ * was refused; nothing is sent or logged, and no decision reads them.
+ */
+export const NEW_WALLET_MARKS = Object.freeze({ sent: 'hana-wallet:sent', refused: 'hana-wallet:refused', clear: 'hana-wallet:clear' });
+
 /** The answers a sign-in acts on, told to `PendingLogin` by the chain step (`wallet_check_unavailable` is its own, below). */
 export type RefusalCode = 'other_sign_in_has_wallet' | 'other_sign_in_in_use' | 'google_address_needed' | 'google_wallet_unknown' | 'match_first';
 const REFUSALS: readonly string[] = ['other_sign_in_has_wallet', 'other_sign_in_in_use', 'google_address_needed', 'google_wallet_unknown', 'match_first'] satisfies RefusalCode[];

@@ -59,7 +59,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `registerSodaxSuiWallet` in `@hana-id/sodax/sui`: Journear Passport in Sui wallet lists (Wallet Standard, Sodax's `@mysten/dapp-kit`), testnet only, plain and token sends only; `hana.sui.publicKey` (D1130, D1133, part 2 of the Solana and Sui providers) | `feat/sodax-sui-wallet` | Code done, not merged |
 | `createSodaxSolanaProvider` and `createSodaxSuiProvider`: Sodax's `ISolanaWalletProvider` and `ISuiWalletProvider` for apps that call `@sodax/sdk` themselves, devnet and testnet only, plain and token sends only; core `compileSolanaMessage`, `solanaSignedBy`, `solanaTransactionId`, `suiTransactionSignedBy` (D1130, D1133, parts 3 and 4 of the Solana and Sui providers) | `feat/sodax-solsui-raw-providers` | Code done, not merged |
 | `admin app:settings` | `develop` | Code done |
-| `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` keeps the split path for the ship gate, signing in with Google's implicit flow, `scope=openid` only (D271) |
+| `apps/smoke` | `develop` | `/` logs in through `@hana-id/web` (the vault); `/direct.html` signs in on the page itself through `POST /v1/login`, into wallets that exist only, with Google's implicit flow, `scope=openid` only (D271, D1231) |
 | `apps/e2e` (Playwright: Chromium, WebKit, Firefox; local builds against the real API Worker; CI job: Chromium on a PR, all three after a merge, D857; CI disabled since 2026-11-05, D387, ready for the Tech Lead to switch on) | `develop` | Code done. Since D873 (on `develop` from 2026-12-01): the staff admin portal too, apps/admin's real Worker and SPA per browser in a worker thread of the stack, behind a stand-in for Cloudflare Access whose tokens the Worker's own Access check verifies, bound to the real `AdminRpc` (with the real EVM relayer on a chain the stack's controls drive), `StaffRpc`, the issuer's `DirectoryRpc` and a PGlite ledger over a loopback wire-protocol listener; a hand-test lane and `staff-demo` (`apps/e2e/README.md`). Since D880 (on `develop` from 2026-12-01): `hand-browser`, a headed Chromium with the suite's own Google stub and NEAR relay routes (shared modules the specs use too) for trying sign-ins, links and the NEAR sites by hand; test tooling only, no bundle changes |
 | `apps/deploy-console` (D1086, D1094): a page on 127.0.0.1 for the person deploying (`pnpm deploy:console [env]`): where each testnet env landed, a running `deploy:all`/`deploy:env`, a standalone `deploy:prepare`/`deploy:migrate` and the contract upgrade's steps (linked by proposal and build, D1093) from their run records (`scripts/lib/run-record.ts`, `.secrets/<env>/runs/`), the contract's upgrade and council, the history; every read is a `scripts/lib` function the commands use (deploy-check, contract-upgrade, deploy-all's `contractState`). Phase 2's Deploy box (`src/deploy.ts`) runs `deployAll` itself with the Workers as `deploy:env --strict` (no terminal, so wrangler is never answered; a stop is finished in a terminal), behind same-origin JSON POSTs with tokens, a plan-bound answer and a lock. Its Release box's COOP check (`src/release.ts`) runs the COOP canary in the same slot (fixed argv, own process group, 5-minute limit) and notes a pass for a clean commit in `.secrets/<env>/coop-passed.json`; its SDK tag and tarballs (`src/sdk-release.ts`) tag the deployed develop commit `sdk-v<x>` after the deploy's checks and a fresh COOP pass on it (fixed push argv, never `--force`, origin's push URL checked) and build the four tarballs with `SHA256SUMS` and `PROVENANCE.json` from the tag in a temporary worktree (a staging folder renamed into place) into `~/Documents/hana-id-releases/sdk-<x>/`. Phase 3's Build and Check (`src/contract-run.ts`) run `contractPrepare` and `contractVerify` in the same slot, no key, nothing sent; its Propose, Approve and Execute (`runSigningStep`, on only with `--sign`, sandbox envs only through the console's own gate `src/sign-gate.ts`) run `contractPropose`, `contractApprove` and `contractExecute` asked for the transaction's code, one send per code, an unclear send checked by hash on both providers. The Release box's read-only panel (`src/release-panel.ts`) shows `origin/next` against `origin/develop`, the held PRs (GitHub label `hold`, D1187), the newest release PR's state and the recorded `verify --full` passes, through git reads and three fixed `gh` reads (host and repo pinned, a fork's PR skipped, refused while `GH_HOST`, `GH_REPO` or `GH_ENTERPRISE_TOKEN` is set); no Merge button | `feat/deploy-console-phase1`, `feat/deploy-console-phase2`, `feat/console-coop-check`, `feat/console-contract-build-check`, `feat/console-council-signing`, `feat/console-sdk-tag`, `feat/console-release-panel` | Built and tested; runs only on the operator's machine, not hosted (`docs/operations.md` "Simpler deploy": "Watching it", "Deploying from the console", "The COOP check", "The SDK tag and tarballs from the console", "Build and Check from the console", "Propose, Approve and Execute from the console", "The Release panel") |
 | Developer dashboard, admin console, billing-grade usage (batch C; `docs/batch-c-spec.md`, `docs/batch-c-build-plan.md`) | `develop`: C1–C15 | C1 (manifest fields, the Neon ledger schema, `console-core`), C2 (`packages/oidc`), C3 (migration 0006, the gate on `app_keys` and `scopes`, the CLI on it), C4 (usage capture, `session_markers`) and C5 (below) merged. **Running on sandbox-dev** (2026-11-03): migrations 0006, 0009 and 0010 applied (after a rehearsal on a scratch D1; a Time Travel bookmark from before 0006 and an export backup are kept in `.secrets`), the API has the hot DB on (milestone M1, `docs/operations.md` "Hot DB migration 0006 and the new gate"). Since then C6–C15 are merged, with C8b; the console, console-auth, files and admin Workers run on sandbox-dev since M4 (2026-11-06), usage capture on (`docs/operations.md` "What sandbox-dev runs"). C16 (CLI completion) is deferred; C17 and what is left for production: `docs/mainnet-readiness.md` row 7.3 |
@@ -114,7 +114,7 @@ directory, D269; dev-env limits, D340), the demo with email login and linking, a
 | `RelayerKey` DO | `apps/api/src/relayer-key.ts` | one object per relayer access key | Serialises that key's nonces, signs and broadcasts |
 | `RateLimiter` DO | `apps/api/src/rate-limiter.ts` | one object per subject (`ip:…`, `app:…`, `export:…`, `owner-actions:…`, `identity:global`, `identity-proof:<sessionPk>`, instant sign-in's `lookup-id:<identity key>` and `fingerprint-key:<sessionPk>`) | Fixed-window counters, global and exact; amount budgets (`spend`: the NEAR relay's and EVM sponsorship's day budgets) counted and settled in the window of the caller's time, which takes counts until 5 s after it ends on the object's clock (D956); owner-token and identity-proof single-use markers |
 | Rate Limiting bindings | `apps/api/src/vault/limits.ts` (`VAULT_IP_LIMIT`, `VAULT_SHARE_LIMIT`, `VAULT_STATUS_IP_LIMIT`, `VAULT_STATUS_SHARE_LIMIT`), `apps/api/src/identity/limits.ts` (`IDENTITY_SESSION_LIMIT`), `apps/api/src/platform/ip-limit.ts` (`PLATFORM_IP_LIMIT`, `PLATFORM_REVOKE_IP_LIMIT`) | each Cloudflare location, no network hop | The vault's per-IP and per-share, the share-status read's per-IP and per-share (D690), the identity token's per-session and the platform API's per-IP (D943) flood limits, approximate (D95) |
-| Email issuer Worker | `apps/email-issuer/src/index.ts` (`handlers.ts`) | Cloudflare Workers, its own Worker on Hana's main account, at `{emailIssuer.url}/v1/email/*`: its own `workers.dev` URL on sandbox-dev, the API's URL by a zone route in production, never through the API Worker (D230; deployed on sandbox-dev 2026-11-03, version d3dc7965) | Email codes (`start`, `resend`, `verify`), email tokens (JWS General JSON, RS256, nonces computed per purpose), `google-match` (automatic linking's four cases), JWKS and discovery, staff routes behind Access (client proofs, unlock and unsuppress, which mail the address, ticket revocation) and the mailed confirmation (`confirm`). Alone holds ISSUER_SIGNING_KEY, K_sub, K_code, K_rl and the SendGrid key, and keeps the user directory (each identity's verified address, for Hana staff, D269) in its own D1; reads the chain and, through the API's read-only `IssuerRpc` (service binding `API`, D434; no binding to the API's D1), its apps; writes neither. Its mails are text plus a designed HTML part from `@hana-id/brand/email` (D670): no link in a code mail, and one image, the logo served by the files Worker (D685) |
+| Email issuer Worker | `apps/email-issuer/src/index.ts` (`handlers.ts`) | Cloudflare Workers, its own Worker on Hana's main account, at `{emailIssuer.url}/v1/email/*`: its own `workers.dev` URL on sandbox-dev, the API's URL by a zone route in production, never through the API Worker (D230; deployed on sandbox-dev 2026-11-03, version d3dc7965) | Email codes (`start`, `resend`, `verify`), email tokens (JWS General JSON, RS256, nonces computed per purpose), `google-match` (automatic linking's four cases), the check that one person opens one wallet per scope (`src/one-wallet.ts`, D1230; the API calls it for every new wallet once its switch is not `off`, D1231; not deployed), JWKS and discovery, staff routes behind Access (client proofs, unlock and unsuppress, which mail the address, ticket revocation) and the mailed confirmation (`confirm`). Alone holds ISSUER_SIGNING_KEY, K_sub, K_code, K_rl and the SendGrid key, and keeps the user directory (each identity's verified address, for Hana staff, D269) in its own D1; reads the chain and, through the API's read-only `IssuerRpc` (service binding `API`, D434; no binding to the API's D1), its apps; writes neither. Its mails are text plus a designed HTML part from `@hana-id/brand/email` (D670): no link in a code mail, and one image, the logo served by the files Worker (D685) |
 | `Challenge` DO (`EMAIL_CHALLENGE`) | `apps/email-issuer/src/challenge.ts` | one object per challenge, link ticket or support link (D866) | The code's HMAC, attempts, purpose and nonce, the address encrypted under the challengeId's client-held half (≤ 10 min, for resends); named by a hash of the id's public half; single use. A support link: its action, keys, staff ticket and the address under the token's key (24 h), then a tombstone without them for 7 days |
 | Issuer `RateLimiter` DO | `apps/email-issuer/src/rate-limiter.ts` | one object per mailbox, recipient domain, IP subject or prefix, app, `global`, staff member | Exact limits; per mailbox: code mails per requester and overall, the device ticket's allowance, live challenges, wrong-code locks and the 18 + 4 + 3 ceiling, unlock grants and staff caps, each decision one atomic call; in `global` the budget's per-app shares (D198) |
 | `LoginRelay` DO | `apps/api/src/login-relay.ts` | one object per `relayId` | Write-once, read-once slot for the encrypted Google token, 120 s |
@@ -170,6 +170,7 @@ Who talks to whom:
 | Partner client → approval popup | `window.open` only (it holds the WindowProxy; the popup takes no message from it) | — |
 | Auth popup → Google | top-level navigation | Implicit flow. In an env with an email issuer (`'token_first'`, D270, in force): `response_type=token`, `scope=openid email`, `prompt=select_account` first, then a silent `response_type=id_token`, `scope=openid`, `prompt=none`, `login_hint=<sub>` (once more without `prompt=none` on a silent failure, D273; "Automatic linking" step 2). Otherwise (no issuer, a link task, a proof, the export window): `response_type=id_token`, `scope=openid`, `prompt=select_account` (or `login_hint` for a proof). Under the fallback `'second_request'` (D254): the openid login, then a silent `response_type=token`, `scope=email`, `prompt=none`, `login_hint=<sub>` in a login that offers email. Sign-in first on a returning browser (D1057; built, switched off: `SIGNIN_FIRST_FOR_RETURNING`): that same order under token_first, chosen per sign-in by a marker in the auth origin's `localStorage` ("Automatic linking" step 2) |
 | `/login/callback` → Google tokeninfo | `fetch` `POST https://oauth2.googleapis.com/tokeninfo` (form body, no cookies; its CSP `connect-src` lists it in an env with an email issuer, in both the Worker's header and the built `<meta>` policy) | Under `'token_first'` (in force): the access token, for its client and `sub` (the login hint) |
+| `/login/callback` → email issuer | `fetch`, `Origin: authOrigin`, no cookies, never awaited (`packages/web/src/auth/google-seen.ts`) | Under `'token_first'`, as soon as Google's access token arrives: `POST /v1/email/google-seen {accessToken}`, a head start for "one wallet per person", in every state of its switch. The answer is never read; lost, the login asks for the address itself. A Google sign-in being **added** to a wallet sends it only while that switch is on, because only then is Google asked for an access token there |
 | `/login/callback`, `/login/email` → API | `POST /v1/login-relay`, the slot in `x-hana-relay-id` (`Origin: authOrigin`; D984: one URL, so the browser keeps its preflight; the API still answers `/v1/login-relay/:relayId` for pages built before) | AES-GCM ciphertext of the token; in a login that offers email also the access token and the answers to the vault's follow-up notices (follow-up slots) |
 | Vault → API | `fetch`, `Origin: vaultOrigin`, `x-hana-key`, `x-hana-parent-origin` | `/v1/app`, relay read and (follow-up notices, batch 8b) relay write, `/v1/login`, `/v1/sessions/revoke`, `/v1/link*`, `/v1/vault/*`, `/v1/wallets/record` (after each login, in the background: "Wallet directory") |
 | Vault → email issuer | `fetch`, `Origin: vaultOrigin`, no cookies | `POST /v1/email/google-match` (Google's ID and access tokens, the session commitment; batch 8b); under `'token_first'` in an app without email login `POST /v1/email/google-record` (the same tokens and commitment; the user directory only, D269) |
@@ -433,13 +434,14 @@ key, for the user directory only (no google-match, no link); in an env without a
 message.
 
 1. **The follow-up channel** (D256). The vault adds `followKey` (32 random bytes) to `hana:auth-params`. Slot `n`
-   (1..12) of the login's channel is a relay slot whose read key is `HMAC-SHA256(followKey, "hana-id/relay-follow/v1"
+   (1..14) of the login's channel is a relay slot whose read key is `HMAC-SHA256(followKey, "hana-id/relay-follow/v1"
    ‖ u8 n)` and whose id is `b64url(sha256(read key))`; every value is AES-GCM under the login's `relayKey` with that
    slot's AAD. The vault writes its notices in slots 2, 4, 6, … (`POST /v1/login-relay` with the slot's id in
    `x-hana-relay-id`, from `vaultOrigin`, which the API now accepts) and reads the popup's answer to notice `n` in slot `n + 1`; slot 1 is Google's access token
    (token_first's first answer; under `'second_request'` the second request's). After its token is relayed the popup doesn't close: `/login/callback` hands over to
    `/login/email`'s follow-up mode (or the email step goes on in place), which long-polls the vault's next notice and
-   shows it (`FollowNotice`: `link_code`, `use_email`, `prove`, `done`, `stop`).
+   shows it (`FollowNotice`: `link_code`, `use_email`, `prove`, `done`, `stop`). Slots 13 and 14 are kept: only the one
+   question about a sign-in being added, and the word after it, may use them.
    Every read of the channel by the vault ends when what it waits for ends: the login (its 5-minute limit,
    `LOGIN_PENDING_MS`, `cancelLogin()`, a newer login, a logout), a `linkAccount` task, or the banners' 5 minutes
    (`AFTERWORD_MS`). The login then ends with its own error (`login_timeout`, `login_cancelled`) and writes `stop` to
@@ -576,6 +578,8 @@ message.
    the background with `link: false`. Since D1043 so does an active member of a linked wallet whose link's word this
    browser remembers. Everyone else waits as written here. "Sign-in step 4: the email match is not
    waited for" below has the rules and what the late answer can and cannot do.
+   **While "one wallet per person" is on** (`oneWallet: true` in `GET /v1/app`; off in every env), a new wallet's login is
+   sent beside this call instead of after it: "One wallet per person: the sign-in" below. Off, the order is as written here.
 4. **The four cases**, from google-match's `decision`:
    - `case_a` with `emailToken` (only when `googleHosted` and immediate; anything else is refused as the issuer's
      error): a linked login, silent.
@@ -750,6 +754,8 @@ message.
    meanwhile the call no longer counts as running, so another `linkAccount()` or the email sheet may start. An abort
    while `/v1/link` runs doesn't hide a link that landed: the call answers with it. The API refuses such an add while the removal waits (`409 removal_waiting`) and by a backup
    (`passkey_required`).
+   While "one wallet per person" is on, an added sign-in may be asked about or stopped: "One wallet per person: adding a
+   sign-in" below.
 
 ### Wallet directory (D310–D317, D346)
 
@@ -970,7 +976,7 @@ binds the issuer, and nothing partner-facing names the directory (source and con
 `POST /v1/sessions` then `POST /v1/derive` with counter 1. Used today by `apps/smoke`'s direct page (Google's implicit
 flow, `scope=openid` only, D271; partner origin, `pk_test_`, dev env only: `apps/api/src/origins.ts:68`). The vault keeps it as a `loginFlow: 'split'`
 constructor option (`packages/web/src/vault/login.ts` `split()`), not wired to any build or env flag, until the ship
-gate decides.
+gate decides. A sign-in with no wallet yet never takes it, whatever the option: `/v1/sessions` opens no new wallet.
 
 `/v1/sessions` (`handleAppEndpoint`, `handlers.ts:251`): gate → shape (`scopeId` from the client is refused; the app's
 D1 scope is used) → RS256 + claims → claim allow-list, always (`400 token_has_pii`, nothing relayed; D271) → nonce
@@ -984,7 +990,8 @@ and `session_key_in_use` in parallel → relay `create_session` (100 Tgas) → c
 `apps/api/src/links.ts` (batch 6; the web calls them from batch 8): from the vault or the auth origin only, gate kinds
 `link` / `link-change` (adds and removals in separate windows) → the tokens verified and in the app's scope → the
 contract's nonce and state rules from fresh chain reads (`link_new` / `link_account` / `link_change` over the account
-root, the epoch, has-wallet, room, who may cancel or unlink) → relay `link_identity` (250 Tgas), `cancel_link` or
+root, the epoch, has-wallet, room, who may cancel or unlink) → for an add, the check before a new wallet ("One wallet per
+person: the API's side", D1234) → relay `link_identity` (250 Tgas), `cancel_link` or
 `unlink_identity` (150) through the session pool → revoke the account's vault shares in every app of the scope (the
 root path at `key_index` 0..63, D233), so its other devices sign in again → after the answer, the wallet directory's
 identities from a fresh `get_account` of the root ("Wallet directory", D314).
@@ -4455,12 +4462,118 @@ window / vault page ── POST /v1/link/retire {jwt, epoch, salt} ──▶ API
   `REMOVAL_ALARM` (manifest `removalAlarm`, `@hana-id/env/removal-alarm`). Alert only. Phase 2 (a contract counter
   read by the watchdog, layout v8) is planned, not built.
 - The API and the issuer already had one binding, issuer to API (`IssuerRpc`, read only). This adds the other
-  direction, API to the issuer's default entrypoint, for the one notice request. `gen` writes it whenever the manifest
-  has both the `passkey` block and `emailIssuer` (D1069), or with `gen --issuer-binding` (`operations.md`).
+  direction, API to the issuer's default entrypoint, for the notice request and, since D1231, the check before a new
+  wallet ("One wallet per person" below). `gen` writes it whenever the manifest has `emailIssuer` (`operations.md`).
 - A code for a removal is an ordinary `link_change` code: the same challenge, limits and token, with two more
   values of `action`.
 - Not built here: the pages (the window's and Home's removal screens), the vault and SDK parts, and a watcher of
   the chain's `root_retiring` events.
+
+### One wallet per person: the API's side (D1231; `apps/api/src/one-wallet.ts`; built, off)
+
+A person signs in with Google, later with the email code of the same address, and must land in the same wallet. The
+email issuer knows which Google account and which address belong together (its side: D1230); NEAR knows which sign-in has a
+wallet; only the API knows what it sent. So before the API relays the first sign-in of a wallet, it asks:
+
+```
+POST /v1/login ─ every other check ─┬─ the app's quota
+                                    └─ issuer: wallet-check {marks, joins, markId} ─▶ mark written, or refused
+   both yes ─▶ relay ─▶ wallet-result has_wallet | not_sent | (nothing: end unknown)
+hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
+```
+
+- **Two at the same moment.** The mark is written before the relay, in one transaction with the look for the other
+  sign-in's mark: of two, one is refused. A mark is taken back only by its own attempt, and only when nothing was sent.
+- **Refused is free.** A sign-in the check refuses gives its place in the app's quota back before it is answered; the per-IP
+  count stays (D1242).
+- **Who isn't asked.** A login without a link whose wallet NEAR shows: no call, no wait, whatever the state. The switch is
+  read beside the chain reads and waited for only where it is needed. Two logins of people who have a wallet are asked
+  about: one that links another sign-in, and one while NEAR can't be read (the issuer lets in whom it knows).
+- **Adding a sign-in** (`/v1/link`, `links.ts`, D1234) goes through the same check: the added sign-in is marked, joining the
+  account's root. While the switch is `on` an account without a wallet takes none (read at the final block on both NEAR
+  providers). The link then waits a day: no result is reported, and the hourly job says "has a wallet" once it started.
+- **The doors beside `/v1/login`.** `/v1/sessions`, an unused session at `/v1/derive`, and Passport Home open wallets that
+  exist and never a new one, in every state. What is made straight on the contract without the API is out of reach.
+- **The switch** is one row in the API's D1, read fresh for each new wallet (20 s at most between read and use), and
+  changed by staff only. Turning it on hands the issuer the sign-ins that went out unchecked, closes the door for about a
+  minute for the last of them, and then opens it (`operations.md` "One wallet per person"). It is refused while the contract has
+  unrecorded wallets, and the first time also until the hourly job has sent the directory's older sign-ins. A scope made while it is on is `complete`: every
+  wallet of it is known, and the issuer needs no read of NEAR there.
+- **When something is missing**, a new wallet or a link waits and everybody else signs in: the issuer down, the binding gone, an
+  answer after 2 s. In report nobody waits: the same is tried beside each sign-in that is sent, and counted (`would:unavailable`). When the API's D1 is down nobody signs in, as before.
+
+### One wallet per person: the sign-in (`packages/web/src/vault/one-wallet.ts`, `vault/login.ts`, `auth/email-page.ts`; built, off)
+
+What the vault and the sign-in window do while `GET /v1/app` says `oneWallet: true`. Off, the requests, their order and
+every screen are as before; the only new request is the head start (`google-seen`, in the table of connections above), which nothing waits for.
+
+1. **Side by side.** A Google sign-in that NEAR shows no wallet for sends its login at once, with `ahead: true`, while
+   google-match runs. An app without email sign-in asks google-match too then (instead of only google-record). Who has a
+   wallet signs in as before, with no added wait: neither the login nor the window waits for anything new.
+2. **Only the login's answer opens a wallet.** google-match's `check: 'clear'` lets the window leave early, no more. Until
+   that or the login's success, a new person's window stays, because it may have to ask something.
+3. **The API's refusals** (`api.md`, `POST /v1/login`; nothing was sent to NEAR, so the same session and token go on):
+
+   | Answer | What happens |
+   |---|---|
+   | `other_sign_in_has_wallet`, email | google-match's answer: a link that joins the wallet, with the screens of step 4 above; in an app without email, "This email already has a wallet" |
+   | `other_sign_in_has_wallet`, Google | "Sign in with Google", in the same window |
+   | `other_sign_in_in_use` | "Continue with Google" or "Continue with email", in the same window |
+   | `google_address_needed` | google-match stores the address, and the login is sent once more, never twice. Google hasn't confirmed the address: the window says so |
+   | `google_wallet_unknown` | "Used Google here before?" **No**: sent again with `noGoogleHere`. **Yes**: Google in the same window; without Google in the app, Passport Home |
+   | `match_first` | waits for google-match, then sent without `ahead` |
+   | `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
+
+   A method the app doesn't offer is never named with a button: the window says that this email can't sign in here yet. The
+   partner's page never learns the reason: once the check has said something about the person's other sign-in, an error
+   about links, methods or the email step reaches it as the plain `login_cancelled` (`api_unavailable` when the window had
+   already left), any other failure of the check as `api_unavailable` with no reason (`forPage`). `google_address_needed`
+   and `match_first` say nothing about another sign-in: only their own failure is made plain. An app without email login
+   hears `loginProgress` `chain` once per attempt and never `linking`.
+4. **An app without email** never shows an email sign-in. "Link and continue" calls google-match again with
+   `confirmed: true`, which may answer with a code to type; **No** goes back to the sign-in choices, with no wallet. Where
+   the two can't be joined, the window points to Passport Home (`/home`).
+5. **The other sign-in, in the same window**, runs on a leg of its own (core `passkeySwitchLeg`: a new first slot and
+   follow-up key, the same relay key, session and time limit), as after a passkey window's "Use another way". At most 3
+   changes and 6 refusals per sign-in. After one change more the vault waits for that leg's answer, then the window says
+   to start again from the app. A sign-in left this way, or failed, has its google-match stopped, and no google-record
+   follows it.
+6. **A passkey's sign-up with an email backup** can be asked "Used Google here with the email you're adding?" about the backup. **No** sends it
+   again; **Yes**, or a wallet found, ends the sign-up (the window says why, the page gets `login_cancelled`): it never
+   goes on without the backup.
+7. **Pages from before this** refuse the new notices as unreadable and end the sign-in; no wallet opens.
+
+### One wallet per person: adding a sign-in (`packages/web/src/vault/one-wallet.ts` `sendLink`, `vault/login.ts` `PendingLink` and `passkeyLinkStep`, `auth/callback-page.ts` `addedGoogle`, `auth/email-page.ts`; built, off)
+
+The two ways to add one: `hana.linkAccount()`, and the backup offered after a passkey's sign-in. Passport Home has none.
+Off or in `report`, which a page can't tell apart, the screens, the requests and their order are as before.
+
+1. **Google's address first.** The window asks Google for an access token (`openid email`, the account chooser), sends it to
+   `google-seen` as it arrives, then asks for the ID token of that same account without a screen. Another account's token
+   stops it (`google_account_mismatch`). When `tokeninfo` can't say whose token it is, Google is asked as before the check.
+   The access token stays in the window, and never goes to the API; only the question of `google_address_needed` is answered
+   to the vault with one, as at a sign-in, encrypted, and the vault makes no use of it there.
+2. **The answers of `POST /v1/link`** (`api.md`). Nothing was sent to NEAR, so the same tokens are sent again:
+
+   | Answer | What happens |
+   |---|---|
+   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once. If `tokeninfo` then says that this very account's address isn't confirmed, nothing more is sent: "Google hasn't confirmed this email. Confirm it with Google, then try again." Unknown a second time for any other reason (another account picked, Google down): "try again" |
+   | `google_wallet_unknown` | "Used Google here with the email you're adding?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." A wallet that has a Google sign-in, waiting or not, is asked "Used another Google account here with the email you're adding?" instead (`another`): its owner has used Google here |
+   | `other_sign_in_has_wallet`, `link_refused` (`has_wallet`, `already_linked`) | "This email (or: Google account) already has a wallet here. Use another one." |
+   | `other_sign_in_in_use` | sent once more after 8 s (`IN_USE_WAIT_MS`), the window still saying "Finishing sign-in…"; then "Try again later." It comes to everybody who adds a second sign-in within about 7 s of using the first: the email service wants a final block 5 s later than that use |
+   | `link_pending`, from here (while the check is on; off, it ends the add as before) or from `verify` | "This sign-in method was added to a wallet recently…"; at `verify` with the address field, for another one |
+   | `wallet_not_open`, `near_unavailable`, `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
+
+   Each of these happens at most once per add: four requests at the most.
+3. **Every stop has a Close button**, and the partner's call is answered when the window has gone (at most `AFTERWORD_MS`), as
+   for a passkey's backup: the page closes the window as soon as the call fails. A window closed in one of the waits ends
+   the call like any closed window, and nothing more is sent. The backup offered after a passkey's sign-in has no call to
+   end: closed in a wait, it is still sent, as the person had confirmed it with the passkey.
+4. **The partner's page** hears a plain `login_cancelled`, or `api_unavailable` for "try again" (`forPage`). `link_refused` with
+   `has_wallet` or `already_linked` reaches it as before, unless the check had already said something about the person's
+   other sign-in. A passkey wallet's `link_unknown` (the answer was lost) reaches it always.
+5. **A passkey's sign-up with a backup** goes through `/v1/login` (step 6 above). Its stops have the same words and the
+   Close button.
 
 ### EVM transaction preview: core engine (D976 phases 1, 3, 4 and 5; built, called only by the approval window behind its switch)
 
@@ -6525,7 +6638,7 @@ deterministic ones); nothing in Hana depends on a session signature's bytes.
 | D1 `CONSOLE_DB` (console Worker only; batches C7 and C9) | Orgs, console users (Google `sub` in clear: it must equal the on-chain owner; the email lowercased, display only, refreshed at each sign-in), members and roles, invites (the invitee's address, 90 days after the invite ends), owner grants, console sessions (2 h idle, 12 h absolute; /24 or /48 network data), auth flows (5 min; the PKCE verifier overwritten once used, the invitee's address as `login_hint`), handoff codes (the verified `{provider, sub, email, hd}` for ≤ 60 s, overwritten once used), pending step-up actions, logo objects, `audit_log` (append-only, 5 years) | Invite, cancel-link, session, flow-cookie or handoff tokens (only their sha256), Google ID or access tokens, the client secret, link keys, any hot-DB app config (which app belongs to which org lives only in the hot DB); no invitee address in `audit_log` (a refused sign-in of someone with no account: the address's sha256 only) |
 | R2 `LOGOS` (`files.logosBucket`; batch C11, not created yet) | App logos at `logos/<app id>/<sha256 hex>.png`: 256 × 256 PNGs the console re-encoded, with no metadata chunk; replaced ones until the console's cron deletes them 30 days on | The uploaded original, EXIF, text or ICC chunks, anything not re-encoded |
 | Usage ledger (Neon, `usage` and `ops` schemas) | Per request past the gate, and per Hana Home derive that reached the relay (no app, no uid; H11): request id, time, org, app, scope, endpoint, outcome, code, status, latency, relayed, transaction, relayer key and nonce, provisional gas, and on ok login/session/derive the uid (`HMAC(USER_ID_KEY, scope ‖ provider ‖ sub)[0..16]`, a pseudonym, D96); `app_users` (first and last day per uid); identity tokens per app and day; (C12) settlements (billed gas or why not), daily NEAR/USD rates and their override history, frozen statements (hashes and totals; the files in R2 `STATEMENTS`), the admin's nonce checks, rejection and settlement alerts | A sub, JWT, email, IP, session key, share id or path |
-| Email issuer D1 (`emailIssuer.cloudflare.d1Name`, the issuer's own; `apps/email-issuer/migrations`) | 0001: `email_issuance` (jti, app, purpose, kid, iat), `email_hints` (scope, email `sub`, Google `sub`, hosted, time), `email_suppressions` (an HMAC of the address), `email_admin_audit` (staff, action, ticket, key prefix or scope). 0002, **the user directory** (D269, `src/directory.ts`): `user_emails` (provider, `sub` as on chain, the verified address in clear: email the normalized login address, Google userinfo's lowercased; `email_verified`, `hosted`, first and last seen; one row per identity: the address, `email_verified` and `hosted` of the write with the newest time, so a write landing late never restores an older one; first seen the earliest, last seen the latest) and `user_email_apps` (provider, `sub`, app, scope, first and last seen; the scope likewise the newest write's). Written best effort after the answer (`waitUntil`; a failure logs `directory_write_failed` with the app and scope only and never fails or slows the login) at every 200 of email `verify` (session, case B, the link purposes, auto_link); and for Google identities at google-match once its checks pass (whatever the decision) and at google-record (D270's `'token_first'`, an app without email login; built, the flow off): userinfo's address, lowercased. A Google row with `email_verified = 0` is only that account's claim to the address. Anyone can make google-record or google-match write rows for their own Google account and any active app, including one it never logged in to (`Origin` is forgeable server to server; accepted, D269: matching and linking read `email_hints`, never the directory, so only the staff view's accuracy suffers). Read only by Hana staff: `admin <env> user:list` / `user:find` (`scripts/lib/admin-users.ts`, `scripts/lib/d1.ts` `issuerD1Execute`: the local D1 through wrangler with the statement in a 0600 `--file` under `.secrets/tmp/`, the remote one through D1's REST API, never the statement in a process argument; wrangler's log file off; unverified Google rows listed apart under an UNVERIFIED warning, never as the owner). 0003 (C8b, D392): `email_admin_audit` rebuilt with every row (the directory reads `user_search`, `user_view`, C15's `support_lookup`; the ticket column optional on a search only, though DirectoryRpc requires it for a search by sub or full address, D410; a `detail` JSON, never an address). The admin console's Users screen reads the directory through the issuer's `DirectoryRpc` (each read audited in its batch, per-staff read limits: 300 records, 30 look-ups and 5 broad searches in any 5 minutes, D951). The API, the SDK and the partner console read nothing from this D1 | Codes, tokens, keys; an address anywhere but `user_emails` |
+| Email issuer D1 (`emailIssuer.cloudflare.d1Name`, the issuer's own; `apps/email-issuer/migrations`) | 0001: `email_issuance` (jti, app, purpose, kid, iat), `email_hints` (scope, email `sub`, Google `sub`, hosted, time; kept with no end date; nothing deletes them, not even when a scope has no app left; a non-hosted one counts only for 180 days after its last login: D199, D1227; read only while the wallet check is not on, written until every env has it on: D1230), `email_suppressions` (an HMAC of the address), `email_admin_audit` (staff, action, ticket, key prefix or scope). 0002, **the user directory** (D269, `src/directory.ts`): `user_emails` (provider, `sub` as on chain, the verified address in clear: email the normalized login address, Google userinfo's lowercased; `email_verified`, `hosted`, first and last seen; one row per identity: the address, `email_verified` and `hosted` of the write with the newest time, so a write landing late never restores an older one; first seen the earliest, last seen the latest) and `user_email_apps` (provider, `sub`, app, scope, first and last seen; the scope likewise the newest write's). Written best effort after the answer (`waitUntil`; a failure logs `directory_write_failed` with the app and scope only and never fails or slows the login) at every 200 of email `verify` (session, case B, the link purposes, auto_link); and for Google identities at google-match once its checks pass (whatever the decision) and at google-record (D270's `'token_first'`, an app without email login; built, the flow off): userinfo's address, lowercased. A Google row with `email_verified = 0` is only that account's claim to the address. Anyone can make google-record or google-match write rows for their own Google account and any active app, including one it never logged in to (`Origin` is forgeable server to server; accepted, D269: matching and linking never read the directory, so only the staff view's accuracy suffers; only the import of wallets from before the wallet check takes a verified address from it, D1230). Read only by Hana staff: `admin <env> user:list` / `user:find` (`scripts/lib/admin-users.ts`, `scripts/lib/d1.ts` `issuerD1Execute`: the local D1 through wrangler with the statement in a 0600 `--file` under `.secrets/tmp/`, the remote one through D1's REST API, never the statement in a process argument; wrangler's log file off; unverified Google rows listed apart under an UNVERIFIED warning, never as the owner). 0003 (C8b, D392): `email_admin_audit` rebuilt with every row (the directory reads `user_search`, `user_view`, C15's `support_lookup`; the ticket column optional on a search only, though DirectoryRpc requires it for a search by sub or full address, D410; a `detail` JSON, never an address). 0007 (D1230): `google_addresses` (Google `sub`, email `sub`, hosted by the latest sighting, when; never replaced, no end date; filled once from `email_hints`) and `wallet_marks` (one row per attempt to open a wallet: scope, sign-in, the attempt's id, its token's end, whether NEAR showed the wallet); never read through D1's Sessions API, where a replica could miss a mark just written. The admin console's Users screen reads the directory through the issuer's `DirectoryRpc` (each read audited in its batch, per-staff read limits: 300 records, 30 look-ups and 5 broad searches in any 5 minutes, D951). The API, the SDK and the partner console read nothing from this D1 | Codes, tokens, keys; an address anywhere but `user_emails` |
 | Retention (D90; batch C13; live on sandbox-dev, in tag `sandbox-dev-2026-12-01`; December 2026's run `ok`) | What goes when: ledger uids after the month + 24 months (rows kept), `app_users` 24 months after last seen or 30 days after the app's deletion, whole months of events, settlements and day counts after 7 years (statements and rates counted for a person to delete); `app_changes`, `guarded_changes`, `audit_log`, owner grants after 60 months, keeping what drift detection reads (D364); the wallet directory of a scope whose apps were all deleted 30 days ago (D363); `user_events` (key exports, mainnet demo signatures) after 24 months or with their scope's directory (D433); the issuer directory's app rows of deleted apps and its staff audit by `admin retention:issuer` (D365). An erasure request: `uid-erase`, per scope, across the ledger, the wallet directory (with the user's `user_events`, by internal id and by each wallet address, D433) and the issuer directory, the account read from the chain, recorded in `ops.erasures` without whom (D361). Neither touches the chain: identities, accounts and paths stay, so wallets are unchanged (D366) | — |
 | `RelayerKey` DO storage | Per key: `publicKey`, nonce reservation, last block hash and time | Secret keys (they are Worker secrets) |
 | `RateLimiter` DO storage | `<window>@<start>` counters; `budget:<name>@<start>` amount totals (decimal strings), each deleted by the next `spend` once 5 s past its window's end (D956); `mark:<sha256(owner token)>` single-use markers until the token's `exp`; `mark:<sha256(identity proof signature)>` until the proof's `issuedAtMs` + 120 s | Tokens |

@@ -584,7 +584,7 @@ describe('vault smoke page: results log', () => {
     const writeText = vi.fn(async (_: string) => undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     await loggedIn();
-    expect(text('ship-gate')).toMatch(/pending: Needs 10 more vault login\(s\) and 9 more direct-page session\(s\) on sandbox-dev/u);
+    expect(text('ship-gate')).toMatch(/pending: Needs 10 more vault login\(s\) and 9 more direct-page session\(s\) of the split flow, which the page no longer runs on sandbox-dev/u);
     expect(text('ship-gate')).toMatch(/median 8000 ms over 1 of 1 session/u);
     button('copy-json').click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalled());

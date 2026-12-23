@@ -28,8 +28,8 @@ import { type OnEvent, runEvents } from '@hana-id/scripts/lib/run-record.ts';
 import { SDK_PACKAGES } from '@hana-id/scripts/lib/pack-check.ts';
 import { heldSdkVersionProblem, readSdkVersion } from '@hana-id/scripts/lib/sdk-version.ts';
 import { gitIn } from '@hana-id/scripts/verify-stamp.mjs';
-import { deployTags } from './git.ts';
-import { latestFullDeploy } from './runs.ts';
+import { type DeployTag, deployTags } from './git.ts';
+import { type RunView, latestFullDeploy } from './runs.ts';
 import { type CanaryExit, coopPassProblem, readCoopPass, spawnCanary } from './release.ts';
 
 /** An SDK release tag's name. */
@@ -136,6 +136,25 @@ export function sdkTagCode(p: { env: string; tag: string; commit: string; deploy
   return `${p.tag}-${createHash('sha256').update(JSON.stringify(['hana-id/sdk-tag/v1', p.env, p.tag, p.commit, p.deployTag])).digest('hex').slice(0, 6)}`;
 }
 
+/** Why the env's last full deploy record doesn't cover its newest deploy tag, or null; `tagOfRun`: the commit of the record's own deploy tag. */
+function deployRefusal(env: string, tag0: DeployTag, run: RunView | null, tagOfRun: string | null): string | null {
+  if (!run || run.status !== 'pass' || run.head !== tag0.commit || tagOfRun !== tag0.commit) {
+    return `Not on the deployed commit: ${env}'s last deploy here ${!run ? 'has no record' : run.status !== 'pass' ? `did not pass (${run.status})` : run.head !== tag0.commit ? `was on ${run.head ? short(run.head) : 'no commit'}` : 'did not check every piece'}. Deploy, or run the checks again.`;
+  }
+  // A deploy without a recorded verify --full pass is not one an SDK release is cut from.
+  if (run.flags.includes('--skip-verify-check')) return `${env}'s last deploy here ran with --skip-verify-check (no recorded verify --full pass). Deploy with the check first.`;
+  return null;
+}
+
+/** Why the noted COOP pass doesn't count (for that commit, after that deploy tag, at most 24 hours old), or null. */
+function coopRefusal(env: string, tag0: DeployTag, passRaw: unknown, now: number): string | null {
+  const coop = coopPassProblem(passRaw, { env, commit: tag0.commit, now });
+  if (coop !== null) return coop === 'Run the COOP check first.' ? coop : `Run the COOP check first: ${coop}.`;
+  const passedAt = String((passRaw as { passedAt: string }).passedAt);
+  if (!Number.isFinite(Date.parse(passedAt)) || !Number.isFinite(Date.parse(tag0.at)) || Date.parse(passedAt) < Date.parse(tag0.at)) return `Run the COOP check first: the last pass (${passedAt}) is from before the deploy tag ${tag0.name}.`;
+  return null;
+}
+
 /** Every check before the SDK tag: the plan, or every reason it is refused. */
 export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan } | { refusals: string[] } {
   const git = deps.git ?? gitIn(repoRoot);
@@ -157,18 +176,13 @@ export function sdkTagPlan(env: string, deps: SdkDeps = {}): { plan: SdkTagPlan 
   if (tag0.commit !== develop) refusals.push(`Not on the deployed commit: origin/develop is ${short(develop)}, ${env}'s newest deploy tag ${tag0.name} is on ${short(tag0.commit)}.`);
   const run = latestFullDeploy(env, { ...(deps.secretsRoot ? { root: deps.secretsRoot } : {}), now: () => now });
   const tagOfRun = run?.tag?.name && deployTagRe(env).test(run.tag.name) ? one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${run.tag.name}^{commit}`]) : null;
-  if (!run || run.status !== 'pass' || run.head !== tag0.commit || tagOfRun !== tag0.commit) {
-    refusals.push(`Not on the deployed commit: ${env}'s last deploy here ${!run ? 'has no record' : run.status !== 'pass' ? `did not pass (${run.status})` : run.head !== tag0.commit ? `was on ${run.head ? short(run.head) : 'no commit'}` : 'did not check every piece'}. Deploy, or run the checks again.`);
-  } else if (run.flags.includes('--skip-verify-check')) {
-    // A deploy without a recorded verify --full pass is not one an SDK release is cut from.
-    refusals.push(`${env}'s last deploy here ran with --skip-verify-check (no recorded verify --full pass). Deploy with the check first.`);
-  }
+  const deployWhy = deployRefusal(env, tag0, run, tagOfRun);
+  if (deployWhy) refusals.push(deployWhy);
   // A COOP pass for that commit, after that deploy tag, at most 24 hours old.
   const passRaw = readCoopPass(env, deps.secretsRoot);
-  const coop = coopPassProblem(passRaw, { env, commit: tag0.commit, now });
-  const passedAt = coop === null ? String((passRaw as { passedAt: string }).passedAt) : '';
-  if (coop !== null) refusals.push(coop === 'Run the COOP check first.' ? coop : `Run the COOP check first: ${coop}.`);
-  else if (!Number.isFinite(Date.parse(passedAt)) || !Number.isFinite(Date.parse(tag0.at)) || Date.parse(passedAt) < Date.parse(tag0.at)) refusals.push(`Run the COOP check first: the last pass (${passedAt}) is from before the deploy tag ${tag0.name}.`);
+  const coopWhy = coopRefusal(env, tag0, passRaw, now);
+  const passedAt = coopWhy === null ? String((passRaw as { passedAt: string }).passedAt) : '';
+  if (coopWhy) refusals.push(coopWhy);
   // The version at that commit.
   const v = readSdkVersion(showAt(git, tag0.commit));
   if ('problem' in v) return { refusals: [...refusals, `${v.problem}.`.replace(/\.\.$/u, '.')] };
@@ -625,6 +639,8 @@ export function removeWorktree(write: GitWrite, wt: string, tmp: string, log: (l
 export interface SdkView {
   /** The version the env's deployed commit (its newest deploy tag) says, or null. */
   version: string | null;
+  /** The commit the SDK tag would go on (the one sdkTagPlan takes), or null when the run would refuse, as far as this machine's files and tags say (no fetch: develop and origin's tags are checked by the run). */
+  commit: string | null;
   problem: string | null;
   folder: string | null;
   /** The release folder's tarballs, when this console built them from the tag as it is now; else none. */
@@ -641,17 +657,18 @@ const confirmed = new Map<string, string>();
 const confirmKey = (files: readonly TarballFile[], t: TagNow): string => JSON.stringify([t.tag, t.commit, t.tagObject, sumsText(files)]);
 
 /** The page's view of the SDK: the deployed commit's version, and the release folder when this console built it from the tag. */
-export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }): SdkView {
+export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string; secretsRoot?: string; now?: () => number }): SdkView {
   const git = o.git ?? gitIn(repoRoot);
   const tag0 = deployTags(git, o.env, 1)[0];
-  if (!tag0) return { version: null, problem: `${o.env} has no deploy tag here.`, folder: null, files: [], builtFrom: null };
+  if (!tag0) return { version: null, commit: null, problem: `${o.env} has no deploy tag here.`, folder: null, files: [], builtFrom: null };
   if (versionCache?.commit !== tag0.commit) versionCache = { commit: tag0.commit, v: readSdkVersion(showAt(git, tag0.commit)) };
   const v = versionCache.v;
-  if ('problem' in v) return { version: null, problem: `${v.problem}.`, folder: null, files: [], builtFrom: null };
+  if ('problem' in v) return { version: null, commit: null, problem: `${v.problem}.`, folder: null, files: [], builtFrom: null };
   const folder = join(o.releasesDir ?? RELEASES_DIR, `sdk-${v.version}`);
   const tag = `sdk-v${v.version}`;
   const commit = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`]);
-  const tagObject = one(git, ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
+  const tagRead = git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`]);
+  const tagObject = tagRead.status === 0 ? tagRead.stdout.trim() : null;
   let files: TarballFile[] = [];
   let builtFrom: SdkView['builtFrom'] = null;
   try {
@@ -670,7 +687,15 @@ export function sdkView(o: { env: string; git?: GitRun; releasesDir?: string }):
   } catch {
     files = [];
   }
-  return { version: v.version, problem: null, folder, files, builtFrom };
+  /** What sdkTagPlan checks that is known here without another git call; git's 1 is "no such tag", anything else a failed read. */
+  const wouldTag = (): boolean => {
+    if (tagRead.status !== 1 || heldSdkVersionProblem(v.version)) return false;
+    const now = (o.now ?? Date.now)();
+    if (coopRefusal(o.env, tag0, readCoopPass(o.env, o.secretsRoot), now)) return false;
+    const run = latestFullDeploy(o.env, { ...(o.secretsRoot ? { root: o.secretsRoot } : {}), now: () => now });
+    return !deployRefusal(o.env, tag0, run, run?.tag?.name && deployTagRe(o.env).test(run.tag.name) ? tag0.commit : null);
+  };
+  return { version: v.version, commit: wouldTag() ? tag0.commit : null, problem: null, folder, files, builtFrom };
 }
 let viewCache: { key: string; files: TarballFile[]; builtFrom: SdkView['builtFrom'] } | undefined;
 let versionCache: { commit: string; v: ReturnType<typeof readSdkVersion> } | undefined;

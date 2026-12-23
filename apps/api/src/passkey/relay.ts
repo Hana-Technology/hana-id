@@ -12,7 +12,7 @@ import type { Env } from '../env.ts';
 import { log } from '../log.ts';
 import { type ContractCall, before } from '../near/tx.ts';
 import type { RelayResult } from '../relayer-key.ts';
-import { relay } from '../relayer-pool.ts';
+import { type PoolRelayResult, relay } from '../relayer-pool.ts';
 import { type AddressVerdict, forgetPasskeyConfig, passkeyAddressVerdict } from './chain.ts';
 import { PASSKEY_VERIFIER_PANICS_WITH_ADDRESS, type PasskeyCaller, type RelaySlot, type SlotLease, isPasskeyStateRefusal, isPasskeyVerifierMismatch, recordPasskeyAddressRefusal, recordPasskeyMismatch, settledPasskeyRelay } from './limits.ts';
 
@@ -216,6 +216,8 @@ export interface PasskeyRelay {
   pairWasInForce: boolean;
   /** The app the request came through, counted and stopped on a mismatch; null for Passport Home (an alarm line only). */
   app: PasskeyApp;
+  /** Handed the relay's own promise as soon as it started (`/v1/link`: how the attempt ended, one-wallet.ts). */
+  sent?: (relayed: Promise<PoolRelayResult>) => unknown;
 }
 
 /**
@@ -226,5 +228,6 @@ export async function relayOnPasskey(env: Env, request: Request, exec: Execution
   const { slot, proof, pairWasInForce, app } = p;
   const judge = { proof, pairWasInForce };
   const relayed = relay(env, 'session', call, at.requestId, undefined, { notAfterMs: slot.notAfterMs, late: lateTicket(slot, app, judge, at) });
+  p.sent?.(relayed);
   return settledPasskeyRelayRecorded(env, request, exec, relayed, { slot, app, ...judge, requestId: at.requestId, endpoint: at.endpoint });
 }

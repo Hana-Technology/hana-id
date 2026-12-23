@@ -237,7 +237,7 @@ describe('the gate: only where the API takes a passkey sign-up’s backup (D1034
         const { signupBackupOn: _gone, ...app } = r.app as Record<string, unknown>;
         return { ...r, app: mode === 'missing' ? app : { ...app, signupBackupOn: 'yes' } } as never;
       };
-      return { appByKey: (c) => edit(real.appByKey(c)), appById: (c) => edit(real.appById(c)), scopeHasEmailApp: (c) => real.scopeHasEmailApp(c) } as IssuerRpcClient;
+      return { appByKey: (c) => edit(real.appByKey(c)), appById: (c) => edit(real.appById(c)), scopeHasEmailApp: (c) => real.scopeHasEmailApp(c), isGoogleClient: (c) => real.isGoogleClient(c) } as IssuerRpcClient;
     };
     for (const mode of ['missing', 'wrong'] as const) {
       const h = await harness();

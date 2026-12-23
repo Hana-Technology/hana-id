@@ -133,6 +133,9 @@ export const SECURITY_EVENT_KIND_STEPS: readonly { migration: string; added: rea
   // D1132: the per-app usage roll-up's stale notice (0054 also creates app_usage_days and usage_rollup_state, neither a
   // ledger table).
   { migration: '0054', added: ['usage_rollup_stale'] },
+  // One wallet per person: the hourly job's alert (0062 also creates the switch's tables and two indexes on
+  // end_user_identities, none of them a ledger table).
+  { migration: '0062', added: ['one_wallet'] },
 ];
 
 /** The kind list after each level: index 0 is 0021's, index i the list after SECURITY_EVENT_KIND_STEPS[i - 1]. */

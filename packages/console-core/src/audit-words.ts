@@ -314,6 +314,8 @@ export const SECURITY_EVENT_TITLES: Readonly<Record<(typeof SECURITY_EVENT_KINDS
   sessions_floor_raised: 'Every session ended by the owner: sign-ins from before it were signed out',
   // D1132: the per-app usage report's hourly copy has not run well for 6 hours (migration 0054).
   usage_rollup_stale: 'The usage report copy has not updated for 6 hours',
+  // The check before a new wallet, one wallet per person (migration 0062).
+  one_wallet: 'The one-wallet check needs a look',
 };
 
 /** A security event's kind in words; an unknown kind reads as its own words. */

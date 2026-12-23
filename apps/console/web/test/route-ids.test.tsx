@@ -236,7 +236,7 @@ describe('a well-formed id', () => {
     routes['/api/orgs/org_a/apps'] = { body: { apps: [] } };
     at('/orgs/org%5Fa');
     expect(await screen.findByRole('heading', { name: 'Apps' })).toBeTruthy();
-    expect(calls).toContain('/api/orgs/org_a/apps');
+    await waitFor(() => expect(calls).toContain('/api/orgs/org_a/apps'));
   });
 
   it('an action’s page reads its own action only', async () => {

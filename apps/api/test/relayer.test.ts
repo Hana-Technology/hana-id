@@ -1199,6 +1199,65 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
     expect(near.sent.at(-1)!.nonce).toBe(201n);
   });
 
+  it('given up between a first send and its retry: never “nothing was sent”', async () => {
+    const near = new NearMock();
+    near.defaultNonce = 50n;
+    near.install();
+    const clock = movableClock();
+    const notAfterMs = clock.now + 150_000;
+    let dropped = false;
+    dropFirst(near, () => (dropped = true));
+    // The reads before the second try (the key's nonce and a block) take until after the deadline.
+    near.onRead = () => {
+      if (dropped && near.rpcMethods.at(-1) === 'block') clock.advance(150_001);
+    };
+    const res = (await freshKeyStub().relay('session', 0, revokeCall(1), 'r', undefined, notAfterMs)) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 504, code: 'timeout' });
+    expect(near.rpcMethods.filter((m) => m === 'send_tx')).toHaveLength(1);
+    expect(res.ok === false && res.notSent).toBeFalsy();
+  });
+
+  it('the second try fails before it is sent: never “nothing was sent”, the first one left', async () => {
+    const near = new NearMock();
+    near.install();
+    const stub = freshKeyStub();
+    let dropped = false;
+    near.onSendTx = (tx) => {
+      dropped = true;
+      // Used elsewhere, far past this object's reservation: the retry has to reserve again, and can't.
+      near.akNonce.set(tx.publicKey, tx.nonce + 10_000n);
+      return { error: { name: 'HANDLER_ERROR', cause: { name: 'TIMEOUT_ERROR' }, message: 'Timeout', data: 'TIMEOUT' } };
+    };
+    await runInDurableObject(stub, (_instance, state) => {
+      const sync = state.storage.sync.bind(state.storage);
+      vi.spyOn(state.storage, 'sync').mockImplementation(async () => {
+        if (dropped) throw new Error('storage failed');
+        await sync();
+      });
+    });
+    const res = (await stub.relay('session', 0, revokeCall(1))) as RelayResult;
+    expect(res).toMatchObject({ ok: false, status: 502, code: 'near_unavailable' });
+    expect(near.rpcMethods.filter((m) => m === 'send_tx')).toHaveLength(1);
+    expect(res.ok === false && res.notSent).toBeFalsy();
+  });
+
+  it('a failed write of the block after the send never turns the send into “nothing was sent”', async () => {
+    const near = new NearMock();
+    near.install();
+    const stub = freshKeyStub();
+    await runInDurableObject(stub, (instance, state) => {
+      const put = state.storage.kv.put.bind(state.storage.kv);
+      const kv = { ...state.storage.kv, get: state.storage.kv.get.bind(state.storage.kv), delete: state.storage.kv.delete.bind(state.storage.kv), list: state.storage.kv.list.bind(state.storage.kv), put: (k: string, v: unknown) => {
+        if (k === 'block' && near.rpcMethods.includes('send_tx')) throw new Error('storage failed');
+        put(k, v);
+      } };
+      Object.defineProperty(instance, 'ctx', { value: new Proxy(state, { get: (t, p) => (p === 'storage' ? new Proxy(t.storage, { get: (u, q) => (q === 'kv' ? kv : typeof Reflect.get(u, q) === 'function' ? (Reflect.get(u, q) as () => unknown).bind(u) : Reflect.get(u, q)) }) : typeof Reflect.get(t, p) === 'function' ? (Reflect.get(t, p) as () => unknown).bind(t) : Reflect.get(t, p)) }) });
+    });
+    const res = (await stub.relay('session', 0, revokeCall(1))) as RelayResult;
+    expect(res.ok, JSON.stringify(res)).toBe(true);
+    expect(near.sent).toHaveLength(1);
+  });
+
   it('a broadcast that never answers is given up at the deadline, not after the RPC’s own 20 s per endpoint', async () => {
     const near = new NearMock();
     near.install();
@@ -1316,6 +1375,30 @@ describe('a relay with an overall deadline (`notAfterMs`, D972: passkey logins o
         [5, undefined],
         [5, undefined],
       ]);
+    });
+
+    it('`neverSent` only when no key let a transaction out: every try said so, or no key was asked', async () => {
+      const busy = (sent: boolean): RelayResult => ({ ok: false, status: 503, code: 'relayer_busy', error: 'x', ...(sent ? { nearTx: 'tx' } : { notSent: true }) });
+      const run = async (...answers: (RelayResult | Error)[]): Promise<[boolean, number]> => {
+        const s = scripted((_i, n) => {
+          const a = answers[n - 1]!;
+          return a instanceof Error ? Promise.reject(a) : Promise.resolve(a);
+        });
+        const out = await relay(s.e, 'session', derive, 'r', claim);
+        return [out.ok === false && out.neverSent === true, s.calls.length];
+      };
+      expect(await run(busy(false), busy(false))).toEqual([true, 2]);
+      expect(await run(busy(true), busy(false))).toEqual([false, 2]);
+      expect(await run(busy(false), busy(true))).toEqual([false, 2]);
+      expect(await run(busy(false), ok)).toEqual([false, 2]);
+      // An object that broke off may have sent it before it did.
+      expect((await run(new Error('Network connection lost.'), busy(false)))[0]).toBe(false);
+      expect((await run(busy(false), new Error('Network connection lost.')))[0]).toBe(false);
+      expect(await run({ ok: false, status: 409, code: 'already_relayed', error: 'x' })).toEqual([false, 1]);
+      const none = scripted(() => Promise.resolve(ok));
+      expect(await relay(none.e, 'session', { method: 'propose_upgrade', args: {} }, 'r', claim)).toMatchObject({ code: 'method_not_allowed', neverSent: true });
+      expect(await relay({ ...none.e, RELAYER_KEYS: '[]' }, 'session', derive, 'r', claim)).toMatchObject({ code: 'relayer_unconfigured', neverSent: true });
+      expect(none.calls).toEqual([]);
     });
 
     it('an object that never answers: the caller has its answer by the deadline and the grace, `timeout`, and does not fail over', { timeout: 30_000 }, async () => {

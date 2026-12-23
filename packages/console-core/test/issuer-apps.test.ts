@@ -1,6 +1,6 @@
 // IssuerRpc's inputs (src/issuer-apps.ts, D434): strict, one lookup key each, in the forms the issuer accepts.
 import { describe, expect, it } from 'vitest';
-import { ISSUER_RPC_METHODS, issuerAppByIdInput, issuerAppByKeyInput, issuerScopeInput } from '../src/index.ts';
+import { ISSUER_RPC_METHODS, issuerAppByIdInput, issuerAppByKeyInput, issuerGoogleClientInput, issuerScopeInput } from '../src/index.ts';
 
 describe('IssuerRpc inputs', () => {
   it('appByKey takes a publishable key only', () => {
@@ -21,7 +21,13 @@ describe('IssuerRpc inputs', () => {
     expect(issuerScopeInput.safeParse({ scopeId: 's2', limit: 1 }).success).toBe(false);
   });
 
-  it('names exactly the three reads', () => {
-    expect([...ISSUER_RPC_METHODS]).toEqual(['appByKey', 'appById', 'scopeHasEmailApp']);
+  it('isGoogleClient takes one Google client id', () => {
+    for (const clientId of ['875896396522-n0ekvvus.apps.googleusercontent.com', 'a'.repeat(255)]) expect(issuerGoogleClientInput.safeParse({ clientId }).success, clientId).toBe(true);
+    for (const clientId of ['', 'a'.repeat(256), 'a b', 'a\n', 42, null, undefined]) expect(issuerGoogleClientInput.safeParse({ clientId }).success, String(clientId)).toBe(false);
+    expect(issuerGoogleClientInput.safeParse({ clientId: 'x', appId: 'app_1' }).success).toBe(false);
+  });
+
+  it('names exactly the four reads', () => {
+    expect([...ISSUER_RPC_METHODS]).toEqual(['appByKey', 'appById', 'scopeHasEmailApp', 'isGoogleClient']);
   });
 });

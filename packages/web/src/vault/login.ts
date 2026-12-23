@@ -122,6 +122,7 @@ import {
   followSlot,
   passkeySwitchLeg,
   FOLLOW_SLOTS,
+  PLAIN_FOLLOW_SLOTS,
   fromHex,
   identityKey,
   identityKeyHex,
@@ -161,7 +162,7 @@ import type { HanaEnv } from '../hana-env.ts';
 import type { VaultApi } from './api.ts';
 import { EarlyDisplay, type EarlyPagePort, type EarlyWrite, fillWriteHoles } from './early-addresses.ts';
 import { type Persistence, SESSION_TTL_CAP_MS, type VaultConfig } from './config.ts';
-import { VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
+import { API_FAILED_MESSAGE, VaultError, apiErrorToVault, sessionKeyError } from './errors.ts';
 import { type GoogleMatch, type IssuerApi, MatchBusy, type MatchRequest } from './issuer.ts';
 import { GOOGLE_CANCELLED_RELAY_ERROR, GOOGLE_EMAIL_FLOW, type GoogleEmailFlow } from '../auth/google.ts';
 import { type NearView, ckdResultOf } from './near.ts';
@@ -170,7 +171,8 @@ import { type IndependentViews, PathCheckError, type ViewRead, confirmPath, retr
 import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, type HeldAnswer, earlyStop, signedLookup, startEarlySignin } from './early-signin.ts';
 import { HELD_CANDIDATES_MAX, HeldLookup } from './early-held.ts';
-import { type EarlyLookupTiming, earlyCloseOn, earlySwitches, lateMatchOn } from './early-wire.ts';
+import { type EarlyLookupTiming, earlyCloseOn, earlySwitches, lateMatchOn, oneWalletOn } from './early-wire.ts';
+import { type LinkSend, type LinkStop, NewWalletRefused, OTHER_LEGS_MAX, OtherSignIn, REFUSED_ROUNDS_MAX, type Refusal, WALLET_CHECK_WAIT_MS, refusalOf, sendLink, walletCheckUnavailable } from './one-wallet.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
@@ -519,6 +521,69 @@ interface LateMatch {
   answer: { sealedEmail: string | null } | null;
 }
 
+/** What became of a sign-in's first google-match (`askMatch`). */
+interface MatchAnswer {
+  got: GoogleMatch | 'account_mismatch' | null;
+  /** Google's access token, kept only where "Link and continue" needs it once more (an app without email login). */
+  accessToken: string | null;
+  /** Google's error in place of an access token. */
+  accessError: string | null;
+  /** An app the issuer answers no match for (`email_not_enabled`): the address went to google-record instead. */
+  recorded: { sealedEmail: string | null } | null;
+}
+
+/** The sealed address an answer came with, or null. */
+const sealedOf = (a: MatchAnswer): string | null => (a.recorded ? a.recorded.sealedEmail : a.got && a.got !== 'account_mismatch' ? a.got.sealedEmail : null);
+
+/** A sign-in's first google-match, sent as soon as Google's access token is here, whoever waits for it. */
+interface MatchAsk {
+  /** Slot 1's read is over (its value, or its error, is in `answer`). */
+  read: Promise<void>;
+  /** Rejects only as the read of slot 1 did, or with the sign-in's own end. */
+  answer: Promise<MatchAnswer>;
+  settled: MatchAnswer | null;
+  /** The sealed address, null on any failure. Never rejects. */
+  sealed: Promise<string | null>;
+  stop(): void;
+}
+
+/** One sign-in by Google or email as it stands: what the next POST /v1/login says, and what was asked for it so far. */
+interface TokenRound {
+  who: Who;
+  link: LinkPlan | null;
+  sealedEmail: string | null;
+  /** google-match beside the sign-in, while its answer has decided nothing. */
+  ask: MatchAsk | null;
+  /** google-match's answer was acted on (`matchGoogle`). */
+  asked: boolean;
+  /** Sent before google-match answered. */
+  ahead: boolean;
+  /** The person said "No" to "Used Google here before?". */
+  noGoogleHere: boolean;
+  /** `google_address_needed` was already answered once. */
+  addressAgain: boolean;
+  refusals: number;
+}
+
+/** What `tokenLogin` takes over from `runLogin`: the login's own session, reads and clock. */
+interface TokenRun {
+  app: AppConfig;
+  recordOn: boolean;
+  emailChain: Promise<EmailChain | 'unchecked'> | null;
+  scopeCheck: Promise<{ problem: 'mismatch' | 'unchecked' | null; ms: number }>;
+  sessionKey: SessionKey;
+  session: { signer: string; scopeId: string; sessionPublicKey: Uint8Array; expiresAtMs: number; keyIndex: number; maxUses: number; salt: Uint8Array };
+  nonce: string;
+  relayKey: Uint8Array;
+  timings: Record<string, number>;
+  mark(name: string): void;
+  /** Adds the time since the last mark to `name`. */
+  add(name: string): void;
+  lap(): number;
+  /** The sign-in's first token: instant sign-in belongs to it alone. */
+  firstLeg: boolean;
+}
+
 /**
  * The most email-consent screens (declined, another account) one login shows (D264: at most 3); a refusal after the
  * last one ends the login with `login_cancelled`.
@@ -636,6 +701,11 @@ export interface LoginContext {
    * absent: the sign-in's own answer decides.
    */
   lateMatchNow?(): boolean | null;
+  /**
+   * The check before a new wallet ("one wallet per person") as the vault's newest GET /v1/app answer says it (as
+   * `earlyCloseNow`); null or absent: the sign-in's own answer decides.
+   */
+  oneWalletNow?(): boolean | null;
   /** D912: what the vault knows of the other apps that use the wallet (its latest read, or its kept answer), or 'unknown'. */
   otherApps?(): OtherApps | 'unknown';
   /** P11 (D934): where the page asking sits, as the vault checked it at the hello (frame.ts); absent: top-level. */
@@ -919,6 +989,15 @@ type AuthParams = {
 };
 
 const fail = (code: ConstructorParameters<typeof VaultError>[0], message: string, data?: Record<string, unknown>) => new VaultError(code, message, data);
+/** The plain `derive_failed`. */
+const DERIVE_FAILED_MESSAGE = 'The key derivation did not complete';
+/** The plain cancel, as a person's own "Cancel" gives it. */
+const cancelled = () => fail('login_cancelled', 'The sign-in was cancelled');
+/** `forPage`: errors that say something about a person's other sign-in, and those only an email step can give. */
+const TELLS_OF_LINKS: ReadonlySet<unknown> = new Set(['link_refused', 'link_pending', 'login_method_unavailable']);
+const TELLS_OF_EMAIL: ReadonlySet<unknown> = new Set(['login_cancelled', 'code_invalid', 'challenge_expired']);
+/** The email step gives these too, but with the API's request ID they are the API's own answer, about nothing of the kind. */
+const TELLS_OF_EMAIL_UNLESS_API: ReadonlySet<unknown> = new Set(['token_invalid', 'rate_limited']);
 
 /** The app offers no Google (core `isAppConfig`: `google` is null only then), so nothing may go to Google for it. */
 const noGoogle = (): VaultError => fail('login_method_unavailable', 'Google sign-in is not available for this app');
@@ -1038,7 +1117,12 @@ export class FollowChannel {
 
   /** Whether `reserve` notice slots are still free (a screen whose outcome and the notices after it must all fit). */
   hasRoom(reserve: number): boolean {
-    return !this.closed && this.next + 2 * (Math.max(1, reserve) - 1) <= FOLLOW_SLOTS;
+    return !this.closed && this.next + 2 * (Math.max(1, reserve) - 1) <= PLAIN_FOLLOW_SLOTS;
+  }
+
+  /** Whether the question adding a sign-in may still ask fits, with the vault's last word after it (the kept slots). */
+  hasQuestionRoom(): boolean {
+    return !this.closed && this.next + 2 <= FOLLOW_SLOTS;
   }
 
   /**
@@ -1047,7 +1131,7 @@ export class FollowChannel {
    * Best effort, in the background; true when a slot was taken.
    */
   noticeIfRoom(n: FollowNotice, reserve: number): EarlyWrite | null {
-    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > PLAIN_FOLLOW_SLOTS) return null;
     const slot = this.next;
     this.next += 2;
     // Once a rewrite begins, the first write is superseded: it stops trying, and a 409 it gets from then on (most
@@ -1068,7 +1152,7 @@ export class FollowChannel {
    * settles once `send`'s write did (it stays pending until `send`: a hole the channel's close fills with `refill`).
    */
   reserveIfRoom(reserve: number): { write: EarlyWrite; send(n: FollowNotice): void } | null {
-    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > PLAIN_FOLLOW_SLOTS) return null;
     const slot = this.next;
     this.next += 2;
     const first = { superseded: false };
@@ -1259,7 +1343,7 @@ abstract class PopupTask<T> {
   /** The follow-up channel (a login that offers email). Survives the login for its banners (`afterword`). */
   protected follow: FollowChannel | null = null;
   /** D865: google-match's answer for this login (its decision and whether Google hosts the address), if it gave one. */
-  protected matched: { decision: string; googleHosted: boolean } | null = null;
+  protected matched: { decision: string; googleHosted: boolean; check?: string | null; address?: string | null } | null = null;
   /** D1043: this sign-in went ahead as an active member: the link, and the word its notice has (`Ahead.member`). */
   protected aheadMember: { root: string; linkId: string; how: MemberWord['how'] } | null = null;
   /** D1043: the background match of a sign-in that went ahead on a remembered `silent` answered something else. */
@@ -1436,6 +1520,22 @@ abstract class PopupTask<T> {
     }
   }
 
+  /**
+   * A pause before a request is sent again, with the window still open: a person who closes it meanwhile leaves, as at any
+   * of its screens (`popup_closed`), and nothing more is sent. The task is aborted then; the caller checks.
+   */
+  protected async pauseWithWindow(ms: number): Promise<void> {
+    this.popupWaits += 1;
+    this.armClose();
+    try {
+      await sleep(this.ctx.timers, ms, this.abortCtl.signal);
+    } finally {
+      this.popupWaits -= 1;
+    }
+    // Closed in the pause's last moments, before the grace was over.
+    if (this.closeTimer !== null && this.popupGone) this.abort(fail('login_cancelled', 'The sign-in window was closed', { reason: 'popup_closed' }));
+  }
+
   /** `hana:auth-progress` `google` or `relayed` from the popup (the sender checked): what the watch needs to know. */
   protected notePopup(stage: PopupSignal): void {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
@@ -1474,6 +1574,11 @@ abstract class PopupTask<T> {
     if (this.released) return;
     this.released = true;
     if (this.popupGone) this.markGone();
+  }
+
+  /** Whether the vault let the window go (`leave`): no screen can be shown in it any more. */
+  protected get windowReleased(): boolean {
+    return this.released;
   }
 
   /** Whether the window said it relayed its answer and closes itself (`relayed`, or `left` after the release). */
@@ -1629,7 +1734,56 @@ abstract class PopupTask<T> {
 
   /** The window's `stop` notice for a flow that ends with `err` (a task may word it for the screens it drew). */
   protected stopFor(err: VaultError | null): FollowNotice {
-    return stopNotice(err);
+    return err && this.windowStop?.err === err ? this.windowStop.notice : stopNotice(err);
+  }
+
+  // ---- one wallet per person: what the partner's page hears of the check ----
+
+  /** Ends the sign-in with a line only the window shows (`forPage` says what the partner's page gets). */
+  protected stopWith(windowCode: string, err: VaultError): VaultError {
+    this.windowStop = { notice: { t: 'stop', code: windowCode }, err };
+    return err;
+  }
+  protected windowStop: { notice: FollowNotice; err: VaultError } | null = null;
+
+  /** The check before a new wallet stopped this sign-in, or this added sign-in, at least once. */
+  protected checked = false;
+  /** It has said something about this person's other sign-in. */
+  protected told = false;
+
+  /** `forPage`: whether `e` would tell the page how else this person signs in. */
+  protected tells(e: VaultError): boolean {
+    if (!this.told) return false;
+    // The app's own setting, not the person's: its sign-in method was turned off meanwhile.
+    if (e.data?.api === '403 login_method_disabled') return false;
+    if (TELLS_OF_LINKS.has(e.code)) return true;
+    return !this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (TELLS_OF_EMAIL_UNLESS_API.has(e.code) && e.requestId === null));
+  }
+
+  /**
+   * What the partner's page gets for a sign-in that failed. Once the check has said something about the person's other
+   * sign-in, an error about links or methods would tell the page how else that person signs in (in an app without email
+   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason. A
+   * window already let go shows nothing, so the page (and the card in it) gets a failure it can show instead. Before the
+   * check stopped the sign-in, and so always while it is off, every error is as it was.
+   */
+  protected forPage(e: unknown): unknown {
+    if (!this.checked || !(e instanceof VaultError) || e === this.abortError) return e;
+    // The answer to an add was lost: the page has to read the wallet's sign-in methods, and learns nothing of another one.
+    if (e.data?.reason === 'link_unknown') return e;
+    const tells = this.tells(e);
+    let plain: VaultError | null = null;
+    if (tells && !this.windowReleased) plain = cancelled();
+    else if (tells || e.code === 'api_unavailable') plain = fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId);
+    else if (this.told && e.data?.reason === 'link_restart') plain = fail('derive_failed', DERIVE_FAILED_MESSAGE).fromRequest(e.requestId);
+    if (!plain) return e;
+    this.windowStop = { notice: this.stopFor(e), err: plain };
+    return plain;
+  }
+
+  /** The check before a new wallet now, as the vault's newest GET /v1/app answer says it, else this task's own. */
+  protected oneWalletAt(app: AppConfig): boolean {
+    return this.ctx.oneWalletNow?.() ?? oneWalletOn(app);
   }
 
   /** D990: the flow failed; called before its stop is written. Never throws. */
@@ -1667,6 +1821,27 @@ function backupStopCode(err: VaultError | null): string {
   return (stopNotice(err) as { code: string }).code;
 }
 
+/** The window's codes for an added sign-in whose address has a wallet here (by the sign-in), and for "again later". */
+const takenStop = (added: TokenLoginMethod): string => (added === 'google' ? 'google_has_wallet' : 'email_has_wallet');
+const LINK_LATER = 'link_try_later';
+/** The window's code where the check stopped an added sign-in; `backup`: on the backup's own screen. */
+function linkStopCode(stop: LinkStop, from: ApiError, added: TokenLoginMethod, backup: boolean): string {
+  switch (stop) {
+    case 'has_wallet':
+      return backup ? 'has_wallet' : takenStop(added);
+    case 'link_pending':
+      return 'link_waits';
+    case 'try_later':
+      return LINK_LATER;
+    case 'unverified':
+      return 'link_unverified';
+    case 'try_again':
+      return backup ? from.code : 'link_try_again';
+  }
+}
+/** A sign-in that can't be added because it has a wallet, or is in one. */
+const isTaken = (e: VaultError): boolean => e.code === 'link_refused' && (e.data?.reason === 'has_wallet' || e.data?.reason === 'already_linked');
+
 /** The popup's `stop` notice for a flow that ends with `err`. */
 function stopNotice(err: VaultError | null): FollowNotice {
   const code = err && /^[a-z_]{1,64}$/u.test(String(err.code)) ? String(err.code) : 'api_unavailable';
@@ -1699,7 +1874,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   /** D990: the reserved `leave` slot until it is settled (the notice, or `early_discard`), then null. */
   private leaveSlot: { send(n: FollowNotice): void } | null = null;
   /** Piece 6-4: the later backup this passkey sign-in may offer (its answer read beside the sign-in), and the passkey's id. */
-  private backup: { offer: Promise<BackupOffer | null>; credentialId: string } | null = null;
+  private backup: { offer: Promise<BackupOffer | null>; credentialId: string; oneWallet: boolean } | null = null;
   /** Piece 6-4: the offer as read when `leave` was written (it rides in `leave`, so the window stays to show it). */
   private leaveBackup: BackupOffer | null = null;
   private leaveTimer: unknown = null;
@@ -1836,12 +2011,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private leaveSettled = false;
 
   protected run(): Promise<LoginSuccess> {
-    return this.withStop(() => this.runLogin()).catch((e: unknown) => {
+    const body = () =>
+      this.runLogin().catch((e: unknown) => {
+        throw this.forPage(e);
+      });
+    return this.withStop(body).catch((e: unknown) => {
       // D982 piece 4a: every failed exit ends the early part (once).
       this.earlyFailed(e);
       // D995: a failed sign-in's background match ends with it (its answer, if it comes, is dropped), and so does a
       // read of slot 1 nothing waits for any more.
       this.lateStop?.();
+      this.matchStop?.();
       this.slot1Stop?.();
       throw e;
     });
@@ -1989,6 +2169,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   private sharedViews: IndependentViews | null = null;
   /** D995: ends this sign-in's background match (`matchLater`), if one runs. */
   private lateStop: (() => void) | null = null;
+  /** Ends the newest google-match that runs beside the sign-in (`askMatch`), and the google-record that may follow it. */
+  private matchStop: (() => void) | null = null;
   /** D995: the key has arrived and passed its check: the background match can no longer end the sign-in. */
   private keyIn = false;
   /** D1026: the early check stopped the sign-in (decision 15): it ends `wallet_check_failed`, whatever aborts it. */
@@ -2249,96 +2431,204 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         this.follow.close();
         this.follow = null;
       }
-      mark('google');
-      /** D1088: the answer reached the vault (the start of `verify`): the `early` timing counts from here. */
-      const answerAt = lap;
-      signinMark(SIGNIN_MARKS.token);
-      this.answerReached(app);
-      this.popupStages(relayed, timings, 'google');
-      if (switched) {
-        timings.google = (timings.google ?? 0) + switched.attempt;
-        if (switched.choose > 0) timings.choose = (timings.choose ?? 0) + switched.choose;
-      }
-      // An email login never went to Google: the same residual is the relay's network legs (timings.ts `emailRelay`).
-      if (isJsonFormToken(relayed.payload.idToken) && timings.google !== undefined) {
-        timings.emailRelay = timings.google;
-        delete timings.google;
-      }
-
-      const commitment = { scopeId: config.scopeId, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, keyIndex: KEY_INDEX, maxUses, salt: Array.from(salt) };
-      const verify = new TokenCheck(ctx, app, emailChain, () => this.check());
-      // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
-      // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
-      // stops the read (its own controller) and drops whatever it read.
-      const accessRead = this.earlyAccessRead(emailOn, relayed.payload, relayKey, legFollowKey);
-      // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
-      let who: Who;
-      try {
-        who = await verify.first(relayed.payload, nonce);
-      } catch (e) {
-        accessRead?.stop();
-        throw e;
-      }
-      // D982 piece 4a: the early check starts now, beside the rest of the sign-in, from the checked token's identity;
-      // nothing below waits for it. Off unless this sign-in's GET /v1/app said `earlyAddresses: true`.
-      const signedIn = who;
-      this.instant = this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt });
-      const instant = this.instant;
-      let link: LinkPlan | null = null;
-      // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
-      // or from token_first's google-record after the login.
-      let sealedEmail: string | null = who.ref.provider === EMAIL_PROVIDER ? (relayed.payload.sealedEmail ?? null) : null;
-      /** D980: the path reads started beside google-match, kept only if its answer leaves them valid (below). */
-      let early: EarlyPath | null = null;
-      /** D995: this sign-in went ahead without waiting for google-match: its background match, and the banners read begun with it. */
-      let late: LateMatch | null = null;
-      let ahead: Ahead | null = null;
-      if (who.ref.provider === 'google' && emailOn && this.follow) {
-        const google = who;
-        // D995 (sign-in step 4): both providers are asked about this identity now (the early check's own two reads
-        // when it runs: no request more); null when this sign-in can't go ahead whatever they say (the staff switch
-        // off, a `caseB` proof, an env with one provider): then nothing is asked and everything is as before D995.
-        ahead = this.startAhead(app, google, relayed.payload);
-        const started = this.startEarlyPath(google.ref, ahead?.account ?? null);
-        const noticesBefore = this.follow.noticesSent;
-        const stood: Standing | null = ahead !== null ? await this.standingInTime(ahead.standing, accessRead?.read ?? null) : null;
-        if (ahead) timings.standing = Math.max(0, ctx.perfNow() - ahead.at);
-        // The switch once more, at the decision: staff's off that landed while the providers answered counts.
-        const allowed = ahead !== null && stood === 'ahead' && !this.aborted && this.lateMatchAt(app);
-        // D1043, confirm or forget: a remembered `silent` is used for this one sign-in. Before going ahead on it the
-        // word is replaced, in this page and in the store, by this sign-in's own marker, and that write is waited for
-        // (bounded): if the store can't record it, the sign-in waits for the match instead. Only this sign-in's own
-        // background match, answering `linked` and Google-hosted, writes the word back, over that very marker
-        // (`matchLater`). A match that never answers (the issuer down or slow, another account's access token, no
-        // access token, a cancel, a newer sign-in, the page closed) leaves it forgotten: the next sign-in waits.
-        const used = allowed && ahead?.member?.how === 'silent' ? await this.useWord(google.ref, { root: ahead.member.root, linkId: ahead.member.linkId, how: 'silent' }) : true;
-        const goAhead = allowed && used && !this.aborted;
-        // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
-        const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayed.payload) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : !used ? 'wordUnwritten' : 'switchedOff';
-        if (why) this.markLate(LATE_MATCH_WHY_MARKS[why]);
-        // D1010: a sign-in cancelled during the wait ends here, with the cancel's own error. Before, the code went
-        // on to google-match with an aborted signal and relied on `fetch` refusing to send it.
+      // The record holds the times of the token the wallet opens with: a leg starts again from here, with the time of the
+      // one before it in its first stage.
+      const before = { lap, timings: { ...timings } };
+      const run: Omit<TokenRun, 'firstLeg'> = {
+        app,
+        recordOn,
+        emailChain,
+        scopeCheck,
+        sessionKey,
+        session,
+        nonce,
+        relayKey,
+        timings,
+        mark,
+        add: (name) => {
+          const t = ctx.perfNow();
+          timings[name] = (timings[name] ?? 0) + Math.max(0, t - lap);
+          lap = t;
+        },
+        lap: () => lap,
+      };
+      for (let legs = 0; ; legs++) {
+        mark('google');
+        /** D1088: the answer reached the vault (the start of `verify`): the `early` timing counts from here. */
+        const answerAt = lap;
+        signinMark(SIGNIN_MARKS.token);
+        if (legs === 0) this.answerReached(app);
+        this.popupStages(relayed, timings, 'google');
+        if (switched) {
+          timings.google = (timings.google ?? 0) + switched.attempt;
+          if (switched.choose > 0) timings.choose = (timings.choose ?? 0) + switched.choose;
+        }
+        // An email login never went to Google: the same residual is the relay's network legs (timings.ts `emailRelay`).
+        const token = relayed.payload as RelayTokenPayload;
+        if (isJsonFormToken(token.idToken) && timings.google !== undefined) {
+          timings.emailRelay = timings.google;
+          delete timings.google;
+        }
+        let other: OtherSignIn;
+        try {
+          return await this.tokenLogin(token, legFollowKey, answerAt, { ...run, firstLeg: legs === 0 });
+        } catch (e) {
+          if (!(e instanceof OtherSignIn)) throw e;
+          other = e;
+        }
+        // The person goes on with the other sign-in, in the same window: a fresh sign-in on a leg of its own, as after a
+        // passkey (D1035 above): nothing of the attempt is carried over, and its token is checked from scratch against
+        // the login's own session nonce. Nothing was sent to NEAR for the attempt, so the session is still unused.
+        if (!legFollowKey) throw cancelled();
+        const leg = passkeySwitchLeg(legFollowKey, other.atSlot);
+        this.legEnded();
+        this.passkeySwitched = true;
+        this.follow?.close();
+        this.follow = new FollowChannel(ctx.api, ctx.timers, Uint8Array.from(relayKey), Uint8Array.from(leg.followKey));
+        if (legFollowKey !== followKey) legFollowKey.fill(0);
+        legFollowKey = leg.followKey;
+        for (const k of Object.keys(timings)) delete timings[k];
+        Object.assign(timings, before.timings);
+        lap = before.lap;
+        try {
+          relayed = await this.popupWait(() => this.readRelay(leg.id, leg.readKey, relayKey));
+        } finally {
+          leg.readKey.fill(0);
+        }
         this.check();
-        if (ahead && goAhead) {
-          // Both providers say this Google identity has its own opened wallet and the device's pin names no other
-          // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),
-          // so the sign-in goes on now and the match runs beside it, with `link: false` (no link token, no mail, no
-          // screen). The same identity, no link, no notice: the early path reads stay valid by construction.
-          // D1043: or both providers say it is an active member of the root this device's pin names, and this
-          // browser remembers the word this very link's notice has (standing.ts `judgeMember`): the match can attach
-          // no link for a member either, and its only other use, the notice's wording, is known. Everything after
-          // this point is as for a member that waited: the path confirmed on both providers, the pin, the notice.
-          this.markLate(LATE_MATCH_MARKS.ahead);
-          this.aheadMember = ahead.member;
-          if (ahead.member) this.markLate(LATE_MATCH_MARKS.aheadMember);
-          late = this.matchLater(google, relayed.payload, commitment, accessRead, timings);
+        // One change too many. The window is on this leg by now and reads nothing else, and what is written there lasts
+        // two minutes: so it is told here, right after its answer, never on the leg before or while its person is away.
+        if (legs >= OTHER_LEGS_MAX) throw this.stopWith('api_unavailable', cancelled());
+        ctx.progress('token');
+        if (isRelayPasskey(relayed.payload)) throw fail('token_invalid', 'The sign-in answer was refused');
+      }
+    } finally {
+      zero(salt, relayKey, relayReadKey, followKey);
+    }
+  }
+
+  /** One sign-in's attempt is over and the person goes on with the other sign-in: nothing of it reaches the next. */
+  private legEnded(): void {
+    this.lateStop?.();
+    // Its google-match too: a sign-in the person left is never recorded as one to this app afterwards.
+    this.matchStop?.();
+    this.slot1Stop?.();
+    this.settleLeave(null);
+    this.earlyFailed(new VaultError('login_cancelled', 'The sign-in goes on with another method'));
+    this.instant = null;
+    this.matched = null;
+    this.aheadMember = null;
+    this.lateNotSilent = false;
+    this.wordForgotten = false;
+    this.wordNonce = null;
+    this.noticed = null;
+    this.leaveSettled = false;
+    for (const k of Object.keys(this.matchDetail)) delete this.matchDetail[k];
+  }
+
+  /**
+   * Steps 7 to 11 of a sign-in by Google or email, from its token (checked here first): google-match, the path, the
+   * chain, the key and the window's last word. Throws OtherSignIn when the person goes on with the other sign-in.
+   *
+   * The check before a new wallet ("one wallet per person", `oneWallet: true` in GET /v1/app): a Google sign-in with no
+   * wallet yet is sent at once, `ahead` of google-match, which runs beside it. The window leaves early only once the
+   * match said `clear`; else it stays until the login succeeded. A refusal of the login (`NewWalletRefused`) is acted on
+   * (`refused`) and the same login sent again, with the same session and tokens. A person whose wallet is already open
+   * waits for nothing more than without the check, and without the check everything is as it was before it.
+   */
+  private async tokenLogin(relayedToken: RelayTokenPayload, legFollowKey: Uint8Array | null, answerAt: number, x: TokenRun): Promise<LoginSuccess> {
+    const { ctx } = this;
+    const { env, config } = ctx;
+    const { app, recordOn, emailChain, scopeCheck, sessionKey, session, nonce, relayKey, timings, mark } = x;
+    const { expiresAtMs, maxUses, salt } = session;
+    const emailOn = this.emailOffered;
+    const commitment = { scopeId: config.scopeId, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, keyIndex: KEY_INDEX, maxUses, salt: Array.from(salt) };
+    const verify = new TokenCheck(ctx, app, emailChain, () => this.check());
+    // D979: slot 1's access token (google-match's input, when the popup sent it there) is read beside the ID token's
+    // check, only where matchGoogle would read it; its value is used there, after the check passed. A failed check
+    // stops the read (its own controller) and drops whatever it read.
+    const accessRead = this.earlyAccessRead(emailOn, relayedToken, relayKey, legFollowKey);
+    // Step 7: who signed in (never the API's word), then (email on, a Google token) google-match and its case.
+    let who: Who;
+    try {
+      who = await verify.first(relayedToken, nonce);
+    } catch (e) {
+      accessRead?.stop();
+      throw e;
+    }
+    // D982 piece 4a: the early check starts now, beside the rest of the sign-in, from the checked token's identity;
+    // nothing below waits for it. Off unless this sign-in's GET /v1/app said `earlyAddresses: true`.
+    const signedIn = who;
+    // Not on a leg after a change to the other sign-in: the page was told of the first one's end.
+    this.instant = x.firstLeg ? this.startEarly(app, who, sessionKey, { expiresAtMs, maxUses, salt }) : null;
+    const instant = this.instant;
+    let link: LinkPlan | null = null;
+    // D438: an email login's own sealed address rides beside its token; a Google one comes from google-match below,
+    // or from token_first's google-record after the login.
+    let sealedEmail: string | null = who.ref.provider === EMAIL_PROVIDER ? (relayedToken.sealedEmail ?? null) : null;
+    /** D980: the path reads started beside google-match, kept only if its answer leaves them valid (below). */
+    let early: EarlyPath | null = null;
+    /** D995: this sign-in went ahead without waiting for google-match: its background match, and the banners read begun with it. */
+    let late: LateMatch | null = null;
+    let ahead: Ahead | null = null;
+    /** The check before a new wallet, for this whole sign-in (staff's switch, or a login that was refused by it). */
+    const oneWallet = this.oneWalletAt(app);
+    /** google-match beside this sign-in, and whether its answer was acted on. */
+    let ask: MatchAsk | null = null;
+    let asked = false;
+    if (who.ref.provider === 'google' && emailOn && this.follow) {
+      const google = who;
+      // D995 (sign-in step 4): both providers are asked about this identity now (the early check's own two reads
+      // when it runs: no request more); null when this sign-in can't go ahead whatever they say (the staff switch
+      // off, a `caseB` proof, an env with one provider): then nothing is asked and everything is as before D995.
+      ahead = this.startAhead(app, google, relayedToken);
+      const started = this.startEarlyPath(google.ref, ahead?.account ?? null);
+      const noticesBefore = this.follow.noticesSent;
+      const stood: Standing | null = ahead !== null ? await this.standingInTime(ahead.standing, accessRead?.read ?? null) : null;
+      if (ahead) timings.standing = Math.max(0, ctx.perfNow() - ahead.at);
+      // The switch once more, at the decision: staff's off that landed while the providers answered counts.
+      const allowed = ahead !== null && stood === 'ahead' && !this.aborted && this.lateMatchAt(app);
+      // D1043, confirm or forget: a remembered `silent` is used for this one sign-in. Before going ahead on it the
+      // word is replaced, in this page and in the store, by this sign-in's own marker, and that write is waited for
+      // (bounded): if the store can't record it, the sign-in waits for the match instead. Only this sign-in's own
+      // background match, answering `linked` and Google-hosted, writes the word back, over that very marker
+      // (`matchLater`). A match that never answers (the issuer down or slow, another account's access token, no
+      // access token, a cancel, a newer sign-in, the page closed) leaves it forgotten: the next sign-in waits.
+      const used = allowed && ahead?.member?.how === 'silent' ? await this.useWord(google.ref, { root: ahead.member.root, linkId: ahead.member.linkId, how: 'silent' }) : true;
+      const goAhead = allowed && used && !this.aborted;
+      // D1010: why this sign-in waits, as a mark (names only; decides nothing: `goAhead` above is the decision).
+      const why: WaitWhy | null = goAhead ? null : stood === null ? this.notAskedWhy(app, relayedToken) : stood !== 'ahead' ? stood : this.aborted ? 'aborted' : !used ? 'wordUnwritten' : 'switchedOff';
+      if (why) this.markLate(LATE_MATCH_WHY_MARKS[why]);
+      // D1010: a sign-in cancelled during the wait ends here, with the cancel's own error. Before, the code went
+      // on to google-match with an aborted signal and relied on `fetch` refusing to send it.
+      this.check();
+      if (ahead && goAhead) {
+        // Both providers say this Google identity has its own opened wallet and the device's pin names no other
+        // root: google-match can change nothing for it (it attaches a link only for an identity without a wallet),
+        // so the sign-in goes on now and the match runs beside it, with `link: false` (no link token, no mail, no
+        // screen). The same identity, no link, no notice: the early path reads stay valid by construction.
+        // D1043: or both providers say it is an active member of the root this device's pin names, and this
+        // browser remembers the word this very link's notice has (standing.ts `judgeMember`): the match can attach
+        // no link for a member either, and its only other use, the notice's wording, is known. Everything after
+        // this point is as for a member that waited: the path confirmed on both providers, the pin, the notice.
+        this.markLate(LATE_MATCH_MARKS.ahead);
+        this.aheadMember = ahead.member;
+        if (ahead.member) this.markLate(LATE_MATCH_MARKS.aheadMember);
+        late = this.matchLater(google, relayedToken, commitment, accessRead, timings);
+        early = started;
+      } else {
+        // Not qualified, or no answer in time: google-match is waited for, exactly as before D995. Never switched
+        // later (a provider's answer after this point changes nothing for this sign-in). `ahead` stays only for the
+        // banners read it began (cut A, below); nothing else of it is read again.
+        if (ahead) this.markLate(LATE_MATCH_MARKS.waited);
+        const first = this.askMatch(google, relayedToken, commitment, accessRead);
+        if (oneWallet && isPlainGoogleAnswer(relayedToken) && (await this.newBefore(started, first))) {
+          // No wallet yet: the sign-in goes on beside the match, and its own answer says whether one may open.
+          ask = first;
           early = started;
         } else {
-          // Not qualified, or no answer in time: google-match is waited for, exactly as before D995. Never switched
-          // later (a provider's answer after this point changes nothing for this sign-in). `ahead` stays only for the
-          // banners read it began (cut A, below); nothing else of it is read again.
-          if (ahead) this.markLate(LATE_MATCH_MARKS.waited);
-          const decided = await this.matchGoogle(who, relayed.payload, commitment, verify, nonce, accessRead?.read ?? null);
+          const decided = await this.matchGoogle(who, relayedToken, commitment, verify, nonce, first);
+          asked = true;
           who = decided.who;
           link = decided.link;
           sealedEmail = decided.sealedEmail;
@@ -2347,80 +2637,128 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           if (this.matched !== null && decided.who === google && decided.link === null && this.follow?.noticesSent === noticesBefore) early = started;
         }
       }
-      mark('verify');
-      // D994: google-match as the browser saw it (details inside `verify`; none when it didn't run).
-      Object.assign(timings, this.matchDetail);
+    }
+    mark('verify');
+    // D994: google-match as the browser saw it (details inside `verify`; none when it didn't run).
+    Object.assign(timings, this.matchDetail);
 
-      // Step 8: the only path this session ever uses, in a scope the registry confirmed.
-      const scope = await scopeCheck;
-      this.check();
-      timings.scopeCheck = Math.max(0, scope.ms);
-      mark('scopeWait');
-      if (scope.problem === 'unchecked') throw fail('api_unavailable', 'Could not check the app’s scope on NEAR', { reason: 'scope_unchecked' });
-      if (scope.problem === 'mismatch') throw fail('config_mismatch', 'The app’s scope does not match the on-chain registry', { reason: 'scope_mismatch' });
-      const sessionHash = sessionHashOf(session);
-      let path: string;
-      let linkedRef: IdentityRef | null = null;
-      /** D990: the banners the `leave` notice carries (no link only). */
-      let leaveBanners: Promise<LinkBanner[] | null> | null = null;
-      if (link) {
-        ctx.progress('linking');
-        const judged = await this.judgeLink(who, link, sessionHash, verify);
-        path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
-        linkedRef = judged.joiner;
-      } else {
-        // D980: the early reads only while fresh enough (EARLY_PATH_MAX_AGE_MS from their start).
-        const fresh = early && ctx.perfNow() - early.at <= EARLY_PATH_MAX_AGE_MS ? early : null;
-        // Cut A (D995, 2026-12-09): the banners read for `leave` is begun before the path read answers, for every
-        // sign-in: the one the token's arrival began (`startAhead`; kept after an awaited match too) while it is this
-        // identity's and fresh, else one begun now, beside the path read, under the same conditions (`bannersBeside`).
-        const beside = ahead && ahead.banners && sameRef(ahead.who.ref, who.ref) && ctx.perfNow() - ahead.at <= EARLY_PATH_MAX_AGE_MS ? ahead : this.bannersBeside(app, who);
-        const own = await this.ownPath(who.ref, fresh).catch((e: unknown) => {
-          throw this.linkWaiting(e, who);
-        });
-        path = own.path;
-        // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
-        // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
-        // D995: a read begun earlier is used only when it was made (the pin named no other root), is for this very path
-        // and identity, and is fresh (EARLY_PATH_MAX_AGE_MS from its start); else it is read now, as before.
-        const begun = beside && beside.banners && beside.path === path && sameRef(beside.who.ref, who.ref) && ctx.perfNow() - beside.at <= EARLY_PATH_MAX_AGE_MS ? beside.banners : null;
-        // A failed read is made once more, for every sign-in (D995 item 17, 2026-12-09; before, only for one that went
-        // ahead): one view call more, under the same conditions, inside `leaveAtChain`'s wait (leaveBannersWaitMs).
-        // Two failures keep the window, as one did. A read not made (the pin named another root) is made now.
-        // No second read once its answer could not be used: the sign-in ended (a cancel, a failure), the key arrived,
-        // or the `leave` slot is settled (the wait ran out).
-        const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
-        const readNow = (): Promise<LinkBanner[] | null> => accountBanners(ctx, who, path, null, null).catch(readOnce);
-        leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => (b === 'failed' ? readOnce() : (b ?? readNow()))) : readNow()) : null;
-        // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
-        // from (D962: no second read that could fail and skip it).
-        await this.memberNotice(who, path, own.view, fresh);
-        // Piece 6-5b: a backup of a wallet made with a passkey is told of the passkey's waiting removal, and may stop it.
-        await this.backupRemoval(who, path, own.view, app);
+    // Step 8: the only path this session ever uses, in a scope the registry confirmed.
+    const scope = await scopeCheck;
+    this.check();
+    timings.scopeCheck = Math.max(0, scope.ms);
+    mark('scopeWait');
+    if (scope.problem === 'unchecked') throw fail('api_unavailable', 'Could not check the app’s scope on NEAR', { reason: 'scope_unchecked' });
+    if (scope.problem === 'mismatch') throw fail('config_mismatch', 'The app’s scope does not match the on-chain registry', { reason: 'scope_mismatch' });
+    const sessionHash = sessionHashOf(session);
+    const st: TokenRound = { who, link, sealedEmail, ask, asked, ahead: false, noGoogleHere: false, addressAgain: false, refusals: 0 };
+    const once = { walletCheck: false };
+    let path = '';
+    let linkedRef: IdentityRef | null = null;
+    let chain!: LoginChain;
+    let appKey!: ReturnType<typeof newAppKey>;
+    let pairing!: ReturnType<PendingLogin['checkAhead']>;
+    let result!: CkdResult;
+    /** What the path below was computed for: a login sent again for the same identity and link keeps it. */
+    let pathFor: { who: Who; link: LinkPlan | null } | null = null;
+    /** D990: the banners the `leave` notice carries (no link only). */
+    let leaveBanners: Promise<LinkBanner[] | null> | null = null;
+    /** No wallet yet (nor a link to one): its login may be refused, so the window stays for what comes then. */
+    let fresh = false;
+    /** The window and the early results were let go (once a sign-in, or never: then at its success). */
+    let letGo = false;
+    for (let round = 1; ; round++) {
+      if (!pathFor || pathFor.who !== st.who || pathFor.link !== st.link) {
+        who = st.who;
+        link = st.link;
+        linkedRef = null;
+        leaveBanners = null;
+        fresh = false;
+        if (link) {
+          // An app without email login never hears that there is an email sign-in to link.
+          if (this.emailOffered) ctx.progress('linking');
+          // An app without email login reads the email keys only here, for a link its person just chose.
+          const judged = await this.judgeLink(who, link, sessionHash, emailChain ? verify : new TokenCheck(ctx, app, emailChainOf(ctx), () => this.check()));
+          path = loginPath(config.scopeId, judged.pathIdentity.provider as 'google' | 'email', judged.pathIdentity.sub, KEY_INDEX);
+          linkedRef = judged.joiner;
+        } else {
+          // D980: the early reads only while fresh enough (EARLY_PATH_MAX_AGE_MS from their start).
+          const reads = early && ctx.perfNow() - early.at <= EARLY_PATH_MAX_AGE_MS ? early : null;
+          // Cut A (D995, 2026-12-09): the banners read for `leave` is begun before the path read answers, for every
+          // sign-in: the one the token's arrival began (`startAhead`; kept after an awaited match too) while it is this
+          // identity's and fresh, else one begun now, beside the path read, under the same conditions (`bannersBeside`).
+          const beside = ahead && ahead.banners && sameRef(ahead.who.ref, who.ref) && ctx.perfNow() - ahead.at <= EARLY_PATH_MAX_AGE_MS ? ahead : this.bannersBeside(app, who);
+          const self = who;
+          const own = await this.ownPath(who.ref, reads).catch((e: unknown) => {
+            throw this.linkWaiting(e, self);
+          });
+          path = own.path;
+          fresh = own.view.status === 'own' && !own.view.opened;
+          // D990: the wallet's banners for the `leave` notice, read beside the rest (settled: never an unhandled rejection).
+          // A failed read is null: the window then stays (its link banners, a security notice, come with the last word).
+          // D995: a read begun earlier is used only when it was made (the pin named no other root), is for this very path
+          // and identity, and is fresh (EARLY_PATH_MAX_AGE_MS from its start); else it is read now, as before.
+          const begun = beside && beside.banners && beside.path === path && sameRef(beside.who.ref, who.ref) && ctx.perfNow() - beside.at <= EARLY_PATH_MAX_AGE_MS ? beside.banners : null;
+          // A failed read is made once more, for every sign-in (D995 item 17, 2026-12-09; before, only for one that went
+          // ahead): one view call more, under the same conditions, inside `leaveAtChain`'s wait (leaveBannersWaitMs).
+          // Two failures keep the window, as one did. A read not made (the pin named another root) is made now.
+          // No second read once its answer could not be used: the sign-in ended (a cancel, a failure), the key arrived,
+          // or the `leave` slot is settled (the wait ran out).
+          const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, self, own.path, null, null).catch(() => null));
+          const readNow = (): Promise<LinkBanner[] | null> => accountBanners(ctx, self, own.path, null, null).catch(readOnce);
+          leaveBanners = this.follow && !this.emailShareOffered && this.earlyCloseAt(app) ? (begun ? begun.then((b) => (b === 'failed' ? readOnce() : (b ?? readNow()))) : readNow()) : null;
+          // D865: an active member's own notice, before anything opens the shared wallet, from the view that path came
+          // from (D962: no second read that could fail and skip it).
+          await this.memberNotice(who, path, own.view, reads);
+          // Piece 6-5b: a backup of a wallet made with a passkey is told of the passkey's waiting removal, and may stop it.
+          await this.backupRemoval(who, path, own.view, app);
+        }
+        // D263: a silent change of the root this device last opened for this identity, other than a link activating
+        // (own → member, confirmed on both providers above), is confirmed on both providers again.
+        await this.checkPin(who.ref, pathOwner(path) as IdentityRef);
+        pathFor = { who: st.who, link: st.link };
       }
-      // D263: a silent change of the root this device last opened for this identity, other than a link activating
-      // (own → member, confirmed on both providers above), is confirmed on both providers again.
-      await this.checkPin(who.ref, pathOwner(path) as IdentityRef);
+      // An app without email login, a new wallet: the match runs beside the sign-in, not a record after it.
+      if (oneWallet && fresh && recordOn && !st.ask && !st.asked && who.ref.provider === 'google' && relayedToken.access === 'follow') {
+        st.ask = this.askMatch(who, relayedToken, commitment, this.earlyAccessRead(true, relayedToken, relayKey, legFollowKey));
+      }
+      st.ahead = oneWallet && fresh && who.ref.provider === 'google' && st.ask !== null && !st.asked && st.ask.settled === null;
 
       // Step 9: the chain.
-      ctx.progress('chain');
-      // D990: the window may leave.
-      this.leaveAtChain(link !== null, leaveBanners, app);
-      // Instant sign-in: the window this sign-in may show early lines in (the display; a link closes it).
-      this.display?.atChain(this.follow, { linked: link !== null });
-      // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
-      // A throwing early part never fails the sign-in.
-      try {
-        instant?.atChain({ path, linked: link !== null, sameIdentity: sameRef(who.ref, signedIn.ref) });
-      } catch {
-        // Nothing is let through.
+      // Again only after `linking`, which an app without email login never hears.
+      if (round === 1 || (link && this.emailOffered)) ctx.progress('chain');
+      const linked = link !== null;
+      const goOn = (inFlight: boolean): void => {
+        if (letGo) return;
+        letGo = true;
+        if (inFlight) {
+          // D990: the window may leave.
+          this.leaveAtChain(linked, leaveBanners, app);
+          // Instant sign-in: the window this sign-in may show early lines in (the display; a link closes it).
+          this.display?.atChain(this.follow, { linked });
+        }
+        // D982's one rule: the early result is let through only for this path, with no link and the token's own identity.
+        // A throwing early part never fails the sign-in.
+        try {
+          instant?.atChain({ path, linked, sameIdentity: sameRef(st.who.ref, signedIn.ref) });
+        } catch {
+          // Nothing is let through.
+        }
+      };
+      /** This round's login has not answered yet. */
+      let inFlight = true;
+      if (!oneWallet || !fresh || (st.asked && this.matched?.check === 'clear')) goOn(true);
+      else if (st.ask && !st.asked) {
+        void st.ask.sealed.then(() => {
+          const got = st.ask?.settled?.got;
+          if (inFlight && !this.aborted && got && got !== 'account_mismatch' && got.check === 'clear') goOn(true);
+        });
       }
       const prepStarted = ctx.perfNow();
-      const appKey = newAppKey();
+      appKey = newAppKey();
       const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
       timings.chainPrep = ctx.perfNow() - prepStarted;
-      const pairing = this.checkAhead(path);
-      const chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
+      pairing = this.checkAhead(path);
+      chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
         sessionKey,
         path,
         maxUses,
@@ -2429,6 +2767,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         pk1,
         pk2,
         link: link ? { jwt: link.token, immediate: link.immediate } : null,
+        once,
         body: {
           jwt: who.token,
           sessionPublicKey: Array.from(sessionKey.publicKey),
@@ -2440,133 +2779,158 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
           pk1,
           pk2,
           ...(link ? { linkJwt: link.token, linkImmediate: link.immediate } : {}),
+          ...(st.ahead ? { ahead: true as const } : {}),
+          ...(st.noGoogleHere && (link !== null || isJsonFormToken(who.token)) ? { noGoogleHere: true as const } : {}),
         },
       });
       // D994 cut B: the pairing check's left-hand side is computed during this wait (`pairing.stop`: a chain step that
       // ended computes nothing afterwards).
       pairing.start();
-      const result = await (ctx.flow === 'split' && !link ? chain.split() : chain.combined()).finally(pairing.stop);
-      this.check();
-      mark('chain');
-
-      // Step 10: decrypt with the pairing check against the pinned key, for the path the vault computed (a link that
-      // changed meanwhile moved the session's path: re-read once, D-spec "Sessions"; only a move back to the identity's
-      // own path is taken, D962).
-      let s: Bytes;
-      let pathMoved = false;
-      // D994 cut B: the check's left-hand side for `path`, if it was ready; for a moved path decryptCkd ignores it.
-      const side = pairing.take();
       try {
-        s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, side);
-      } catch {
-        const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
+        // The split flow opens no new wallet (the API refuses one there): only POST /v1/login does.
+        result = await (ctx.flow === 'split' && !link && !fresh ? chain.split() : chain.combined()).finally(pairing.stop);
         this.check();
-        if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
-        // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
-        // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
-        // the key is read: the next sign-in reads the member view and asks.
-        if (!sameRef(pathOwner(moved) as IdentityRef, who.ref)) {
-          throw fail('api_unavailable', 'The wallet this sign-in opens changed during the sign-in; try again', { reason: 'identity_unchecked' });
-        }
-        try {
-          s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey, side);
-          path = moved;
-          pathMoved = true;
-        } catch {
-          throw fail('pairing_failed', 'The key failed its check against the pinned network key');
-        }
-      }
-      const prk = extractPrk(s);
-      try {
-        const addresses = deriveWalletAddresses(prk);
-        mark('decrypt');
-        // D995: from here the background match can no longer end this sign-in (`matchLater`, a storage failure in slot 1).
-        this.keyIn = true;
-        // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
-        // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
-        // reports first (bounded), then the session revoked, then `wallet_check_failed`.
-        // The display first holds the key's own addresses (it compares them itself and sends nothing new from here on),
-        // then the early part decides; a held outcome's window state follows at once.
-        this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
-        let earlyEnd: EarlyOutcome | null = null;
-        try {
-          earlyEnd = instant?.settle({ path, pathMoved, addresses }) ?? null;
-        } catch {
-          earlyEnd = null;
-        }
-        this.display?.settled(earlyEnd);
-        const stop = earlyStop(earlyEnd);
-        if (stop) await this.earlyStopped(stop, chain, prk);
-        const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
-        // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
-        this.check();
-        // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
-        // D1043: then the word beside it, remembered or forgotten by how this sign-in's member notice was worded.
-        void this.writePin(who.ref, pathOwner(path) as IdentityRef).then(() => this.writeWord(who.ref));
-        // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).
-        // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
-        // login is never recorded as a login to this app; in the background, never awaited by the login.
-        const sealedEmailLater = recordOn && legFollowKey && who.ref.provider === 'google' && relayed.payload.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, legFollowKey) : null;
-        // D990: the wallet is ready: a `leave` still waiting for its banners is not sent now (the window stays for the
-        // last word, as before D990).
-        this.leaveClosed = true;
-        this.settleLeave(null);
-        // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word. D990:
-        // a window that has left waits for nothing.
-        if (!this.windowHasLeft) await this.display?.beforeLastWord();
-        this.check();
-        this.afterword(who, path, linked);
-        const supportId = pathMoved ? null : chain.supportId;
-        // D982 piece 4c: the record write this sign-in may make once it is done (early-write.ts), or null.
-        let earlyWrite: EarlyWritePlan | null = null;
-        try {
-          earlyWrite = instant?.writePlan() ?? null;
-        } catch {
-          earlyWrite = null;
-        }
-        // D995, the bounded hold: the wallet is ready and the window has had its last word, but this sign-in's
-        // background match has not answered, in an app that asks for the address on request: the result is held for
-        // it, ADDRESS_HOLD_MS at most, so that a page that reloads or leaves the moment `login()` resolves does not
-        // leave the session without its sealed address. Nothing is held in the usual sign-in (the match answered long
-        // before the key), in an app whose setting is off, or in an `at_login` app (the vault waits for the address
-        // itself before its sheet, `loginEmailShare`). An abort ends the hold at once and the sign-in as any abort
-        // after the key does.
-        if (late && !late.answer && app.identityEmail === 'on_request') {
-          await this.holdForAddress(late);
-          this.check();
-        }
-        const earlyMs = this.earlyMs(instant, answerAt);
-        const lookupTimings = lookupDetail(instant?.lookupTiming);
-        return {
-          earlyWrite,
-          ...(earlyMs !== null ? { earlyMs } : {}),
-          ...(Object.keys(lookupTimings).length > 0 ? { lookupTimings } : {}),
-          prk,
-          addresses,
-          path,
-          expiresAtMs,
-          maxUses,
-          sessionKey,
-          timings,
-          markedAt: lap,
-          identity: { provider: who.ref.provider, sub: who.ref.sub },
-          linked,
-          supportId,
-          // D995: the background match's sealed address, when it has answered by now (it nearly always has: the
-          // match takes about 2 s, the key about 7; else the hold above waited for it); else the vault attaches it
-          // when it comes (`lateMatch`).
-          sealedEmail: sealedEmail ?? late?.answer?.sealedEmail ?? null,
-          sealedEmailLater: sealedEmailLater ?? (late && !late.answer ? late.later : null),
-          lateMatch: sealedEmailLater === null && late !== null && !late.answer,
-          emailShare: this.emailShareOffered,
-          popup: (this.helloSource as WindowRef | null) ?? null,
-        };
+        inFlight = false;
+        goOn(false);
+        break;
       } catch (e) {
-        prk.fill(0);
-        throw e;
+        inFlight = false;
+        if (oneWallet) this.pendingTells(e);
+        if (!(e instanceof NewWalletRefused)) throw e;
+        const google = st.who;
+        await this.refused(
+          e.refusal,
+          st,
+          () => (this.follow && ctx.issuer && legFollowKey && google.ref.provider === 'google' && (relayedToken.accessToken || relayedToken.access === 'follow') ? this.askMatch(google, relayedToken, commitment, this.earlyAccessRead(true, relayedToken, relayKey, legFollowKey)) : null),
+          (first) => this.matchGoogle(google, relayedToken, commitment, verify, nonce, first),
+          (token) => verify.email(token, nonce),
+        );
+        x.add('verify');
       }
-    } finally {
-      zero(salt, relayKey, relayReadKey, followKey);
+    }
+    mark('chain');
+    who = st.who;
+    link = st.link;
+    sealedEmail = st.sealedEmail;
+    // A match still beside the sign-in brings only the sealed address from here on, within the record's own bound.
+    const beside = st.ask && !st.asked ? this.askBeside(st.ask) : null;
+    if (beside && emailOn) late = beside;
+
+    // Step 10: decrypt with the pairing check against the pinned key, for the path the vault computed (a link that
+    // changed meanwhile moved the session's path: re-read once, D-spec "Sessions"; only a move back to the identity's
+    // own path is taken, D962).
+    let s: Bytes;
+    let pathMoved = false;
+    // D994 cut B: the check's left-hand side for `path`, if it was ready; for a moved path decryptCkd ignores it.
+    const side = pairing.take();
+    try {
+      s = decryptCkd(result, appKey.a, ckdAppId(env.signer, path), env.ckdNetworkKey, side);
+    } catch {
+      const moved = link ? null : await this.movedPath(sessionKey, who.ref, path);
+      this.check();
+      if (!moved) throw fail('pairing_failed', 'The key failed its check against the pinned network key');
+      // D962: a path that moved to another identity's wallet (a link that took effect meanwhile, or a primary RPC
+      // that said "own" at first) would open that shared wallet without the member's notice. Refuse instead, before
+      // the key is read: the next sign-in reads the member view and asks.
+      if (!sameRef(pathOwner(moved) as IdentityRef, who.ref)) {
+        throw fail('api_unavailable', 'The wallet this sign-in opens changed during the sign-in; try again', { reason: 'identity_unchecked' });
+      }
+      try {
+        s = decryptCkd(result, appKey.a, ckdAppId(env.signer, moved), env.ckdNetworkKey, side);
+        path = moved;
+        pathMoved = true;
+      } catch {
+        throw fail('pairing_failed', 'The key failed its check against the pinned network key');
+      }
+    }
+    const prk = extractPrk(s);
+    try {
+      const addresses = deriveWalletAddresses(prk);
+      mark('decrypt');
+      // D995: from here the background match can no longer end this sign-in (`matchLater`, a storage failure in slot 1).
+      this.keyIn = true;
+      // D982 piece 4a: the key's addresses against the early check's, on the same path only; its requests run in the
+      // background. Only a mismatch on a chain the partner's page was sent stops the sign-in (decision 15): the
+      // reports first (bounded), then the session revoked, then `wallet_check_failed`.
+      // The display first holds the key's own addresses (it compares them itself and sends nothing new from here on),
+      // then the early part decides; a held outcome's window state follows at once.
+      this.display?.keyArrived({ stellar: addresses.stellar, evm: addresses.evm, near: addresses.near });
+      let earlyEnd: EarlyOutcome | null = null;
+      try {
+        earlyEnd = instant?.settle({ path, pathMoved, addresses }) ?? null;
+      } catch {
+        earlyEnd = null;
+      }
+      this.display?.settled(earlyEnd);
+      const stop = earlyStop(earlyEnd);
+      if (stop) await this.earlyStopped(stop, chain, prk);
+      const linked = linkedRef ? await this.madeLink(linkedRef, link as LinkPlan) : null;
+      // D1026: a sign-in ended meanwhile (a sign-out) pins nothing and records no sign-in with the issuer.
+      this.check();
+      // In the background (memory at once, storage after): the login never waits on IndexedDB for it.
+      // D1043: then the word beside it, remembered or forgotten by how this sign-in's member notice was worded.
+      void this.writePin(who.ref, pathOwner(path) as IdentityRef).then(() => this.writeWord(who.ref));
+      // token_first in an app without email login: the access token is in slot 1, for the directory only (D269).
+      // Only once /v1/login has opened the session and the key passed its check, so a refused, failed or cancelled
+      // login is never recorded as a login to this app; in the background, never awaited by the login.
+      const sealedEmailLater = beside && !emailOn ? beside.later : recordOn && !st.ask && legFollowKey && who.ref.provider === 'google' && relayedToken.access === 'follow' ? this.recordGoogle(who, commitment, relayKey, legFollowKey) : null;
+      // D990: the wallet is ready: a `leave` still waiting for its banners is not sent now (the window stays for the
+      // last word, as before D990).
+      this.leaveClosed = true;
+      this.settleLeave(null);
+      // Instant sign-in: the window's early lines end (confirmed, or back to the plain wait) before the last word. D990:
+      // a window that has left waits for nothing.
+      if (!this.windowHasLeft) await this.display?.beforeLastWord();
+      this.check();
+      this.afterword(who, path, linked);
+      const supportId = pathMoved ? null : chain.supportId;
+      // D982 piece 4c: the record write this sign-in may make once it is done (early-write.ts), or null.
+      let earlyWrite: EarlyWritePlan | null = null;
+      try {
+        earlyWrite = instant?.writePlan() ?? null;
+      } catch {
+        earlyWrite = null;
+      }
+      // D995, the bounded hold: the wallet is ready and the window has had its last word, but this sign-in's
+      // background match has not answered, in an app that asks for the address on request: the result is held for
+      // it, ADDRESS_HOLD_MS at most, so that a page that reloads or leaves the moment `login()` resolves does not
+      // leave the session without its sealed address. Nothing is held in the usual sign-in (the match answered long
+      // before the key), in an app whose setting is off, or in an `at_login` app (the vault waits for the address
+      // itself before its sheet, `loginEmailShare`). An abort ends the hold at once and the sign-in as any abort
+      // after the key does.
+      if (late && !late.answer && app.identityEmail === 'on_request') {
+        await this.holdForAddress(late);
+        this.check();
+      }
+      const earlyMs = this.earlyMs(instant, answerAt);
+      const lookupTimings = lookupDetail(instant?.lookupTiming);
+      return {
+        earlyWrite,
+        ...(earlyMs !== null ? { earlyMs } : {}),
+        ...(Object.keys(lookupTimings).length > 0 ? { lookupTimings } : {}),
+        prk,
+        addresses,
+        path,
+        expiresAtMs,
+        maxUses,
+        sessionKey,
+        timings,
+        markedAt: x.lap(),
+        identity: { provider: who.ref.provider, sub: who.ref.sub },
+        linked,
+        supportId,
+        // D995: the background match's sealed address, when it has answered by now (it nearly always has: the
+        // match takes about 2 s, the key about 7; else the hold above waited for it); else the vault attaches it
+        // when it comes (`lateMatch`).
+        sealedEmail: sealedEmail ?? late?.answer?.sealedEmail ?? null,
+        sealedEmailLater: sealedEmailLater ?? (late && !late.answer ? late.later : null),
+        lateMatch: sealedEmailLater === null && late !== null && !late.answer,
+        emailShare: this.emailShareOffered,
+        popup: (this.helloSource as WindowRef | null) ?? null,
+      };
+    } catch (e) {
+      prk.fill(0);
+      throw e;
     }
   }
 
@@ -2747,8 +3111,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // has room for the offer's notices.
     const follow = this.follow;
     this.backup =
-      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
-        ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id }
+      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= PLAIN_FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
+        ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id, oneWallet: this.oneWalletAt(x.app) }
         : null;
     // D990: the banners for `leave` (a failed read is made once more; two failures keep the window).
     const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
@@ -2765,7 +3129,10 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
 
     // Step 9: the chain, combined only.
     ctx.progress('chain');
-    this.leaveAtChain(false, leaveBanners, x.app);
+    // A sign-up with a backup address: while the check before a new wallet is on, its login may ask about Google once,
+    // so the window stays until the login succeeded.
+    const mayAsk = signupBackup !== null && this.oneWalletAt(x.app);
+    if (!mayAsk) this.leaveAtChain(false, leaveBanners, x.app);
     // D1088, the one rule: let through only for the passkey's own path with no link. A sign-up carrying the backup
     // chosen at sign-up (D1030) is a link: nothing early, and no record write (the next sign-in makes it). A throwing
     // early part never fails the sign-in.
@@ -2776,27 +3143,64 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     } catch {
       // Nothing is let through.
     }
-    const prepStarted = ctx.perfNow();
-    const appKey = newAppKey();
-    const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
-    timings.chainPrep = ctx.perfNow() - prepStarted;
-    const pairing = this.checkAhead(path);
     const { expiresAtMs, maxUses, salt } = x.session;
-    const chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
-      sessionKey,
-      path,
-      maxUses,
-      expiresAtMs,
-      tokenExpMs: who.expMs,
-      pk1,
-      pk2,
-      link: null,
-      passkeyProof: signIn.proof,
-      ...(signupBackup !== null ? { passkeyLink: signupBackup } : {}),
-      body: { jwt: signIn.proof, sessionPublicKey: Array.from(sessionKey.publicKey), expiresAtMs, salt: Array.from(salt), keyIndex: KEY_INDEX, maxUses, signature: [], pk1, pk2, ...(signupBackup !== null ? { linkJwt: signupBackup } : {}) },
+    const once = { walletCheck: false };
+    const sendLogin = async (noGoogleHere: boolean) => {
+      const prepStarted = ctx.perfNow();
+      const appKey = newAppKey();
+      const { pk1, pk2 } = appKey.publicKey.AppPublicKeyPV;
+      timings.chainPrep = ctx.perfNow() - prepStarted;
+      const pairing = this.checkAhead(path);
+      const chain = new LoginChain(ctx, () => this.check(), this.abortCtl.signal, timings, {
+        sessionKey,
+        path,
+        maxUses,
+        expiresAtMs,
+        tokenExpMs: who.expMs,
+        pk1,
+        pk2,
+        link: null,
+        once,
+        passkeyProof: signIn.proof,
+        ...(signupBackup !== null ? { passkeyLink: signupBackup } : {}),
+        body: {
+          jwt: signIn.proof,
+          sessionPublicKey: Array.from(sessionKey.publicKey),
+          expiresAtMs,
+          salt: Array.from(salt),
+          keyIndex: KEY_INDEX,
+          maxUses,
+          signature: [],
+          pk1,
+          pk2,
+          ...(signupBackup !== null ? { linkJwt: signupBackup } : {}),
+          ...(noGoogleHere ? { noGoogleHere: true as const } : {}),
+        },
+      });
+      pairing.start();
+      return { result: await chain.combined().finally(pairing.stop), appKey, chain, pairing };
+    };
+    const { result, appKey, chain, pairing } = await sendLogin(false).catch(async (e: unknown) => {
+      if (mayAsk) this.pendingTells(e);
+      if (!(e instanceof NewWalletRefused)) throw mayAsk && e instanceof VaultError && isTaken(e) ? this.stopWith(takenStop(EMAIL_PROVIDER), e) : e;
+      this.checked = true;
+      this.told = true;
+      const refused = (r: Refusal = e.refusal): VaultError =>
+        // Asked about Google and answered, a question asked again is no answer about a wallet.
+        this.stopWith(r.code === 'other_sign_in_in_use' ? LINK_LATER : r !== e.refusal && r.code !== 'other_sign_in_has_wallet' ? 'link_try_again' : takenStop(EMAIL_PROVIDER), fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(r.from));
+      // Only the backup's address can be refused here (nothing was sent to NEAR): never signed up without it.
+      if (e.refusal.code !== 'google_wallet_unknown' || signupBackup === null) throw signupBackup === null ? apiErrorToVault(e.refusal.from) : refused();
+      const { reply } = await this.askWindow({ t: 'google_before', backup: true });
+      if ('choice' in reply && reply.choice === 'no') {
+        return sendLogin(true).catch((again: unknown) => {
+          if (again instanceof NewWalletRefused) throw refused(again.refusal);
+          throw again instanceof VaultError && isTaken(again) ? this.stopWith(takenStop(EMAIL_PROVIDER), again) : again;
+        });
+      }
+      if ('choice' in reply && reply.choice === 'yes') throw refused();
+      if ('error' in reply) throw this.emailAnswerError(reply.error);
+      throw fail('token_invalid', 'The sign-in answer was refused');
     });
-    pairing.start();
-    const result = await chain.combined().finally(pairing.stop);
     this.check();
     x.mark('chain');
 
@@ -3553,38 +3957,37 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     commitment: { scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] },
     verify: TokenCheck,
     sessionNonceValue: string,
-    /** D979: slot 1's read, started beside the ID token's check (earlyAccessRead), or null. */
-    accessRead: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }> | null,
+    /** The first google-match, already sent (`askMatch`). */
+    ask: MatchAsk,
   ): Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }> {
-    const follow = this.follow as FollowChannel;
-    let accessToken: string | null = first.accessToken ?? null;
+    let accessToken: string | null = null;
+    // Slot 1 is the window's to write (its silent email request, under second_request and D1057's sign-in-first
+    // order, comes after the token): a wait only the window can end, so a closed window ends it (D347) instead of
+    // holding the sign-in until LOGIN_PENDING_MS.
+    await this.popupWait(() => ask.read);
+    const asked = await ask.answer;
+    this.check();
+    // No match for this app, but the address is with the issuer: the sign-in's own answer is all there is.
+    if (asked.recorded) return { who: google, link: null, sealedEmail: asked.recorded.sealedEmail };
     /** Slot 1's (or a consent answer's) Google error instead of an access token. */
-    let accessError: string | null = null;
-    if (!accessToken && first.access === 'follow') {
-      const readAt = this.ctx.perfNow();
-      // Slot 1 is the window's to write (its silent email request, under second_request and D1057's sign-in-first
-      // order, comes after the token): a wait only the window can end, so a closed window ends it (D347) instead of
-      // holding the sign-in until LOGIN_PENDING_MS.
-      const early = accessRead ? await this.popupWait(() => accessRead) : null;
-      if (early && !early.ok) throw early.error;
-      const a = early ? early.value : await this.popupWait(() => follow.answer(0, this.abortCtl.signal, () => this.abortError));
-      this.check();
-      this.matchDetail.accessRead = Math.max(0, this.ctx.perfNow() - readAt);
-      signinMark(SIGNIN_MARKS.accessRead);
-      if ('accessToken' in a && !('idToken' in a)) accessToken = a.accessToken;
-      else if ('error' in a) accessError = a.error;
-    }
+    let accessError = asked.accessError;
+    /** The access token the answer came for, where "Link and continue" sends it once more. */
+    let kept = asked.accessToken;
     let match: GoogleMatch | null = null;
     for (let round = 1; ; round++) {
       // The popup couldn't keep the login's keys for its next page (G-L2): it shows the error; the login ends.
       if (accessError === 'storage_unavailable') throw fail('storage_unavailable', 'This browser blocked the storage the sign-in needs');
       let problem: 'declined' | 'account_mismatch' | 'unavailable' = accessError === 'access_denied' ? 'declined' : 'unavailable';
+      let got = round === 1 ? asked.got : null;
       if (accessToken) {
-        const got = await this.googleMatch(google, accessToken, commitment, first.caseB?.linkTicket);
+        got = await this.googleMatch(google, accessToken, commitment, first.caseB?.linkTicket);
+        kept = this.emailOffered ? null : accessToken;
         accessToken = null;
-        if (got === 'account_mismatch') problem = 'account_mismatch';
-        else match = got;
       }
+      if (got === 'account_mismatch') problem = 'account_mismatch';
+      // The address wasn't shared after all (the box was unticked): the same screen as a "no" to Google's question.
+      else if (got?.address === 'not_shared') problem = 'declined';
+      else match = got;
       if (match) break;
       // No answer: only an identity that can't be case A logs in (it has a wallet, or is in an account), D255.
       const g = await this.identityOf(google.ref);
@@ -3595,9 +3998,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       // `round` screens shown so far: `round - 1`; this would be screen `round`.
       if (round > EMAIL_CONSENT_ROUNDS) throw fail('login_cancelled', 'Google’s email address is needed to open a new wallet with Google here', { reason });
       // D264: the popup explains why the address is needed and offers email instead, or Google's screen again.
-      const slot = await follow.notice({ t: 'email_consent', reason: problem, loginHint: google.ref.sub }, true);
-      const a = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
-      this.check();
+      const { reply: a } = await this.askWindow({ t: 'email_consent', reason: problem, loginHint: google.ref.sub });
       if ('accessToken' in a && !('idToken' in a)) {
         accessToken = a.accessToken;
         accessError = null;
@@ -3611,15 +4012,17 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
         const err = this.emailAnswerError(a.error);
         throw err.code === 'login_cancelled' ? fail('login_cancelled', 'The sign-in was cancelled', { reason }) : err;
       }
-      if (!isRelayToken(a) || a.as !== 'session' || !isJsonFormToken(a.idToken)) throw fail('token_invalid', 'The sign-in answer was refused');
+      if (!this.emailOffered || !isRelayToken(a) || a.as !== 'session' || !isJsonFormToken(a.idToken)) throw fail('token_invalid', 'The sign-in answer was refused');
       // "Sign in with email instead": an email login (Google's token is dropped unused), with its own sealed address.
       return { who: await verify.email(a.idToken, sessionNonceValue), link: null, sealedEmail: a.sealedEmail ?? null };
     }
     if (!match) throw fail('api_unavailable', 'Journear could not check this Google account against email sign-ins; try again', { reason: 'email_match_unavailable' });
     // D438: google-match's sealed address is the Google identity's: it goes with a session that identity opens.
     const sealed = match.sealedEmail;
-    this.matched = { decision: match.decision, googleHosted: match.googleHosted };
+    this.matched = { decision: match.decision, googleHosted: match.googleHosted, check: match.check, address: match.address };
 
+    // An app without email login can't sign in with the email: it asks before anything is linked, and never offers it.
+    if (match.decision === 'case_a' && !this.emailOffered) return { who: google, link: await this.linkAsk(google, match, kept, commitment), sealedEmail: sealed };
     if (match.decision === 'case_a') {
       if (match.emailToken) {
         // Only the Google-hosted silent rule mints at google-match (D119, D139); anything else is the issuer's error.
@@ -3628,9 +4031,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       }
       // Not hosted (a code first), or a case A that can't link: the popup's screen, then its answer.
       const notice: FollowNotice = match.challenge && match.linkable ? { t: 'link_code', ...match.challenge } : { t: 'use_email', reason: match.linkable ? 'unavailable' : 'provider_taken' };
-      const slot = await follow.notice(notice, true);
-      const answer = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
-      this.check();
+      const { reply: answer } = await this.askWindow(notice);
       if ('error' in answer) throw this.emailAnswerError(answer.error);
       if (!isRelayToken(answer) || !isJsonFormToken(answer.idToken)) throw fail('token_invalid', 'The sign-in answer was refused');
       if (answer.as === 'link' && notice.t === 'link_code') {
@@ -3666,9 +4067,12 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     accessToken: string,
     commitment: { scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] },
     linkTicket: string | undefined,
+    /** `signal`: its own end besides the sign-in's. `confirmed`: after "Link and continue" (an app without email). */
+    o: { signal?: AbortSignal; confirmed?: true; onNotEnabled?: () => void } = {},
   ): Promise<GoogleMatch | 'account_mismatch' | null> {
     const { ctx } = this;
     const issuer = ctx.issuer as IssuerApi;
+    const signal = o.signal ?? this.abortCtl.signal;
     let waited = 0;
     let backoff = MATCH_RETRY_FIRST_MS;
     for (;;) {
@@ -3682,7 +4086,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       try {
         let m: GoogleMatch;
         try {
-          m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}) }, this.abortCtl.signal);
+          m = await issuer.googleMatch({ pk: ctx.config.publishableKey, accessToken, googleIdToken: google.token, commitment, link: true, ...(linkTicket ? { linkTicket } : {}), ...(o.confirmed ? { confirmed: true as const } : {}) }, signal);
         } finally {
           answered();
         }
@@ -3691,16 +4095,278 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
       } catch (e) {
         this.check();
         if (e instanceof ApiError && e.code === 'google_account_mismatch') return 'account_mismatch';
+        if (e instanceof ApiError && e.code === 'email_not_enabled') o.onNotEnabled?.();
         if (!(e instanceof MatchBusy)) return null;
         if (e.retryAfterMs !== null && e.retryAfterMs > MATCH_RETRY_MAX_WAIT_MS) return null;
         const wait = Math.min(e.retryAfterMs ?? backoff, MATCH_RETRY_MAX_WAIT_MS);
         backoff = Math.min(backoff * 2, MATCH_RETRY_MAX_WAIT_MS);
         if (waited + wait > MATCH_RETRY_BUDGET_MS || ctx.perfNow() + wait > this.startedAt + LOGIN_PENDING_MS - MATCH_DEADLINE_MARGIN_MS) return null;
         waited += wait;
-        await sleep(ctx.timers, wait, this.abortCtl.signal);
+        await sleep(ctx.timers, wait, signal);
         this.check();
+        if (signal.aborted) return null;
       }
     }
+  }
+
+  /**
+   * The first google-match of a sign-in, sent as soon as slot 1's access token is here; `matchGoogle` waits for it, or
+   * the sign-in goes on beside it (a new wallet, while the check before one is on). Its answer decides nothing by
+   * itself. An app the issuer has no match for (`email_not_enabled`) sends the address to google-record instead, with
+   * the same token, so a new wallet's check can still find it.
+   */
+  private askMatch(
+    google: Who,
+    first: RelayTokenPayload,
+    commitment: MatchRequest['commitment'],
+    /** D979: slot 1's read, started beside the ID token's check (earlyAccessRead), or null. */
+    accessRead: { read: Promise<{ ok: true; value: RelayPayload } | { ok: false; error: unknown }>; stop: () => void } | null,
+  ): MatchAsk {
+    const { ctx } = this;
+    const follow = this.follow as FollowChannel;
+    const issuer = ctx.issuer as IssuerApi;
+    const ctl = new AbortController();
+    const stop = () => {
+      ctl.abort();
+      accessRead?.stop();
+    };
+    this.abortCtl.signal.addEventListener('abort', stop, { once: true });
+    this.matchStop = stop;
+    const access = (async (): Promise<{ token: string | null; error: string | null }> => {
+      if (first.accessToken) return { token: first.accessToken, error: null };
+      if (first.access !== 'follow') return { token: null, error: null };
+      const readAt = ctx.perfNow();
+      const early = accessRead ? await accessRead.read : null;
+      if (early && !early.ok) throw early.error;
+      const a = early ? early.value : await follow.answer(0, this.abortCtl.signal, () => this.abortError);
+      this.check();
+      this.matchDetail.accessRead = Math.max(0, ctx.perfNow() - readAt);
+      signinMark(SIGNIN_MARKS.accessRead);
+      if ('accessToken' in a && !('idToken' in a)) return { token: a.accessToken, error: null };
+      return { token: null, error: 'error' in a ? a.error : null };
+    })();
+    const answer = access.then(async ({ token, error }): Promise<MatchAnswer> => {
+      const none: MatchAnswer = { got: null, accessToken: null, accessError: error, recorded: null };
+      if (!token) return none;
+      let refused = false;
+      const got = await this.googleMatch(google, token, commitment, first.caseB?.linkTicket, { signal: ctl.signal, onNotEnabled: () => (refused = true) });
+      // Stopped meanwhile (the sign-in failed, or goes on with another method): nothing more is sent for it.
+      if (refused && !this.emailOffered && !ctl.signal.aborted) {
+        const r = await issuer.googleRecord({ pk: ctx.config.publishableKey, accessToken: token, googleIdToken: google.token, commitment }, ctl.signal).catch(() => null);
+        this.check();
+        return { ...none, recorded: { sealedEmail: r?.sealedEmail ?? null } };
+      }
+      return { ...none, got, accessToken: this.emailOffered ? null : token };
+    });
+    const ask: MatchAsk = {
+      read: access.then(
+        () => undefined,
+        () => undefined,
+      ),
+      answer,
+      settled: null,
+      // Settled the moment it is stopped, whatever its request does with the abort.
+      sealed: Promise.race([
+        answer.then(
+          (a) => {
+            ask.settled = a;
+            return sealedOf(a);
+          },
+          () => null,
+        ),
+        new Promise<null>((resolve) => ctl.signal.addEventListener('abort', () => resolve(null), { once: true })),
+      ]),
+      stop,
+    };
+    void ask.sealed.then(() => this.abortCtl.signal.removeEventListener('abort', stop));
+    return ask;
+  }
+
+  /**
+   * The wallet is open and its match still runs beside it: from here it brings only the sealed address, as a background
+   * match does (`matchLater`), and ends RECORD_TIMEOUT_MS from now.
+   */
+  private askBeside(ask: MatchAsk): LateMatch {
+    const { ctx } = this;
+    const late: LateMatch = { later: Promise.resolve(null), answer: null };
+    if (ask.settled) {
+      late.answer = { sealedEmail: sealedOf(ask.settled) };
+      late.later = Promise.resolve(late.answer.sealedEmail);
+      return late;
+    }
+    this.lateStop = ask.stop;
+    const timer = ctx.timers.setTimeout(ask.stop, RECORD_TIMEOUT_MS);
+    late.later = ask.sealed.then((sealed) => {
+      ctx.timers.clearTimeout(timer);
+      if (this.lateStop === ask.stop) this.lateStop = null;
+      if (ask.settled) late.answer = { sealedEmail: sealed };
+      return sealed;
+    });
+    this.lateMatched = late.later.then(() => undefined);
+    return late;
+  }
+
+  /**
+   * One screen in the window and its answer, for a sign-in that can't go on without the person. A window that was let
+   * go (or a sign-in with no channel) shows nothing any more: the sign-in ends as "try again", never without the screen.
+   */
+  private async askWindow(n: FollowNotice): Promise<{ slot: number; reply: RelayPayload }> {
+    // The `leave` slot still waiting for its banners is given up: the window stays for this screen.
+    this.settleLeave(null);
+    const follow = this.follow;
+    if (!follow || this.windowReleased || !follow.hasRoom(2)) throw fail('api_unavailable', 'The sign-in could not finish; try again');
+    const slot = await follow.notice(n, true);
+    const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+    this.check();
+    return { slot, reply };
+  }
+
+  /**
+   * "This email already has a wallet", in an app without email login: "Link and continue" asks google-match again with
+   * the person's yes, which gives the link (a Google-hosted address) or a code to type in the window. "No" goes back to
+   * the sign-in choices, with nothing linked. Null: the match has nothing to link any more (the sign-in's own answer
+   * decides). Where linking can't be done the window points to the person's own wallet page, and the sign-in ends there.
+   */
+  private async linkAsk(google: Who, match: GoogleMatch, accessToken: string | null, commitment: MatchRequest['commitment']): Promise<LinkPlan | null> {
+    this.checked = true;
+    this.told = true;
+    if (!match.linkable || !accessToken) return this.cantLink();
+    const asked = await this.askWindow({ t: 'link_ask', canLink: true });
+    this.linkAnswer(asked);
+    const got = await this.googleMatch(google, accessToken, commitment, undefined, { confirmed: true });
+    if (!got || got === 'account_mismatch') throw fail('api_unavailable', 'Journear could not check this Google account against email sign-ins; try again', { reason: 'email_match_unavailable' });
+    if (got.decision !== 'case_a') return null;
+    if (got.emailToken) {
+      if (!got.googleHosted || got.linkImmediate !== true) throw fail('token_invalid', 'The email issuer’s link token was refused', { reason: 'link_mismatch' });
+      return { token: got.emailToken, immediate: true, join: 1 };
+    }
+    if (!got.linkable || !got.challenge) return this.cantLink();
+    const { reply, slot } = await this.askWindow({ t: 'link_ask', canLink: true, challenge: got.challenge });
+    if ('choice' in reply && reply.choice === 'no') throw new OtherSignIn(slot);
+    if ('error' in reply) throw this.emailAnswerError(reply.error);
+    if (!isRelayToken(reply) || reply.as !== 'link' || !isJsonFormToken(reply.idToken)) throw fail('token_invalid', 'The sign-in answer was refused');
+    return { token: reply.idToken, immediate: true, join: 1 };
+  }
+
+  private linkAnswer({ slot, reply }: { slot: number; reply: RelayPayload }): void {
+    if ('choice' in reply && reply.choice === 'link') return;
+    if ('choice' in reply && reply.choice === 'no') throw new OtherSignIn(slot);
+    if ('error' in reply) throw this.emailAnswerError(reply.error);
+    throw fail('token_invalid', 'The sign-in answer was refused');
+  }
+
+  /** The wallet opens in the person's own wallet page only: the window says so, and the sign-in ends when it closes. */
+  private async cantLink(): Promise<never> {
+    const { reply } = await this.askWindow({ t: 'link_ask', canLink: false });
+    if ('error' in reply) throw this.emailAnswerError(reply.error);
+    throw fail('login_cancelled', 'The sign-in was cancelled');
+  }
+
+  /** `link_pending` from POST /v1/login while the check is on: it may be the other sign-in with this address that waits. */
+  private pendingTells(e: unknown): void {
+    if (!(e instanceof VaultError) || e.code !== 'link_pending') return;
+    this.checked = true;
+    this.told = true;
+  }
+
+  /** The other sign-in opens this person's wallet, but the app doesn't offer it. */
+  private notOfferedHere(r: Refusal): VaultError {
+    return this.stopWith('sign_in_not_offered', fail('login_method_unavailable', 'This app can’t open this wallet').fromRequest(r.from));
+  }
+
+  /**
+   * POST /v1/login refused a new wallet (nothing was sent to NEAR): what the sign-in does next, changed in `st` for the
+   * same login sent again, or an error that ends it (OtherSignIn: the person goes on with the other sign-in). Only an
+   * answer of the login itself ever lets a new wallet open; google-match's answer brings a link or a screen, no more.
+   */
+  private async refused(r: Refusal, st: TokenRound, askNow: () => MatchAsk | null, match: (ask: MatchAsk) => Promise<{ who: Who; link: LinkPlan | null; sealedEmail: string | null }>, emailAgain: (token: string) => Promise<Who>): Promise<void> {
+    const tryAgain = () => fail('api_unavailable', 'The sign-in could not finish; try again').fromRequest(r.from);
+    this.checked = true;
+    // Those two say nothing about another sign-in: only that Google's address, or google-match, was still missing.
+    if (r.code !== 'google_address_needed' && r.code !== 'match_first') this.told = true;
+    const wasAhead = st.ahead;
+    st.ahead = false;
+    st.refusals += 1;
+    if (st.refusals > REFUSED_ROUNDS_MAX) throw tryAgain();
+    const google = st.who.ref.provider === 'google';
+    // What google-match says is needed now: a link to carry, a screen, or the address stored by the time it answered.
+    if (google && !st.link && !st.asked && r.code !== 'other_sign_in_in_use') {
+      const ask = st.ask ?? askNow();
+      if (!ask) throw tryAgain();
+      st.ask = ask;
+      st.asked = true;
+      const decided = await match(ask);
+      const changed = decided.who !== st.who || decided.link !== null;
+      st.who = decided.who;
+      st.link = decided.link;
+      st.sealedEmail = decided.sealedEmail;
+      if (changed) return;
+    }
+    switch (r.code) {
+      case 'google_address_needed':
+        if (this.matched?.address === 'not_verified') throw this.stopWith('google_email_unverified', fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(r.from));
+        if (!google || st.addressAgain) throw tryAgain();
+        st.addressAgain = true;
+        return;
+      case 'match_first':
+        // Its only meaning is "you were ahead": a login that wasn't has nothing more to wait for.
+        if (!wasAhead) throw tryAgain();
+        return;
+      case 'google_wallet_unknown': {
+        const hasEmail = isJsonFormToken(st.who.token) || st.link !== null;
+        if (!hasEmail || st.noGoogleHere) throw tryAgain();
+        await this.googleBefore();
+        st.noGoogleHere = true;
+        return;
+      }
+      case 'other_sign_in_in_use':
+      case 'other_sign_in_has_wallet': {
+        const has = r.code === 'other_sign_in_has_wallet';
+        if (has && st.link) throw fail('link_refused', 'The sign-in methods can’t be linked', { reason: 'has_wallet' }).fromRequest(r.from);
+        // The other sign-in is never this one: an answer that says so has nothing to show.
+        if (r.method === null || (r.method === 'google') === google) throw tryAgain();
+        if (r.method === 'email' && has) {
+          if (!this.emailOffered) await this.cantLink();
+          const { reply } = await this.askWindow({ t: 'use_email', reason: 'unavailable' });
+          if ('error' in reply) throw this.emailAnswerError(reply.error);
+          if (!isRelayToken(reply) || reply.as !== 'session' || !isJsonFormToken(reply.idToken)) throw fail('token_invalid', 'The sign-in answer was refused');
+          st.who = await emailAgain(reply.idToken);
+          st.sealedEmail = reply.sealedEmail ?? null;
+          return;
+        }
+        if (r.method === 'google' ? !this.googleOffered : !this.emailOffered) throw this.notOfferedHere(r);
+        const { slot, reply } = await this.askWindow(
+          has ? { t: 'use_other', method: 'google', why: 'has_wallet', ...(r.root ? { root: r.root } : {}) } : { t: 'use_other', method: r.method, why: 'in_use' },
+        );
+        if ('choice' in reply && reply.choice === 'other') throw new OtherSignIn(slot);
+        if ('error' in reply) throw this.emailAnswerError(reply.error);
+        throw fail('token_invalid', 'The sign-in answer was refused');
+      }
+    }
+  }
+
+  /**
+   * "Used Google here before?" Returns after a "No" (the sign-in goes on, saying so). A "Yes" goes on with Google where
+   * the app has it, else the window points to the person's own wallet page.
+   */
+  private async googleBefore(): Promise<void> {
+    const { slot, reply } = await this.askWindow({ t: 'google_before' });
+    if ('choice' in reply && reply.choice === 'no') return;
+    if ('choice' in reply && reply.choice === 'yes') {
+      if (this.googleOffered) throw new OtherSignIn(slot);
+      return this.cantLink();
+    }
+    if ('error' in reply) throw this.emailAnswerError(reply.error);
+    throw fail('token_invalid', 'The sign-in answer was refused');
+  }
+
+  /** Whether `identity` answers, before google-match does, that this Google account has no wallet and is in none. */
+  private async newBefore(early: EarlyPath, ask: MatchAsk): Promise<boolean> {
+    const got = await Promise.race([early.identity, ask.sealed.then(() => null)]);
+    this.check();
+    if (!got?.ok) return false;
+    const v = got.value;
+    return v.status === 'own' && !v.opened && v.key === identityKeyHex(this.ctx.config.scopeId, early.self.provider, early.self.sub);
   }
 
   /**
@@ -4074,7 +4740,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const ctx = this.ctx;
     const emailOn = this.emailOffered;
     const last = backup
-      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn).run() : new Afterword(ctx, follow, who, path, linked, passkey).run()))
+      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn, backup.oneWallet).run() : new Afterword(ctx, follow, who, path, linked, passkey).run()))
       : new Afterword(ctx, follow, who, path, linked, passkey).run();
     void Promise.allSettled([last, this.windowSlotsFilled()]).finally(() => follow.close());
   }
@@ -4529,7 +5195,7 @@ export class PendingLink extends PopupTask<MadeLink> {
   private backupWindow = false;
   /** The window's code for the stop that follows the error about to be thrown, when it differs from the error's. */
   private windowCode: string | null = null;
-  /** The backup window was given its last word (a `stop` it shows until the person closes it). */
+  /** The window was given its last word (a `stop` it shows until the person closes it). */
   private windowShows = false;
   /** Ends `windowLeft`'s wait early (an abort after the failure: a sign-out, a replacing sign-in). */
   private wakeWait: (() => void) | null = null;
@@ -4550,10 +5216,16 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   protected run(): Promise<MadeLink> {
-    return this.withStop(() => this.runLink()).catch(async (e: unknown) => {
-      // The page closes the window when the call rejects (the SDK's rule for every refusal): a backup window showing
-      // why it stopped is answered once it has gone, so the person reads it first. Not after an abort (a sign-out, a
-      // replacing sign-in, the time limit): the page is answered at once.
+    return this.withStop(() =>
+      this.runLink().catch((e: unknown) => {
+        // What the check said about the person's other sign-in is the window's to tell, never the partner's page's.
+        throw this.forPage(e);
+      }),
+    ).catch(async (e: unknown) => {
+      // The page closes the window when the call rejects (the SDK's rule for every refusal): a window showing why it
+      // stopped (a passkey wallet's backup, or any window the check before an added sign-in stopped) is answered once it
+      // has gone, so the person reads it first. Not after an abort (a sign-out, a replacing sign-in, the time limit):
+      // the page is answered at once.
       if (this.windowShows && !this.aborted) {
         this.onWindowShows?.();
         await this.windowLeft();
@@ -4571,8 +5243,10 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   protected override stopFor(err: VaultError | null): FollowNotice {
-    if (!this.backupWindow) return stopNotice(err);
+    const given = err && this.windowStop?.err === err ? this.windowStop.notice : null;
+    if (!this.backupWindow && !given) return stopNotice(err);
     this.windowShows = true;
+    if (given) return given;
     const code = this.windowCode ?? backupStopCode(err);
     return { t: 'stop', code };
   }
@@ -4607,36 +5281,70 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   /** `err`, the window to be told `code` (one of the 6-4 backup screens' codes) when it is thrown. */
-  private told(code: string, err: VaultError): VaultError {
+  private saying(code: string, err: VaultError): VaultError {
     this.windowCode = code;
     return err;
   }
 
   /** The partner's rejection for a passkey step that added nothing (every code an existing one), the window's code with it. */
   private refusal(end: Exclude<PasskeyLinkEnd, { kind: 'added' }>): VaultError {
+    if (end.kind === 'stopped') return this.checkStop(end.stop, end.from);
+    if (end.kind === 'declined') return cancelled();
     const unsupported = () => fail('link_refused', 'This wallet can’t take another sign-in method now', { reason: 'unsupported' });
     if (end.kind === 'no_answer' || end.kind === 'aborted') return fail('login_cancelled', 'The sign-in was cancelled');
     if (end.kind === 'not_passkey') {
       const r = end.reply;
       // The window's browser can't make a passkey's proof (no WebAuthn, a set-up fault): it says so.
-      if ('error' in r && r.error === 'passkey_unavailable') return this.told('passkey_unavailable', unsupported());
+      if ('error' in r && r.error === 'passkey_unavailable') return this.saying('passkey_unavailable', unsupported());
       if ('error' in r) return fail('login_cancelled', 'The sign-in was cancelled');
-      return this.told('token_invalid', fail('token_invalid', 'The sign-in answer was refused'));
+      return this.saying('token_invalid', fail('token_invalid', 'The sign-in answer was refused'));
     }
     if (end.kind === 'refused') {
-      if (end.why === 'unchecked') return this.told(end.code, fail('api_unavailable', 'Journear Passport couldn’t check this passkey; try again', { reason: 'passkey_unchecked' }));
-      if (end.why === 'removed' || end.why === 'removal_waiting') return this.told(end.code, unsupported());
+      if (end.why === 'unchecked') return this.saying(end.code, fail('api_unavailable', 'Journear Passport couldn’t check this passkey; try again', { reason: 'passkey_unchecked' }));
+      if (end.why === 'removed' || end.why === 'removal_waiting') return this.saying(end.code, unsupported());
       // Another passkey than this wallet's: "Wrong passkey." (D1041's line).
-      if (end.why === 'wrong_passkey') return this.told('passkey_mismatch', fail('link_refused', 'Confirm with this wallet’s own passkey', { reason: 'wrong_account' }));
-      if (end.why === 'signing') return this.told(end.code, fail('busy', 'A signing request is waiting; try again after it'));
-      return this.told(end.code, fail('token_invalid', 'The sign-in answer was refused'));
+      if (end.why === 'wrong_passkey') return this.saying('passkey_mismatch', fail('link_refused', 'Confirm with this wallet’s own passkey', { reason: 'wrong_account' }));
+      if (end.why === 'signing') return this.saying(end.code, fail('busy', 'A signing request is waiting; try again after it'));
+      return this.saying(end.code, fail('token_invalid', 'The sign-in answer was refused'));
     }
     if (end.kind === 'api_refused') {
       const e = end.error;
-      if (e.code === 'removal_waiting' || e.code === 'sign_in_removed') return this.told(end.code, unsupported().fromRequest(e));
-      return this.told(end.code, linkedApiError(e));
+      if (e.code === 'removal_waiting' || e.code === 'sign_in_removed') return this.saying(end.code, unsupported().fromRequest(e));
+      return this.saying(end.code, linkedApiError(e));
     }
-    return this.told(end.code, fail('api_unavailable', 'Journear Passport couldn’t tell whether the backup was added; read the wallet’s sign-in methods', { reason: 'link_unknown' }));
+    return this.saying(end.code, fail('api_unavailable', 'Journear Passport couldn’t tell whether the backup was added; read the wallet’s sign-in methods', { reason: 'link_unknown' }));
+  }
+
+  /**
+   * The check stopped this added sign-in: the window says why. The partner's page hears of the added sign-in's own
+   * refusal as before (`link_refused`), of an uncertain answer and of an address Google hasn't confirmed as "try again"; what the check said about the person's
+   * other sign-in it hears as a plain cancel.
+   */
+  private checkStop(stop: LinkStop, from: ApiError): VaultError {
+    const code = linkStopCode(stop, from, this.task.method, this.backupWindow);
+    if (stop === 'try_again' || stop === 'unverified') return this.stopWith(code, fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(from));
+    return this.stopWith(code, !this.told && from.code === 'link_refused' ? linkedApiError(from) : cancelled());
+  }
+
+  /** What every POST /v1/link of this task asks the window (`sendLink`). */
+  private linkAsks(app: AppConfig, follow: FollowChannel): Pick<LinkSend, 'on' | 'wait' | 'ask' | 'heard'> {
+    return {
+      on: () => this.oneWalletAt(app),
+      wait: (ms) => this.pauseWithWindow(ms),
+      ask: async (n) => {
+        if (!follow.hasQuestionRoom()) return null;
+        const slot = await follow.notice(n, true).catch(() => null);
+        this.check();
+        if (slot === null) return null;
+        const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+        this.check();
+        return reply;
+      },
+      heard: (tells) => {
+        this.checked = true;
+        this.told ||= tells;
+      },
+    };
   }
 
   private async runLink(): Promise<MadeLink> {
@@ -4713,7 +5421,7 @@ export class PendingLink extends PopupTask<MadeLink> {
       const newNonce = linkNewNonce(env.signer, scopeId, rootIk, task.method, epoch, salt);
       const prove: FollowProve =
         task.method === 'google'
-          ? { method: 'google', nonce: newNonce, loginHint: null }
+          ? { method: 'google', nonce: newNonce, loginHint: null, ...(this.oneWalletAt(app) ? { address: true as const } : {}) }
           : { method: 'email', purpose: 'link_new', commitment: { scopeId, rootIk: identityKeyHex(scopeId, root.provider, root.sub), epoch, salt: Array.from(salt) } };
       // The session fields are unused by a link task, but well formed (the popup checks the nonce over them).
       const expiresAtMs = Math.floor(ctx.clock.now()) + LOGIN_PENDING_MS;
@@ -4774,11 +5482,14 @@ export class PendingLink extends PopupTask<MadeLink> {
       this.check();
       const newIkHex = identityKeyHex(scopeId, newRef.provider, newRef.sub);
       if (nView.key !== newIkHex) throw fail('api_unavailable', 'The NEAR RPC answered another identity', { reason: 'identity_unchecked' });
-      if (nView.status !== 'own' || (nAccount !== null && nAccount.members.length > 0)) throw fail('link_refused', 'This sign-in method is already linked to a wallet', { reason: 'already_linked' });
-      if (nView.opened) throw fail('link_refused', 'This sign-in method already has a wallet of its own', { reason: 'has_wallet' });
+      // While each address may have one wallet only, a window that isn't a passkey wallet's backup says so too.
+      const taken = (err: VaultError): VaultError => (!passkeyRoot && this.oneWalletAt(app) ? this.stopWith(takenStop(task.method), err) : err);
+      if (nView.status !== 'own' || (nAccount !== null && nAccount.members.length > 0)) throw taken(fail('link_refused', 'This sign-in method is already linked to a wallet', { reason: 'already_linked' }));
+      if (nView.opened) throw taken(fail('link_refused', 'This sign-in method already has a wallet of its own', { reason: 'has_wallet' }));
 
       const follow = this.follow as FollowChannel;
-      if (passkeyRoot) return await this.passkeyProves(follow, root.sub, newIkHex, first.idToken, epoch, salt);
+      const hasGoogle = root.provider === 'google' || members.some((m) => m.provider === 'google');
+      if (passkeyRoot) return await this.passkeyProves(app, follow, hasGoogle, root.sub, newRef.sub, newIkHex, first.idToken, epoch, salt);
 
       // The account's proof: a fresh sign-in of the root over `link_account`.
       const accountNonce = linkAccountNonce(env.signer, scopeId, rootIk, fromHex(newIkHex), epoch, salt);
@@ -4798,14 +5509,23 @@ export class PendingLink extends PopupTask<MadeLink> {
       const acct = root.provider === 'google' ? await verify.google(answer.idToken, accountNonce) : await verify.email(answer.idToken, accountNonce);
       if (acct.ref.provider !== root.provider || acct.ref.sub !== root.sub) throw fail('link_refused', 'Sign in with the method that opened this wallet', { reason: 'wrong_account' });
 
-      let effectiveAtMs: number;
-      try {
-        effectiveAtMs = (await ctx.api.link({ accountJwt: answer.idToken, newJwt: first.idToken, epoch, salt: Array.from(salt) })).result.effectiveAtMs;
-      } catch (e) {
+      const sent = await sendLink({
+        body: { accountJwt: answer.idToken, newJwt: first.idToken, epoch, salt: Array.from(salt) },
+        added: task.method,
+        sub: newRef.sub,
+        hasGoogle,
+        send: async (body) => (await ctx.api.link(body)).result,
+        mayGoOn: () => !this.aborted,
+        ...this.linkAsks(app, follow),
+      });
+      if (sent.kind !== 'added') {
         this.check();
-        if (e instanceof ApiError) throw linkedApiError(e);
+        if (sent.kind === 'stopped') throw this.checkStop(sent.stop, sent.from);
+        if (sent.kind !== 'failed') throw cancelled();
+        if (sent.error instanceof ApiError) throw linkedApiError(sent.error);
         throw fail('api_unavailable', 'The link could not be sent');
       }
+      const { effectiveAtMs } = sent;
       const made: MadeLink = { provider: task.method, status: 'pending', effectiveAtMs };
       this.follow = null;
       void follow.notice({ t: 'done', banners: [{ provider: task.method, status: 'pending', effectiveAtMs, fresh: true }] }).finally(() => follow.close());
@@ -4822,12 +5542,16 @@ export class PendingLink extends PopupTask<MadeLink> {
    * signing call waits; a lost answer judged from the chain both ways. Every refusal is the partner's rejection with an
    * existing code, and the window's `stop` with the 6-4 screens' code.
    */
-  private async passkeyProves(follow: FollowChannel, rootSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
+  private async passkeyProves(app: AppConfig, follow: FollowChannel, hasGoogle: boolean, rootSub: string, newSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
     const { ctx, task } = this;
     const end = await passkeyLinkStep(ctx, follow, {
       rootSub,
+      added: task.method,
+      newSub,
+      hasGoogle,
       newIkHex,
       newJwt,
+      ...this.linkAsks(app, follow),
       epoch,
       salt,
       credentialId: task.credentialId ?? null,
@@ -5160,6 +5884,7 @@ class BackupAfterword {
     private readonly offer: BackupOffer,
     private readonly credentialId: string,
     private readonly emailOn: boolean,
+    private readonly oneWallet: boolean,
   ) {}
 
   async run(): Promise<void> {
@@ -5196,11 +5921,13 @@ class BackupAfterword {
       }
       const rootIk = identityKey(scopeId, PASSKEY_PROVIDER, who.ref.sub);
       const rootIkHex = toHex(rootIk);
+      /** Whether each address may have one wallet only, as the vault's newest GET /v1/app answer says it. */
+      const on = (): boolean => ctx.oneWalletNow?.() ?? this.oneWallet;
       const googleNonce = linkNewNonce(signer, scopeId, rootIk, 'google', epoch, salt);
       const emailNonce = this.emailOn ? linkNewNonce(signer, scopeId, rootIk, EMAIL_PROVIDER, epoch, salt) : null;
       const backup: BackupProves = {
         deviceBound: this.offer.deviceBound,
-        google: { method: 'google', nonce: googleNonce, loginHint: null },
+        google: { method: 'google', nonce: googleNonce, loginHint: null, ...(on() ? { address: true as const } : {}) },
         ...(emailNonce ? { email: { method: 'email' as const, purpose: 'link_new' as const, commitment: { scopeId, rootIk: rootIkHex, epoch, salt: Array.from(salt) } } } : {}),
       };
       const slot = await follow.notice({ t: 'done', banners: [], backup });
@@ -5251,8 +5978,20 @@ class BackupAfterword {
       // The account's side: this wallet's passkey over `link_account` (the step `hana.linkAccount()` shares).
       const end = await passkeyLinkStep(ctx, follow, {
         rootSub: who.ref.sub,
+        added: newRef.provider === 'google' ? 'google' : 'email',
+        newSub: newRef.sub,
+        // Offered only to a wallet without another sign-in.
+        hasGoogle: false,
         newIkHex,
         newJwt: answer.idToken,
+        on,
+        wait: (ms) => sleep(ctx.timers, ms, this.signal.signal),
+        ask: async (n) => {
+          if (!follow.hasQuestionRoom()) return null;
+          const at = await follow.notice(n, true).catch(() => null);
+          if (at === null) return null;
+          return follow.answer(at, this.signal.signal).catch(() => ({ error: 'login_cancelled' }));
+        },
         epoch,
         salt,
         credentialId: this.credentialId,
@@ -5260,8 +5999,17 @@ class BackupAfterword {
         answer: (slot) => follow.answer(slot, this.signal.signal).catch(() => null),
         removalWaiting: 'allow',
       });
-      if (end.kind === 'no_answer' || end.kind === 'aborted') return timedOut();
+      if (end.kind === 'no_answer' || end.kind === 'aborted' || (end.kind === 'declined' && this.signal.signal.aborted)) return timedOut();
+      if (end.kind === 'declined') {
+        // A window that closed on the question reads no more; one back from Google does.
+        await follow.notice({ t: 'stop', code: 'login_cancelled' });
+        return;
+      }
       if (end.kind === 'not_passkey') return;
+      if (end.kind === 'stopped') {
+        await follow.notice({ t: 'stop', code: linkStopCode(end.stop, end.from, newRef.provider === 'google' ? 'google' : 'email', true) });
+        return;
+      }
       if (end.kind !== 'added') {
         await follow.notice({ t: 'stop', code: end.code });
         return;
@@ -5281,7 +6029,10 @@ class BackupAfterword {
 interface PasskeyLinkInput {
   /** The wallet's own passkey identity (the account's root). */
   rootSub: string;
-  /** The new sign-in, already checked: its identity key, and its token over `link_new`. */
+  /** The new sign-in, already checked: its kind, `sub` and identity key, and its token over `link_new`. */
+  added: TokenLoginMethod;
+  newSub: string;
+  hasGoogle: LinkSend['hasGoogle'];
   newIkHex: string;
   newJwt: string;
   /** The account's epoch and the link's salt, as the new sign-in's nonce committed to them. */
@@ -5297,6 +6048,11 @@ interface PasskeyLinkInput {
    * nothing then, so only a removal asked meanwhile meets this) or `refuse` (`hana.linkAccount()`: nothing is sent).
    */
   removalWaiting: 'allow' | 'refuse';
+  /** `sendLink`'s: whether the check of the added address is on, its questions, and its answers as they come. */
+  on: LinkSend['on'];
+  wait: LinkSend['wait'];
+  ask: LinkSend['ask'];
+  heard?: LinkSend['heard'];
 }
 
 /**
@@ -5321,6 +6077,9 @@ type PasskeyLinkEnd =
   | { kind: 'not_passkey'; reply: RelayPayload }
   | { kind: 'refused'; why: 'unchecked' | 'removed' | 'removal_waiting' | 'not_ordinary' | 'wrong_passkey' | 'signing'; code: string }
   | { kind: 'api_refused'; error: ApiError; code: string }
+  /** The check of the added address stopped it, or the person did at one of its questions: nothing was added. */
+  | { kind: 'stopped'; stop: LinkStop; from: ApiError }
+  | { kind: 'declined' }
   | { kind: 'unknown'; code: 'link_unknown' };
 
 /**
@@ -5374,9 +6133,23 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
   // A signing call of the page that began to wait meanwhile: nothing is sent (6.3 E).
   if (ctx.signingWaits?.()) return { kind: 'refused', why: 'signing', code: 'rate_limited' };
   if (i.signal.aborted) return { kind: 'aborted' };
-  try {
-    return { kind: 'added', effectiveAtMs: (await ctx.api.link({ accountJwt: signIn.proof, newJwt: i.newJwt, epoch: i.epoch, salt: Array.from(i.salt) })).result.effectiveAtMs };
-  } catch (e) {
+  const sent = await sendLink({
+    body: { accountJwt: signIn.proof, newJwt: i.newJwt, epoch: i.epoch, salt: Array.from(i.salt) },
+    added: i.added,
+    sub: i.newSub,
+    hasGoogle: i.hasGoogle,
+    on: i.on,
+    send: async (body) => (await ctx.api.link(body)).result,
+    ask: i.ask,
+    wait: i.wait,
+    // A signing call that began to wait meanwhile, or the task's end: nothing more is sent.
+    mayGoOn: () => !i.signal.aborted && !ctx.signingWaits?.(),
+    ...(i.heard ? { heard: i.heard } : {}),
+  });
+  if (sent.kind === 'held') return i.signal.aborted ? { kind: 'aborted' } : { kind: 'refused', why: 'signing', code: 'rate_limited' };
+  if (sent.kind !== 'failed') return sent;
+  {
+    const e = sent.error;
     ctx.linksChanged?.();
     // The API's refusal (a 4xx with its code): nothing was added. Not `link_in_flight`: another link of this
     // account is under way (perhaps this one), so the chain says.
@@ -5873,6 +6646,8 @@ interface ChainInput {
   /** Piece 6-4: the backup chosen at sign-up (an email token), sent as `linkJwt` and covered by the session key's signature. */
   passkeyLink?: string;
   body: LoginBody;
+  /** `wallet_check_unavailable` is asked again once a sign-in, however many times it sends its login. */
+  once?: { walletCheck: boolean };
 }
 
 /**
@@ -5885,6 +6660,7 @@ export class LoginChain {
   /** The Support ID of the API's successful session answer (/v1/login, or /v1/sessions in the split flow), if any. */
   supportId: string | null = null;
   private resent = false;
+  private readonly once = { walletCheck: false };
   /** The one retry of an `issuer_key_pending` answer is spent (separate from the not-executed resend). */
   private keyPendingRetried = false;
   /**
@@ -5986,6 +6762,16 @@ export class LoginChain {
       } catch (e) {
         this.check();
         this.noteAnswer(e);
+        // The check before a new wallet: nothing was relayed, so nothing below (a recovery, a revocation) is needed.
+        const refusal = refusalOf(e);
+        if (refusal) throw new NewWalletRefused(refusal);
+        if (walletCheckUnavailable(e)) {
+          const once = this.i.once ?? this.once;
+          if (once.walletCheck) throw apiErrorToVault(e as ApiError);
+          once.walletCheck = true;
+          await sleep(this.ctx.timers, WALLET_CHECK_WAIT_MS, this.signal);
+          continue;
+        }
         const outcome = this.i.link ? await this.onLinkedError(e) : await this.onRelayError(e, 'login');
         if (outcome === 'resend') continue;
         return outcome;
@@ -6249,7 +7035,7 @@ export class LoginChain {
         if ((e.code === 'timeout' || e.code === 'near_error' || e.code === 'relayer_unavailable') && e.nearTx) {
           const result = ckdResultOf((await this.poll(e.nearTx, TX_POLL_FOR_MS)) ?? { kind: 'pending' });
           if (result) return result;
-          throw fail('derive_failed', 'The key derivation did not complete');
+          throw fail('derive_failed', DERIVE_FAILED_MESSAGE);
         }
         if (e.code === 'ckd_failed') throw fail('ckd_failed', 'The key derivation failed; sign in again');
         if (NOT_EXECUTED.has(e.code)) throw fail('api_unavailable', 'The Journear relayer is unavailable');

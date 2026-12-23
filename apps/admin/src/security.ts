@@ -65,6 +65,8 @@ export const SECURITY_EVENT_PLAYBOOKS: Readonly<Record<string, string>> = Object
   passkey_removal_burst: 'passkey-removal-burst',
   // D1132: the per-app usage roll-up has had no good run for 6 hours (migration 0054).
   usage_rollup_stale: 'usage-rollup-stale',
+  // The check before a new wallet: a wallet it didn't know, no answers, no addresses, or switched off (migration 0062).
+  one_wallet: 'one-wallet-check',
 });
 
 export function withWords(e: SecurityEvent): SecurityEvent & { title: string; playbook: { id: string; title: string } | null } {

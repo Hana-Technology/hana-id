@@ -73,6 +73,10 @@ export interface ApiModules {
    * undefined without the env's keys.
    */
   sessionSupportId(env: ApiEnv, app: { id: string; scope_id: string; user_ids: string }, root: { provider: string; sub: string }): Promise<string | undefined>;
+  /** apps/api/src/one-wallet.ts: the check before a login that would open a wallet, and what a refused one is answered. */
+  NewWalletAttempt: new (env: ApiEnv, exec: ExecutionContextLike, at: { requestId: string; endpoint: string; appId: string; scopeId: string }, switchRead: Promise<{ ok: true; value: unknown }>, ask: Record<string, unknown>) => NewWalletAttempt;
+  newWalletRefusal(v: { open: false; reason: string }): { status: number; body: Record<string, unknown>; headers: Record<string, string> };
+  readSwitch(env: ApiEnv, scopeId: string): Promise<unknown>;
   /** apps/api/src/origins.ts: the hosts the origin rule treats as loopback (pk_test_ keys in dev envs only). */
   isLoopbackOrigin(origin: string): boolean;
   /** apps/api/src/vault/page.ts: GET {vaultOrigin}/vault?pk=… */
@@ -86,6 +90,13 @@ export interface ApiModules {
   forgetScope(scopeId: string): void;
   /** apps/api/src/mainnet-demo-prices.ts: forgets the isolate's live prices and its refresh gate (`keepCache`: not the cached entry). */
   clearMainnetDemoPrices(o?: { keepCache?: boolean }): Promise<void>;
+}
+
+/** The part of apps/api's NewWalletAttempt the mocked login uses. */
+export interface NewWalletAttempt {
+  readonly verdict: Promise<{ open: true } | { open: false; reason: string }>;
+  sent(relayed: Promise<{ ok: boolean; neverSent?: boolean }>, walletOpened: (r: { ok: boolean }) => boolean): void;
+  abandon(): void;
 }
 
 const API_SRC = new URL('../../../api/src/', import.meta.url);
@@ -105,6 +116,7 @@ export async function loadApiModules(): Promise<ApiModules> {
     load<Pick<ApiModules, 'disallowedClaim'>>('claims.ts'),
     load<Pick<ApiModules, 'sessionSupportId'>>('directory/store.ts'),
   ]);
+  const oneWallet = await load<Pick<ApiModules, 'NewWalletAttempt' | 'newWalletRefusal' | 'readSwitch'>>('one-wallet.ts');
   const settings = await load<Pick<ApiModules, 'clearInstantSigninCache'>>('fingerprints/settings.ts');
   const views = await load<Pick<ApiModules, 'forgetScope'>>('views.ts');
   const prices = await load<Pick<ApiModules, 'clearMainnetDemoPrices'>>('mainnet-demo-prices.ts');
@@ -123,6 +135,9 @@ export async function loadApiModules(): Promise<ApiModules> {
     handleVaultHost: host.handleVaultHost,
     handleAuthHost: host.handleAuthHost,
     clearInstantSigninCache: settings.clearInstantSigninCache,
+    NewWalletAttempt: oneWallet.NewWalletAttempt,
+    newWalletRefusal: oneWallet.newWalletRefusal,
+    readSwitch: oneWallet.readSwitch,
     forgetScope: views.forgetScope,
     clearMainnetDemoPrices: prices.clearMainnetDemoPrices,
   };

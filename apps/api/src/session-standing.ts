@@ -5,6 +5,7 @@
 // accepted the pre-v3 wallets, no identity is a member (its `get_identity`, read beside `get_config` since D979, is
 // then dropped unused). Fails open (the identity's own path,
 // not pending) when the view can't be read: this only saves gas, the contract decides.
+import { identityRoot } from '@hana-id/core/identity';
 import type { Env } from './env.ts';
 import { getIdentity } from './link-views.ts';
 import { settle } from './settle.ts';
@@ -27,6 +28,28 @@ export interface SessionStanding {
   opened?: boolean;
   /** The identity's own view, when it was read: the account root of a member and its link's activation time. */
   member?: { root: { provider: string; sub: string }; effectiveAtMs: number | null };
+}
+
+/**
+ * Why a Google or email sign-in may not open a session outside `/v1/login`: only that route checks a new wallet against
+ * the person's other sign-in (one-wallet.ts), so the others open wallets that exist and nothing else. Null when it may.
+ * Unlike a pending link this fails closed: a chain that can't say is `near_unavailable`, never "it exists".
+ */
+export function noWalletYet(s: Pick<SessionStanding, 'confirmed' | 'opened' | 'member'>): { status: number; code: string; error: string } | null {
+  if (!s.confirmed || (s.opened === undefined && !s.member)) return { status: 502, code: 'near_unavailable', error: 'Could not read this identity' };
+  return s.member || s.opened === true ? null : { status: 409, code: 'wallet_not_open', error: 'This sign-in has no wallet here yet: open it with /v1/login' };
+}
+
+/**
+ * The same for a derive by a session that never derived: whether the account root its path names has a wallet in the
+ * scope. A session that has derived is past this (its wallet exists), so a key step that failed can be repeated. A
+ * passkey's path is not asked about: it has no address, and only `/v1/login` opens passkey sessions.
+ */
+export async function pathNotOpen(env: Env, scopeId: string, path: string): Promise<{ status: number; code: string; error: string } | null> {
+  const root = identityRoot(path, scopeId);
+  if (root && root.provider !== 'google' && root.provider !== 'email') return null;
+  const read = root ? await settle(getIdentity(env, scopeId, root.provider, root.sub)) : null;
+  return noWalletYet({ confirmed: read?.ok === true, ...(read?.ok ? { opened: read.value.opened } : {}) });
 }
 
 export async function sessionStanding(env: Env, scopeId: string, provider: string, sub: string, keyIndex: number): Promise<SessionStanding> {

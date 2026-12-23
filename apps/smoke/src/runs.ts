@@ -5,9 +5,9 @@ import type { GoogleMode } from './api.ts';
 export interface StepTimings {
   /** Google sign-in, from rendering the button to the credential (includes the tester's clicks). */
   googleMs: number | null;
-  /** POST /v1/sessions round trip (create_session). */
+  /** POST /v1/sessions round trip (create_session), in runs logged while this page used it; null since. */
   createSessionMs: number | null;
-  /** POST /v1/derive round trip (derive_key + MPC). */
+  /** POST /v1/derive round trip (derive_key + MPC); a session's first run: POST /v1/login's (create_session_and_derive). */
   deriveMs: number;
   /** Local CKD decryption, pairing check and derivation v1 addresses. */
   decryptVerifyMs: number;

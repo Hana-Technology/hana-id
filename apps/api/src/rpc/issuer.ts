@@ -1,7 +1,7 @@
 // IssuerRpc (D434, readiness row 7.1d): the API's entrypoint for the email issuer Worker, bound only by it (`API`,
 // apps/email-issuer/scripts/gen-wrangler.ts) and reachable through no route. It replaces the issuer's read-write
 // `APP_DB` binding of this Worker's D1 (D251): the issuer now has no D1 binding but its own, so a compromised issuer
-// can't write the API's tables, and can read only these three lookups' answers (console-core issuer-apps.ts), not the
+// can't write the API's tables, and can read only these four lookups' answers (console-core issuer-apps.ts), not the
 // rest of the database (keys, origins, sessions, the wallet directory).
 //
 // Each method validates its input (strict console-core schemas: `bad_request`), runs one read (two before migration
@@ -9,10 +9,10 @@
 // It takes no clock from the caller: a key's rotation grace is judged on the API's own time. Only refusals and errors
 // are logged (method and code; never the key, app or scope), so the issuer's every email request doesn't add a line
 // here. No hot-DB budget: the issuer's own per-IP and per-app limits run before its lookups, as they did over APP_DB.
-import { type IssuerAnswer, type IssuerApp, issuerAppByIdInput, issuerAppByKeyInput, issuerScopeInput } from '@hana-id/console-core';
+import { type IssuerAnswer, type IssuerApp, issuerAppByIdInput, issuerAppByKeyInput, issuerGoogleClientInput, issuerScopeInput } from '@hana-id/console-core';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
-import { issuerAppById, issuerAppByKey, issuerScopeHasEmailApp } from '../issuer-apps.ts';
+import { issuerAppById, issuerAppByKey, issuerIsGoogleClient, issuerScopeHasEmailApp } from '../issuer-apps.ts';
 import { passkeysOn } from '../passkey/switch.ts';
 import { log } from '../log.ts';
 import type { InputSchema } from './common.ts';
@@ -45,5 +45,10 @@ export class IssuerRpc extends WorkerEntrypoint<Env> {
   /** Whether the scope has an active, undeleted app with email on. */
   scopeHasEmailApp(c: unknown): Promise<IssuerAnswer<{ hasEmailApp: boolean }>> {
     return answer('issuer.scopeHasEmailApp', issuerScopeInput, c, async ({ scopeId }) => ({ hasEmailApp: await issuerScopeHasEmailApp(this.env.DB, scopeId) }));
+  }
+
+  /** Whether a Google client id is one an undeleted app set as its own (which app is never said). */
+  isGoogleClient(c: unknown): Promise<IssuerAnswer<{ known: boolean }>> {
+    return answer('issuer.isGoogleClient', issuerGoogleClientInput, c, async ({ clientId }) => ({ known: await issuerIsGoogleClient(this.env.DB, clientId) }));
   }
 }

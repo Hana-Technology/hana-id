@@ -129,7 +129,7 @@ export async function verifyPasskeyProofAt(env: Env, text: string, now: number, 
   const p = result.proof;
   if (expect.relayMargin && p.expiresAtMs - now < PASSKEY_RELAY_MARGIN_MS) return refuse(401, 'invalid_passkey_proof', SENTENCES.expired!, 'expired');
   if (expect.relayMargin && p.expiresAtMs > now + PASSKEY_MAX_AHEAD_MS - PASSKEY_RELAY_MARGIN_MS) return refuse(400, 'invalid_passkey_proof', SENTENCES.expires_too_far!, 'expires_too_far');
-  return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false }, proof: p, pairInForce: inForce.some((o) => o.rpId === p.rpId && o.origin === p.origin) };
+  return { ok: true, token: { provider: PASSKEY_PROVIDER, aud: p.aud, sub: p.sub, nonce: p.nonce, kid: null, email: false, expMs: p.expiresAtMs }, proof: p, pairInForce: inForce.some((o) => o.rpId === p.rpId && o.origin === p.origin) };
 }
 
 /**

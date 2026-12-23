@@ -16291,7 +16291,9 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
   test whose time is a real wait or one process start gets its own commented limit, and no package's global
   `testTimeout` is raised for it.
   What a test needs before its own checks (a domain's day filled by 102 requests, two sign-ins) goes in the hook, with
-  the hook's own limit. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
+  the hook's own limit; so does a value kept for the whole file that the first test to ask would pay for (the first
+  `plan()` in `scripts/test/verify.test.ts` reads the checkout). A test that needs one process to outlast another waits
+  for that process to end, not for a fixed time. A test that waits with `minuteHeadroom` for 15 s or more of the clock minute takes
   `MINUTE_WAIT_LIMIT_MS` (60 s, the API's and the console's `test/helpers.ts`): the wait alone can be half of the
   usual 30 s, and it depends only on the second the test starts at. `scripts/change-reach.mjs` remembers which package
   holds a file, so the package selection its tests ask for takes less than half the time it did.

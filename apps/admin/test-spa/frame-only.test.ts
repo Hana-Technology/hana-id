@@ -2,7 +2,7 @@
 // page each frame-only address carries the badge; any other (but the localhost wildcard) offers "Make it frame-only",
 // a tightening at once behind a confirmation that says so and how to undo it; the staff add form's tick box marks every
 // address of that request; the guarded changes and the Platform queue mark frame-only ones; an address without the
-// field reads as usable anywhere, as before.
+// field reads as usable anywhere.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Answer, type Call, boot, closeWindow } from './boot.ts';
 import { appDetail, platformQueue } from './preview-data.ts';

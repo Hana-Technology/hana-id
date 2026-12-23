@@ -1,6 +1,6 @@
 // D934: a frame-only web address in Journear's partner emails: one plain row, "Where it works", under that address, in
 // the change notice, the platform's and the four-eyes request emails and the confirmation's notice; an email for any
-// other change is byte for byte the one it was (the field absent, or false, renders the same).
+// other change has no such row (the field absent, false, or on another kind of change, renders the same email).
 import { describe, expect, it } from 'vitest';
 import type { ChangeNotice } from '../src/env.ts';
 import { FRAME_ONLY_ROW, changePending } from '../src/email/messages.ts';
@@ -27,7 +27,7 @@ describe('changePending', () => {
     expect(m.text.indexOf(WHERE)).toBeGreaterThan(m.text.indexOf('https://widget.lumenpay.example'));
     expect(m.html).toContain('Where it works');
   });
-  it('any other add, and every other kind: byte for byte as before', () => {
+  it('no row for an add that isn’t frame-only (the field absent or false: the same email), nor for another kind of change that carries the mark', () => {
     expect(mail({ frameOnly: undefined })).toEqual(mail({}));
     expect(mail({ frameOnly: false })).toEqual(mail({}));
     expect(mail({}).text).not.toContain('Where it works');
@@ -53,7 +53,7 @@ describe('the request emails and the confirmation’s notice', () => {
     ['secondPersonOriginsProposed', staff],
     ['originsConfirmed', confirmed],
   ] as const) {
-    it(`${name}: the row under the frame-only address only; without it, as before`, () => {
+    it(`${name}: the row under the frame-only address only; none when no address is frame-only (the field absent or false: the same email)`, () => {
       const page = line({ changeId: 'gc_2', origin: 'https://coffeeclub.example', display: 'https://coffeeclub.example', cancelUrl: 'https://console.test/cancel/gc_2#t=def' });
       const m = build([page, line({ frameOnly: true })]);
       expect(m.text.split(WHERE)).toHaveLength(2);

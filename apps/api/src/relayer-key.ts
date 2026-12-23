@@ -438,6 +438,12 @@ export class RelayerKey extends DurableObject<Env> {
       log({ event: 'relay_deadline', requestId, pool, keyIndex, method, code: 'timeout', nearTx }, 'warn');
       return { ...deadlinePassed(nearTx), ...signer };
     };
+    /** Given up before the second try was sent: the first try did leave, so this is never "nothing was sent". */
+    const gaveUpAfterFirst = (): RelayResult => {
+      const r = gaveUp(undefined);
+      if (!r.ok) delete r.notSent;
+      return r;
+    };
     // True for the attempt straight after a `recover`, which has just read the block: that attempt uses it whatever
     // its own age (a lagging node's block may already be past BLOCK_HASH_MAX_AGE_MS) rather than read it again.
     let blockJustRead = false;
@@ -452,7 +458,7 @@ export class RelayerKey extends DurableObject<Env> {
           return this.dispatch(rpc, sign, parts, instance, notAfterMs, fresh);
         }, parts);
       } catch (err) {
-        if (err instanceof DeadlinePassed) return gaveUp(undefined);
+        if (err instanceof DeadlinePassed) return attempt === 0 ? gaveUp(undefined) : gaveUpAfterFirst();
         // An RPC read failed (or, rarely, the reservation write did): either way nothing was sent on this attempt (on a
         // retry an earlier attempt was broadcast, so the outcome is not "not sent").
         log({ event: 'relay_dispatch_failed', requestId, pool, keyIndex, method: method, code: 'near_unavailable' }, 'error');
@@ -660,9 +666,14 @@ export class RelayerKey extends DurableObject<Env> {
 
   /** Stores the reference block for the next cold start (no wait: see dispatch). */
   private storeBlock(): void {
-    this.ctx.storage.kv.put('publicKey', this.storeId);
-    this.ctx.storage.kv.put('block', { hash: this.blockHash, at: this.blockHashAt });
-    this.blockDirty = false;
+    try {
+      this.ctx.storage.kv.put('publicKey', this.storeId);
+      this.ctx.storage.kv.put('block', { hash: this.blockHash, at: this.blockHashAt });
+      this.blockDirty = false;
+    } catch {
+      // The transaction has left by now. Thrown on, this would be answered as "not sent" (sendWithRetry), and whoever
+      // trusts that would let a second wallet open while this one lands. The block is written after the next send.
+    }
   }
 
   /** Stores a reservation covering `nonce` (above the current one) and waits until the write is confirmed. */

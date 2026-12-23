@@ -23,6 +23,7 @@ import {
   popupHello,
   readyTab,
   sleepReal,
+  returning,
 } from './harness.ts';
 
 let g: Google;
@@ -534,7 +535,7 @@ describe('login (vault side)', () => {
         const browser = new Browser();
         let n = 0;
         browser.backend.overrides.set('/v1/sessions', () => (++n === 1 ? apiError(503, 'issuer_key_pending', { retryAfterS: 30 }) : undefined));
-        const t = await tab(browser, { loginFlow: 'split' });
+        const t = await tab(returning(browser), { loginFlow: 'split' });
         const pending = t.request('hana_login');
         await deliverToken(t, g, await popupHello(t));
         await passWait(t, 30_000);
@@ -678,7 +679,7 @@ describe('login (vault side)', () => {
   });
 
   it('the split fallback: /v1/sessions then /v1/derive with counter 1', async () => {
-    const t = await tab(new Browser(), { loginFlow: 'split' });
+    const t = await tab(returning(new Browser()), { loginFlow: 'split' });
     const { reply } = await login(t, g);
     expect(reply.result).toMatchObject({ addresses: expectedAddresses() });
     expect(t.browser.backend.count('/v1/sessions')).toBe(1);
@@ -686,8 +687,16 @@ describe('login (vault side)', () => {
     expect(t.browser.backend.count('/v1/login')).toBe(0);
   });
 
-  it("the split fallback's /v1/sessions carries the session key's proof of possession (D137)", async () => {
+  it('a new wallet never uses the split flow: only POST /v1/login opens one', async () => {
     const t = await tab(new Browser(), { loginFlow: 'split' });
+    const { reply } = await login(t, g);
+    expect(reply.result).toMatchObject({ addresses: expectedAddresses() });
+    expect(t.browser.backend.count('/v1/sessions')).toBe(0);
+    expect(t.browser.backend.count('/v1/login')).toBe(1);
+  });
+
+  it("the split fallback's /v1/sessions carries the session key's proof of possession (D137)", async () => {
+    const t = await tab(returning(new Browser()), { loginFlow: 'split' });
     await login(t, g);
     const body = t.browser.backend.calls.find((c) => c.path === '/v1/sessions')!.body as { sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[]; signature: number[] };
     const session = {

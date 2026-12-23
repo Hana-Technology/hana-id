@@ -125,7 +125,7 @@ export function imgSources(env: CspEnv, page: AuthPageName): string[] {
 
 /**
  * What the page may fetch: the API (callback, email, export, home, home-callback), Google's tokeninfo (callback, with an
- * email issuer), the email issuer (email, home), the NEAR RPC (export, home) and Google's JWKS (export, home). apps/api src/pages/host.ts sends the same lists in
+ * email issuer), the email issuer (callback, email, home), the NEAR RPC (export, home) and Google's JWKS (export, home). apps/api src/pages/host.ts sends the same lists in
  * the header policy: a browser enforces both, so they must agree.
  */
 export function connectSources(env: CspEnv, page: AuthPageName): string[] {
@@ -144,7 +144,8 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
       // `sub`. Only an env with an email issuer can run it (the vault sends the follow-up key only there), so only
       // such an env's callback may reach tokeninfo; it is listed whatever GOOGLE_EMAIL_FLOW says, so the flow's switch
       // stays one line and the header policy (which can't read the flow) always matches this one.
-      return env.emailIssuerUrl ? [originOf(env.apiUrl), GOOGLE_TOKENINFO_ORIGIN] : [originOf(env.apiUrl)];
+      // And the issuer itself, for the head start (auth/google-seen.ts).
+      return env.emailIssuerUrl ? [originOf(env.apiUrl), GOOGLE_TOKENINFO_ORIGIN, originOf(env.emailIssuerUrl)] : [originOf(env.apiUrl)];
     case 'export':
     case 'home':
       // Both NEAR providers: the page falls back to rpcFallback, and a linked identity's path is read on both
@@ -183,7 +184,7 @@ export function connectSources(env: CspEnv, page: AuthPageName): string[] {
 /**
  * D994 (cut 8, the design's G5): the origins a page's HTML names in `<link rel="preconnect">`, so the browser opens
  * those connections while the page's script loads. Only the Google callback page has any, and only origins already
- * in its own `connect-src` (the API, and Google's tokeninfo in an env with an email issuer): its first run asks both
+ * in its own `connect-src` (the API, and Google's tokeninfo and the issuer in an env with one): its first run asks them
  * at once (callback-page.ts), and nothing is sent by a hint beyond the connection the page would open a moment later.
  * Never an origin the policy doesn't list, so the policy is not widened by it.
  */

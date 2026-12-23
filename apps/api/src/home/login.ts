@@ -91,7 +91,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SCOPE_RE = /^[a-z0-9]{1,64}$/u;
 /** What a Home body can't carry: a Home derive never links a sign-in method (the contract also refuses a link on an exit session, D486) and has no export window. */
-const REFUSED_FIELDS: readonly string[] = ['linkJwt', 'linkImmediate', 'exportChain'];
+const REFUSED_FIELDS: readonly string[] = ['linkJwt', 'linkImmediate', 'exportChain', 'noGoogleHere', 'ahead'];
 
 export type HomeLoginCall = LoginCall & { scopeId: string };
 
@@ -246,13 +246,11 @@ export async function handleHomeLogin(request: Request, env: Env, requestId: str
     if (!standing.confirmed) return reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
     if (!kept.ok) return kept.error instanceof SignInRemoved ? reject(ctx, 409, 'sign_in_removed', 'This sign-in was removed from its wallet') : reject(ctx, 502, 'near_unavailable', 'Could not read this identity');
     if (standing.pending) return reject(ctx, 409, 'link_pending', 'This sign-in method’s link is pending');
-    // Nothing to rescue (D544): from the view the standing already read, so no extra chain read. Not a member, and only
-    // where links are open (`opened` is absent otherwise).
-    if (standing.opened === false && !standing.member) return reject(ctx, 404, 'home_no_wallet', 'No wallet for this sign-in in that app');
-    // A passkey reaches a scope through Home only where it already reaches a wallet (the contract's `Nothing to open
-    // here`): opened in this scope, or an active member. Stricter than a token: an unread `opened` (links not open) is
-    // refused too, as the contract would.
-    if (passkey && standing.opened !== true && !standing.member) return reject(ctx, 404, 'home_no_wallet', 'No wallet for this sign-in in that app');
+    // Nothing to rescue (D544): from the view the standing already read, so no extra chain read. Home opens a wallet that
+    // exists, never a new one: opened in this scope, or an active member. An `opened` the chain didn't give (links not
+    // open) is refused too, for every way to sign in: a new wallet is checked on /v1/login only, and for a passkey the
+    // contract would refuse (`Nothing to open here`).
+    if (standing.opened !== true && !standing.member) return reject(ctx, 404, 'home_no_wallet', 'No wallet for this sign-in in that app');
     lap(ctx, 'checks');
 
     // 7. The session key signed the CKD request with counter 1; for a passkey, the passkey CKD payload, which also covers

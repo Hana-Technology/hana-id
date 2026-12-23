@@ -364,7 +364,7 @@ describe('/approve', () => {
       start(env);
       send(evmRequest({ logoUrl }));
       expect(pageText()).toContain('From Partner App');
-      expect(document.querySelector('img')).toBeNull();
+      expect(document.querySelector('img.app-logo')).toBeNull();
     }
   });
 

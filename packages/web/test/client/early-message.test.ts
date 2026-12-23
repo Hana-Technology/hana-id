@@ -27,8 +27,8 @@ afterEach(() => {
 /** The wallet is loading; `early` is how the vault answers hana_signEarly. */
 async function loading(early: () => unknown = () => 'manual', activation = true): Promise<void> {
   s = setup();
-  for (const [m, h] of Object.entries({
-    hana_login: () => 'manual',
+  for (const [m, h] of Object.entries<() => unknown>({
+    hana_login: (): unknown => 'manual',
     hana_logout: () => ({ result: null }),
     hana_signinNudge: () => ({ result: { loading: true } }),
     hana_signEarly: early,

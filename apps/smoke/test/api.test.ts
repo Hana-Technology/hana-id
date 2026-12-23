@@ -19,13 +19,13 @@ describe('HanaApi', () => {
   });
 
   it('POSTs camelCase JSON bodies and returns result, nearTx and requestId', async () => {
-    const session = { path: 's1#google#1#0', scope_id: 's1', expires_at_ms: 1, max_uses: 5, used: 0 };
-    const f = fakeFetch(200, { result: session, nearTx: 'Tx1', requestId: 'r2' });
+    const answer = { result: { big_y: 'bls12381g1:Y', big_c: 'bls12381g1:C' }, session: { scope_id: 's1', expires_at_ms: 1, max_uses: 5, used: 1 }, nearTx: 'Tx1', requestId: 'r2' };
+    const f = fakeFetch(200, answer);
     const api = new HanaApi('https://api.example', PK, f);
-    const body = { jwt: 'a.b.c', sessionPublicKey: [1], expiresAtMs: 1, salt: [2], keyIndex: 0, maxUses: 5, signature: [3] };
-    expect(await api.createSession(body)).toEqual({ result: session, nearTx: 'Tx1', requestId: 'r2' });
+    const body = { jwt: 'a.b.c', sessionPublicKey: [1], expiresAtMs: 1, salt: [2], keyIndex: 0, maxUses: 5, signature: [3], pk1: 'p1', pk2: 'p2' };
+    expect(await api.login(body)).toEqual(answer);
     const [url, init] = f.mock.calls[0]!;
-    expect(url).toBe('https://api.example/v1/sessions');
+    expect(url).toBe('https://api.example/v1/login');
     expect(JSON.parse(init?.body as string)).toEqual(body);
     expect(new Headers(init?.headers).get('content-type')).toBe('application/json');
   });

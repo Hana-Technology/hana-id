@@ -347,8 +347,11 @@ export function chain(clients: Record<string, string> = {}, opts: { shared?: str
     paused: near.paused,
     // The owner's floor, as the contract's ConfigView has it (D1077: the API's refresher reads it).
     sessions_valid_from_ms: near.sessionsValidFromMs,
+    // Links are open and every sign-in has its wallet, as for a returning person: a test about a new one says so.
+    unrecorded_wallets: false,
     ...(near.sponsors ? { sponsors: near.sponsors } : {}),
   });
+  near.views.get_identity = () => ({ key: 'a'.repeat(64), status: 'own', opened: true, root: null, effective_at_ms: null, account_epoch: 0 });
   near.views.get_scope = (a) => {
     const id = a.scope_id as string;
     if (near.missingScopes.has(id)) return null;

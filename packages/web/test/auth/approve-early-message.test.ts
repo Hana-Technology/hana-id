@@ -46,8 +46,11 @@ const approve = () => $<HTMLButtonElement>('button.primary');
 const left = () => $<HTMLButtonElement>('.actions.decide button.secondary');
 const picture = () => $('.actions.decide > span.jp-btn-primary');
 const spoken = () => document.getElementById(ANNOUNCE_ID)?.textContent ?? '';
-const press = (b: Element | null) => win.dispatch('pointerdown', { pointerType: 'mouse', target: b });
-const release = (b: Element | null) => b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+const press = (b: Element | null) => win.dispatch('pointerdown', { pointerType: 'mouse', pointerId: 1, isPrimary: true, buttons: 1, target: b });
+const release = (b: Element | null) => {
+  win.dispatch('pointerup', { pointerId: 1 });
+  return b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+};
 const click = (b: Element | null) => {
   press(b);
   release(b);
@@ -82,6 +85,7 @@ describe.each(['personal_sign', 'stellar_message', 'near_message'] as const)('%s
     move();
     click(picture());
     win.dispatch('keydown', { key: 'Enter' });
+    win.dispatch('keyup', { key: 'Enter' });
     expect(page.guard.armed()).toBe(false);
     expect(results()).toEqual([]);
   });

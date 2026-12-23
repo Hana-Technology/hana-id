@@ -148,7 +148,7 @@ describe('the nonce check with usage capture off (D596)', () => {
     expect(mail.sent[0]!.text).toContain(K2);
   });
 
-  it('an API that doesn’t say (older than the flag) is judged as before', async () => {
+  it('an API that doesn’t say whether capture is on (older than the flag) is judged by the ledger: a nonce that moved with no row is unexplained', async () => {
     const near = new FakeNear();
     const old = 'ed25519:capunknown';
     near.nonces.set(old, 77n);

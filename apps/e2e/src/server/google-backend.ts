@@ -46,13 +46,13 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
 
 /**
  * tokeninfo's answer for a stub access token, as Google gives it (the client as `aud` and `azp`, the `sub`, the scope,
- * `expires_in` as a string): the stack's Workers get it here, the browser through the stub's route (google-stub.ts).
+ * the address, `email_verified` and `expires_in` as strings): the stack's Workers get it here, the browser through the stub's route (google-stub.ts).
  * 400 `invalid_token` for an unknown, revoked or expired token (at `nowMs`: the test process passes its clock, src/clock-offset.ts).
  */
 export function tokeninfoAnswer(token: string, revoked: ReadonlySet<string> = new Set(), nowMs: number = Date.now()): { status: number; body: Record<string, unknown> } {
   const g = readAccessToken(token);
   if (!g || revoked.has(token) || g.expMs <= nowMs) return { status: 400, body: { error: 'invalid_token' } };
-  return { status: 200, body: { aud: g.aud, azp: g.aud, sub: g.sub, scope: 'https://www.googleapis.com/auth/userinfo.email openid', expires_in: String(Math.floor((g.expMs - nowMs) / 1000)) } };
+  return { status: 200, body: { aud: g.aud, azp: g.aud, sub: g.sub, scope: 'https://www.googleapis.com/auth/userinfo.email openid', ...(g.email ? { email: g.email, email_verified: String(g.emailVerified) } : {}), expires_in: String(Math.floor((g.expMs - nowMs) / 1000)) } };
 }
 
 /** The next float below a positive `x`. */

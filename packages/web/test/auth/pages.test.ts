@@ -40,6 +40,7 @@ import {
   selectEnvs,
 } from '../../scripts/build-auth-pages.ts';
 import { hanaEnv } from '../../scripts/gen-envs.ts';
+import { MARK_ART, MARK_SOURCES } from '../../src/auth/marks-register.ts';
 import { GOOGLE_TOKENINFO_ORIGIN, GOOGLE_TOKENINFO_URL } from '../../src/auth/google.ts';
 import { LOAD_FAILED_TEXT, LOAD_WATCH_HASH, LOAD_WATCH_JS } from '../../src/auth/load-watch.ts';
 import { AUTH_PAGES, AUTH_SCRIPT_SRC, BASE_CSP, LOGO_PAGES, authPageCsp, authPageMetaCsp, authPagePreconnect, connectSources, imgSources } from '../../src/auth/pages.ts';
@@ -62,8 +63,8 @@ describe('auth page policies', () => {
   it('sets the spec’s CSP per page: base policy, connect-src and frame-ancestors none', () => {
     // The login popup fetches nothing (D77): no connect-src, so default-src 'none' applies.
     expect(authPageCsp(sandbox, 'login')).toBe(`${BASE}; frame-ancestors 'none'`);
-    // The callback reaches Google's tokeninfo too when the env has an email issuer (token_first, D270; below).
-    const tokeninfo = sandbox.emailIssuerUrl ? ' https://oauth2.googleapis.com' : '';
+    // The callback reaches Google's tokeninfo and the issuer (its head start) too when the env has an email issuer (below).
+    const tokeninfo = sandbox.emailIssuerUrl ? ` https://oauth2.googleapis.com ${new URL(sandbox.emailIssuerUrl).origin}` : '';
     expect(authPageCsp(sandbox, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev${tokeninfo}; frame-ancestors 'none'`);
     // The approval popup reaches the preview's providers only, and this env values has none.
     expect(authPageCsp(sandbox, 'approve')).toBe(`${BASE}; frame-ancestors 'none'`);
@@ -150,7 +151,7 @@ describe('auth page policies', () => {
     const { emailIssuerUrl: _url, emailIss: _iss, ...noIssuer } = sandbox;
     const withIssuer = { ...noIssuer, emailIssuerUrl: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev', emailIss: 'https://hana-id-email-sandbox-dev.tingtc.workers.dev/v1/email' };
     // The same string apps/api's pages/host.ts sends (its test pins it): a browser enforces both policies.
-    expect(authPageMetaCsp(withIssuer, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://oauth2.googleapis.com`);
+    expect(authPageMetaCsp(withIssuer, 'callback')).toBe(`${BASE}; connect-src https://hana-id-api-sandbox-dev.tingtc.workers.dev https://oauth2.googleapis.com https://hana-id-email-sandbox-dev.tingtc.workers.dev`);
     expect(GOOGLE_TOKENINFO_URL.startsWith(`${GOOGLE_TOKENINFO_ORIGIN}/`)).toBe(true);
     // Only the callback: no other page may reach it.
     for (const p of AUTH_PAGES.filter((x) => x.name !== 'callback')) expect(authPageMetaCsp(withIssuer, p.name), p.name).not.toContain('oauth2.googleapis.com');
@@ -313,6 +314,15 @@ describe('per-env build', () => {
       expect(new Set(preload), page.name).toEqual(want);
     }
     for (const name of ['login', 'callback'] as const) expect(built.pages[name].preload.length, name).toBeGreaterThan(0);
+  });
+
+  it('the coin and network logos are in the approval page’s own files only: no other page loads one, and where they came from is in none', () => {
+    const inFiles = (script: string, preload: readonly string[]) => [script, ...preload].filter((u) => readFileSync(join(built.dir, u.slice(1)), 'utf8').includes(MARK_ART.usdc as string));
+    for (const page of AUTH_PAGES) {
+      const { script, preload } = built.pages[page.name];
+      expect(inFiles(script, preload), page.name).toHaveLength(page.name === 'approve' ? 1 : 0);
+      for (const u of [script, ...preload]) expect(readFileSync(join(built.dir, u.slice(1)), 'utf8'), page.name).not.toContain(MARK_SOURCES.usdc.originalSha256);
+    }
   });
 
   /** The faces src/auth/fonts.css declares (D765, D789): Plex Sans for text, Plex Mono for codes (Home's lockup is outlined). */
@@ -793,7 +803,7 @@ describe('per-env build', () => {
 
     it('the callback page’s preconnect hints are its own connect-src, in order; no other page has any', () => {
       expect(authPagePreconnect(sandbox, 'callback')).toEqual(connectSources(sandbox, 'callback'));
-      expect(authPagePreconnect(sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin, GOOGLE_TOKENINFO_ORIGIN]);
+      expect(authPagePreconnect(sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin, GOOGLE_TOKENINFO_ORIGIN, new URL(sandbox.emailIssuerUrl as string).origin]);
       const { emailIssuerUrl: _u, emailIss: _i, ...noIssuer } = sandbox;
       expect(authPagePreconnect(noIssuer as typeof sandbox, 'callback')).toEqual([new URL(sandbox.apiUrl).origin]);
       for (const page of AUTH_PAGES) if (page.name !== 'callback') expect(authPagePreconnect(sandbox, page.name)).toEqual([]);

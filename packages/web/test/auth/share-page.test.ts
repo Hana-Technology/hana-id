@@ -2,7 +2,8 @@
 // /share-email (D411, D438–D442; auth/share-page.ts) and the login popup's hand-off to it (auth/share-handoff.ts), and
 // the approval popup's "Stop sharing" (D442): the sender checks, the address read from the API with the vault's proof,
 // the guarded "Share email", "Not now", the already-shared sheet, the D42 caveat, and closing on the vault's word.
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evmTxSigningPayload, newRequestId, parseEvmTxRequest, parseWindowMessage } from '@hana-id/core';
@@ -12,6 +13,7 @@ import { EMAIL_SHARED_TEXT, startApprovePage } from '../../src/auth/approve-page
 import { ownPage } from '../../src/auth/page-window.ts';
 import { SHARE_MARK_PREFIX, closeOrShare, markEmailShare, takeEmailShare } from '../../src/auth/share-handoff.ts';
 import { DONE_CLOSE_MS, HELLO_EVERY_MS, LOGIN_WAIT_MS, OPENED_WAIT_MS, SHARE_TEXT, shareOpenerMode, startSharePage } from '../../src/auth/share-page.ts';
+import { barePaths } from './bare-paths.ts';
 import { ENV, EVIL, FakeWindow, PARTNER, PK, type RemoteWindow, asWindow, flush, pageText, remoteWindow, resetDom } from './helpers.ts';
 
 const SEALED = `se1.${'A'.repeat(60)}`;
@@ -238,10 +240,56 @@ describe('the login popup’s hand-off (share-handoff.ts)', () => {
     expect(ownPage({ location: { origin: 'https://auth.example' } }, '/login/email#x')).toBe('https://auth.example/login/email#x');
     expect(() => new FakeWindow('/login').location.assign('/share-email?from=login')).toThrow(/bare path/u);
     const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'auth');
-    const bare = readdirSync(dir)
-      .filter((f) => f.endsWith('.ts'))
-      .flatMap((f) => [...readFileSync(join(dir, f), 'utf8').matchAll(/location\.(?:assign|replace)\(\s*(?:[`'"]\/|`\$\{[A-Z_]*PATH\})[^\n]*/gu)].map((m) => `${f}: ${m[0]}`));
-    expect(bare).toEqual([]);
+    expect(barePaths(dir)).toEqual([]);
+  });
+
+  it('the check for bare paths finds each way to write one, and nothing else', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hana-bare-paths-'));
+    const bad = [
+      "win.location.assign('/login');",
+      'win.location.replace(`/login#${id}`);',
+      'win.location.assign(`${EMAIL_PATH}#${id}`);',
+      'win.location.assign(CHILD);',
+      'win.location.assign(`${NEXT_PAGE}#${id}`);',
+      'win.location.assign(PAGES.login);',
+      "win.location.href = '/login';",
+      'win.location = CHILD;',
+      'location.href = id ? env.authOrigin : CHILD;',
+      "win['location'].assign('/' + id);",
+      "win.location.assign('login');",
+      'const place = win.location; place.assign(CHILD);',
+      'let to = `${env.authOrigin}/login`; if (id) to = CHILD; win.location.assign(to);',
+      "win.open('/login?mode=home', 'child', 'popup');",
+      'win.open(CHILD, id, FEATURES);',
+      "win?.open?.('?mode=home', id);",
+      "const script = `w.location.href='/login'`;",
+    ];
+    const good = [
+      'win.location.assign(ownPage(win, `${CHILD}#${id}`));',
+      'win.location.assign(`${win.location.origin}${CHILD}`);',
+      "win.location.assign('https://accounts.example/o/oauth2');",
+      'win.open(`${env.authOrigin}${CHILD}`, CHILD, FEATURES);',
+      "win.open('', id);",
+      "id.replace('/login', CHILD);",
+      'win.history.replaceState(null, id, CHILD);',
+      'const same = win.location.pathname === CHILD;',
+      "link.href = '/login';",
+      'const go = (CHILD: string) => win.location.assign(CHILD);',
+      '// not code: win.location.assign(CHILD)',
+    ];
+    try {
+      mkdirSync(join(dir, 'deep', 'er'), { recursive: true });
+      writeFileSync(join(dir, 'paths.ts'), "export const CHILD = '/login?mode=home';\nexport const FIRST = '/login/email';\n");
+      const head = "import { CHILD, FIRST as NEXT_PAGE } from '../../paths.ts'; const EMAIL_PATH = '/login/email'; const PAGES = { login: '/login' } as const;\n";
+      const check = (line: string) => {
+        writeFileSync(join(dir, 'deep', 'er', 'page.ts'), `${head}function page(win, env, id, link) {\n${line}\n}\n`);
+        return barePaths(dir).map((b) => b.split(': ')[0]);
+      };
+      for (const line of bad) expect(check(line), line).toEqual([join('deep', 'er', 'page.ts:3')]);
+      for (const line of good) expect(check(line), line).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('a marked login goes to /share-email?from=login instead of closing, once; others close', () => {

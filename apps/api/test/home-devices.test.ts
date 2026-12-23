@@ -896,15 +896,15 @@ describe('GET /v1/app’s share field (H9: an open tab learns it was signed out)
     // The gate's app and origins, the settings, login methods, identity email, the share (and the consent).
     // The gate's app and its origins (one origin here: a row per origin), the settings, login methods, identity email,
     // the mainnet demo switch (a test app in a dev env only), the consent with its share (a policy app's), the share,
-    // and (D912, the vault's read) the other apps on the scope.
-    expect(counted.statements).toHaveLength(withConsent ? 9 : 8);
+    // and (D912, the vault's read) the other apps on the scope and the one-wallet switch (one row).
+    expect(counted.statements).toHaveLength(withConsent ? 10 : 9);
     // D912's statement reads the app's own row through the scope index (3 rows alone; about 2 more per other app); D915's
     // settings read joins the app's scope (one row more), so a shared-wallet app is never served a policy.
     // The gate's two statements as one batch (2026-12-09, D982's dated line): the origins statement finds the app by
     // the key, through the key's row and the app's, so it reads 2 rows more than it did by the row's id. D1077: the
     // share's statement also reads the owner's stored floor (one row, by primary key), in the same statement, and so
     // does the consent's (PR 422's review).
-    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 22 : 18);
+    expect(counted.rowsRead()).toBeLessThanOrEqual(withConsent ? 23 : 19);
   });
 
   it('an idle share still reads live: time-based ends stay the vault’s own (D55), and the read moves nothing', async () => {

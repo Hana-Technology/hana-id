@@ -252,6 +252,7 @@ describe('uid-erase: the plan (dry run)', PGLITE, () => {
     expect(lines.join('\n')).toMatch(/events {4}6 key export \/ mainnet demo signature row\(s\) deleted, by these users and their 4 wallet address\(es\)/u);
     // Alice's two app rows of s7; her email address row goes (no app row elsewhere), her Google one stays (s8).
     expect(plan.issuer).toEqual({ apps: 2, emails: 1 });
+    expect(lines.filter((l) => l.startsWith('  matches '))).toEqual(["  matches   NOT erased: the person's match records (email_hints in the issuer's D1) stay"]);
     expect(plan.otherScopes).toEqual(['s8']);
     expect(lines.join('\n')).toMatch(/Dry run: nothing changed/u);
     expect(lines.join('\n')).toMatch(/also seen in scope\(s\) s8/u);
@@ -307,6 +308,13 @@ describe('uid-erase --yes: across the three stores', PGLITE, () => {
     expect(rec).toEqual([{ ticket: 'SUP-123', operator: 'cli:ops', scope_id: SCOPE, rows: out!.erased }]);
     expect(JSON.stringify(rec)).not.toMatch(new RegExp(`${EMAIL.sub}|${GOOGLE.sub}|${await uidHex(GOOGLE)}|@`, 'u'));
     expect(lines.join('\n')).toMatch(/Still to do: scope\(s\) s8/u);
+  });
+
+  it('leaves the match records, as its plan says', async () => {
+    issuer.prepare('INSERT INTO email_hints (scope_id, email_sub, google_sub, hosted, updated_at_ms) VALUES (?, ?, ?, 0, 1)').run(SCOPE, EMAIL.sub, GOOGLE.sub);
+    await uidErase([...ARGV, '--yes'], deps());
+    expect(lines.join('\n')).toMatch(/matches {3}NOT erased/u);
+    expect(one(issuer, 'SELECT COUNT(*) AS n FROM email_hints')).toBe(1);
   });
 
   it('leaves the Support ID lookup (C15) nothing to show for the account: no directory match, no ledger events by its uids', async () => {
@@ -368,6 +376,8 @@ describe('uid-erase --yes: across the three stores', PGLITE, () => {
     expect((await ledgerCount(GOOGLE)).e).toBe(2);
     expect((await ledger.query('SELECT 1 FROM ops.erasures')).rows).toEqual([]);
     expect(lines.join('\n')).toMatch(/record the ticket and these counts in the support log by hand/u);
+    // No issuer, so no match records to speak of.
+    expect(lines.join('\n')).not.toContain('match records');
   });
 });
 

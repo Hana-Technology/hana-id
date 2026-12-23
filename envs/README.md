@@ -201,7 +201,7 @@ that channel; without it, a person who lost the passkey would find their backup 
 it the API gets the var `PASSKEYS = "on"` (`POST /v1/login` takes a passkey proof; `GET /v1/app` lists `passkey` for
 an app whose `login_methods` has it and whose scope's `passkey:<scope_id>` client is in force) and the pages' build
 gets `HanaEnv.passkey` (the vault's passkey sign-in, for pages on SDK 0.8.0 or later; the sign-in window draws no
-passkey until piece 6-2), and the API's config binds the email issuer as `EMAIL_ISSUER` for removal notices (D1069;
+passkey until piece 6-2), and the API's config binds the email issuer as `EMAIL_ISSUER` for removal notices and the check before a new wallet (D1231: in every env with `emailIssuer`;
 the plain `gen <env>` writes it, so `deploy:env` and `deploy:all` keep it). Absent: all of it is off. Only sandbox-dev's manifest has it (D1068, its auth origin's
 host; a test refuses it in any other checked-in manifest); it must not be deployed before the env's contract is layout
 v7 with the `(rp_id, origin)` pair in force (`docs/operations.md` "Passkey brakes"; the order: `docs/operations.md` "Switching passkeys on (sandbox-dev)"). Its limits come with piece 7.

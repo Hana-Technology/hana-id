@@ -124,6 +124,8 @@ export const apiD1Bookmark = 'corepack pnpm --dir apps/api exec wrangler d1 time
 export const apiD1BookmarkAt = 'corepack pnpm --dir apps/api exec wrangler d1 time-travel info <cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>';
 export const apiD1Export = 'corepack pnpm --dir apps/api exec wrangler d1 export <cloudflare.d1Name> --remote --output=../../.secrets/<env>/d1-before-restore-<yyyymmdd>.sql';
 export const apiD1Restore = 'corepack pnpm --dir apps/api exec wrangler d1 time-travel restore <cloudflare.d1Name> --bookmark=<bookmark>';
+/** Before and right after a restore of the API's or the email service's D1 (`docs/operations.md` "One wallet per person"); a dry run without `--yes`. */
+export const oneWalletReset = 'corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:reset --reason "<why>" --remote';
 /** The same for the watchdog's D1, from apps/watchdog on the watchdog's Cloudflare account. */
 export const watchdogD1Bookmark = 'corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel info <watchdog.cloudflare.d1Name>';
 export const watchdogD1BookmarkAt = 'corepack pnpm --dir apps/watchdog exec wrangler d1 time-travel info <watchdog.cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>';

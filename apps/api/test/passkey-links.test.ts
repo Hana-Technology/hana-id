@@ -21,6 +21,7 @@ import { type EmailChain, emailAud, emailEnv, emailToken, ikSync, setLoginMethod
 import { GOOGLE_ISS, call, chain, google, seedApp, uid } from './helpers.ts';
 import { hanaHeaders } from './login-helpers.ts';
 import { RP_ID, RP_ORIGIN, type TestPasskey, es256Passkey, proofFor, recordKey } from './passkey-helpers.ts';
+import { FakeIssuer, emailSubOf, setSwitch } from './one-wallet-helpers.ts';
 import { usageOf } from './usage-ledger.ts';
 
 const OWN = 'partner-own.apps.googleusercontent.com';
@@ -651,5 +652,51 @@ describe('unlink under a passkey removal in force: the oldest active member hold
     backups({ active: true, at: 1000 }, { active: true, at: 2000 }, null);
     expect(await refusal(await unlinkBy('google', eIk()))).toEqual([422, 'link_refused', 'not_allowed']);
     expect(sentOf('unlink_identity')).toHaveLength(1);
+  });
+});
+
+describe('one wallet per person: an add to a passkey’s wallet is checked too (src/one-wallet.ts)', () => {
+  let issuer: FakeIssuer;
+  const on = (): Partial<typeof env> => ({ ...onEnv(), ...issuer.bindings });
+  beforeEach(async () => {
+    await setSwitch('on');
+    issuer = new FakeIssuer();
+    issuer.addresses.set(G, emailSubOf('theirs'));
+  });
+  afterEach(() => setSwitch('off'));
+
+  it('the added Google sign-in is the mark, the passkey the wallet it joins; the attempt hears the relay’s end', async () => {
+    expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT), { env: on() })).status).toBe(200);
+    expect(issuer.checks).toMatchObject([{ mode: 'on', marks: [{ provider: 'google', sub: G }], joins: { provider: 'passkey', sub: passkey.sub }, unread: false }]);
+    expect([issuer.results, issuer.marks.map((m) => m.hasWallet)]).toEqual([[], [false]]);
+    // Nothing left this server: the mark goes.
+    const nobody = { RELAYER_KEYS: undefined as unknown as string };
+    expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT), { env: { ...on(), ...nobody } })).status).toBe(503);
+    expect(issuer.results).toMatchObject([{ markId: issuer.checks[1]!.markId, outcome: 'not_sent' }]);
+    expect(issuer.marks).toHaveLength(1);
+  });
+
+  it('refused by the check, or by a full slot pool after it: nothing sent, the mark taken back, the proof free again', async () => {
+    issuer.onCheck = () => ({ v: 1, result: 'refused', reason: 'has_wallet', method: 'email' });
+    const body = await bodyFor(LINK_ENDPOINT);
+    const no = await send(LINK_ENDPOINT, body, { env: on() });
+    expect([no.status, await json(no)]).toEqual([409, expect.objectContaining({ code: 'other_sign_in_has_wallet', method: 'email' })]);
+    issuer.onCheck = null;
+    for (let i = 0; i < PASSKEY_OPEN.perApp; i++) await limiter(env, passkeyOpenLimiterKey(app.id)).lease(PASSKEY_OPEN_APP_LEASE, PASSKEY_OPEN.perApp, `held_${i}`, Date.now() + PASSKEY_OPEN_LEASE_MS, Date.now());
+    expect(await refusal(await send(LINK_ENDPOINT, body, { env: on() }))).toEqual([429, 'rate_limited', 'passkey_busy']);
+    expect([near.sent, issuer.marks, issuer.results.map((r) => r.outcome)]).toEqual([[], [], ['not_sent', 'not_sent']]);
+    await limiter(env, passkeyOpenLimiterKey(app.id)).unlease(PASSKEY_OPEN_APP_LEASE, 'held_0');
+    expect((await send(LINK_ENDPOINT, body, { env: on() })).status).toBe(200);
+  });
+
+  it('a passkey without a wallet takes no sign-in while the check decides; its own sign-in is never a mark', async () => {
+    near.identities.set(`passkey#${passkey.sub}`, { status: 'own', opened: false });
+    near.accounts.clear();
+    epoch = 0;
+    expect(await refusal(await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT), { env: on() }))).toEqual([409, 'wallet_not_open', undefined]);
+    expect([issuer.checks, near.sent]).toEqual([[], []]);
+    await setSwitch('report');
+    expect((await send(LINK_ENDPOINT, await bodyFor(LINK_ENDPOINT), { env: on() })).status).toBe(200);
+    expect(issuer.checks.map((c) => c.marks.map((m) => m.provider))).toEqual([['google']]);
   });
 });

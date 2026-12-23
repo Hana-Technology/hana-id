@@ -27,6 +27,7 @@ import { GOOGLE_ISS, bytes, call, google, newSessionKey, seedApp, signSession, s
 import { type EmailChain, emailAud, emailEnv, emailToken, ikSync, setLoginMethods, withEmail } from './email-helpers.ts';
 import { AUTH, type AppKey, appKey, hanaHeaders } from './login-helpers.ts';
 import { rsaSigner } from './near-mock.ts';
+import { FakeIssuer, emailSubOf, listed, setSwitch } from './one-wallet-helpers.ts';
 import { PASSKEYS_ENV, type PasskeyChain, type TestPasskey, allowPasskeyLogin, es256Passkey, passkeyChain, proofFor, rs256Passkey } from './passkey-helpers.ts';
 
 beforeEach(() => {
@@ -455,5 +456,83 @@ describe('the pieces', () => {
     const a = await passkeyRequestKey('create_session_and_derive', 's1', proof, '{"payload":"a","signatures":[]}');
     const b = await passkeyRequestKey('create_session_and_derive', 's1', proof, '{"payload":"b","signatures":[]}');
     expect(new Set([plain, a, b]).size).toBe(3);
+  });
+});
+
+describe('a sign-up with a backup and the check before a new wallet (src/one-wallet.ts)', () => {
+  const HOUR = 3_600_000;
+  beforeEach(startOfMinuteClock);
+  afterEach(() => setSwitch('off'));
+
+  it('is asked about even though the passkey itself has no address: the backup is the mark, the passkey the wallet it joins', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    const issuer = new FakeIssuer();
+    const passkey = es256Passkey();
+    const { body, sub } = await signupBody(app, aud, passkey);
+    issuer.addresses.set(sub, emailSubOf('owner'));
+    expect((await login(app, body, { bindings: { ...ON, ...issuer.bindings } })).status).toBe(200);
+    expect(issuer.checks).toMatchObject([{ marks: [{ provider: 'google', sub }], joins: { provider: 'passkey', sub: passkey.sub }, unread: false }]);
+    expect(issuer.results).toMatchObject([{ markId: issuer.checks[0]!.markId, outcome: 'has_wallet' }]);
+    expect(near.sent).toHaveLength(1);
+  });
+
+  it('refused, or without an answer: nothing relayed, and the open slot and the first-time count are given back', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    const issuer = new FakeIssuer();
+    const ip = newIp();
+    const send = async (bindings: Partial<typeof env>): Promise<[number, unknown]> => {
+      const { body } = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('backup') });
+      const res = await call('/v1/login', { headers: { ...hanaHeaders(app), 'cf-connecting-ip': ip }, body, env: { ...ON, ...bindings } });
+      return [res.status, (await json(res)).code];
+    };
+    issuer.onCheck = () => ({ v: 1, result: 'refused', reason: 'has_wallet', method: 'google' });
+    // Three open slots an address, and a first-time count: more refusals than slots, and none is left behind.
+    for (let i = 0; i < 4; i++) expect(await send(issuer.bindings), String(i)).toEqual([409, 'other_sign_in_has_wallet']);
+    expect(await send({ EMAIL_ISSUER: undefined })).toEqual([503, 'wallet_check_unavailable']);
+    expect(near.sent).toEqual([]);
+    const now = Date.now();
+    const first = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(`passkey-first:${app.id}`));
+    expect((await first.hit([{ name: 'hour', windowMs: HOUR, max: 1 }], now)).ok).toBe(true);
+  });
+
+  it('an email backup asked about Google passes with `noGoogleHere`; a Google backup never carries it', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    const issuer = new FakeIssuer();
+    issuer.onCheck = (b) => (b.noGoogleHere ? { v: 1, result: 'open', marked: true, how: 'first' } : { v: 1, result: 'refused', reason: 'google_unknown' });
+    const { body } = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('asked') });
+    const send = async (b: unknown): Promise<[number, unknown]> => {
+      const res = await login(app, b, { bindings: { ...ON, ...issuer.bindings } });
+      return [res.status, (await json(res)).code];
+    };
+    expect(await send(body)).toEqual([409, 'google_wallet_unknown']);
+    expect((await send({ ...body, noGoogleHere: true }))[0]).toBe(200);
+    expect(near.sent).toHaveLength(1);
+    const google = await signupBody(app, aud, es256Passkey());
+    expect(await send({ ...google.body, noGoogleHere: true })).toEqual([400, 'bad_request']);
+  });
+
+  it('an app with email off: no email backup beside a passkey, also while the check decides', async () => {
+    await setSwitch('on');
+    const { app, aud, near } = await setup();
+    await setLoginMethods(app.id, 'google,passkey');
+    const issuer = new FakeIssuer();
+    const { body } = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('emailoff') });
+    const res = await login(app, body, { bindings: { ...ON, ...issuer.bindings } });
+    expect([res.status, (await json(res)).code]).toEqual([403, 'login_method_disabled']);
+    // Refused as an email token, before anything of the link is judged.
+    const other = await signupBody(app, aud, es256Passkey(), { kind: 'email', sub: emailSubOf('emailoff'), nonce: 'another' });
+    expect((await refusal(await login(app, other.body, { bindings: { ...ON, ...issuer.bindings } }))).slice(0, 2)).toEqual([403, 'login_method_disabled']);
+    expect([issuer.checks, near.sent]).toEqual([[], []]);
+  });
+
+  it('off: listed before it is sent, under the backup’s name', async () => {
+    const { app, aud, near } = await setup();
+    const { body, sub } = await signupBody(app, aud, es256Passkey());
+    expect((await login(app, body)).status).toBe(200);
+    expect(near.sent).toHaveLength(1);
+    expect(await listed(app.scope)).toMatchObject([{ provider: 'google', sub }]);
   });
 });

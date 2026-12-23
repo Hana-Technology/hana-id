@@ -82,6 +82,8 @@ import { statusTokenFromSecrets, watchdogExitPins, watchdogTestPage } from './li
 import { cloudflaredAccessToken, floorRefresh } from './lib/admin-floor.ts';
 import { type SupportLedgerConn, supportLookupCommand } from './lib/admin-support.ts';
 import { LABELS_CHECK_USAGE, labelsCheck, readBaselineFile, writeNewSecretJson } from './lib/admin-labels-check.ts';
+import { ONE_WALLET_PAIRS_USAGE, PAIRS_DEFAULT_LIMIT, PAIRS_MAX_LIMIT, oneWalletPairs } from './lib/admin-one-wallet-pairs.ts';
+import { ONE_WALLET_USAGE, type OneWalletDeps, oneWalletComplete, oneWalletOff, oneWalletOn, oneWalletReport, oneWalletReset, oneWalletStatus } from './lib/admin-one-wallet.ts';
 import { USAGE_ROLLUP_USAGE, usageRollup } from './lib/admin-usage-rollup.ts';
 import { apiSecretNames, observe } from './lib/deploy-check.ts';
 import { localBuild } from '@hana-id/env/local-build';
@@ -254,6 +256,8 @@ const USAGE = `Usage: admin.ts <env> <command> [options] [--remote]
                council.members in envs/<env>.json (without --yes: prints that edit)
 ${LABELS_CHECK_USAGE}
 ${USAGE_ROLLUP_USAGE}
+${ONE_WALLET_USAGE}
+${ONE_WALLET_PAIRS_USAGE}
 
   --remote   act on the deployed D1 database (default: local, apps/api/.wrangler/state; user:*: the issuer's,
              apps/email-issuer/.wrangler/state, and the API's for the wallet directory)
@@ -324,6 +328,13 @@ const COMMANDS = [
   'instant-signin:stop-sending',
   'instant-signin:replay',
   'instant-signin:check-record',
+  'one-wallet:status',
+  'one-wallet:report',
+  'one-wallet:on',
+  'one-wallet:off',
+  'one-wallet:complete',
+  'one-wallet:reset',
+  'one-wallet:pairs',
   'early-close:on',
   'early-close:off',
   'passkey:stop:list',
@@ -396,7 +407,7 @@ async function main(): Promise<void> {
   const args = parseCli(process.argv.slice(2), {
     strings: ['name', 'scope', 'plan', 'app', 'org', 'environment', 'persistence', 'session-ttl', 'idle-ttl', 'raw-sign', 'google-web-client', 'auto-approve', 'identity-email', 'mainnet-demo', 'early-addresses', 'passkey', 'login-methods', 'aud', 'reason', 'set', 'args', 'gas', 'member', 'approve-with', 'limit', 'd1-name', 'provider', 'search', 'email', 'sub', 'address', 'user', 'days', 'baseline', 'out', 'from', 'to'],
     multiple: ['origin', 'client', 'owner-near', 'owner-google', 'request-id', 'remove', 'add', 'retire-exit-client'],
-    booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'email-only', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release'],
+    booleans: ['allow-demo-scope', 'remote', 'yes', 'allow-shared', 'email-only', 'shared-wallet', 'json', 'reject', 'help', 'quiet', 'normal', 'save', 'same-build', 'release', 'support-ids'],
   });
   if (args.flag('help')) return void console.log(USAGE);
   const [envName, command, ...rest] = args.positionals;
@@ -572,6 +583,54 @@ async function main(): Promise<void> {
           primary: (method, a) => new NearRpc(m.rpc).view(m.signer, method, a),
           second: (method, a) => new NearRpc(m.rpcFallback ?? m.rpc).view(m.signer, method, a),
         },
+        log: (line) => console.log(line),
+      });
+      return;
+    }
+    case 'one-wallet:status':
+    case 'one-wallet:report':
+    case 'one-wallet:on':
+    case 'one-wallet:off':
+    case 'one-wallet:complete':
+    case 'one-wallet:reset': {
+      if (args.str('d1-name') !== undefined) throw new CliError('--d1-name is for the API database’s app commands; one-wallet:* works on both of the env’s databases');
+      const deps: OneWalletDeps = {
+        api: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+        issuer: m.emailIssuer ? (statement) => issuerD1Execute(m, statement, { remote }) : null,
+        signerConfig: () => new NearRpc(m.rpc).view<unknown>(m.signer, 'get_config', {}),
+        now: () => Date.now(),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        log: (line) => console.log(line),
+        actor: cliActor(),
+        typeLine: async (prompt) => {
+          if (!process.stdin.isTTY) throw new CliError('This asks for the environment’s name: run it in a terminal');
+          const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: true });
+          try {
+            return await rl.question(prompt);
+          } finally {
+            rl.close();
+          }
+        },
+        newRequestId: cliIds.request,
+      };
+      if (command === 'one-wallet:status') return void (await oneWalletStatus(m, where, deps));
+      const o = { reason: parseReason(args.str('reason')), yes: args.flag('yes'), where };
+      if (command === 'one-wallet:report') await oneWalletReport(m, o, deps);
+      else if (command === 'one-wallet:on') await oneWalletOn(m, o, deps);
+      else if (command === 'one-wallet:off') await oneWalletOff(m, o, deps);
+      else if (command === 'one-wallet:complete') await oneWalletComplete(m, args.str('scope'), o, deps);
+      else await oneWalletReset(m, o, deps);
+      return;
+    }
+    case 'one-wallet:pairs': {
+      if (args.str('d1-name') !== undefined) throw new CliError('--d1-name is for the API database’s app commands; one-wallet:* works on both of the env’s databases');
+      if (!m.emailIssuer) throw new CliError(`envs/${m.name}.json has no emailIssuer: nobody signs in with email there`);
+      const rpc = new NearRpc(m.rpc);
+      await oneWalletPairs(m, { limit: args.int('limit', PAIRS_DEFAULT_LIMIT, { min: 1, max: PAIRS_MAX_LIMIT }), supportIds: args.flag('support-ids'), where }, {
+        issuer: (statement) => issuerD1Execute(m, statement, { remote }),
+        api: (statement) => apiPrivateD1Execute(m, statement, { remote }),
+        identity: (scopeId, provider, sub) => rpc.view<unknown>(m.signer, 'get_identity', { scope_id: scopeId, provider, sub }),
+        now: () => Date.now(),
         log: (line) => console.log(line),
       });
       return;

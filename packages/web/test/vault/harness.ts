@@ -1852,6 +1852,12 @@ export async function deliverEmailToken(tab: Tab, issuer: EmailIssuer, run: Logi
   return token;
 }
 
+/** The test Google identity has its own opened wallet: a returning person (a new wallet never uses the split flow). */
+export function returning(browser: Browser): Browser {
+  browser.backend.opened.add(identityKeyHex(SCOPE, 'google', SUB));
+  return browser;
+}
+
 /**
  * Waits until the tab's background persist (the share and record made after a login was reported, D79) has settled.
  * Tests that look at the record, the share or the next reload right after a login wait for it.

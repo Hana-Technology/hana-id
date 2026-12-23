@@ -88,9 +88,9 @@ import type { AuthApi } from './api.ts';
 import { ChainLoginError, loginOnChain } from './chain-login.ts';
 import { ServerClock } from './clock.ts';
 import { type Dom, askerBox, dom, errorView, supportCode } from './dom.ts';
-import { windowAppName } from './app-name.ts';
+import { shownAppName, windowAppName } from './app-name.ts';
 import { PageError, apiErrorCode, errorMessage, safetyStop, sessionKeyText } from './errors.ts';
-import { appLogo } from './logo.ts';
+import { askerTile } from './logo.ts';
 import type { NearReader } from './near-rpc.ts';
 import { exportPath } from './export-path.ts';
 import { googleKeys } from './google-keys.ts';
@@ -495,7 +495,7 @@ export function startExportPage(deps: ExportPageDeps): ExportPage {
         { class: 'panel export' },
         d.h('h1', {}, `Export your ${CHAIN_NAMES[ctx.chain]} key`),
         exportSteps(d, 1),
-        askerBox(d, [appLogo(d, env, logoUrl()), 'For your wallet in ', d.h('strong', {}, windowAppName(app?.name ?? ctx.appName))], ctx.parentOrigin, ctx.frame),
+        askerBox(d, ['For your wallet in ', d.h('strong', {}, windowAppName(app?.name ?? ctx.appName))], ctx.parentOrigin, ctx.frame, askerTile(d, env, logoUrl(), shownAppName(app?.name ?? ctx.appName))),
         account('Address', ctx.address),
         alert(d, 'danger', { class: 'warn' }, EXPORT_WARNING),
         byPasskey

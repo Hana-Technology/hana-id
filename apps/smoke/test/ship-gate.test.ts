@@ -29,7 +29,7 @@ describe('ship gate', () => {
     const g = shipGate(ENV, SIGNER, API, v, s);
     expect(g).toMatchObject({ verdict: 'pending', savedMs: null, combined: { runs: 9, medianMs: 6000, excluded: 0 }, split: { runs: 10, medianMs: 8500, excluded: 0 } });
     expect(g.note).toBe('Needs 1 more vault login(s) on sandbox-dev');
-    expect(shipGate(ENV, SIGNER, API, [], []).note).toBe(`Needs ${SHIP_GATE_RUNS} more vault login(s) and ${SHIP_GATE_RUNS} more direct-page session(s) on sandbox-dev`);
+    expect(shipGate(ENV, SIGNER, API, [], []).note).toBe(`Needs ${SHIP_GATE_RUNS} more vault login(s) and ${SHIP_GATE_RUNS} more direct-page session(s) of the split flow, which the page no longer runs on sandbox-dev`);
   });
 
   it('passes when the combined median saves at least 1.5 s', () => {
@@ -59,7 +59,7 @@ describe('ship gate', () => {
     const g = shipGate(ENV, SIGNER, API, times(10, () => vault(7001)), [...deployed, ...local, legacy]);
     expect(g).toMatchObject({ verdict: 'pending', split: { runs: 9, medianMs: 8500, excluded: 11 }, combined: { runs: 10, excluded: 0 } });
     expect(g.note).toBe(
-      `Needs 1 more direct-page session(s) on sandbox-dev (left out: 11 direct-page run(s) against another API than ${API}, such as a VITE_HANA_API_URL override, or logged before runs recorded their API)`,
+      `Needs 1 more direct-page session(s) of the split flow, which the page no longer runs on sandbox-dev (left out: 11 direct-page run(s) against another API than ${API}, such as a VITE_HANA_API_URL override, or logged before runs recorded their API)`,
     );
     // With the tenth deployed session the verdict is the deployed API's alone, still with the note.
     const g2 = shipGate(ENV, SIGNER, API, times(10, () => vault(7001)), [...deployed, split(4250, 4250), ...local]);

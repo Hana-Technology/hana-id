@@ -58,11 +58,12 @@ import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './a
 import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, spokenText } from './dom.ts';
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
-import { appLogo, appTile } from './logo.ts';
+import { appTile, askerTile } from './logo.ts';
 import { NEW_CONTENT_MS, accountBar, approveSpinner, type EarlyLayout, earlyLayout, greyHeader, keepPlace, keptLine } from './early-layout.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
 import { DETAILS_LABELS, RED_REASON_ID, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
+import { lettersOnly } from './render-marks.ts';
 import { renderConsent } from './render-consent.ts';
 import { sharedWalletLine } from './shared-wallet.ts';
 import { BTN, alert, icon, reservedLine } from './ui.ts';
@@ -717,6 +718,11 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const onGesture = (type: GuardInput['type']) => (e: Event) => {
     if (type === 'pointerdown' || (type === 'keydown' && (e as KeyboardEvent).repeat !== true)) pressAt = now();
     if (!isGesture(e)) return;
+    // Something else is still pressed: nothing counts towards Approve, and a press starts the second again.
+    if (earlyOn && pressedBeside(type, e) && waited && !guard.armed()) {
+      if (type !== 'pointermove') holdOff();
+      return;
+    }
     const input = guardInputOf(type, e);
     guard.gesture(input);
     quietly(() => hint.input(input, e));
@@ -725,14 +731,54 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /**
    * A window that waited (early-layout.ts) showed a picture of Approve in the place of the real one, so people may still
    * be pressing it when their request arrives. There a press that finds the guard not armed (any pointer or key, held
-   * keys too, anywhere in the window) starts its second again, as the window gaining focus does: Approve turns on only
-   * after a full second with no press. The input that ends that pause may arm it, as ever. Only while the window has
-   * focus: without it the guard is off, and its return starts the second anyway.
+   * keys too, anywhere in the window) starts its second again, and so does letting go of it, as the window gaining focus
+   * does; while something is held, nothing arms it. So Approve turns on only after a full second with nothing pressed.
+   * The input that ends that pause may arm it, as ever. Only while the window has focus: without it the guard is off, and
+   * its return starts the second anyway.
    */
   function holdOff(): void {
     if (!waited || !inFront || guard.armed()) return;
     guard.focused();
     quietly(() => hint.focused());
+  }
+  /**
+   * What is pressed now: pointers by id (with their type), and Enter and Space, the keys that press a button. A release
+   * that never comes must not keep Approve off for good, so each is also let go when its pointer is cancelled or moves
+   * with no button down, when the window loses focus, when a new touch (or pen or mouse press) is the only one of its
+   * kind, and, for keys, with a Meta key (macOS reports no release of a key held with it).
+   */
+  const pressed = new Map<string, string>();
+  const pointerKey = (e: Event): string => `pointer ${(e as PointerEvent).pointerId}`;
+  const letGo = (...keys: string[]): void => {
+    if (keys.filter((k) => pressed.delete(k)).length > 0) holdOff();
+  };
+  const onRelease = (e: Event): void => letGo(pointerKey(e));
+  const onKeyUp = (e: Event): void => {
+    const { key } = e as KeyboardEvent;
+    letGo(...(key === 'Meta' ? ['key Enter', 'key  '] : [`key ${key}`]));
+  };
+  /** Notes what `e` says is pressed. Whether anything is held: for a press, besides itself. */
+  function pressedBeside(type: GuardInput['type'], e: Event): boolean {
+    if (type === 'keydown') {
+      const { key } = e as KeyboardEvent;
+      const own = `key ${key}`;
+      const others = [...pressed.keys()].some((k) => k !== own);
+      if (key === 'Enter' || key === ' ') pressed.set(own, 'key');
+      return others;
+    }
+    const { pointerType = '', isPrimary, buttons } = e as PointerEvent;
+    const own = pointerKey(e);
+    if (type === 'pointermove') {
+      if (buttons === 0) letGo(own);
+      else if (buttons > 0) pressed.set(own, pointerType);
+      return pressed.size > 0;
+    }
+    if (isPrimary) letGo(...[...pressed].filter(([, kind]) => kind === pointerType).map(([k]) => k));
+    const others = [...pressed.keys()].some((k) => k !== own);
+    pressed.set(own, pointerType);
+    // The request replaces what was pressed while waiting: its release may then reach only that element, not the window.
+    for (const t of ['pointerup', 'pointercancel']) e.target?.addEventListener(t, onRelease, { once: true });
+    return others;
   }
   // The guard first, always; then the hint, which can't throw past `quietly`.
   const onFocus = () => {
@@ -742,6 +788,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   };
   const onBlur = () => {
     inFront = false;
+    pressed.clear();
     guard.blurred();
     quietly(() => hint.blurred());
   };
@@ -752,6 +799,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ['pointermove', onGesture('pointermove')],
     ['pointerdown', onGesture('pointerdown')],
     ['keydown', onGesture('keydown')],
+    ...(earlyOn ? ([['pointerup', onRelease], ['pointercancel', onRelease], ['keyup', onKeyUp]] as [string, (e: Event) => void][]) : []),
     ['pagehide', onPageHide],
   ];
   const onVisibility = () => (visible() ? onFocus() : onBlur());
@@ -1052,9 +1100,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function header(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite }): HTMLElement {
     return d.h(
       'header',
-      { class: 'app' },
-      // The app's logo (batch C11), when the vault sent one on this build's files origin.
-      d.h('p', {}, appLogo(d, env, msg.logoUrl), 'From ', d.h('strong', {}, appTitle(msg.appName))),
+      { class: 'app', attrs: { 'data-tile': '' } },
+      // The app's tile: its logo (batch C11), when the vault sent one on this build's files origin, else its letter.
+      d.h('p', {}, askerTile(d, env, msg.logoUrl, msg.appName), 'From ', d.h('strong', {}, appTitle(msg.appName))),
       originText(d, msg.parentOrigin, 'p'),
       // P11 (D934): a framed page asking: a neutral line under its address, never in its place.
       msg.frame ? frameNote(d, msg.frame) : null,
@@ -1372,14 +1420,18 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       if (stopped || current?.msg.id !== msg.id || preview !== self()) return;
       // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
       // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
-      if (raiseToRed) {
-        let red = true;
-        try {
-          red = self()?.danger() ?? true;
-        } catch {
-          red = true;
-        }
-        if (red) quietly(() => raiseToRed?.());
+      let red = true;
+      try {
+        red = self()?.danger() ?? true;
+      } catch {
+        red = true;
+      }
+      if (red) {
+        quietly(() => raiseToRed?.());
+        // No coin logos beside a red line, from here on.
+        quietly(() => {
+          for (const el of d.doc.querySelectorAll('.request')) lettersOnly(el);
+        });
       }
       guard.rendered();
       quietly(() => hint.rendered(primary !== null));

@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { repoRoot } from '@hana-id/env';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withoutGitRepoEnv } from './git-env.ts';
 import { testTempDir } from './temp.ts';
 
@@ -368,6 +368,12 @@ describe('the plan', () => {
   };
   const ran = (p: Plan) => p.steps.filter((s) => !s.skip).map((s) => s.id);
   const line = (c: Cmd) => [c.cmd, ...c.args].join(' ');
+
+  // The first plan reads every file of the checkout (what reaches the Playwright stack) and keeps it for the others:
+  // done here, so it doesn't count against the first test's limit.
+  beforeAll(() => {
+    plan('quick', ['packages/web/src/index.ts']);
+  }, 60_000);
 
   it('--quick: lockfile, gitleaks, typecheck, unit tests and docs checks, never the Rust, pack or browser jobs', () => {
     const p = plan('quick', ['packages/web/src/index.ts', 'contracts/hana-signer/src/lib.rs']);
@@ -1366,20 +1372,41 @@ describe('a failing run shows more at once, and records no more than before', ()
       const files = existsSync(dir) ? readdirSync(dir).sort() : [];
       return { code, files };
     };
-    const slow = (ms: number, code: number): Cmd => ({ cmd: 'node', args: ['-e', `setTimeout(() => { process.exitCode = ${code} }, ${ms})`], cwd: '.', env: {} });
+    const node = (js: string): Cmd => ({ cmd: 'node', args: ['-e', js], cwd: '.', env: {} });
+    const now = (code: number) => node(`process.exitCode = ${code}`);
+    /**
+     * Two commands side by side, the second ending after the first whatever the machine's speed: the first writes its
+     * pid, the second waits until that process is gone (its parent, verify, has then seen it end). No fixed wait.
+     */
+    const inOrder = (first: { code?: number; js?: string }, second: { code?: number; js?: string }): [Cmd, Cmd] => {
+      const pid = JSON.stringify(join(testTempDir('hana-verify-order-'), 'pid'));
+      const { code = 0, js = '' } = second;
+      return [
+        node(`const fs = require('fs'); fs.writeFileSync(${pid} + '.part', String(process.pid)); fs.renameSync(${pid} + '.part', ${pid}); process.exitCode = ${first.code ?? 0}; ${first.js ?? ''}`),
+        // Gives up after a minute, so a broken order leaves no process behind.
+        node(`const fs = require('fs'); ${js}
+          const until = Date.now() + 60_000;
+          const gone = () => { try { process.kill(Number(fs.readFileSync(${pid}, 'utf8')), 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+          const look = () => { if (gone()) process.exitCode = ${code}; else if (Date.now() > until) process.exitCode = 99; else setTimeout(look, 5); };
+          look();`),
+      ];
+    };
     const records = { full: `full-${B}.json`, default: `pass-default-${B}.json`, quick: `pass-quick-${B}.json` } as const;
 
     it.each(['full', 'default', 'quick'] as const)('%s: only a run whose every step passed records its pass and exits 0', async (mode) => {
       const passing = testTempDir('hana-verify-records-');
-      const ok = await go(mode, [st('a', 0, [slow(0, 0)]), st('b', 0, [slow(0, 0)]), st('c', 1, [slow(0, 0)])], passing);
+      const ok = await go(mode, [st('a', 0, [now(0)]), st('b', 0, [now(0)]), st('c', 1, [now(0)])], passing);
       expect(ok.code).toBe(0);
       expect(ok.files).toContain(records[mode]);
+      const [failsFirst, passesAfter] = inOrder({ code: 1 }, { code: 0 });
+      const [passesFirst, failsAfter] = inOrder({ code: 0 }, { code: 1 });
+      const [failsOnce, failsToo] = inOrder({ code: 1 }, { code: 1 });
       const failing: Record<string, Step[]> = {
         // b passes after a failed: its pass doesn't make the run one.
-        'a sibling passes after the failure': [st('a', 0, [slow(0, 1)]), st('b', 0, [slow(300, 0)]), st('c', 1, [slow(0, 0)])],
-        'a sibling passed before it': [st('a', 0, [slow(300, 1)]), st('b', 0, [slow(0, 0)])],
-        'the last step fails': [st('a', 0, [slow(0, 0)]), st('b', 1, [slow(0, 1)])],
-        'two fail': [st('a', 0, [slow(0, 1)]), st('b', 0, [slow(300, 1)])],
+        'a sibling passes after the failure': [st('a', 0, [failsFirst]), st('b', 0, [passesAfter]), st('c', 1, [now(0)])],
+        'a sibling passed before it': [st('a', 0, [failsAfter]), st('b', 0, [passesFirst])],
+        'the last step fails': [st('a', 0, [now(0)]), st('b', 1, [now(1)])],
+        'two fail': [st('a', 0, [failsOnce]), st('b', 0, [failsToo])],
       };
       for (const [name, steps] of Object.entries(failing)) {
         const dir = testTempDir('hana-verify-records-');
@@ -1395,8 +1422,9 @@ describe('a failing run shows more at once, and records no more than before', ()
       const dir = testTempDir('hana-verify-records-');
       const marker = join(dir, 'fixed');
       const ran = join(dir, 'ran.txt');
-      const logs = (id: string, js = ''): Cmd => ({ cmd: 'node', args: ['-e', `require('fs').appendFileSync(${JSON.stringify(ran)}, '${id} '); ${js}`], cwd: '.', env: {} });
-      const steps = [st('a', 0, [logs('a', `process.exitCode = require('fs').existsSync(${JSON.stringify(marker)}) ? 0 : 1`)]), st('b', 0, [logs('b', 'setTimeout(() => {}, 500)')]), st('c', 1, [logs('c')])];
+      const logs = (id: string) => `require('fs').appendFileSync(${JSON.stringify(ran)}, '${id} ');`;
+      const [a, b] = inOrder({ js: `${logs('a')} process.exitCode = fs.existsSync(${JSON.stringify(marker)}) ? 0 : 1` }, { js: logs('b') });
+      const steps = [st('a', 0, [a]), st('b', 0, [b]), st('c', 1, [node(logs('c'))])];
       expect((await go('full', steps, dir)).code).toBe(1);
       expect(readFileSync(ran, 'utf8').trim().split(' ').sort()).toEqual(['a', 'b']);
       writeFileSync(marker, '');

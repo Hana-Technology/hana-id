@@ -52,8 +52,12 @@ const approve = () => $<HTMLButtonElement>('button.primary');
 const left = () => $<HTMLButtonElement>('.actions.decide button.secondary');
 const picture = () => $('.actions.decide > span.jp-btn-primary');
 const spoken = () => document.getElementById(ANNOUNCE_ID)?.textContent ?? '';
-const press = (b: Element | null, pointerType = 'mouse') => win.dispatch('pointerdown', { pointerType, target: b });
-const release = (b: Element | null) => b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+const press = (b: Element | null, pointerType = 'mouse', over: Record<string, unknown> = {}) => win.dispatch('pointerdown', { pointerType, pointerId: 1, isPrimary: true, buttons: 1, target: b, ...over });
+const lift = (over: Record<string, unknown> = {}) => win.dispatch('pointerup', { pointerId: 1, ...over });
+const release = (b: Element | null) => {
+  lift();
+  return b?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+};
 const click = (b: Element | null, pointerType = 'mouse') => {
   press(b, pointerType);
   return release(b);
@@ -278,6 +282,26 @@ describe('the request fills it in', () => {
     });
   }
 
+  it('a request in the red form (its own switch): Reject and “Approve anyway” in the same two places, letters and no coin logo; nothing of it before', () => {
+    page.stop();
+    start(Object.freeze({ ...ON, rejectMainOnRed: true as const }));
+    send(app());
+    wait('loading');
+    expect($('[data-form]')).toBeNull();
+    expect($('.tok, .net-plate, img:not(.app-logo)')).toBeNull();
+    const noLimit = { ...TX, chainId: '0x2105', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', value: '0x0', data: `0x095ea7b3${EVM.slice(2).toLowerCase().padStart(64, '0')}${'f'.repeat(64)}` };
+    send(transaction({ bytes: evmTxSigningPayload(parseEvmTxRequest(noLimit)), context: { chainId: 8453 } }));
+    expect($('.danger-box')).not.toBeNull();
+    expect($('.actions.decide')?.getAttribute('data-form')).toBe('red');
+    expect([...$('.actions.decide')!.children].map((b) => b.textContent)).toEqual(['Reject', 'Approve anyway']);
+    expect($('.tok > img')).toBeNull();
+    expect($('#app > section.waited')?.lastElementChild?.className).toBe('decide-group');
+    vi.advanceTimersByTime(GUARD_DELAY_MS);
+    move();
+    expect(approve()?.disabled).toBe(false);
+    expect(approve()?.textContent).toBe('Approve anyway');
+  });
+
   it('one spoken status: the wait once, then the request’s title', () => {
     send(app());
     wait('loading');
@@ -397,6 +421,121 @@ describe('the request fills it in', () => {
       if (request === 1) send(transaction());
     }
     expect(results().some((m) => m.approved === true)).toBe(false);
+  });
+
+  describe('something still held', () => {
+    /** A window that waited, with `down` pressed before its request came and still held. */
+    const holding = (type: string) => {
+      send(app());
+      wait('loading');
+      press(picture(), type);
+      send(transaction());
+    };
+    const slide = (type: string, over: Record<string, unknown> = {}) => win.dispatch('pointermove', { pointerType: type, pointerId: 1, buttons: 1, movementX: 3, movementY: 1, ...over });
+    /** Approve is off, and stays off until one full second from now with nothing pressed. */
+    const needsASecond = () => {
+      expect(approve()?.disabled).toBe(true);
+      vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
+      move();
+      expect(approve()?.disabled).toBe(true);
+      vi.advanceTimersByTime(1);
+      move();
+      expect(approve()?.disabled).toBe(false);
+    };
+
+    for (const type of ['touch', 'pen', 'mouse']) {
+      it(`${type}: held on the picture and moving, however long, never turns Approve on; nor do a lift and one more press`, () => {
+        holding(type);
+        for (let i = 0; i < 50; i++) {
+          vi.advanceTimersByTime(100);
+          slide(type);
+        }
+        expect(approve()?.disabled).toBe(true);
+        release(approve());
+        click(approve(), type);
+        expect(results()).toEqual([]);
+        needsASecond();
+        click(approve(), type);
+        expect(results()).toMatchObject([{ approved: true }]);
+      });
+    }
+
+    it('nothing else turns it on meanwhile: a second finger, the mouse, Tab', () => {
+      holding('touch');
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      move();
+      press(approve(), 'touch', { pointerId: 2, isPrimary: false });
+      lift({ pointerId: 2 });
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      win.dispatch('keydown', { key: 'Tab' });
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      move();
+      expect(approve()?.disabled).toBe(true);
+      lift();
+      needsASecond();
+    });
+
+    it('Enter or Space held: the same, until it is let go', () => {
+      for (const key of ['Enter', ' ']) {
+        page.stop();
+        start();
+        send(app());
+        wait('loading');
+        win.dispatch('keydown', { key });
+        send(transaction());
+        vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+        move();
+        expect(approve()?.disabled).toBe(true);
+        win.dispatch('keyup', { key });
+        needsASecond();
+      }
+    });
+
+    it.each([
+      ['the pointer is cancelled (the page scrolls)', () => win.dispatch('pointercancel', { pointerId: 1 })],
+      ['only the pressed element hears the lift, after the request replaced it', (pic: Element) => pic.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }))],
+      ['the window loses focus and gets it back', () => { win.dispatch('blur'); win.dispatch('focus'); }],
+      ['the mouse comes back with no button down', () => slide('mouse', { buttons: 0 })],
+    ])('nobody gets stuck: %s', (_, end) => {
+      send(app());
+      wait('loading');
+      const pic = picture()!;
+      press(pic);
+      send(transaction());
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      slide('mouse');
+      expect(approve()?.disabled).toBe(true);
+      end(pic);
+      needsASecond();
+    });
+
+    it('nobody gets stuck: a lift nothing heard ends at the next tap, a key’s with the Meta key', () => {
+      holding('touch');
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      click($('.own-account'), 'touch');
+      needsASecond();
+      page.stop();
+      start();
+      send(app());
+      wait('loading');
+      send(transaction());
+      win.dispatch('keydown', { key: 'Meta' });
+      win.dispatch('keydown', { key: 'Enter' });
+      win.dispatch('keyup', { key: 'Meta' });
+      needsASecond();
+    });
+
+    it('a window that didn’t wait: today’s guard exactly, a held press and its moves included', () => {
+      for (const env of [OFF, ON]) {
+        page.stop();
+        start(env);
+        send(transaction());
+        press($('header.app'), 'touch');
+        vi.advanceTimersByTime(GUARD_DELAY_MS);
+        slide('touch');
+        expect(approve()?.disabled).toBe(false);
+      }
+    });
   });
 
   it('a press while the window isn’t in front turns nothing on', () => {

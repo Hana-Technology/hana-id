@@ -151,11 +151,13 @@ export const isSignupPasskey = (v: unknown): v is SignupPasskey =>
 export interface BackupStarted {
   provider: 'google' | 'email';
   at: number;
+  /** One question came before the vault's last word, which is one notice later then. */
+  asked?: true;
 }
 
 /** A stored BackupStarted: a kind and a follow-up slot (2..12), or 0 for a link task's backup. */
 export const isBackupStarted = (v: unknown): v is BackupStarted =>
-  isObj(v) && Object.keys(v).length === 2 && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at === 0 || ((v.at as number) >= 2 && (v.at as number) <= 12));
+  isObj(v) && Object.keys(v).length === (v.asked === true ? 3 : 2) && (v.provider === 'google' || v.provider === 'email') && Number.isInteger(v.at) && (v.at === 0 || ((v.at as number) >= 2 && (v.at as number) <= 12));
 
 /**
  * D881: what a banner's Remove or Cancel changes, and where its outcome arrives. `method`: how it is proved (this

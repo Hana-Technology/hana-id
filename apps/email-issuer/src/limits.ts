@@ -137,6 +137,18 @@ export const IP_MATCH_LIMITS: Limit[] = [{ name: 'ip:match:10m', windowMs: 10 * 
  * calls one of the two, never both: an app with email login google-match, one without google-record.
  */
 export const IP_RECORD_LIMITS: Limit[] = [{ name: 'ip:record:10m', windowMs: 10 * MIN, max: 120 }];
+/**
+ * `google-seen` per IP: every Google sign-in's window sends it once, before anyone knows the app, so it has a window of
+ * its own and a short one. Junk costs one call to Google each; a refused one only makes that person's check wait.
+ */
+export const IP_SEEN_LIMITS: Limit[] = [{ name: 'ip:seen:1m', windowMs: MIN, max: 30 }];
+/**
+ * And all of them together, whatever the IP: any string costs one call to Google from here.
+ * Past it nothing is asked and nobody is told: a sign-in only loses its head start, as google-match brings the address too.
+ * Adding a Google account to a wallet has no other way to bring it: while somebody uses this up (it takes 20 IPs), an
+ * account whose address isn't known yet can't be added. Ten a second is far more than real sign-ins.
+ */
+export const SEEN_LIMITS: Limit[] = [{ name: 'seen:1m', windowMs: MIN, max: 600 }];
 /** The SendGrid webhook per IP (it posts batches; L5). */
 export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 10 * MIN, max: 120 }];
 /** Staff actions (client proofs, unlocks, unsuppressions, revocations together) per staff member. */
@@ -212,13 +224,13 @@ export const LINK_TOKEN_LIMITS: Limit[] = [{ name: 'link:1h', windowMs: HOUR, ma
  */
 export const LINK_TOMBSTONE_MS = 7 * DAY;
 /**
- * A hint for a non-Google-hosted address counts only while its Google identity logged in with that address within the
- * last 180 days (D199): a stale Google account still holding an old address can't steer the address's new owner for
- * ever. Older ones are pruned. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox, D158).
+ * While the wallet check is off, a hint for a non-Google-hosted address counts only while its Google identity logged in
+ * with that address within the last 180 days: a stale Google account still holding an old address can't steer the
+ * address's new owner for ever. While it is on nothing lapses (`google_addresses`, one-wallet.ts). An older one is kept, and never offered. Hosted hints don't lapse (Google, or the domain's admin, controls the mailbox).
+ * Lapsed rows are never deleted, so this limit is all that keeps them out: raising it, or adding a reader of the table
+ * without the filter, brings every old row back at once.
  */
 export const NON_HOSTED_HINT_TTL_MS = 180 * DAY;
-/** Rows of stale non-hosted hints pruned per hint write (the issuer has no cron). */
-export const HINT_PRUNE_BATCH = 50;
 
 /**
  * The limits that differ between dev and production envs: the mailbox object's (sent with every call to it, so a

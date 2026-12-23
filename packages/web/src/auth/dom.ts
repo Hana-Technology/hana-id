@@ -120,11 +120,13 @@ export const appWords = (d: Dom, name: string, unnamed: string): Child => (name.
 /**
  * Who is asking, as the sign-in, export and email windows say it: "{lead} at {page asking}" in one box (`.asker`), as
  * before. Framed (P11): the same paragraph, then the frame note in the same box. Not framed: exactly the one paragraph.
+ * `tile`: the app's tile (logo.ts `askerTile`), at the box's start.
  */
-export function askerBox(d: Dom, lead: Child[], parentOrigin: string, frame?: FrameSite): HTMLElement {
-  const line = (cls?: string) => d.h('p', cls ? { class: cls } : {}, ...lead, ' at ', originText(d, parentOrigin));
-  if (!frame) return line('asker');
-  return d.h('div', { class: 'asker asker-framed' }, line(), frameNote(d, frame));
+export function askerBox(d: Dom, lead: Child[], parentOrigin: string, frame?: FrameSite, tile?: HTMLElement): HTMLElement {
+  const attrs = tile ? { attrs: { 'data-tile': '' } } : {};
+  const said = [tile, ...lead, ' at ', originText(d, parentOrigin)];
+  if (!frame) return d.h('p', { class: 'asker', ...attrs }, ...said);
+  return d.h('div', { class: 'asker asker-framed', ...attrs }, d.h('p', {}, ...said), frameNote(d, frame));
 }
 
 /**

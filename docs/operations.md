@@ -6000,6 +6000,27 @@ reviewed calls off and deploys the pages (`security.md` open issue (u)).
 
 To switch it off: remove the key (or set it to `false`) and deploy again.
 
+## Coin and network logos (D1244)
+
+The approval windows' logos are in `packages/web/src/auth/marks-register.ts`; which coin or network has which is in
+`marks.ts` beside it. Both reach users with the next deploy of the pages.
+
+**Switch one back to its letter** (its owner objects, say): in `MARK_ART`, change its line to `null`, for example
+`usdc: null,`. Nothing else: the words stay, the picture leaves the build. Then deploy the env.
+
+**Add or replace one:**
+
+1. Take the file from the owner's own page or repository only, never from another site or an icon library. If it needs an
+   account or accepting terms, stop: the letter stays.
+2. Read the owner's rules, and look at the file. Clean it without changing how it looks (no script, link, outside address,
+   style sheet, comment or id; at most 4 KB) and compare the two pictures.
+3. Put it in `MARK_ART`, and its owner, source, terms, what they allow and both hashes in `MARK_SOURCES`.
+4. Run `pnpm --filter @hana-id/web test marks`: it refuses a file that isn't the recorded one, isn't plain shapes, or has
+   no entry.
+
+**A new token on Journear's list** needs a row in `marks.ts` with its kind (`official` only for the coin's own issuer,
+checked on the issuer's page; else `bridged` or `wrapped`); the same test fails without it.
+
 ## Instant sign-in: switching on early addresses (D982; live on sandbox-dev since 2026-12-09)
 
 On sandbox-dev the environment's switch and the "Sodax Demo" app's `earlyAddresses` were switched on on 2026-12-09

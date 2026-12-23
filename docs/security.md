@@ -3975,7 +3975,20 @@ What the vault holds to (`architecture.md` "Instant sign-in: the vault's early c
   origin's 256 x 256 PNG at 32 px, `object-fit: contain`, the tile's border and background the page's own (`style-src
   'self'`: nothing the partner sends styles it), the name's first letter under it, removed on error. Its size, shape
   and place are fixed, never in the warning area or Journear's own header, so a logo can't pass for Journear's marks
-  or a warning (`approve-page.test.ts`, `approval-glance.spec.ts`).
+  or a warning (`approve-page.test.ts`, `approval-glance.spec.ts`). Since D1244 the sign-in, email, automatic-approvals,
+  export and email-sharing windows use the same tile. No one checks an uploaded logo, so it proves nothing: the web
+  address under the name, from the browser, does.
+- **Coin and network logos (D1244)** never make a fake token look real (`packages/web/test/auth/marks.test.ts`,
+  `approval-logos.spec.ts`): (i) a logo and a name are found by the exact network and token id, in a table of ours, for a
+  token the decoder found on Journear's list; no function takes a symbol or a name to look by, or returns an address, so
+  nothing a token, an app or a server says can bring a picture; an unknown or look-alike token, or the right address on
+  another network, gets none. (ii) A coin a bridge made, or a wrapped one, says so in its name and is never "Real"; every
+  listed token's kind is pinned by a test. (iii) No coin logo in a window with a red box, or from the moment its test run
+  adds a red line. (iv) The pictures are reviewed text in our own script: shapes only, by hash, at most 4 KB each and 8 KB
+  gzipped together, shown in an `<img>` where an SVG runs no script and loads nothing. `/approve` already allowed
+  `data:` images, so its policy is unchanged, and nothing new is requested. (v) Display only: what is decoded, summed up
+  and signed (the digest) is the same with and without them. Round is a coin or a network, chosen by us; square is the
+  app's own logo, only in the app's box.
 - Auth pages' brand (D426 as amended by D765 and D789): every page loads the Journear Passport design system's fonts
   (`packages/brand`, SIL OFL 1.1, Fontsource 5.3.0's Latin subset) from its own origin only: IBM Plex Sans 400/500/600
   and IBM Plex Mono 400/500 (no Archivo since D789: Passport Home's lockup is outlined paths, no live text). The build
@@ -5098,7 +5111,7 @@ into one). Off,
   its colour; the reason is Journear's own wording, not a fact of the request; every `cannotTell` line, the amber
   `contract_creation` one included; a bullet keeps its bracket), and, only when the card names a listed token, that token's contract and its "This is the
   real {symbol} token" sentence (D859 amended: the token was matched on Journear's reviewed list by exactly that
-  contract on exactly that network, D860, and the card says "Real {symbol}, checked by Journear"; an unlisted or
+  contract on exactly that network, D860, and the card says "Real {symbol}, checked by Journear" ("Checked by Journear" for a bridged or wrapped one, D1244); an unlisted or
   look-alike token keeps its contract and warning in view). A test over every window fixture holds it: every
   `summary.warnings` item outside the fold, the red box right after the title, every movement a named group outside
   the fold (`approval-glance.test.ts`, `approval-glance.spec.ts`). Amounts are shown with at
@@ -8360,7 +8373,7 @@ guarantees (each a test in `packages/web/test/auth/approval-preview.test.ts`, th
   through. The exact card, the window's own warnings and the digest are unchanged (the safety rules over the
   double-check's windows × every outcome).
 - **Never sounds safe**: no "safe", "verified", "secure", "no risk", "checked" or "nothing changes" in its words; a
-  listed token in the estimate reads "Real USDC (on Journear's list)" with no check mark (two bad providers, or a
+  listed token in the estimate reads "Real USDC (on Journear's list)" ("On Journear's list" for a bridged or wrapped one) with no check mark (two bad providers, or a
   contract that behaves differently under test, could show a fake "+1,000 USDC": the list vouches for the token, not
   the amount); "nothing found" reads "In the test run none of your coins or tokens moved, apart from the network fee.
   It can't see every kind of change." and shows only for a complete run with no rows; a partial run says "may not show

@@ -5,7 +5,8 @@ Last verified: one note per branch in `docs/verified/`; `pnpm docs:verified <fil
 Status: a spec. It describes what the design round found and proposed, and what was decided. Sections 1 and 2 are a
 snapshot of `next` @ `8d8ebc8d` (2026-12-10), read from the code only: no window was run for them. Where a reference
 doc (`architecture.md`, `security.md`) and this file disagree, the reference doc and the code win. Each piece records
-what it built in its own section at the end.
+what it built in its own section at the end. After the snapshot, D1244 (2026-12-23) added logos to rows 4 and 7 below,
+"Bridged USDT" and "Wrapped ETH" with "Checked by Journear", and row 1's app tile to the other windows.
 
 Paths below are relative to the repo root. Two files carry almost everything:
 

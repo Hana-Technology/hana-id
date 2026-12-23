@@ -154,7 +154,7 @@ export const MARK_SOURCES: Readonly<Record<MarkName, MarkSource>> = {
     source: 'https://github.com/stellar/js-stellar-sdk (public/favicon.svg)',
     terms: 'https://stellar.org/brand-policy',
     permission: 'policy',
-    note: 'Allowed for services that interact with the network: with the word "Stellar", unaltered, not the most prominent thing, and with a "not affiliated" line (on Passport Home).',
+    note: 'Allowed for services that interact with the network: with the word "Stellar", unaltered, not the most prominent thing, and with a "not affiliated" line (on Passport Home’s signed-out page).',
     cleaned: 'a style sheet that switched it to white in dark mode (it is always on white here, so always the black version), size attributes',
     read: READ,
     originalSha256: '0b7874e9909397b908c3511859666115c5b933b164f6a431361a30598c8bb429',

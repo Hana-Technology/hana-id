@@ -421,7 +421,7 @@ export function renderRelease(d, o = {}) {
   const sdk = d.sdk ?? null;
   const tagLabel = sdk && sdk.version ? `Tag sdk-v${esc(sdk.version)}` : 'Tag SDK';
   const tagOff = off || !(sdk && sdk.version) ? ' disabled' : '';
-  const tagOn = sdk && sdk.version && sdk.commit ? `<p class="sub">Tag sdk-v${esc(sdk.version)} goes on <code title="${esc(sdk.commit)}">${esc(short(sdk.commit))}</code></p>` : '';
+  const tagOn = sdk && sdk.version && sdk.commit ? `<p class="sub">Tag sdk-v${esc(sdk.version)} would go on <code title="${esc(sdk.commit)}">${esc(short(sdk.commit))}</code></p>` : '';
   const sdkNote = sdk && sdk.problem ? `<p class="sub">${esc(sdk.problem)}</p>` : '';
   // The tarballs already in the release folder (shown when the last run here didn't just show them).
   // What the folder says it was built from; only a build or rebuild here confirms it.

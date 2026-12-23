@@ -1579,8 +1579,10 @@ guards, action token, lock file and one-run rule; recorded as `sdk-tag` and `sdk
 `apps/deploy-console/src/sdk-release.ts`:
 
 - **Tag sdk-v`<x>`** (the label names the version the four packages say at the env's newest deploy tag; off, with the
-  reason, when they differ). Under the buttons, before the press: "Tag sdk-v`<x>` goes on `<commit>`", the commit of
-  that deploy tag, which is the one the run takes (no line once `sdk-v<x>` exists here). It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
+  reason, when they differ). Under the buttons, before the press: "Tag sdk-v`<x>` would go on `<commit>`", the
+  commit of that deploy tag, which is the one the run takes. No line when this machine's files and tags already say the
+  run would refuse (`sdk-v<x>` here or unreadable, a held version, no COOP pass that counts, no deploy record that
+  counts); develop, origin and the checkout are checked by the run only. It refuses ("REFUSED: …" lines, the first one as the result) unless every one of these holds:
   - **the deployed commit** ("Not on the deployed commit: …"): `origin/develop` here equals origin's develop
     (`git ls-remote origin refs/heads/develop`; otherwise "Run git fetch origin."), the env's newest deploy tag is on
     that commit, and the env's newest `deploy:all`/`deploy:env` record here passed on it with its deploy tag (a run

@@ -244,7 +244,7 @@ export function consoleActions(controller: DeployController, o: EnvNextDeps & { 
       // A contract step in a terminal on any env: Build writes the wasm path they all share.
       const contractElsewhere = !s.busy && (anyContractRunning(runs) || (envs?.() ?? []).some((e) => e !== env && anyContractRunning(read(e))));
       // The COOP check's noted pass (its commit and time), for the Release box.
-      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)), coopPass: coopPassView(env, o.root), sdk: sdkView({ env }) };
+      return { ...s, elsewhere: !s.busy && anyDeployRunning(runs), contractElsewhere, next: publicNext(envNext(env, nextDeps)), coopPass: coopPassView(env, o.root), sdk: sdkView({ env, ...(o.root ? { secretsRoot: o.root } : {}) }) };
     },
     start: controller.start,
     answer: controller.answer,

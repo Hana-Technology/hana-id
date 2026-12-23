@@ -628,19 +628,51 @@ describe('the SDK tag: every check before it', { timeout: 30_000 }, () => {
     expect(sdkTagCode({ env: ENV, tag: 'sdk-v0.9.1', commit: f.commit, deployTag: DEPLOY_TAG })).not.toBe(r.plan.code);
   });
 
-  it('the page shows the commit the plan takes, also after a newer deploy tag; none once the tag is here', () => {
+  /** What the page is told, on the fixture. */
+  const viewOf = (f: Fixture, over: { git?: GitRun } = {}) => sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: join(f.dir, 'releases'), now: () => Date.now() + 5_000, ...over });
+
+  it('the page shows the commit the plan takes, the newest deploy tag\'s and never HEAD; none once the tag is here', () => {
     const f = sdkFixture();
-    const view = () => sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') });
     const planned = sdkTagPlan(ENV, planDeps(f));
-    expect(view().commit).toBe('plan' in planned ? planned.plan.commit : 'no plan');
+    expect(viewOf(f).commit).toBe('plan' in planned ? planned.plan.commit : 'no plan');
+    // A newer deploy, with its record and COOP pass; then HEAD moves on past it.
     sh(f.work, 'commit', '-q', '--allow-empty', '-m', 'later');
-    sh(f.work, '-c', 'user.name=T', 'tag', '-a', `${DEPLOY_TAG}b`, '-m', 'later deploy');
-    // The newest tag by time: the first is made older.
+    const later = sh(f.work, 'rev-parse', 'HEAD');
+    sh(f.work, 'tag', '-a', `${DEPLOY_TAG}b`, '-m', 'later deploy');
     spawnSync('git', ['tag', '-f', '-a', DEPLOY_TAG, '-m', 'older', f.commit], { cwd: f.work, env: { ...process.env, GIT_COMMITTER_DATE: '2026-12-18T00:00:00Z' } });
-    expect(view().commit).toBe(sh(f.work, 'rev-parse', 'HEAD'));
-    expect(view().commit).not.toBe(f.commit);
-    sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0');
-    expect(view()).toMatchObject({ version: '0.9.0', commit: null });
+    expect(viewOf(f).commit).toBeNull();
+    const rec = createRecorder('deploy:all', { root: f.root, warn: () => undefined });
+    rec.onEvent({ type: 'run-started', command: 'deploy:all', env: ENV, head: later, flags: [] });
+    rec.onEvent({ type: 'tag', tag: `${DEPLOY_TAG}b`, pushed: true });
+    rec.onEvent({ type: 'run-ended', verdict: 'pass', exit: 0 });
+    const passFile = join(f.root, '.secrets', ENV, COOP_PASS_FILE);
+    writeSecretJson(passFile, { ...JSON.parse(readFileSync(passFile, 'utf8')), commit: later, passedAt: new Date(Date.now() + 1_000).toISOString() });
+    sh(f.work, 'commit', '-q', '--allow-empty', '-m', 'after the deploy');
+    expect(sh(f.work, 'rev-parse', 'HEAD')).not.toBe(later);
+    expect(viewOf(f).commit).toBe(later);
+    sh(f.work, 'tag', '-a', 'sdk-v0.9.0', '-m', 'SDK 0.9.0', later);
+    expect(viewOf(f)).toMatchObject({ version: '0.9.0', commit: null });
+  });
+
+  it.each([
+    ['no COOP pass', { coop: 'none' }],
+    ['an expired COOP pass', { coop: 'old' }],
+    ['a COOP pass from before the deploy tag', { coop: 'before-tag' }],
+    ['a failed deploy', { record: 'fail' }],
+    ['no deploy record', { record: 'none' }],
+    ['a deploy without its tag', { record: 'no-tag' }],
+    ['a deploy with --skip-verify-check', { skipVerify: true }],
+  ] as const)('the page shows no commit when the run would refuse: %s', (_name, o) => {
+    const f = sdkFixture(o);
+    expect('refusals' in sdkTagPlan(ENV, planDeps(f))).toBe(true);
+    expect(viewOf(f)).toMatchObject({ version: '0.9.0', commit: null });
+  });
+
+  it("the page shows no commit when the SDK tag here can't be read", () => {
+    const f = sdkFixture();
+    const git: GitRun = (args) => (args.at(-1) === 'refs/tags/sdk-v0.9.0' ? { status: 128, stdout: '' } : f.git(args));
+    expect(viewOf(f, { git }).commit).toBeNull();
+    expect(viewOf(f).commit).toBe(f.commit);
   });
 
   it('refuses off the deployed commit: origin/develop moved past the deploy tag', () => {
@@ -1038,7 +1070,7 @@ describe('the SDK tarballs', () => {
     expect(sh(f.work, 'rev-parse', 'HEAD')).toBe(head);
     expect(sh(f.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('next');
     // The page's view: the deployed commit's version, and the folder as built from the tag.
-    expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') })).toMatchObject({ version: '0.9.0', folder, files: res.files, builtFrom: { tag: 'sdk-v0.9.0', commit: f.commit, confirmed: true } });
+    expect(sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: join(f.dir, 'releases') })).toMatchObject({ version: '0.9.0', folder, files: res.files, builtFrom: { tag: 'sdk-v0.9.0', commit: f.commit, confirmed: true } });
     // Again: rebuilt from the tag and compared; the same sums leave the folder as it is.
     const before = readFileSync(join(folder, PROVENANCE_FILE), 'utf8');
     h.start('sdk-tarballs');
@@ -1071,7 +1103,7 @@ describe('the SDK tarballs', () => {
     expect(res).toMatchObject({ outcome: 'refused', files: [] });
     expect(res.why).toContain('A folder exists, not built by this console');
     expect(res.why).toContain('move it away');
-    expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') }).files).toEqual([]);
+    expect(sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: join(f.dir, 'releases') }).files).toEqual([]);
     expect(renderRelease({ token: 't', run: { id: 'r', kind: 'sdk-tarballs', done: true, exit: 1, lines: [], result: res }, coopPass: null, sdk: { version: '0.9.0', problem: null, folder, files: [], builtFrom: null } })).not.toContain('class="sum"');
     // Other files beside a provenance, or sums that don't match: refused too.
     writeFileSync(join(folder, PROVENANCE_FILE), '{}');
@@ -1094,14 +1126,14 @@ describe('the SDK tarballs', () => {
     h.start('sdk-tarballs');
     await h.c.idle();
     expect(h.c.state(ENV).run!.result).toMatchObject({ outcome: 'refused', why: expect.stringContaining('The folder was built from sdk-v0.9.0') });
-    expect(sdkView({ env: ENV, git: f.git, releasesDir: join(f.dir, 'releases') }).files).toEqual([]);
+    expect(sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: join(f.dir, 'releases') }).files).toEqual([]);
   }, 20_000);
 
   it('the page says what the folder claims until a rebuild here confirms it', async () => {
     const { f, h, folder } = setup();
     h.start('sdk-tarballs');
     await h.c.idle();
-    const view = (releases = join(f.dir, 'releases')) => sdkView({ env: ENV, git: f.git, releasesDir: releases });
+    const view = (releases = join(f.dir, 'releases')) => sdkView({ env: ENV, git: f.git, secretsRoot: f.root, releasesDir: releases });
     expect(view().builtFrom).toMatchObject({ confirmed: true });
     // The same folder copied elsewhere: what it says, unconfirmed.
     const other = join(f.dir, 'elsewhere');
@@ -1277,10 +1309,10 @@ describe('the page: the SDK tag and tarballs', () => {
 
   it('the commit to be tagged is under the Tag button before the press; none without a version or once tagged', () => {
     const html = renderRelease(state({ sdk: { version: '0.9.0', commit: HEADC, problem: null, folder: null, files: [] } }));
-    const line = `<p class="sub">Tag sdk-v0.9.0 goes on <code title="${HEADC}">${HEADC.slice(0, 8)}</code></p>`;
+    const line = `<p class="sub">Tag sdk-v0.9.0 would go on <code title="${HEADC}">${HEADC.slice(0, 8)}</code></p>`;
     expect(html.indexOf(line)).toBeGreaterThan(html.indexOf('data-act="sdk-tag"'));
-    expect(renderRelease(state())).not.toContain('goes on <code');
-    expect(renderRelease(state({ sdk: { version: null, commit: null, problem: 'x', folder: null, files: [] } }))).not.toContain('goes on <code');
+    expect(renderRelease(state())).not.toContain('would go on <code');
+    expect(renderRelease(state({ sdk: { version: null, commit: null, problem: 'x', folder: null, files: [] } }))).not.toContain('would go on <code');
     expect(renderRelease(state({ sdk: { version: '0.9.0', commit: EVIL, problem: null, folder: null, files: [] } }))).not.toContain('<img');
   });
 

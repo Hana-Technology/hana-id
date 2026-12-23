@@ -672,6 +672,23 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     expect(redact(`seed: ${SEED12} (old)`)).toBe('seed: [redacted] (words) (old)');
   });
 
+  // CPU time, not the clock: on a busy machine a call that needs 1 ms can take over 100 ms to come back, waiting for its
+  // turn. A line takes about 2 ms at most; a pattern that rescans the line from every character, 2,000 or more (the
+  // control below). The limit is far from both.
+  const CPU_LIMIT_MS = 500;
+  const cpuMs = (fn: () => void): number => {
+    const from = process.cpuUsage();
+    fn();
+    const { user, system } = process.cpuUsage(from);
+    return (user + system) / 1000;
+  };
+
+  it('the CPU limit catches a slow pattern: one whose time grows with the square of the length is over it at 64 KiB', { retry: 0, timeout: 60_000 }, () => {
+    // Slow on purpose, over 5 s on a GitHub runner (vitest's own limit for a test): hence the longer one.
+    const line = 'x'.repeat(66_000);
+    expect(cpuMs(() => line.replace(/x+token/gu, ''))).toBeGreaterThan(CPU_LIMIT_MS);
+  });
+
   it.each([
     ['ab-ab-…', 'ab-'.repeat(22_000)],
     ['a-a-…', 'a-'.repeat(33_000)],
@@ -689,12 +706,10 @@ describe('redact: the word list and the time it takes (PR 441\'s follow-up, 2 an
     ['pass pass pass …', 'pass '.repeat(13_200)],
     ['password: a password: a …', 'password: a '.repeat(5_500)],
     ['xxxx…token', `${'x'.repeat(66_000)}token: a`],
-  ])('a 64 KiB adversarial line (%s) redacts in under 100 ms', { retry: 0 }, (_what, line) => {
+  ])('a 64 KiB adversarial line (%s) redacts in time that does not grow with the square of its length', { retry: 0 }, (_what, line) => {
     expect(line.length).toBeGreaterThan(64 * 1024 - 1024);
-    const t0 = performance.now();
-    const out = redact(line);
-    const ms = performance.now() - t0;
-    expect(ms).toBeLessThan(100);
+    let out = '';
+    expect(cpuMs(() => (out = redact(line)))).toBeLessThan(CPU_LIMIT_MS);
     // At most twice the cap: a value of 1 to 9 characters becomes the 10 of `[redacted]`.
     expect(out.length).toBeLessThanOrEqual(2 * 4100);
   });

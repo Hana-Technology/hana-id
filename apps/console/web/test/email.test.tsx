@@ -248,8 +248,11 @@ describe('EmailLogin', () => {
       reads++;
       return { body: { ...base, emailOn: true, scope: { ...owner, pending: { changeId: 12, unlockAt, executable: Date.now() >= unlockAt } }, now: Date.now() } };
     };
+    const added = vi.spyOn(document, 'addEventListener');
     at(PAGE);
     expect(await screen.findByText('Waiting period')).toBeTruthy();
+    // The page can be drawn before it listens (useReloadAt's effect): an event sent before that reaches no one.
+    await waitFor(() => expect(added.mock.calls.some(([type, fn]) => type === 'visibilitychange' && (fn as { name?: string }).name === 'onVisible')).toBe(true));
     // Visible again before the time: nothing is read.
     document.dispatchEvent(new Event('visibilitychange'));
     await new Promise((r) => setTimeout(r, 50));

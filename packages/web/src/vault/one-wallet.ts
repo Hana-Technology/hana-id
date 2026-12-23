@@ -69,10 +69,11 @@ export const OTHER_LEGS_MAX = 3;
 
 /**
  * Why a sign-in can't be added, in the window's terms: its address already has a wallet here (`has_wallet`); its other
- * sign-in waits to join one (`link_pending`); that other sign-in was used a moment ago (`try_later`); or there was no
- * certain answer (`try_again`).
+ * sign-in waits to join one (`link_pending`); that other sign-in was used a moment ago (`try_later`); Google's address
+ * is still unknown after Google was asked for it again, which is what an address Google hasn't confirmed comes to
+ * (`unverified`); or there was no certain answer (`try_again`).
  */
-export type LinkStop = 'has_wallet' | 'link_pending' | 'try_later' | 'try_again';
+export type LinkStop = 'has_wallet' | 'link_pending' | 'try_later' | 'unverified' | 'try_again';
 
 export type LinkSent =
   | { kind: 'added'; effectiveAtMs: number }
@@ -91,6 +92,8 @@ export interface LinkSend {
   added: 'google' | 'email';
   /** Its `sub`, for the Google account to ask the address of. */
   sub: string;
+  /** The wallet has a Google sign-in already, waiting or not: its owner is asked about another Google account only. */
+  hasGoogle: boolean;
   /** Whether the check is on now, as the vault knows it. */
   on: () => boolean;
   send: (body: LinkBody) => Promise<{ effectiveAtMs: number }>;
@@ -109,7 +112,7 @@ const TELLS_NOTHING: ReadonlySet<string> = new Set(['wallet_not_open', 'wallet_c
 /**
  * Sends POST /v1/link, and the same body again where the check asks for it: once after a short wait (no certain answer, or
  * a wallet opened a moment ago), once after a longer one (the other sign-in was used a moment ago), once after Google gave
- * the address, and once with the person's "No" to "Used Google here before?". Each at most once and only one of the two
+ * the address, and once with the person's "No" to the question about Google. Each at most once and only one of the two
  * questions fits a sign-in, so at most four requests. A refusal by the check adds nothing and leaves the tokens usable.
  */
 export async function sendLink(x: LinkSend): Promise<LinkSent> {
@@ -125,6 +128,8 @@ export async function sendLink(x: LinkSend): Promise<LinkSent> {
       if (!(error instanceof ApiError)) return { kind: 'failed', error };
       e = error;
     }
+    // An answer from before the check: without it, the caller judges it as it did.
+    if (e.code === 'link_pending' && !x.on()) return { kind: 'failed', error: e };
     if (isLinkCheck(e)) x.heard?.(!TELLS_NOTHING.has(e.code));
     const stopped = (stop: LinkStop): LinkSent => ({ kind: 'stopped', stop, from: e });
     switch (e.code) {
@@ -138,7 +143,8 @@ export async function sendLink(x: LinkSend): Promise<LinkSent> {
         await x.wait(WALLET_CHECK_WAIT_MS);
         break;
       case 'google_address_needed': {
-        if (x.added !== 'google' || addressAsked) return stopped('try_again');
+        if (x.added !== 'google') return stopped('try_again');
+        if (addressAsked) return stopped('unverified');
         addressAsked = true;
         // The window gives the address to the email service as Google answers; its answer here only says that it did.
         const reply = await x.ask({ t: 'email_consent', reason: 'declined', loginHint: x.sub, link: true });
@@ -148,7 +154,7 @@ export async function sendLink(x: LinkSend): Promise<LinkSent> {
       }
       case 'google_wallet_unknown': {
         if (x.added !== 'email' || body.noGoogleHere) return stopped('try_again');
-        const reply = await x.ask({ t: 'google_before', backup: true });
+        const reply = await x.ask({ t: 'google_before', backup: true, ...(x.hasGoogle ? { another: true as const } : {}) });
         if (reply === null) return stopped('try_again');
         if ('choice' in reply && reply.choice === 'yes') return stopped('has_wallet');
         // Only the person's own "No" says so.

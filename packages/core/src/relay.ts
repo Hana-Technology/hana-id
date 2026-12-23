@@ -409,7 +409,8 @@ export interface PasskeyChangeProve {
  * - `google_before`: "Used Google here before?". `{choice: 'yes'}` goes on with Google in a fresh leg (an app without
  *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in. `backup`:
  *   asked of an email being added to a wallet (a passkey's sign-up with a backup too), where a "yes" opens no leg either:
- *   the vault's next notice is its end.
+ *   the vault's next notice is its end. `another` (with `backup` only): that wallet has a Google sign-in already, so the
+ *   question is about another Google account with the added email.
  *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
@@ -444,7 +445,7 @@ export type FollowNotice =
   | { t: 'removal_unchecked' }
   | { t: 'link_ask'; canLink: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } }
   | { t: 'use_other'; method: 'google' | 'email'; why: 'in_use' | 'has_wallet'; root?: 'passkey' }
-  | { t: 'google_before'; backup?: true };
+  | { t: 'google_before'; backup?: true; another?: true };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -753,7 +754,7 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'removal_unchecked':
       return only('t');
     case 'google_before':
-      return only('t', 'backup') && (v.backup === undefined || v.backup === true);
+      return only('t', 'backup', 'another') && (v.backup === undefined || v.backup === true) && (v.another === undefined || (v.another === true && v.backup === true));
     case 'link_ask':
       // A code only where the two can be joined.
       return (

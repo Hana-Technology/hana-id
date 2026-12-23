@@ -1769,6 +1769,8 @@ abstract class PopupTask<T> {
    */
   protected forPage(e: unknown): unknown {
     if (!this.checked || !(e instanceof VaultError) || e === this.abortError) return e;
+    // The answer to an add was lost: the page has to read the wallet's sign-in methods, and learns nothing of another one.
+    if (e.data?.reason === 'link_unknown') return e;
     const tells = this.tells(e);
     let plain: VaultError | null = null;
     if (tells && !this.windowReleased) plain = cancelled();
@@ -1822,6 +1824,21 @@ function backupStopCode(err: VaultError | null): string {
 /** The window's codes for an added sign-in whose address has a wallet here (by the sign-in), and for "again later". */
 const takenStop = (added: TokenLoginMethod): string => (added === 'google' ? 'google_has_wallet' : 'email_has_wallet');
 const LINK_LATER = 'link_try_later';
+/** The window's code where the check stopped an added sign-in; `backup`: on the backup's own screen. */
+function linkStopCode(stop: LinkStop, from: ApiError, added: TokenLoginMethod, backup: boolean): string {
+  switch (stop) {
+    case 'has_wallet':
+      return backup ? 'has_wallet' : takenStop(added);
+    case 'link_pending':
+      return 'link_waits';
+    case 'try_later':
+      return LINK_LATER;
+    case 'unverified':
+      return 'link_unverified';
+    case 'try_again':
+      return backup ? from.code : 'link_try_again';
+  }
+}
 /** A sign-in that can't be added because it has a wallet, or is in one. */
 const isTaken = (e: VaultError): boolean => e.code === 'link_refused' && (e.data?.reason === 'has_wallet' || e.data?.reason === 'already_linked');
 
@@ -5300,12 +5317,12 @@ export class PendingLink extends PopupTask<MadeLink> {
 
   /**
    * The check stopped this added sign-in: the window says why. The partner's page hears of the added sign-in's own
-   * refusal as before (`link_refused`) and of an uncertain answer as "try again"; what the check said about the person's
+   * refusal as before (`link_refused`), of an uncertain answer and of an address Google hasn't confirmed as "try again"; what the check said about the person's
    * other sign-in it hears as a plain cancel.
    */
   private checkStop(stop: LinkStop, from: ApiError): VaultError {
-    if (stop === 'try_again') return this.stopWith(this.backupWindow ? from.code : 'link_try_again', fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(from));
-    const code = stop === 'has_wallet' ? (this.backupWindow ? 'has_wallet' : takenStop(this.task.method)) : stop === 'try_later' ? LINK_LATER : this.backupWindow ? 'link_pending' : 'link_waits';
+    const code = linkStopCode(stop, from, this.task.method, this.backupWindow);
+    if (stop === 'try_again' || stop === 'unverified') return this.stopWith(code, fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(from));
     return this.stopWith(code, !this.told && from.code === 'link_refused' ? linkedApiError(from) : cancelled());
   }
 
@@ -5471,7 +5488,8 @@ export class PendingLink extends PopupTask<MadeLink> {
       if (nView.opened) throw taken(fail('link_refused', 'This sign-in method already has a wallet of its own', { reason: 'has_wallet' }));
 
       const follow = this.follow as FollowChannel;
-      if (passkeyRoot) return await this.passkeyProves(app, follow, root.sub, newRef.sub, newIkHex, first.idToken, epoch, salt);
+      const hasGoogle = root.provider === 'google' || members.some((m) => m.provider === 'google');
+      if (passkeyRoot) return await this.passkeyProves(app, follow, hasGoogle, root.sub, newRef.sub, newIkHex, first.idToken, epoch, salt);
 
       // The account's proof: a fresh sign-in of the root over `link_account`.
       const accountNonce = linkAccountNonce(env.signer, scopeId, rootIk, fromHex(newIkHex), epoch, salt);
@@ -5495,6 +5513,7 @@ export class PendingLink extends PopupTask<MadeLink> {
         body: { accountJwt: answer.idToken, newJwt: first.idToken, epoch, salt: Array.from(salt) },
         added: task.method,
         sub: newRef.sub,
+        hasGoogle,
         send: async (body) => (await ctx.api.link(body)).result,
         mayGoOn: () => !this.aborted,
         ...this.linkAsks(app, follow),
@@ -5523,12 +5542,13 @@ export class PendingLink extends PopupTask<MadeLink> {
    * signing call waits; a lost answer judged from the chain both ways. Every refusal is the partner's rejection with an
    * existing code, and the window's `stop` with the 6-4 screens' code.
    */
-  private async passkeyProves(app: AppConfig, follow: FollowChannel, rootSub: string, newSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
+  private async passkeyProves(app: AppConfig, follow: FollowChannel, hasGoogle: boolean, rootSub: string, newSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
     const { ctx, task } = this;
     const end = await passkeyLinkStep(ctx, follow, {
       rootSub,
       added: task.method,
       newSub,
+      hasGoogle,
       newIkHex,
       newJwt,
       ...this.linkAsks(app, follow),
@@ -5960,6 +5980,8 @@ class BackupAfterword {
         rootSub: who.ref.sub,
         added: newRef.provider === 'google' ? 'google' : 'email',
         newSub: newRef.sub,
+        // Offered only to a wallet without another sign-in.
+        hasGoogle: false,
         newIkHex,
         newJwt: answer.idToken,
         on,
@@ -5985,7 +6007,7 @@ class BackupAfterword {
       }
       if (end.kind === 'not_passkey') return;
       if (end.kind === 'stopped') {
-        await follow.notice({ t: 'stop', code: end.stop === 'try_later' ? LINK_LATER : end.stop === 'try_again' ? end.from.code : end.stop });
+        await follow.notice({ t: 'stop', code: linkStopCode(end.stop, end.from, newRef.provider === 'google' ? 'google' : 'email', true) });
         return;
       }
       if (end.kind !== 'added') {
@@ -6010,6 +6032,7 @@ interface PasskeyLinkInput {
   /** The new sign-in, already checked: its kind, `sub` and identity key, and its token over `link_new`. */
   added: TokenLoginMethod;
   newSub: string;
+  hasGoogle: LinkSend['hasGoogle'];
   newIkHex: string;
   newJwt: string;
   /** The account's epoch and the link's salt, as the new sign-in's nonce committed to them. */
@@ -6114,6 +6137,7 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
     body: { accountJwt: signIn.proof, newJwt: i.newJwt, epoch: i.epoch, salt: Array.from(i.salt) },
     added: i.added,
     sub: i.newSub,
+    hasGoogle: i.hasGoogle,
     on: i.on,
     send: async (body) => (await ctx.api.link(body)).result,
     ask: i.ask,

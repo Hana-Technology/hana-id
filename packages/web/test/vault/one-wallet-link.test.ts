@@ -188,6 +188,14 @@ describe('POST /v1/link while each address may have one wallet only', () => {
     same(links(x.b), 1);
   });
 
+  it('the same with the check off: the window’s word, the page’s answer and its moment as they were before the check', async () => {
+    const x = await adding('email', { on: false, answers: [refuse(409, 'link_pending', { effectiveAtMs: 1_800_000_000_000 })] });
+    await x.proveRoot();
+    expect((await x.pending).error).toMatchObject({ code: 'link_pending', data: { api: '409 link_pending' } });
+    expect(await notice(x.t, x.run, 4)).toMatchObject({ t: 'stop', code: 'link_pending' });
+    same(links(x.b), 1);
+  });
+
   it.each(['has_wallet', 'already_linked'])('link_refused (%s): the window says so and stays; the page hears the refusal it always heard', async (reason) => {
     const refusal = () => refuse(422, 'link_refused', { reason });
     const x = await adding('google', { answers: [refusal()] });
@@ -337,13 +345,15 @@ describe('Google’s address unknown to the email service', () => {
     expect(JSON.stringify(links(x.b))).not.toContain('ya29');
   });
 
-  it('still unknown after that: "try again", never asked twice', async () => {
+  it('still unknown after that: Google hasn’t confirmed the address, as at a sign-in; never asked twice', async () => {
     const x = await adding('google', { answers: [needed(), needed()] });
     await x.proveRoot();
     await notice(x.t, x.run, 4);
     await answer(x.t, x.run, 4, { accessToken: 'ya29.test' });
-    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'link_try_again' });
-    expect((await closed(x)).error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
+    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'link_unverified' });
+    const { error } = await closed(x);
+    expect(error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
+    expect((error as { data?: { reason?: string } }).data?.reason).toBeUndefined();
     same(links(x.b), 2);
   });
 
@@ -357,13 +367,13 @@ describe('Google’s address unknown to the email service', () => {
   });
 });
 
-describe('"Used Google here before?" of an email being added', () => {
+describe('the Google question of an email being added to a wallet made with Google: about another Google account', () => {
   const unknown = () => refuse(409, 'google_wallet_unknown');
 
   it('"No": the same body says so, once, and it is added', async () => {
     const x = await adding('email', { answers: [unknown()] });
     await x.proveRoot();
-    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'google_before', backup: true });
+    expect(await notice(x.t, x.run, 4)).toEqual({ t: 'google_before', backup: true, another: true });
     await soon();
     expect(links(x.b).map((l) => l.noGoogleHere)).toEqual([undefined]);
     await answer(x.t, x.run, 4, { choice: 'no' });
@@ -464,11 +474,12 @@ const proves = (d: Device, p: PasskeyProve): Promise<RelayPasskeyAnswer> => {
 };
 
 /** A passkey wallet's backup up to the passkey's own proof: offered after the sign-in, or by `hana.linkAccount()`. */
-async function backingUp(how: 'offer' | 'call', added: Kind, sw: Switch, answers: (Response | undefined)[]) {
+async function backingUp(how: 'offer' | 'call', added: Kind, sw: Switch, answers: (Response | undefined)[], o: { google?: 'active' | 'pending' } = {}) {
   const b = browser({ on: sw === 'on', answers, passkey: true });
   const d = device();
   b.backend.passkeyRecords.set(`${toHex(passkeyCred(d.credentialId))}|${subOf(d)}`, { alg: PASSKEY_ALG_ES256, key: toHex(d.key) });
   b.backend.opened.add(identityKeyHex(SCOPE, 'passkey', subOf(d)));
+  if (o.google) b.backend.link({ provider: 'passkey', sub: subOf(d) }, REF.google, o.google === 'pending' ? { active: false, effectiveAtMs: b.timers.now + 86_400_000 } : {});
   const t = await tab(b);
   const signing = t.request('hana_login');
   let run = await popupHello(t);
@@ -489,7 +500,7 @@ async function backingUp(how: 'offer' | 'call', added: Kind, sw: Switch, answers
     await answer(t, run, 4, { idToken: await tokenFor(t, run, fresh, newNonce(asked)), as: 'proof' });
     at = 6;
   } else {
-    await answer(t, run, 4, { choice: 'keep' });
+    if (!o.google) await answer(t, run, 4, { choice: 'keep' });
     await soon(10);
     pending = t.request('hana_linkAccount', { method: added });
     pending.catch(() => undefined);
@@ -513,7 +524,7 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
   it.each([
     ['google', refuse.bind(null, 409, 'other_sign_in_has_wallet', { method: 'email' }), 'has_wallet', 'cancelled'],
     ['email', refuse.bind(null, 422, 'link_refused', { reason: 'has_wallet' }), 'has_wallet', 'link_refused'],
-    ['google', refuse.bind(null, 409, 'link_pending', {}), 'link_pending', 'cancelled'],
+    ['google', refuse.bind(null, 409, 'link_pending', {}), 'link_waits', 'cancelled'],
   ] as const)('%s %#: the window says why (%s after the refusal), and nothing is added', async (added, refusal, stop, page) => {
     const x = await backingUp(how, added, 'on', [refusal()]);
     await x.prove();
@@ -525,6 +536,39 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
     }
     expect(links(x.b)).toHaveLength(1);
     expect(x.b.backend.passkeyLinks).toEqual([]);
+  });
+
+  it('link_pending with the check off: the window’s word and the page’s answer as they were before the check', async () => {
+    const x = await backingUp(how, 'google', 'off', [refuse(409, 'link_pending', {})]);
+    await x.prove();
+    expect(await notice(x.t, x.run, x.last)).toEqual({ t: 'stop', code: 'link_pending' });
+    if (x.pending) expect((await closed({ run: x.run, pending: x.pending })).error).toMatchObject({ code: 'link_pending' });
+    expect(links(x.b)).toHaveLength(1);
+  });
+
+  it('Google’s address still unknown after Google was asked again: Google hasn’t confirmed it', async () => {
+    const x = await backingUp(how, 'google', 'on', [refuse(409, 'google_address_needed'), refuse(409, 'google_address_needed')]);
+    await x.prove();
+    await notice(x.t, x.run, x.last);
+    await answer(x.t, x.run, x.last, { accessToken: 'ya29.test' });
+    expect(await notice(x.t, x.run, x.last + 2)).toEqual({ t: 'stop', code: 'link_unverified' });
+    if (x.pending) expect((await closed({ run: x.run, pending: x.pending })).error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
+    same(links(x.b), 2);
+  });
+
+  it.each([
+    ['a refusal that says nothing of the other sign-in', () => refuse(503, 'wallet_check_unavailable'), null],
+    ['the Google question', () => refuse(409, 'google_wallet_unknown'), 'no'],
+  ] as const)('the answer lost after %s: the window can’t tell, and the page hears `link_unknown`, as without the check', async (_, first, choice) => {
+    const x = await backingUp(how, 'email', 'on', [first(), refuse(502, 'relay_failed')]);
+    await x.prove();
+    if (choice) {
+      await notice(x.t, x.run, x.last);
+      await answer(x.t, x.run, x.last, { choice });
+    }
+    expect(await notice(x.t, x.run, choice ? x.last + 2 : x.last)).toEqual({ t: 'stop', code: 'link_unknown' });
+    if (x.pending) expect((await closed({ run: x.run, pending: x.pending })).error).toMatchObject({ code: 'api_unavailable', data: { reason: 'link_unknown' } });
+    same(links(x.b), 2);
   });
 
   it('the other sign-in used a moment ago: sent once more; refused again, the window says try later', async () => {
@@ -587,6 +631,17 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
   });
 });
 
+describe('an email added to a passkey wallet that has Google', () => {
+  it.each(['active', 'pending'] as const)('its Google sign-in is %s: the question is about another Google account', async (google) => {
+    const x = await backingUp('call', 'email', 'on', [refuse(409, 'google_wallet_unknown')], { google });
+    await x.prove();
+    expect(await notice(x.t, x.run, x.last)).toEqual({ t: 'google_before', backup: true, another: true });
+    await answer(x.t, x.run, x.last, { choice: 'no' });
+    expect((await x.pending!).result).toMatchObject({ provider: 'email', status: 'pending' });
+    expect(links(x.b).map((l) => l.noGoogleHere)).toEqual([undefined, true]);
+  });
+});
+
 describe('sendLink', () => {
   const E = (status: number, code: string, details: Record<string, unknown> = {}) => new ApiError(status, code, code, null, null, details);
   const run = (answers: (ApiError | number)[], o: Partial<LinkSend> = {}) => {
@@ -597,6 +652,7 @@ describe('sendLink', () => {
       body: { accountJwt: 'a', newJwt: 'n', epoch: 0, salt: [1] },
       added: 'email',
       sub: 'e1.x',
+      hasGoogle: false,
       on: () => true,
       send: async (body) => {
         sent.push(body);
@@ -618,7 +674,7 @@ describe('sendLink', () => {
     for (const added of ['google', 'email'] as const)
       for (const a of codes) for (const b of codes) for (const c of codes) for (const d of codes) for (const e of codes) {
         const x = run([a, b, c, d, e].map((code) => E(409, code)), { added, ask: async () => (added === 'google' ? { accessToken: 'x' } : { choice: 'no' }) });
-        expect(await x.result).toMatchObject({ kind: 'stopped', stop: expect.stringMatching(/^try_(again|later)$/u) });
+        expect(await x.result).toMatchObject({ kind: 'stopped', stop: expect.stringMatching(/^(try_(again|later)|unverified)$/u) });
         expect(x.sent.length).toBeLessThanOrEqual(4);
       }
   });
@@ -648,6 +704,10 @@ describe('sendLink', () => {
       expect(await x.result).toEqual({ kind: 'added', effectiveAtMs: 5 });
       expect(x.heard, code).toEqual([false]);
     }
+    // `link_pending` is an older answer too: with the check off it is as it was, and says nothing.
+    const off = run([E(409, 'link_pending')], { on: () => false });
+    expect(await off.result).toMatchObject({ kind: 'failed', error: { code: 'link_pending' } });
+    expect(off.heard).toEqual([]);
     for (const e of [E(422, 'link_refused', { reason: 'account_full' }), E(429, 'rate_limited'), E(502, 'relay_failed')]) {
       const x = run([e]);
       expect(await x.result).toEqual({ kind: 'failed', error: e });

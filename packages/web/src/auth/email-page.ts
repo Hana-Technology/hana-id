@@ -296,11 +296,12 @@ const STOP_TEXT: Record<string, string> = {
   link_waits: LINK_PENDING_TEXT,
   link_try_later: `${CHANGE_TEXT.busy} Try again later.`,
   link_try_again: TRY_AGAIN_TEXT,
+  link_unverified: ONE_WALLET_TEXT.unverified,
 };
 /** Stops that stay until the person closes the window (the app is answered then): with a button for it. */
-const STOP_CLOSE: ReadonlySet<string> = new Set(['google_has_wallet', 'email_has_wallet', 'link_waits', 'link_try_later', 'link_try_again']);
+const STOP_CLOSE: ReadonlySet<string> = new Set(['google_has_wallet', 'email_has_wallet', 'link_waits', 'link_try_later', 'link_try_again', 'link_unverified']);
 /** A stop with a heading of its own. */
-const STOP_TITLE: Record<string, string> = { google_email_unverified: ONE_WALLET_TEXT.unverifiedTitle };
+const STOP_TITLE: Record<string, string> = { google_email_unverified: ONE_WALLET_TEXT.unverifiedTitle, link_unverified: ONE_WALLET_TEXT.unverifiedTitle };
 
 /**
  * Instant sign-in: the words of the wait while the wallet's key is on its way. The window is only ever sent the
@@ -1590,7 +1591,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         return showUseOther(n, slot);
       case 'google_before':
         backupQuestion(slot);
-        return showGoogleBefore(n.backup === true, slot);
+        return showGoogleBefore(n, slot);
       case 'removal_unchecked':
         return showRemovalUnchecked(slot);
       case 'passkey_removal':
@@ -1859,12 +1860,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /** "Used Google here before?" "Yes" goes on with Google where this sign-in can; else the vault says where to go. */
-  function showGoogleBefore(backup: boolean, slot: number): void {
+  function showGoogleBefore(n: Extract<FollowNotice, { t: 'google_before' }>, slot: number): void {
     const buttons = choiceButtons(
-      { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
+      { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !n.backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
       { id: 'google-no', text: ONE_WALLET_TEXT.no, press: () => void answer(slot, { choice: 'no' }) },
     );
-    choiceScreen(ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
+    choiceScreen(n.another ? ONE_WALLET_TEXT.anotherGoogle : ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
   }
 
   /**
@@ -2241,7 +2242,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     let body: (HTMLElement | null)[];
     if (code === 'has_wallet' || code === 'already_linked') body = [say(BACKUP_TEXT.taken(provider))];
-    else if (code === 'link_pending') body = [say(LINK_PENDING_TEXT)];
+    else if (code === 'link_waits') body = [say(LINK_PENDING_TEXT)];
+    else if (code === 'link_unverified') body = [say(`${ONE_WALLET_TEXT.unverifiedTitle} ${ONE_WALLET_TEXT.unverified}`)];
     else if (code === 'link_unknown') body = [say(BACKUP_TEXT.unknown), d.h('p', { class: 'code' }, supportCode(code))];
     else {
       const failure = changeFailure(code);

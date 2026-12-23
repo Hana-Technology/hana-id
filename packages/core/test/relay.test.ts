@@ -111,6 +111,8 @@ describe('the notices of a first sign-in whose other sign-in may have the wallet
     { t: 'use_other', method: 'google', why: 'has_wallet' },
     { t: 'use_other', method: 'google', why: 'has_wallet', root: 'passkey' },
     { t: 'google_before' },
+    { t: 'google_before', backup: true },
+    { t: 'google_before', backup: true, another: true },
   ];
 
   it('are taken, and cross a slot unchanged', async () => {
@@ -125,6 +127,8 @@ describe('the notices of a first sign-in whose other sign-in may have the wallet
     for (const n of [
       ...good.map((g) => ({ ...g, more: 1 })),
       { t: 'link_ask' },
+      { t: 'google_before', another: true },
+      { t: 'google_before', backup: true, another: false },
       { t: 'link_ask', canLink: 'yes' },
       { t: 'link_ask', canLink: false, challenge },
       { t: 'link_ask', canLink: true, challenge: { ...challenge, email: 'a@example.test' } },

@@ -965,7 +965,7 @@ waits reports no result: the hourly job does once it has started. `not_sent` is 
 | 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` | this address already opens another wallet here by the other method |
 | 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known, or a sign-in is added within about 7 s of using the first: send the same body once more after 8 s, then "try again later" |
 | 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more |
-| 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?", and after a "No" send the same body with `noGoogleHere: true` |
+| 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?" (of a wallet that has a Google sign-in: about another Google account with this email; the unknown one may be the wallet's own), and after a "No" send the same body with `noGoogleHere: true` |
 | 409 | `link_pending` | — | the address's other sign-in waits to be linked **to another account**. Waiting for this same one it doesn't stand in the way ("The API's private calls") |
 | 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer, or the switch is `closing`: try again |
 

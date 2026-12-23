@@ -137,6 +137,7 @@ describe('the words, one screen each', () => {
     ['Google has the wallet', { t: 'use_other', method: 'google', why: 'has_wallet' }, 'Sign in with Google', GOOGLE_WALLET_TEXT, ['Continue with Google', 'Cancel']],
     ['a passkey’s wallet', { t: 'use_other', method: 'google', why: 'has_wallet', root: 'passkey' }, 'Sign in with Google', PASSKEY_GOOGLE_WALLET_TEXT, ['Continue with Google', 'Cancel']],
     ['Google before?', { t: 'google_before' }, 'Used Google here before?', null, ['Yes', 'No']],
+    ['another Google account?', { t: 'google_before', backup: true, another: true }, 'Used another Google account with this email here?', null, ['Yes', 'No']],
     ['link?', { t: 'link_ask', canLink: true }, 'This email already has a wallet', 'Link Google to open it.', ['Link and continue', 'No'], ['google']],
     ['can’t be linked', { t: 'link_ask', canLink: false }, 'This email already has a wallet.', 'Open it in Passport Home.', ['Passport Home'], ['google']],
   ])('%s', async (_name, notice, title, text, all, methods) => {
@@ -402,17 +403,18 @@ async function code(s: S): Promise<void> {
 }
 
 describe('adding a sign-in: why it stopped', () => {
-  it.each([
+  it.each<[string, string, string?]>([
     ['google_has_wallet', GOOGLE_TAKEN],
     ['email_has_wallet', EMAIL_TAKEN],
     ['link_waits', LINK_PENDING],
     ['link_try_later', 'Journear couldn’t do this just now. Try again later.'],
     ['link_try_again', 'Journear couldn’t finish the sign-in. Close this window and try again from the app.'],
-  ])('%s: its line and a Close button', async (stop, text) => {
+    ['link_unverified', 'Confirm it with Google, then try again.', 'Google hasn’t confirmed this email.'],
+  ])('%s: its line and a Close button', async (stop, text, title = 'Sign-in stopped') => {
     const s = setup();
     await s.says(2, { t: 'stop', code: stop });
     await vi.waitFor(() => expect(s.page.stage).toBe('stopped'));
-    expect(h1()).toBe('Sign-in stopped');
+    expect(h1()).toBe(title);
     expect(pageText()).toContain(text);
     expect(buttons()).toEqual(['Close']);
     click('stop-close');
@@ -420,7 +422,7 @@ describe('adding a sign-in: why it stopped', () => {
   });
 
   it('the stops that were there before the check have no new button', async () => {
-    for (const stop of ['link_pending', 'link_refused', 'api_unavailable']) {
+    for (const stop of ['link_pending', 'link_refused', 'api_unavailable', 'google_email_unverified']) {
       resetDom();
       const s = setup();
       await s.says(2, { t: 'stop', code: stop });
@@ -515,7 +517,10 @@ describe('a passkey wallet’s backup: one question, and the last word after it'
     for (const asked of [false, true])
       for (const [stop, text] of [
         ['has_wallet', EMAIL_TAKEN],
-        ['link_pending', LINK_PENDING],
+        ['link_waits', LINK_PENDING],
+        ['link_unverified', 'Google hasn’t confirmed this email. Confirm it with Google, then try again.'],
+        // The answer from before the check keeps its words.
+        ['link_pending', 'Journear couldn’t do this just now.'],
         ['link_try_later', 'Journear couldn’t do this just now.'],
         ['wallet_check_unavailable', 'Journear couldn’t do this just now.'],
       ] as const) {

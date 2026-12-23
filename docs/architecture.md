@@ -4537,11 +4537,11 @@ Off or in `report`, which a page can't tell apart, the screens, the requests and
 
    | Answer | What happens |
    |---|---|
-   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once |
-   | `google_wallet_unknown` | "Used Google here before?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." |
+   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once. Asked for again: "Google hasn't confirmed this email. Confirm it with Google, then try again.", since `google-seen` keeps only a confirmed address (it never says so, so an address lost twice on the way reads the same) |
+   | `google_wallet_unknown` | "Used Google here before?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." A wallet that has a Google sign-in, waiting or not, is asked "Used another Google account with this email here?" instead (`another`): its owner has used Google here |
    | `other_sign_in_has_wallet`, `link_refused` (`has_wallet`, `already_linked`) | "This email (or: Google account) already has a wallet here. Use another one." |
    | `other_sign_in_in_use` | sent once more after 8 s (`IN_USE_WAIT_MS`), the window still saying "Finishing sign-in…"; then "Try again later." It comes to everybody who adds a second sign-in within about 7 s of using the first: the email service wants a final block 5 s later than that use |
-   | `link_pending`, from here or from `verify` | "This sign-in method was added to a wallet recently…"; at `verify` with the address field, for another one |
+   | `link_pending`, from here (while the check is on; off, it ends the add as before) or from `verify` | "This sign-in method was added to a wallet recently…"; at `verify` with the address field, for another one |
    | `wallet_not_open`, `near_unavailable`, `wallet_check_unavailable` | sent once more after 2 s, then "try again" |
 
    Each of these happens at most once per add: four requests at the most.
@@ -4551,7 +4551,7 @@ Off or in `report`, which a page can't tell apart, the screens, the requests and
    end: closed in a wait, it is still sent, as the person had confirmed it with the passkey.
 4. **The partner's page** hears a plain `login_cancelled`, or `api_unavailable` for "try again" (`forPage`). `link_refused` with
    `has_wallet` or `already_linked` reaches it as before, unless the check had already said something about the person's
-   other sign-in.
+   other sign-in. A passkey wallet's `link_unknown` (the answer was lost) reaches it always.
 5. **A passkey's sign-up with a backup** goes through `/v1/login` (step 6 above). Its stops have the same words and the
    Close button.
 

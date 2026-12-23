@@ -14,6 +14,7 @@ test.setTimeout(120_000);
 const TAKEN = 'This email already has a wallet here. Use another one.';
 const TAKEN_GOOGLE = 'This Google account already has a wallet here. Use another one.';
 const LATER = 'Journear couldn’t do this just now. Try again later.';
+const ANOTHER_GOOGLE = 'Used another Google account with this email here?';
 const CANCELLED = { code: 'login_cancelled', reason: null };
 const LINK_ENDPOINT = `${API_URL}/v1/link`;
 const SEEN_ENDPOINT = `${ISSUER_URL}/v1/email/google-seen`;
@@ -171,6 +172,22 @@ test('the address lost on the way: the window asks Google once more, and the sam
   expect(await linksOf(g.sub)).toBe(1);
 });
 
+test('Google hasn’t confirmed the account’s address: asked for once more, then the window says so', async ({ page, google: stub }, info) => {
+  const g = { ...account(gmail(info)), emailVerified: false };
+  stub.accounts = [g];
+  expect(await openPartner(page, await app())).toBe('ok');
+  const to = outside(info);
+  await emailWallet(page, to);
+  const popup = await start(page, 'link', 'linkAccount', 'google');
+  await chooseGoogle(popup);
+  await emailCode(popup, to);
+  await expect(popup.getByText('Without it you can’t add this Google account.')).toBeVisible();
+  await clickMayClose(popup, 'button.primary');
+  await expect(popup.locator('h1')).toHaveText('Google hasn’t confirmed this email.');
+  await stopped(page, popup, 'link', 'Confirm it with Google, then try again.', { code: 'api_unavailable', reason: null });
+  expect(await linksOf(g.sub)).toBe(0);
+});
+
 test('email added to a Google wallet: added; one whose Google has a wallet: refused in the window', async ({ page, google: stub }, info) => {
   const [mine, theirs] = [account(outside(info)), account(gmail(info))];
   stub.accounts = [mine, theirs];
@@ -188,7 +205,7 @@ test('email added to a Google wallet: added; one whose Google has a wallet: refu
   expect(await linksOf(mine.sub)).toBe(1);
 });
 
-test('email on a scope older than the check: the question; "Yes" stops, "No" adds it', async ({ page, google: stub }, info) => {
+test('email added to a Google wallet, on a scope older than the check: asked about another Google account; "Yes" stops, "No" adds it', async ({ page, google: stub }, info) => {
   const mine = account(gmail(info));
   stub.accounts = [mine];
   expect(await openPartner(page, await app({ oneWallet: 'older' }))).toBe('ok');
@@ -196,14 +213,14 @@ test('email on a scope older than the check: the question; "Yes" stops, "No" add
   const log = traffic(page);
   const yes = await start(page, 'yes', 'linkAccount', 'email');
   await emailCode(yes, outside(info));
-  await expect(yes.locator('h1')).toHaveText('Used Google here before?');
+  await expect(yes.locator('h1')).toHaveText(ANOTHER_GOOGLE);
   await clickMayClose(yes, '#google-yes');
   await stopped(page, yes, 'yes', TAKEN);
   expect(await linksOf(mine.sub)).toBe(0);
 
   const no = await start(page, 'no', 'linkAccount', 'email');
   await emailCode(no, outside(info));
-  await expect(no.locator('h1')).toHaveText('Used Google here before?');
+  await expect(no.locator('h1')).toHaveText(ANOTHER_GOOGLE);
   await clickMayClose(no, '#google-no');
   expect(await okValue(page, 'no')).toEqual(PENDING('email'));
   await expect.poll(() => log.links).toEqual([
@@ -220,7 +237,7 @@ test('the window closed at the question: nothing is added, the page hears a canc
   const wallet = await googleWallet(page);
   const popup = await start(page, 'closed', 'linkAccount', 'email');
   await emailCode(popup, outside(info));
-  await expect(popup.locator('h1')).toHaveText('Used Google here before?');
+  await expect(popup.locator('h1')).toHaveText(ANOTHER_GOOGLE);
   await popup.close();
   // What a window closed at any other moment is answered with.
   expect(await errorOf(page, 'closed')).toEqual({ code: 'login_cancelled', reason: 'popup_closed' });

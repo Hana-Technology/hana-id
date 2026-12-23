@@ -453,6 +453,8 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   'hana:approve-answered': { v: 1, t: 'hana:approve-answered', id: newRequestId(), outcome: 'approved' },
   'hana:approve-wait': { v: 1, t: 'hana:approve-wait', state: 'loading' },
   'hana:approve-waiting': { v: 1, t: 'hana:approve-waiting' },
+  'hana:approve-app': { v: 1, t: 'hana:approve-app', appName: 'Partner', parentOrigin: 'https://partner.example' },
+  'hana:approve-cancel': { v: 1, t: 'hana:approve-cancel' },
   'hana:export-hello': { v: 1, t: 'hana:export-hello' },
   'hana:export-end': { v: 1, t: 'hana:export-end' },
   'hana:export-context': {
@@ -703,7 +705,7 @@ describe('window messages', () => {
 
   it('auth-params, approve-request, consent-request and export-context take an optional logo URL of the logo shape only (C11)', () => {
     const logo = `https://files.example/logos/app_abc/${'0f'.repeat(32)}.png`;
-    for (const t of ['hana:auth-params', 'hana:approve-request', 'hana:consent-request', 'hana:export-context'] as const) {
+    for (const t of ['hana:auth-params', 'hana:approve-request', 'hana:consent-request', 'hana:export-context', 'hana:approve-app'] as const) {
       const base = VALID_WINDOW[t];
       expect(parseWindowMessage({ ...base, logoUrl: logo }, [t]), t).not.toBeNull();
       expect(parseWindowMessage({ ...base }, [t]), t).not.toBeNull();
@@ -1045,5 +1047,39 @@ describe('hana:approve-wait (quiet sign-in piece 2, D1009)', () => {
   });
   it('is not taken where a receiver does not list it', () => {
     expect(parseWindowMessage({ v: 1, t: 'hana:approve-wait', state: 'loading' }, ['hana:approve-request', 'hana:approve-close'])).toBeNull();
+  });
+});
+
+describe('hana:approve-app and hana:approve-cancel (the waiting window’s layout, D1245)', () => {
+  const app = { v: 1, t: 'hana:approve-app', appName: 'Partner', parentOrigin: 'https://partner.example' };
+  const types = ['hana:approve-app', 'hana:approve-cancel'] as const;
+  it.each([
+    [{}],
+    [{ testApp: true }],
+    [{ testApp: true, mainnetDemo: true }],
+    [{ logoUrl: `https://files.example/logos/app_abc/${'0f'.repeat(32)}.png` }],
+    [{ frame: { top: null } }],
+  ])('accepts who is asking with %j', (more) => {
+    expect(parseWindowMessage({ ...app, ...more }, types)).not.toBeNull();
+  });
+  it.each([
+    [{ ...app, appName: undefined }],
+    [{ ...app, parentOrigin: 'partner.example' }],
+    [{ ...app, parentOrigin: 'https://partner.example/path' }],
+    [{ ...app, testApp: false }],
+    [{ ...app, mainnetDemo: true }],
+    [{ ...app, logoUrl: 'javascript:alert(1)' }],
+    [{ ...app, frame: { top: 'nowhere' } }],
+    // Nothing of a request, and no address, fits in it.
+    [{ ...app, address: '0x0000000000000000000000000000000000000001' }],
+    [{ ...app, id: newRequestId() }],
+    [{ ...app, bytes: new Uint8Array(1) }],
+    [{ v: 1, t: 'hana:approve-cancel', id: newRequestId() }],
+  ])('refuses %j', (m) => {
+    expect(parseWindowMessage(m, types)).toBeNull();
+  });
+  it('a receiver that does not list them (an older page or vault) drops them', () => {
+    expect(parseWindowMessage(app, ['hana:approve-request', 'hana:approve-wait', 'hana:approve-close'])).toBeNull();
+    expect(parseWindowMessage({ v: 1, t: 'hana:approve-cancel' }, ['hana:approve-hello', 'hana:approve-bye', 'hana:approve-waiting'])).toBeNull();
   });
 });

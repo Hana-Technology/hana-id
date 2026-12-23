@@ -238,7 +238,11 @@ user's own account, gets its own title and card; one whose money goes elsewhere 
 entry the Tech Lead has signed (`docs/program-review.md`) counts, and none is signed yet, so for now it changes
 nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Absent or `false`: off. No manifest has it
 (`docs/operations.md` "Reviewed program calls").
-Each of the four is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+`{ "earlyLayout": true }` (D1245) has an approval window opened while the wallet loads show its normal layout at once
+(who is asking, grey bars, Cancel), and refuses once the request that follows a Cancel by itself. The vault's build and
+the auth pages' build (`HanaEnv.earlyLayout`). Absent or `false`: off. No manifest has it, sandbox-dev included, until
+Sodax's testing period is over (`docs/operations.md` "The approval window's early layout").
+Each of the five is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
 needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another

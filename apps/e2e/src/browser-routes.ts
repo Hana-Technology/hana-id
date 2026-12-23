@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_SMOKE_PREVIEW_UPSTREAM, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EARLY_LAYOUT_AUTH_UPSTREAM, EARLY_LAYOUT_VAULT_UPSTREAM, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_SMOKE_PREVIEW_UPSTREAM, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -106,6 +106,22 @@ async function routeAuthPages(context: RouteTarget, upstream: string): Promise<v
 export async function routeSolSui(context: RouteTarget): Promise<void> {
   const upstream: Record<string, string> = { [VAULT_ORIGIN]: SOLSUI_VAULT_UPSTREAM, [AUTH_ORIGIN]: SOLSUI_AUTH_UPSTREAM, [new URL(API_URL).origin]: SOLSUI_API_UPSTREAM };
   const self = new Set([NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
+  await context.route((url) => Object.hasOwn(upstream, url.origin), (route) => forward(route, upstream[new URL(route.request().url()).origin] as string));
+  await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
+}
+
+/**
+ * The approval window's layout while the wallet loads, switched on (D1245), in `context` only: the e2e vault and auth
+ * origins' requests go to EARLY_LAYOUT_ENV's (src/stack.ts), or, with `only`, one of them alone (an old vault with the
+ * new pages, or the reverse, as in the minutes of a deploy). The origins those pages call besides are routed to
+ * themselves, as `routeRejectFirst` does. Every other context keeps E2E_ENV's own vault and pages, switch off.
+ */
+export async function routeEarlyLayout(context: RouteTarget, opts: { only?: 'vault' | 'auth' } = {}): Promise<void> {
+  const upstream: Record<string, string> = {
+    ...(opts.only === 'auth' ? {} : { [VAULT_ORIGIN]: EARLY_LAYOUT_VAULT_UPSTREAM }),
+    ...(opts.only === 'vault' ? {} : { [AUTH_ORIGIN]: EARLY_LAYOUT_AUTH_UPSTREAM }),
+  };
+  const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
   await context.route((url) => Object.hasOwn(upstream, url.origin), (route) => forward(route, upstream[new URL(route.request().url()).origin] as string));
   await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
 }

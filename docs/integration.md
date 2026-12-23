@@ -648,6 +648,11 @@ button.addEventListener('click', async () => {
   - Before the wallet is loading (the user is still in the sign-in window) and on a signed-out page, nothing
     changes: `4100`.
   So you can enable your Sign and Send buttons as soon as the sign-in window closes.
+
+  Coming later, with no change on your side (built, not switched on yet): the waiting window shows its normal layout at
+  once, with your app's name and logo, grey bars and a Cancel button, and fills in when the request arrives. If the user
+  presses Cancel or closes it, the request your page then sends by itself is refused once with `4001`
+  (`data.reason: 'rejected'`). Treat it as any other "no", and ask again only on a new click.
 - <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
     (`loginProgress: chain`) until the sign-in ends, however it ends. A sign-out meanwhile (`logout()`, a
@@ -3383,7 +3388,7 @@ showed Journear Passport's window and wasn't approved rejects with `4001`, as it
 
 | `data.reason` | What happened |
 |---|---|
-| `'rejected'` | The user pressed **Reject**. |
+| `'rejected'` | The user pressed **Reject** (or, once [the new waiting window](#signing-while-the-wallet-loads) is on, cancelled or closed it before the request arrived). |
 | `'window_closed'` | The window closed, or went away, with the request on show and no answer. A sign-in window the user closed during `eth_requestAccounts` (`data.code: 'login_cancelled'`) and a waiting window closed while the wallet loads are this too. It means the window closed while the request was on show, not that the person saw it. |
 | `'timed_out'` | 5 minutes passed without an answer. A Reject, an Approve or a close that comes after those 5 minutes is this too. |
 | none | Unknown: Journear Passport's window or service before this release, a page on an older SDK, or a cause none of the three names. Never read it as a Reject. |

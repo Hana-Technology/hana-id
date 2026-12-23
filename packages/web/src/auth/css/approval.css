@@ -64,7 +64,7 @@ p.support-id code {
    .request), its rule below it with the smaller space of an operation's rules (--jp-space-2) on both sides: the
    folded preview scenes keep their fee on the first screen with room for a wrapped line even when the brand's font
    misses its moment (`font-display: optional`, fonts.css) and the fallback font wraps one more line. */
-.request > dl.jp-kv.account-facts {
+:is(.request, .early-request) > dl.jp-kv.account-facts {
   row-gap: 2px;
   border-top: 0;
   padding-top: 0;
@@ -1338,4 +1338,108 @@ div.consent-simple .request-details > .details-body > h3 {
 html:has(div.consent-simple),
 html:has(div.consent-simple) body {
   overflow-anchor: none;
+}
+
+/* ---- the window while the wallet loads (early-layout.ts), only with the build's `earlyLayout` on ----
+   `.waited` is on every screen of a window that waited: its buttons sit at the bottom of the window before and after
+   the request arrives, so nothing moves under the pointer. They stay in the page's flow: a request taller than the
+   window pushes them below its edge, so the reader scrolls past all of it. `svh`: on a phone the browser's own bars
+   coming and going never move them. The bars are plain grey and still; the spinner in Approve is all that moves. */
+.popup-modal:has(> main > .panel.waited) {
+  min-height: 100vh;
+  min-height: 100svh;
+}
+
+.popup-modal > main:has(> .panel.waited),
+.panel.waited {
+  flex: 1;
+}
+
+.panel.waited > .decide-group {
+  margin-top: auto;
+}
+
+/* Wider than a popup (a tablet's tab): the card, tall enough for an ordinary request. */
+@media (min-width: 432px) {
+  .popup-modal:has(> main > .panel.waited) {
+    min-height: min(720px, 100vh - 2 * var(--jp-space-6));
+    min-height: min(720px, 100svh - 2 * var(--jp-space-6));
+  }
+}
+
+.actions.decide > .jp-btn > .spin {
+  flex: none;
+  /* Its width and the button's gap: the word stays centred, with the spinner or without. */
+  margin-inline-start: -22px;
+}
+
+.early-request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-3);
+  min-width: 0;
+}
+
+.early-request > * {
+  margin: 0;
+}
+
+/* Inside a line of the text it stands in for, so the row's height is that text's. */
+.early-bar {
+  display: inline-block;
+  height: 12px;
+  max-width: 100%;
+  border-radius: 6px;
+  background: var(--jp-border);
+  vertical-align: middle;
+}
+
+.early-bar.xs {
+  width: 48px;
+}
+
+.early-bar.sm {
+  width: 72px;
+}
+
+.early-bar.md {
+  width: 104px;
+}
+
+.early-bar.lg {
+  width: 62%;
+}
+
+.early-title {
+  font-size: var(--jp-text-lg);
+  line-height: var(--jp-leading-snug);
+}
+
+.early-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jp-space-3);
+  padding: var(--jp-space-3);
+  border: 1px solid var(--jp-border);
+  border-radius: var(--jp-radius-md);
+  font-size: var(--jp-text-sm);
+}
+
+.early-row {
+  display: flex;
+  align-items: center;
+  gap: var(--jp-space-3);
+  min-height: 40px;
+}
+
+.early-row > .early-bar.xs {
+  margin-inline-start: auto;
+}
+
+.early-coin {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--jp-border);
 }

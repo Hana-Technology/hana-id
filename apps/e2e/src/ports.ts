@@ -47,6 +47,13 @@ export function portsFrom(base: number) {
     vault: base + 10,
     /** Live mode's vault, auth and API hosts (LIVE_ENV): reached only through the test's routes from https origins. */
     liveVault: base + 11,
+    /**
+     * The early-layout env (EARLY_LAYOUT_ENV, D1245): E2E_ENV with `earlyLayout` on, its vault and its auth pages (the
+     * switch is in both), served behind E2E_ENV's own origins; a spec's browser context routes the two here
+     * (tests/approval-early-layout.spec.ts), and every other spec keeps the switch off.
+     */
+    earlyLayoutVault: base + 12,
+    earlyLayoutAuth: base + 13,
     auth: base + 20,
     liveAuth: base + 21,
     /**

@@ -594,6 +594,29 @@ describe('the reviewed-programs switch in the build (D1078, simpler approvals pi
   });
 });
 
+describe('the early-layout switch in the build (D1245)', () => {
+  const on = manifest({ approvalWindow: { earlyLayout: true } });
+  const explicitOff = manifest({ approvalWindow: { earlyLayout: false } });
+
+  it('off: no `earlyLayout` in any env’s page constants (sandbox-dev included, until Sodax’s testing period is over)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('earlyLayout');
+    expect(hanaEnv(checkedInSandbox)).not.toHaveProperty('earlyLayout');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('earlyLayout');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `earlyLayout: true`; every other constant as without it', async () => {
+    const { earlyLayout, ...rest } = hanaEnv(on)!;
+    expect(earlyLayout).toBe(true);
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.earlyLayout).toBe(true);
+    expect(() => manifest({ approvalWindow: { earlyLayout: 'yes' } })).toThrow();
+  });
+});
+
 describe('the Solana switch in the build (Solana phase 1)', () => {
   const block = { network: 'devnet', rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.gateway.tatum.io' } as const;
   const on = manifest({ solana: block });

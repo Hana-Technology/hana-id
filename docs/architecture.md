@@ -5949,6 +5949,42 @@ deploys the vault and then the pages seconds apart, and that mix is one of these
 waits while a session is live (`signinWaitFor`): a sign-in started over a live session leaves approval windows as
 they were, drawn for the live session's own account.
 
+**The window's layout while the wallet loads (D1245; built, switched off in every env).** With the manifest's
+`approvalWindow.earlyLayout` on, the waiting window shows its normal layout instead of the fixed words alone
+(`packages/web/src/auth/early-layout.ts`). The switch is a constant of the vault's build and of the auth pages' build
+(`HanaEnv.earlyLayout`); no SDK, API or contract change. Off, both are as described above, byte for byte.
+
+- **What it shows.** Who is asking (the request's own header with the app's tile, from `hana:approve-app`, which the vault sends just before
+  each `hana:approve-wait`: app name, site, logo, badge), "Your account" with a grey bar, grey bars, **Cancel**, a
+  picture of Approve with a spinner, and "Almost ready…" or "Taking a bit longer…" under them. Never an address, amount,
+  coin or network logo, fee or guess. Without `hana:approve-app` (an older vault) the header is grey too. The picture of Approve is not a
+  button.
+- **When the request arrives** it is drawn as always, by the same code. In a window that waited (`.waited`) the button
+  row sits at the bottom, before and after, so Reject is where Cancel was; a request taller than the window (in a
+  wide one, than the 720 px card) pushes the row down. The guard starts at that draw, as before; Approve
+  keeps the spinner for the guard's first second. People may still be pressing the picture then, so in a window that
+  waited every press (mouse, touch, pen or key, held keys too, anywhere in it) before Approve is on starts the guard's
+  second again, and so does letting go; while anything is held (a finger, a mouse button, Enter or Space) nothing arms
+  it, moves included (`approve-page.ts` `holdOff`, `pressedBeside`): Approve turns on only after a full second with
+  nothing pressed. A release that never comes (a cancelled touch, a lost focus) doesn't keep it off. The guard itself
+  (`approve-guard.ts`) and every window that didn't wait are unchanged.
+  A press that began before the content came, or in the 500 ms after (`NEW_CONTENT_MS`), does nothing on anything new
+  except Reject. A focus on Cancel moves to Reject. Screen readers hear one status: the wait's words, then the request's
+  title.
+- **After Cancel.** The window posts `hana:approve-cancel`, then its bye. That, or the window seen closed before it was
+  sent a request, refuses (4001, `rejected`) every request the vault already had, those still in its own checks included
+  (`arrive`), and the next new one that needs the user and comes without a new click, once, until 8 s after the wallet is
+  ready (`AFTER_CANCEL_MS`, `approvals.ts` `refusedByCancel`). It is needed because an app that called
+  `prepareApproval()` is not told its window closed. A new click (a request the SDK opened a window for, or a new
+  window's hello), a failed sign-in and a sign-out end it. A request approved automatically never reaches it. A window
+  that closes itself is no Cancel.
+- **Limits.** The vault can't tell an app's own `ticket.cancel()` from the user closing the window, nor a new click
+  whose app awaits something before it asks (and opened no window) from a request that follows by itself: each is
+  refused once within that time. A request the SDK opened a window for that reaches the vault after the Cancel counts as
+  a new click and goes to the card's button.
+- **Old and new mix**: an old page ignores `hana:approve-app` and shows the words alone; an old vault ignores
+  `hana:approve-cancel` and takes the bye; an old SDK needs nothing.
+
 **What the page is told while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
 All of it is in the SDK (`packages/web/src/client/client.ts`); nothing new leaves the vault. `hana.walletLoading` is
 true while the page's own running `login()` has seen its window's part end (`loginProgress: chain` after its own

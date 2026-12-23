@@ -12,6 +12,11 @@ sign-in comes with SDK 0.7.0, prepared on `release/sdk-0.7.0` (D1018; not merged
 this file disagree, the reference doc and the code win. Each piece records what it built in its own section at the
 end, as `simpler-approvals-spec.md` does.
 
+Changed since (D1245, 2026-12-23; built, switched off in every env): this spec's waiting window shows fixed words and no
+button. With `approvalWindow.earlyLayout` on it shows the window's normal layout instead (who is asking, grey bars,
+Cancel, a picture of Approve), and a request that follows a Cancel by itself is refused once. Still nothing of the
+request in it. See `architecture.md` "The window's layout while the wallet loads".
+
 Paths are relative to the repo root. The files that carry almost everything:
 
 - `packages/web/src/client/client.ts`, `client/login.ts`, `client/ethereum.ts`, `client/approval-window.ts`: the SDK

@@ -58,6 +58,7 @@ import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, s
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appTile, askerTile } from './logo.ts';
+import { NEW_CONTENT_MS, approveSpinner, type EarlyLayout, earlyLayout, greyHeader, keptLine } from './early-layout.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
 import { DETAILS_LABELS, RED_REASON_ID, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
@@ -574,6 +575,21 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * goes to someone else; only entries the Tech Lead has signed count). Off: the window exactly as before.
    */
   const reviewedOn = env.reviewedPrograms === true;
+  /**
+   * The build's switch for the layout while the wallet loads (`HanaEnv.earlyLayout`, a constant of this build;
+   * early-layout.ts). Off: the wait says its words alone, and everything after it is exactly as before.
+   */
+  const earlyOn = env.earlyLayout === true;
+  /** Who is asking, as the vault said it before the wait (hana:approve-app); null: an older vault didn't. */
+  let waitApp: WindowMessage<'hana:approve-app'> | null = null;
+  /** The layout on show while this window waits for its request. */
+  let early: EarlyLayout | null = null;
+  /** This window waited in that layout: its buttons stay at the bottom of the window, on every screen it shows. */
+  let waited = false;
+  /** When the request filled that layout in, and when the last press began (NEW_CONTENT_MS). */
+  let filledAt: number | null = null;
+  let pressAt: number | null = null;
+  let spinTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
   let shownAny = false;
@@ -643,6 +659,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       return true;
     }
   };
+  let inFront = focusedAtStart !== null;
   const guard = new ApproveGuard(now, focusedAtStart, (armed) => {
     if (primary) primary.disabled = !armed || held();
     quietly(() => hint.armed(armed && !held()));
@@ -694,17 +711,79 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   };
 
   const onGesture = (type: GuardInput['type']) => (e: Event) => {
+    if (type === 'pointerdown' || (type === 'keydown' && (e as KeyboardEvent).repeat !== true)) pressAt = now();
     if (!isGesture(e)) return;
+    // Something else is still pressed: nothing counts towards Approve, and a press starts the second again.
+    if (earlyOn && pressedBeside(type, e) && waited && !guard.armed()) {
+      if (type !== 'pointermove') holdOff();
+      return;
+    }
     const input = guardInputOf(type, e);
     guard.gesture(input);
     quietly(() => hint.input(input, e));
+    if (type !== 'pointermove') holdOff();
   };
+  /**
+   * A window that waited (early-layout.ts) showed a picture of Approve in the place of the real one, so people may still
+   * be pressing it when their request arrives. There a press that finds the guard not armed (any pointer or key, held
+   * keys too, anywhere in the window) starts its second again, and so does letting go of it, as the window gaining focus
+   * does; while something is held, nothing arms it. So Approve turns on only after a full second with nothing pressed.
+   * The input that ends that pause may arm it, as ever. Only while the window has focus: without it the guard is off, and
+   * its return starts the second anyway.
+   */
+  function holdOff(): void {
+    if (!waited || !inFront || guard.armed()) return;
+    guard.focused();
+    quietly(() => hint.focused());
+  }
+  /**
+   * What is pressed now: pointers by id (with their type), and Enter and Space, the keys that press a button. A release
+   * that never comes must not keep Approve off for good, so each is also let go when its pointer is cancelled or moves
+   * with no button down, when the window loses focus, when a new touch (or pen or mouse press) is the only one of its
+   * kind, and, for keys, with a Meta key (macOS reports no release of a key held with it).
+   */
+  const pressed = new Map<string, string>();
+  const pointerKey = (e: Event): string => `pointer ${(e as PointerEvent).pointerId}`;
+  const letGo = (...keys: string[]): void => {
+    if (keys.filter((k) => pressed.delete(k)).length > 0) holdOff();
+  };
+  const onRelease = (e: Event): void => letGo(pointerKey(e));
+  const onKeyUp = (e: Event): void => {
+    const { key } = e as KeyboardEvent;
+    letGo(...(key === 'Meta' ? ['key Enter', 'key  '] : [`key ${key}`]));
+  };
+  /** Notes what `e` says is pressed. Whether anything is held: for a press, besides itself. */
+  function pressedBeside(type: GuardInput['type'], e: Event): boolean {
+    if (type === 'keydown') {
+      const { key } = e as KeyboardEvent;
+      const own = `key ${key}`;
+      const others = [...pressed.keys()].some((k) => k !== own);
+      if (key === 'Enter' || key === ' ') pressed.set(own, 'key');
+      return others;
+    }
+    const { pointerType = '', isPrimary, buttons } = e as PointerEvent;
+    const own = pointerKey(e);
+    if (type === 'pointermove') {
+      if (buttons === 0) letGo(own);
+      else if (buttons > 0) pressed.set(own, pointerType);
+      return pressed.size > 0;
+    }
+    if (isPrimary) letGo(...[...pressed].filter(([, kind]) => kind === pointerType).map(([k]) => k));
+    const others = [...pressed.keys()].some((k) => k !== own);
+    pressed.set(own, pointerType);
+    // The request replaces what was pressed while waiting: its release may then reach only that element, not the window.
+    for (const t of ['pointerup', 'pointercancel']) e.target?.addEventListener(t, onRelease, { once: true });
+    return others;
+  }
   // The guard first, always; then the hint, which can't throw past `quietly`.
   const onFocus = () => {
+    inFront = true;
     guard.focused();
     quietly(() => hint.focused());
   };
   const onBlur = () => {
+    inFront = false;
+    pressed.clear();
     guard.blurred();
     quietly(() => hint.blurred());
   };
@@ -715,9 +794,24 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     ['pointermove', onGesture('pointermove')],
     ['pointerdown', onGesture('pointerdown')],
     ['keydown', onGesture('keydown')],
+    ...(earlyOn ? ([['pointerup', onRelease], ['pointercancel', onRelease], ['keyup', onKeyUp]] as [string, (e: Event) => void][]) : []),
     ['pagehide', onPageHide],
   ];
   const onVisibility = () => (visible() ? onFocus() : onBlur());
+  /**
+   * A window that waited (early-layout.ts): a press that began before its request arrived, or in the half second after,
+   * does nothing on what is new there. Reject is where Cancel was and does the same thing, so it always counts. A click
+   * with no press of its own (assistive technology) counts too; Approve keeps its own guard either way.
+   */
+  const onClickCapture = (e: Event): void => {
+    const began = pressAt;
+    pressAt = null;
+    if (filledAt === null || began === null || began >= filledAt + NEW_CONTENT_MS) return;
+    const target = e.target as Element | null;
+    if (target?.closest?.('.actions.decide button.secondary')) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   function clearIdle(): void {
     clearTimeout(idleTimer);
@@ -730,8 +824,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     endAwaiting();
     clearIdle();
     clearTimeout(loadingTimer);
+    clearTimeout(spinTimer);
     for (const [t, l] of listeners) win.removeEventListener(t, l);
     win.document.removeEventListener('visibilitychange', onVisibility);
+    win.document.removeEventListener('click', onClickCapture, true);
   }
 
   function close(): void {
@@ -744,8 +840,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered']);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered', ...(earlyOn ? (['hana:approve-app'] as const) : [])]);
     if (!msg) return;
+    if (msg.t === 'hana:approve-app') {
+      waitApp = msg;
+      return;
+    }
     if (msg.t === 'hana:approve-confirms') {
       vaultConfirms = true;
       return;
@@ -796,9 +896,54 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     clearIdle();
     clearTimeout(loadingTimer);
     state = 'signin-wait';
-    d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true', role: 'status' } }, d.h('h1', {}, WAIT_TEXT[to])));
+    if (earlyOn) showEarly(WAIT_TEXT[to]);
+    else d.show(d.h('section', { class: 'panel', attrs: { 'aria-busy': 'true', role: 'status' } }, d.h('h1', {}, WAIT_TEXT[to])));
     idleTimer = setTimeout(byeAndClose, WAIT_HOLD_MS);
     post({ t: 'hana:approve-waiting' });
+  }
+
+  /** The wait in the window's normal layout (early-layout.ts): drawn once, then only its line changes. */
+  function showEarly(text: string): void {
+    if (early) early.say(text);
+    else {
+      const app = waitApp;
+      const header = app ? requestHeader({ ...app, appName: shownAppName(app.appName), position: 1, queued: 1 }, marksFor(app, null, false).badge) : greyHeader(d);
+      early = earlyLayout(d, header, text);
+      early.cancel.addEventListener('click', (e) => {
+        if (!isGesture(e) || state !== 'signin-wait') return;
+        post({ t: 'hana:approve-cancel' });
+        byeAndClose();
+      });
+      waited = true;
+      d.show(early.el);
+    }
+    // Heard once, from the announcer; the request that fills this in is announced after it.
+    if (announcer && announcer.textContent !== text) announcer.textContent = text;
+    drawnBefore = true;
+  }
+
+  /**
+   * Shows a request's or consent's screen. In a window that waited, its buttons stay at the bottom; on the one that
+   * fills the waiting layout in, a focus on Cancel moves to the button in its place, and Approve keeps its spinner for
+   * the guard's first second (the guard starts now, and again at each press before it arms: `holdOff`).
+   */
+  function showScreen(screen: HTMLElement): void {
+    if (!waited) {
+      d.show(screen);
+      return;
+    }
+    const filled = early;
+    const focused = filled !== null && win.document.activeElement === filled.cancel;
+    early = null;
+    screen.classList.add('waited');
+    if (filled && primary) {
+      const spinner = approveSpinner(d);
+      primary.prepend(spinner);
+      spinTimer = setTimeout(() => spinner.remove(), GUARD_DELAY_MS);
+    }
+    d.show(screen);
+    if (filled) filledAt = now();
+    if (focused) screen.querySelector<HTMLElement>('.actions.decide button.secondary')?.focus({ preventScroll: true });
   }
 
   /**
@@ -1004,7 +1149,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       });
     };
     // D878: right under the decision row, its space kept, so neither button moves when it appears or goes.
-    return { el: enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : row, red };
+    // A window that waited keeps that space without an Approve too: Reject stays where Cancel was.
+    return { el: enabled ? d.h('div', { class: 'decide-group' }, row, hint.el) : waited ? d.h('div', { class: 'decide-group' }, row, keptLine(d)) : row, red };
   }
 
   /**
@@ -1343,8 +1489,10 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         view,
+        // In a window that waited nothing sits under the buttons, so they stay where they were.
+        waited && auto?.active ? stopAutoApproveButton(auto.label) : null,
         row.el,
-        auto?.active ? stopAutoApproveButton(auto.label) : null,
+        !waited && auto?.active ? stopAutoApproveButton(auto.label) : null,
       );
       // D1049: inside the try, so a fault here shows the refusal below, never a blank window.
       decideForm(row, screen, plain);
@@ -1367,7 +1515,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     current = { kind: 'request', msg, input, decodable: approvable, ownAddresses: ownAddressesOf(msg) };
     state = 'request';
-    d.show(screen);
+    showScreen(screen);
     guard.rendered();
     quietly(() => hint.rendered(primary !== null));
     // Screen readers hear the new request when it replaced another (display only: after the guard, never past `quietly`).
@@ -1418,7 +1566,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     current = { kind: 'consent', msg, valid };
     state = 'consent';
-    d.show(screen);
+    showScreen(screen);
     guard.rendered();
     quietly(() => hint.rendered(primary !== null));
     quietly(() => announce(screen));
@@ -1657,6 +1805,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   } else {
     for (const [t, l] of listeners) win.addEventListener(t, l);
     win.document.addEventListener('visibilitychange', onVisibility);
+    if (earlyOn) win.document.addEventListener('click', onClickCapture, true);
     if (opened.mode === 'vault') {
       loadingView();
       sayHello();

@@ -347,6 +347,11 @@ table ends at `MAINNET_DEMO.validUntilMs`). Two tests pin their clock (`pinClock
 CoinGecko down for them: a day before the table's end the fixed table values and signs, a day after it every request is
 refused (`mainnet_demo_prices_stale`).
 
+The approval window's layout while the wallet loads (D1245), switched on: `tests/approval-early-layout.spec.ts`, over
+`EARLY_LAYOUT_ENV` (`src/stack.ts`): `E2E_ENV` with `earlyLayout`, its vault and its auth pages both, served behind the
+e2e origins; `routeEarlyLayout` (`src/browser-routes.ts`) sends them there in the test's browser context. Every other
+spec keeps the switch off.
+
 Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts` (and, on the same stack, a
 Sodax deposit from Solana: `tests/mainnet-demo-solana-deposit.spec.ts`, refused as built and held in the real window
 when its test run would fail). Its env, `SOLSUI_ENV`

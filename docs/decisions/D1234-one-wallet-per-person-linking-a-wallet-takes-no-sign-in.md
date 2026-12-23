@@ -37,8 +37,9 @@
      from 5 seconds on. The service's clock may so be up to 5 seconds behind; Cloudflare's are within milliseconds. A
      clock that is ahead only makes people wait longer, by as much as it is ahead.
 - **Details settled while building.**
-  - A wallet that has a Google sign-in is asked "Used another Google account with this email here?" instead: its owner
-    answers "Used Google here before?" with a true "Yes", and could then never add an email.
+  - The question names the email being added, "Used Google here with the email you're adding?", and of a wallet that has a
+    Google sign-in "Used another Google account here with the email you're adding?". Asked "Used Google here before?",
+    their owners could give a true "Yes" about Google with another email, and then never add this one.
   - The page tells the email service a Google address with `google-seen`. `google-record` can't: it wants an ID token
     made for the session, and the token of a link is made for the link.
   - An app without Google refuses to add a Google sign-in as it refuses it at sign-in: `403 login_method_disabled`,

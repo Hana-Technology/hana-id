@@ -113,6 +113,8 @@ describe('accessTokenSub: tokeninfo, from the browser (D270)', () => {
   it.each<[string, () => typeof fetch, AccessTokenSub]>([
     ['another client’s token (aud)', () => answer(200, { ...good, aud: 'other.apps.googleusercontent.com' }) as never, { ok: false, reason: 'wrong_client' }],
     ['another client’s token (azp)', () => answer(200, { ...good, azp: 'other.apps.googleusercontent.com' }) as never, { ok: false, reason: 'wrong_client' }],
+    ['an address Google hasn’t confirmed', () => answer(200, { ...good, email: 'a@example.com', email_verified: 'false' }) as never, { ok: true, sub: SUBJECT, unverified: true }],
+    ['a confirmed one: nothing more is kept', () => answer(200, { ...good, email: 'a@example.com', email_verified: 'true' }) as never, { ok: true, sub: SUBJECT }],
     ['an expired token', () => answer(200, { ...good, expires_in: '0' }) as never, { ok: false, reason: 'invalid' }],
     ['no sub', () => answer(200, { ...good, sub: undefined }) as never, { ok: false, reason: 'invalid' }],
     ['a malformed sub', () => answer(200, { ...good, sub: 'a#b' }) as never, { ok: false, reason: 'invalid' }],
@@ -635,6 +637,26 @@ describe('/login/callback, a Google sign-in being added: its address first', () 
       expect(entryOf(s)).not.toHaveProperty('sn');
       expect(a.writeRelay).not.toHaveBeenCalled();
     }
+  });
+
+  it('asked again for the address: only the asked account’s own unconfirmed address is said; anything else goes to the vault as it came', async () => {
+    for (const [info, said] of [
+      [{ ok: true, sub: SUBJECT, unverified: true }, { error: 'google_email_unverified' }],
+      [{ ok: true, sub: SUBJECT }, { accessToken: ACCESS }],
+      [{ ok: true, sub: '999', unverified: true }, { accessToken: ACCESS }],
+      [{ ok: false, reason: 'unavailable' }, { accessToken: ACCESS }],
+    ] as [AccessTokenSub, object][]) {
+      resetDom();
+      const s = added(access, { leg: 'access', seen: 'again', loginHint: SUBJECT, interactive: true, next: 6 });
+      const a = api();
+      await run(s.win, a, tokenInfo(info));
+      expect(await decrypt(s.relayKey, s.state, a)).toEqual(said);
+    }
+    resetDom();
+    const no = added((st) => `#error=access_denied&state=${st}`, { leg: 'access', seen: 'again', loginHint: SUBJECT, interactive: true, next: 6 });
+    const b = api();
+    await run(no.win, b);
+    expect(await decrypt(no.relayKey, no.state, b)).toEqual({ error: 'access_denied' });
   });
 
   it('another client’s token ends it; Google’s refusal is relayed; an ID token where none was asked for never is', async () => {

@@ -5875,7 +5875,8 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   lists `oauth2.googleapis.com` for the callback page only, in an env with an email issuer, in both the header and
   the `<meta>` policy). tokeninfo's answer includes the address: the popup, on Hana's auth origin, parses it in
   memory and keeps only `sub` (and checks `aud`, `azp`, `expires_in`); nothing of it is relayed, stored or logged
-  (D269, accepted). In an app with email login the callback ends the login on another client's token, no answer or
+  (D269, accepted), but for one word when a Google sign-in is added to a wallet and its address is asked for again: that
+  Google hasn't confirmed it (`google_email_unverified`, encrypted to the vault; the partner's page never hears it). In an app with email login the callback ends the login on another client's token, no answer or
   another account's ID token, never asking without the hint (D255). Every ID token the callback relays is checked
   against the claim allow-list first: one with `email`, `hd` or any other claim is never relayed (`token_has_pii`),
   and the vault and the API refuse it too, so a Google change locks logins out, never leaks the address on chain. An

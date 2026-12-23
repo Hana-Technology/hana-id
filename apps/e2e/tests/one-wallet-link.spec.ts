@@ -14,7 +14,7 @@ test.setTimeout(120_000);
 const TAKEN = 'This email already has a wallet here. Use another one.';
 const TAKEN_GOOGLE = 'This Google account already has a wallet here. Use another one.';
 const LATER = 'Journear couldn’t do this just now. Try again later.';
-const ANOTHER_GOOGLE = 'Used another Google account with this email here?';
+const ANOTHER_GOOGLE = 'Used another Google account here with the email you’re adding?';
 const CANCELLED = { code: 'login_cancelled', reason: null };
 const LINK_ENDPOINT = `${API_URL}/v1/link`;
 const SEEN_ENDPOINT = `${ISSUER_URL}/v1/email/google-seen`;

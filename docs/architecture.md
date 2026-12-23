@@ -4518,7 +4518,7 @@ every screen are as before; the only new request is the head start (`google-seen
    changes and 6 refusals per sign-in. After one change more the vault waits for that leg's answer, then the window says
    to start again from the app. A sign-in left this way, or failed, has its google-match stopped, and no google-record
    follows it.
-6. **A passkey's sign-up with an email backup** can be asked "Used Google here before?" about the backup. **No** sends it
+6. **A passkey's sign-up with an email backup** can be asked "Used Google here with the email you're adding?" about the backup. **No** sends it
    again; **Yes**, or a wallet found, ends the sign-up (the window says why, the page gets `login_cancelled`): it never
    goes on without the backup.
 7. **Pages from before this** refuse the new notices as unreadable and end the sign-in; no wallet opens.
@@ -4537,8 +4537,8 @@ Off or in `report`, which a page can't tell apart, the screens, the requests and
 
    | Answer | What happens |
    |---|---|
-   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once. Asked for again: "Google hasn't confirmed this email. Confirm it with Google, then try again.", since `google-seen` keeps only a confirmed address (it never says so, so an address lost twice on the way reads the same) |
-   | `google_wallet_unknown` | "Used Google here before?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." A wallet that has a Google sign-in, waiting or not, is asked "Used another Google account with this email here?" instead (`another`): its owner has used Google here |
+   | `google_address_needed` | "Your Google email address is needed": Google once more, `google-seen`, the same body. Once. If `tokeninfo` then says that this very account's address isn't confirmed, nothing more is sent: "Google hasn't confirmed this email. Confirm it with Google, then try again." Unknown a second time for any other reason (another account picked, Google down): "try again" |
+   | `google_wallet_unknown` | "Used Google here with the email you're adding?" **No**: the same body with `noGoogleHere`. **Yes**: "This email already has a wallet here. Use another one." A wallet that has a Google sign-in, waiting or not, is asked "Used another Google account here with the email you're adding?" instead (`another`): its owner has used Google here |
    | `other_sign_in_has_wallet`, `link_refused` (`has_wallet`, `already_linked`) | "This email (or: Google account) already has a wallet here. Use another one." |
    | `other_sign_in_in_use` | sent once more after 8 s (`IN_USE_WAIT_MS`), the window still saying "Finishing sign-in…"; then "Try again later." It comes to everybody who adds a second sign-in within about 7 s of using the first: the email service wants a final block 5 s later than that use |
    | `link_pending`, from here (while the check is on; off, it ends the add as before) or from `verify` | "This sign-in method was added to a wallet recently…"; at `verify` with the address field, for another one |

@@ -32,6 +32,8 @@ export const LOGIN_ENTRY_PREFIX = 'hana.login.';
 /** Entries older than this are deleted unused (a login never takes that long). */
 export const LOGIN_ENTRY_MAX_AGE_MS = 10 * 60_000;
 
+const SEEN = { access: 'a', id: 'i', again: 'g' } as const;
+
 /** The batch 8b parts of an entry (all optional; a Google-only login's entry has none). */
 export interface FollowEntry {
   /** The follow-up channel's key. */
@@ -43,9 +45,10 @@ export interface FollowEntry {
   leg?: 'access' | 'proof' | 'id';
   /**
    * A Google sign-in being added to a wallet, while each address may have one wallet only: `access`, Google was asked for
-   * the account's address first; `id`, for the ID token of `nonce` from that same account (`loginHint`) after it.
+   * the account's address first; `id`, for the ID token of `nonce` from that same account (`loginHint`) after it; `again`, the
+   * address asked for once more, as the email service still didn't know it.
    */
-  seen?: 'access' | 'id';
+  seen?: 'access' | 'id' | 'again';
   caseB?: CaseBProof;
   clientId?: string;
   interactive?: boolean;
@@ -96,7 +99,7 @@ interface LoginEntry {
   home?: string;
   next?: number;
   leg?: 'access' | 'proof' | 'id';
-  sn?: 'a' | 'i';
+  sn?: 'a' | 'i' | 'g';
   b?: CaseBProof;
   c?: string;
   i?: 1;
@@ -152,7 +155,7 @@ function readEntry(storage: Storage, key: string): LoginEntry | null {
       ...(typeof e.home === 'string' && RELAY_ID_PATTERN.test(e.home) ? { home: e.home } : {}),
       ...(Number.isInteger(e.next) && (e.next as number) >= 2 && (e.next as number) <= FOLLOW_SLOTS ? { next: e.next as number } : {}),
       ...(e.leg === 'access' || e.leg === 'proof' || e.leg === 'id' ? { leg: e.leg } : {}),
-      ...(e.sn === 'a' || e.sn === 'i' ? { sn: e.sn } : {}),
+      ...(e.sn === 'a' || e.sn === 'i' || e.sn === 'g' ? { sn: e.sn } : {}),
       ...(isCaseB(e.b) ? { b: { linkTicket: e.b.linkTicket, emailSub: e.b.emailSub } } : {}),
       ...(typeof e.c === 'string' && e.c.length <= 256 ? { c: e.c } : {}),
       ...(e.i === 1 ? { i: 1 as const } : {}),
@@ -234,7 +237,7 @@ export function storeLoginEntry(storage: Storage, relayId: string, relayKey: Uin
     ...(follow.home ? { home: follow.home } : {}),
     ...(follow.next !== undefined ? { next: follow.next } : {}),
     ...(follow.leg ? { leg: follow.leg } : {}),
-    ...(follow.seen ? { sn: follow.seen === 'access' ? ('a' as const) : ('i' as const) } : {}),
+    ...(follow.seen ? { sn: SEEN[follow.seen] } : {}),
     ...(follow.caseB ? { b: follow.caseB } : {}),
     ...(follow.clientId ? { c: follow.clientId } : {}),
     ...(follow.interactive ? { i: 1 as const } : {}),
@@ -321,7 +324,7 @@ const toTaken = (e: LoginEntry): TakenLogin | null => {
     ...(e.home ? { home: e.home } : {}),
     ...(e.next !== undefined ? { next: e.next } : {}),
     ...(e.leg ? { leg: e.leg } : {}),
-    ...(e.sn ? { seen: e.sn === 'a' ? ('access' as const) : ('id' as const) } : {}),
+    ...(e.sn ? { seen: e.sn === 'a' ? ('access' as const) : e.sn === 'i' ? ('id' as const) : ('again' as const) } : {}),
     ...(e.b ? { caseB: e.b } : {}),
     ...(e.c ? { clientId: e.c } : {}),
     ...(e.i ? { interactive: true } : {}),

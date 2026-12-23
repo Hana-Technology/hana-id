@@ -69,9 +69,8 @@ export const OTHER_LEGS_MAX = 3;
 
 /**
  * Why a sign-in can't be added, in the window's terms: its address already has a wallet here (`has_wallet`); its other
- * sign-in waits to join one (`link_pending`); that other sign-in was used a moment ago (`try_later`); Google's address
- * is still unknown after Google was asked for it again, which is what an address Google hasn't confirmed comes to
- * (`unverified`); or there was no certain answer (`try_again`).
+ * sign-in waits to join one (`link_pending`); that other sign-in was used a moment ago (`try_later`); Google
+ * hasn't confirmed the added account's address, as the window read from Google (`unverified`); or there was no certain answer (`try_again`).
  */
 export type LinkStop = 'has_wallet' | 'link_pending' | 'try_later' | 'unverified' | 'try_again';
 
@@ -143,12 +142,12 @@ export async function sendLink(x: LinkSend): Promise<LinkSent> {
         await x.wait(WALLET_CHECK_WAIT_MS);
         break;
       case 'google_address_needed': {
-        if (x.added !== 'google') return stopped('try_again');
-        if (addressAsked) return stopped('unverified');
+        if (x.added !== 'google' || addressAsked) return stopped('try_again');
         addressAsked = true;
         // The window gives the address to the email service as Google answers; its answer here only says that it did.
         const reply = await x.ask({ t: 'email_consent', reason: 'declined', loginHint: x.sub, link: true });
         if (reply === null) return stopped('try_again');
+        if ('error' in reply && reply.error === 'google_email_unverified') return stopped('unverified');
         if (!('accessToken' in reply) || 'idToken' in reply) return { kind: 'declined' };
         break;
       }

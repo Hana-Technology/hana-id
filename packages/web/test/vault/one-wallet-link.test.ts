@@ -345,15 +345,25 @@ describe('Google’s address unknown to the email service', () => {
     expect(JSON.stringify(links(x.b))).not.toContain('ya29');
   });
 
-  it('still unknown after that: Google hasn’t confirmed the address, as at a sign-in; never asked twice', async () => {
-    const x = await adding('google', { answers: [needed(), needed()] });
+  it('the window says Google hasn’t confirmed the address: that is why it stops, and nothing more is sent', async () => {
+    const x = await adding('google', { answers: [needed()] });
     await x.proveRoot();
     await notice(x.t, x.run, 4);
-    await answer(x.t, x.run, 4, { accessToken: 'ya29.test' });
+    await answer(x.t, x.run, 4, { error: 'google_email_unverified' });
     expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'link_unverified' });
     const { error } = await closed(x);
     expect(error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
     expect((error as { data?: { reason?: string } }).data?.reason).toBeUndefined();
+    same(links(x.b), 1);
+  });
+
+  it('still unknown for any other reason (another account picked, Google down): "try again", never asked twice', async () => {
+    const x = await adding('google', { answers: [needed(), needed()] });
+    await x.proveRoot();
+    await notice(x.t, x.run, 4);
+    await answer(x.t, x.run, 4, { accessToken: 'ya29.test' });
+    expect(await notice(x.t, x.run, 6)).toEqual({ t: 'stop', code: 'link_try_again' });
+    expect((await closed(x)).error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
     same(links(x.b), 2);
   });
 
@@ -546,14 +556,17 @@ describe.each(['offer', 'call'] as const)('a passkey wallet’s backup (%s)', (h
     expect(links(x.b)).toHaveLength(1);
   });
 
-  it('Google’s address still unknown after Google was asked again: Google hasn’t confirmed it', async () => {
+  it.each([
+    [{ error: 'google_email_unverified' }, 'link_unverified', 1],
+    [{ accessToken: 'ya29.test' }, 'google_address_needed', 2],
+  ] as const)('Google asked again, answered %o: the window hears %s', async (reply, stop, sent) => {
     const x = await backingUp(how, 'google', 'on', [refuse(409, 'google_address_needed'), refuse(409, 'google_address_needed')]);
     await x.prove();
     await notice(x.t, x.run, x.last);
-    await answer(x.t, x.run, x.last, { accessToken: 'ya29.test' });
-    expect(await notice(x.t, x.run, x.last + 2)).toEqual({ t: 'stop', code: 'link_unverified' });
+    await answer(x.t, x.run, x.last, reply as RelayPayload);
+    expect(await notice(x.t, x.run, x.last + 2)).toEqual({ t: 'stop', code: stop });
     if (x.pending) expect((await closed({ run: x.run, pending: x.pending })).error).toMatchObject({ code: 'api_unavailable', message: API_FAILED_MESSAGE });
-    same(links(x.b), 2);
+    same(links(x.b), sent);
   });
 
   it.each([
@@ -674,7 +687,7 @@ describe('sendLink', () => {
     for (const added of ['google', 'email'] as const)
       for (const a of codes) for (const b of codes) for (const c of codes) for (const d of codes) for (const e of codes) {
         const x = run([a, b, c, d, e].map((code) => E(409, code)), { added, ask: async () => (added === 'google' ? { accessToken: 'x' } : { choice: 'no' }) });
-        expect(await x.result).toMatchObject({ kind: 'stopped', stop: expect.stringMatching(/^(try_(again|later)|unverified)$/u) });
+        expect(await x.result).toMatchObject({ kind: 'stopped', stop: expect.stringMatching(/^try_(again|later)$/u) });
         expect(x.sent.length).toBeLessThanOrEqual(4);
       }
   });

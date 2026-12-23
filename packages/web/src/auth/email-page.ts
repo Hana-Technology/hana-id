@@ -1709,7 +1709,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     again.addEventListener('click', () => {
       viaEmail.setAttribute('disabled', '');
       again.setAttribute('disabled', '');
-      googleAgain(n.loginHint, slot);
+      googleAgain(n.loginHint, slot, n.link === true);
     });
     const cancelB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'email-cancel' } }, 'Cancel');
     cancelB.addEventListener('click', () => {
@@ -1741,7 +1741,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /** "Try Google again": Google's email permission for `loginHint`, interactively; the callback answers slot + 1. */
-  function googleAgain(loginHint: string, slot: number): void {
+  function googleAgain(loginHint: string, slot: number, adding: boolean): void {
     const f = follow;
     const clientId = ctx.clientId;
     if (!f || !clientId) {
@@ -1750,7 +1750,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
     const state = followSlot(f.followKey, slot + 1).id;
     try {
-      storeLoginEntry(win.sessionStorage, state, f.relayKey, now(), undefined, { followKey: f.followKey, home: rid, next: slot + 2, leg: 'access', clientId, loginHint, interactive: true });
+      storeLoginEntry(win.sessionStorage, state, f.relayKey, now(), undefined, { followKey: f.followKey, home: rid, next: slot + 2, leg: 'access', clientId, loginHint, interactive: true, ...(adding ? { seen: 'again' as const } : {}) });
     } catch {
       void answer(slot, { error: 'storage_unavailable' }).finally(() => {
         endFollow();
@@ -1865,7 +1865,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !n.backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
       { id: 'google-no', text: ONE_WALLET_TEXT.no, press: () => void answer(slot, { choice: 'no' }) },
     );
-    choiceScreen(n.another ? ONE_WALLET_TEXT.anotherGoogle : ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
+    choiceScreen(n.another ? ONE_WALLET_TEXT.anotherGoogle : n.backup ? ONE_WALLET_TEXT.googleBeforeAdding : ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
   }
 
   /**

@@ -68,6 +68,7 @@ import {
   type CallbackFragment,
   GOOGLE_CANCEL,
   SILENT_ERRORS,
+  GOOGLE_UNVERIFIED_RELAY_ERROR,
   accessTokenSub,
   googleAccessUrl,
   googleAuthUrl,
@@ -295,6 +296,7 @@ export async function runCallbackPage(pageDeps: CallbackPageDeps): Promise<Callb
     });
     return 'confirm';
   }
+  if (followKey && taken.seen === 'again') return addressAgain(deps, fragment, taken, scriptStart);
   if (followKey && taken.seen) return addedGoogle(deps, fragment, taken, scriptStart);
   // token_first (D270): the login's first answer (an access token), then its ID token request's.
   if (followKey && taken.tokenFirst && !taken.leg && !taken.task) return tokenFirstAccess(deps, fragment, taken, scriptStart);
@@ -628,6 +630,20 @@ async function addedGoogle(deps: CallbackRun, fragment: Exclude<CallbackFragment
   if (!loginHint) return unusable();
   if (fragment.kind === 'error' && SILENT_ERRORS.has(fragment.error) && !taken.interactive) return askId(loginHint, false);
   if (fragment.kind === 'token' && unverifiedSub(fragment.idToken) !== loginHint) return stopLogin(deps, taken, state, 'google_account_mismatch');
+  return relayLeg(deps, fragment, taken, scriptStart);
+}
+
+/**
+ * The address of a Google sign-in being added, asked for once more (`email_consent` with `link`): the access token told
+ * the email service (`googleSeen`), and goes to the vault as the answer. Where Google itself says that this very account's
+ * address isn't confirmed, that is the answer instead: the email service will never have it. Any other account, or no
+ * word of Google's, changes nothing.
+ */
+async function addressAgain(deps: CallbackRun, fragment: Exclude<CallbackFragment, { kind: 'no_state' }>, taken: TakenLogin, scriptStart: number): Promise<CallbackOutcome> {
+  if (fragment.kind === 'access' && taken.clientId) {
+    const info = await (deps.tokenInfo ?? accessTokenSub)(fragment.accessToken, taken.clientId);
+    if (info.ok && info.unverified && info.sub === taken.loginHint) return relayLeg(deps, { kind: 'error', state: fragment.state, error: GOOGLE_UNVERIFIED_RELAY_ERROR }, taken, scriptStart);
+  }
   return relayLeg(deps, fragment, taken, scriptStart);
 }
 

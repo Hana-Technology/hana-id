@@ -331,7 +331,8 @@ export interface PasskeyChangeProve {
  *   (`account_mismatch`): the popup explains why it is needed and offers "Sign in with email instead" (an email login,
  *   `as: 'session'`) or "Try Google again" (the access request again, `login_hint` the signed-in `sub`, whose answer,
  *   `{accessToken}` or `{error}`, is the reply). `link`: this Google account is being added to a wallet, and the email
- *   service doesn't know its address yet: Google again, or Cancel; never an email sign-in.
+ *   service doesn't know its address yet: Google again, or Cancel; never an email sign-in. Its answer is `{error:
+ *   'google_email_unverified'}` when Google says that this account's address isn't confirmed.
  * - `prove`: a link method's proof (`hana.linkAccount`'s two sign-ins).
  * - `done`: the vault's last word: close, or show these banners first.
  * - `stop`: the login ended with `code` (`link_pending`: this method's link activates at `effectiveAtMs`).
@@ -410,7 +411,7 @@ export interface PasskeyChangeProve {
  *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in. `backup`:
  *   asked of an email being added to a wallet (a passkey's sign-up with a backup too), where a "yes" opens no leg either:
  *   the vault's next notice is its end. `another` (with `backup` only): that wallet has a Google sign-in already, so the
- *   question is about another Google account with the added email.
+ *   question is about another Google account. Both name the email being added.
  *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can

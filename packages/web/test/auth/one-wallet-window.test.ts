@@ -137,7 +137,8 @@ describe('the words, one screen each', () => {
     ['Google has the wallet', { t: 'use_other', method: 'google', why: 'has_wallet' }, 'Sign in with Google', GOOGLE_WALLET_TEXT, ['Continue with Google', 'Cancel']],
     ['a passkey’s wallet', { t: 'use_other', method: 'google', why: 'has_wallet', root: 'passkey' }, 'Sign in with Google', PASSKEY_GOOGLE_WALLET_TEXT, ['Continue with Google', 'Cancel']],
     ['Google before?', { t: 'google_before' }, 'Used Google here before?', null, ['Yes', 'No']],
-    ['another Google account?', { t: 'google_before', backup: true, another: true }, 'Used another Google account with this email here?', null, ['Yes', 'No']],
+    ['Google before, of an email being added?', { t: 'google_before', backup: true }, 'Used Google here with the email you’re adding?', null, ['Yes', 'No']],
+    ['the same, of a wallet with Google', { t: 'google_before', backup: true, another: true }, 'Used another Google account here with the email you’re adding?', null, ['Yes', 'No']],
     ['link?', { t: 'link_ask', canLink: true }, 'This email already has a wallet', 'Link Google to open it.', ['Link and continue', 'No'], ['google']],
     ['can’t be linked', { t: 'link_ask', canLink: false }, 'This email already has a wallet.', 'Open it in Passport Home.', ['Passport Home'], ['google']],
   ])('%s', async (_name, notice, title, text, all, methods) => {
@@ -444,7 +445,7 @@ describe('adding a sign-in: why it stopped', () => {
       expect(url.searchParams.get('scope')).toBe('email');
       expect(url.searchParams.get('login_hint')).toBe(SUBJECT);
       expect(url.searchParams.get('state')).toBe(followSlot(s.followKey, next + 1).id);
-      expect(entry).toMatchObject({ leg: 'access', next: next + 2 });
+      expect(entry).toMatchObject({ leg: 'access', sn: 'g', h: SUBJECT, next: next + 2 });
       // The callback reads that entry whole, the kept slots' too.
       expect(peekLogin(s.win.sessionStorage, url.searchParams.get('state')!, NOW)?.next).toBe(next + 2);
     }

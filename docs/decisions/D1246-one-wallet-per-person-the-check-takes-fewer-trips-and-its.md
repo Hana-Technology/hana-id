@@ -23,6 +23,8 @@
   - One read of the signed-in identity for both the standing and the link's check: it saves a NEAR call but no time, and the link would be judged on an older read.
 - **Accepted.** A login refused by the first chain reads has now asked NEAR for the link's too, up to four views more; both its tokens were verified before.
   The link is judged on a read about one NEAR round older; the contract judges it again.
+  With the switch off too, every google-match with `link: true` in an app with email login makes one more fresh `get_config` read, even with nothing to link.
+  And `google-seen` with any string, or a valid app key with a bad commitment, can start a `get_config` read: a cached one, behind the rate limits.
 - Address impact: **none**.
 
 Amends: D1230, D1231

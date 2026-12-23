@@ -419,6 +419,21 @@ describe('a sign-up’s backup address that has a Google wallet', () => {
       if (refused) expect(Object.keys(body).sort()).toEqual(['deviceTicket', 'googleWallet']);
     }
   });
+
+  it('NEAR can’t be read: no token and no answer, never "no Google wallet"', async () => {
+    const h = await harness();
+    const app = await seedApp(h, { methods: 'google,email,passkey' });
+    setOneWallet(h, ON);
+    const email = `bk${uid()}@example.com`;
+    const g = newGoogle();
+    await confirm(g, await subOf(h, email), 1);
+    h.chain.open(app.scope, 'google', g);
+    h.chain.failViews = true;
+    const { status, body } = await backup(h, app, email);
+    expect(status).toBe(502);
+    expect(body).toMatchObject({ code: 'near_unavailable' });
+    for (const k of ['idToken', 'googleWallet']) expect(body).not.toHaveProperty(k);
+  });
 });
 
 describe('a code at an address whose link still waits', () => {

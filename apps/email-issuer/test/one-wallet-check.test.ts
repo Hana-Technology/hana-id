@@ -1,6 +1,7 @@
 // wallet-check, wallet-result and wallet-import as the API calls them: what stands against a new wallet, how the other
 // sign-in is judged on NEAR, and what is written, kept and taken back in every case.
-import { describe, expect, it } from 'vitest';
+import { WALLET_CHECK_ANSWER_MS } from '@hana-id/console-core';
+import { describe, expect, it, vi } from 'vitest';
 import { ChainUnavailable, NearChain, standingsCalls } from '../src/chain.ts';
 import { CLOCK_MARGIN_MS, MAX_NEAR_CALLS, directoryMarkId } from '../src/one-wallet.ts';
 import { type GoogleAccount, GOOGLE_CLIENT, type Harness, env, harness, nonceFor, seedApp, sessionCommitment, uid } from './helpers.ts';
@@ -1319,6 +1320,33 @@ describe('time and failures', () => {
     const res = check(h, request(h, scope, ['google', g], { complete: false }));
     expect(await res).toEqual(refusal('unavailable'));
     expect(Date.now() - from).toBeGreaterThan(1700);
+    expect(await marksOf(scope)).toEqual([]);
+  });
+
+  it('out of time while it waits for a late address: refused, and no other look or write follows', async () => {
+    const h = await harness();
+    const [scope, g, e] = [newScope(), newGoogle(), newEmail()];
+    const db = h.deps.env.DB;
+    let trips = 0;
+    h.deps.env = { ...h.deps.env, DB: { prepare: db.prepare.bind(db), batch: (s: D1PreparedStatement[]) => (trips++, db.batch(s)) } as unknown as D1Database };
+    // The time limit runs out in the wait before the second look, just after the address has come: no real clock decides.
+    const real = globalThis.setTimeout;
+    let limit: (() => void) | null = null;
+    let waits = 0;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((go: () => void, ms?: number) => {
+      if (ms === WALLET_CHECK_ANSWER_MS) return void (limit = go);
+      if (!limit || waits++ > 0) return real(go, 0);
+      void confirm(g, e, h.clock.now).then(() => {
+        limit!();
+        real(go, 0);
+      });
+    }) as unknown as typeof setTimeout);
+    try {
+      expect(await ask(h, scope, ['google', g])).toEqual(refusal('unavailable'));
+    } finally {
+      spy.mockRestore();
+    }
+    expect([waits, trips]).toEqual([1, 1]);
     expect(await marksOf(scope)).toEqual([]);
   });
 

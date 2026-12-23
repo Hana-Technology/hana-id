@@ -74,17 +74,16 @@ jobs:
           export ENVIRONMENT_JSON BRANCH_POLICIES_JSON RULESETS_JSON
           node scripts/publish-gate.mjs
 
-  # Install, tests and packing: no token and no OIDC here, whatever a dependency's code does.
-  build:
-    name: Build, check and pack
+  # What a run can be refused for in seconds, before the long jobs: the inputs, a tag that is not on develop, packages at
+  # another version. Installs nothing.
+  tag:
+    name: Check the tag and the inputs
     needs: gate
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      sums: ${{ steps.pack.outputs.sums }}
     env:
       VERSION: ${{ needs.gate.outputs.version }}
       DIST_TAG: ${{ inputs.dist_tag }}
@@ -105,23 +104,121 @@ jobs:
       - name: The tag is on develop
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/develop || { echo "::error::sdk-v$VERSION is not on develop: tag the deployed develop commit"; exit 1; }
-      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
-      # No pnpm cache: a release build installs from the registry against the lockfile's integrity hashes, never from a
-      # store a CI run saved (D857).
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: ''
-      - run: pnpm install --frozen-lockfile
       - name: The four packages are at the tag's version
         run: |
           for p in core web react sodax; do
             v=$(node -p "require('./packages/$p/package.json').version")
             [ "$v" = "$VERSION" ] || { echo "::error::@hana-id/$p is at $v, but the tag is sdk-v$VERSION: tag the commit whose packages are at $VERSION"; exit 1; }
           done
+
+  # The checks, side by side: the typecheck, every package's tests in four groups, the pack check. Each job checks out
+  # the run's own commit (no `ref`) and holds no token, no OIDC and no environment. None uses a pnpm cache: a release
+  # installs from the registry against the lockfile's integrity hashes, never from a store a CI run saved.
+  typecheck:
+    name: Typecheck
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: ''
+      - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - run: pnpm -r test
+
+  # The same four groups and the same test command as ci.yml's TypeScript job; scripts/test/workflows.test.ts fails when
+  # the two differ, or when a package with a `test` script is in no group or in two. fail-fast off: every failure shows
+  # in one run, and "Re-run failed jobs" runs only the failed group again, then the pack.
+  tests:
+    name: Tests (${{ matrix.part }})
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: api tests
+            packages: '--filter=@hana-id/api'
+          - part: core tests
+            packages: '--filter=@hana-id/core'
+          - part: web and scripts tests
+            packages: '--filter=@hana-id/web --filter=@hana-id/scripts'
+          - part: all other tests
+            packages: '--filter=!@hana-id/api --filter=!@hana-id/core --filter=!@hana-id/web --filter=!@hana-id/scripts'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: ''
+      - run: pnpm install --frozen-lockfile
+      # The gitignored env constants some packages' tests read (the typecheck writes them in its own job).
+      - run: pnpm --filter @hana-id/web run gen:envs
+      - run: pnpm -r $PACKAGES --no-bail --workspace-concurrency=2 test
+        env:
+          PACKAGES: ${{ matrix.packages }}
+
+  pack-check:
+    name: Pack check
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: ''
+      - run: pnpm install --frozen-lockfile
       - run: pnpm run pack:check
+
+  # Makes the tarballs that are published, on a machine of its own that has run no test: only the install and each
+  # package's own build. Starts only when every job above succeeded; each result is named, so a job that failed, was
+  # cancelled or was skipped stops it.
+  build:
+    name: Build and pack
+    needs: [gate, tag, typecheck, tests, pack-check]
+    if: >-
+      needs.gate.outputs.ready == 'true'
+      && needs.gate.result == 'success'
+      && needs.tag.result == 'success'
+      && needs.typecheck.result == 'success'
+      && needs.tests.result == 'success'
+      && needs.pack-check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.pack.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: ''
+      - run: pnpm install --frozen-lockfile
       # pnpm pack (prepack runs build:lib) rewrites workspace:^ and applies publishConfig.
       # The tarballs' SHA-256 sums go to the publish job as a job output, apart from the artifact.
       - name: Pack
@@ -150,7 +247,7 @@ jobs:
   publish:
     name: Publish
     needs: [gate, build]
-    if: needs.gate.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/sdk-v')
+    if: needs.gate.outputs.ready == 'true' && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/sdk-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: npm-publish

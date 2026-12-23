@@ -46,7 +46,7 @@ describe('publish-sdk.yml (OPER-4)', () => {
 
   it('publishes only in a job on the protected environment, gated to sdk-v tags at the job level, with no token', () => {
     expect(publish).toContain(`environment: ${PUBLISH_ENVIRONMENT}`);
-    expect(publish).toContain("if: needs.gate.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/sdk-v')");
+    expect(publish).toContain("if: needs.gate.outputs.ready == 'true' && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/sdk-v')");
     expect(publish).not.toContain('secrets.');
     expect(build).not.toContain('secrets.');
   });

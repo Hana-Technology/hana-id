@@ -85,6 +85,46 @@ test.describe('a message while the wallet loads', () => {
     });
   }
 
+  for (const size of ['popup', 'phone'] as const) {
+    test(`a long message scrolled to its buttons, ${size}: the window goes back to the top for the account, and Approve turns on only with it in view`, async ({ page, google }) => {
+      test.setTimeout(90_000);
+      const undelay = await loading(page, google as never, 'EZ');
+      const opened = page.waitForEvent('popup');
+      await clickAction(page, 'sign', 'evmSignMessage', Array.from({ length: 90 }, (_, i) => `Line ${i + 1} of the terms.`).join('\n'));
+      const win = await opened;
+      await win.setViewportSize(SIZES[size]);
+      await expect(win.locator('pre.message')).toContainText('Line 90 of the terms.');
+      await win.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+      await expect(win.locator('.account-facts')).not.toBeInViewport();
+      // Where the account is each time Approve is on.
+      await win.evaluate(() => {
+        const log: boolean[] = [];
+        new MutationObserver(() => {
+          const b = document.querySelector<HTMLButtonElement>('button.primary');
+          const own = document.querySelector('.own-account')?.getBoundingClientRect();
+          if (b && !b.disabled) log.push(own !== undefined && own.top >= 0 && own.bottom <= innerHeight);
+        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled'] });
+        (window as unknown as Record<string, unknown>).__log = log;
+      });
+
+      // The mouse keeps moving from before the account comes until Approve is on.
+      const button = win.getByRole('button', { name: 'Approve', exact: true });
+      let n = 0;
+      await expect(async () => {
+        n += 1;
+        await win.mouse.move(40 + (n % 30), 200 + (n % 7));
+        expect(await button.isEnabled({ timeout: 100 })).toBe(true);
+      }).toPass({ timeout: 60_000, intervals: [40] });
+      await undelay();
+      expect(await win.evaluate(() => (window as unknown as { __log: boolean[] }).__log[0])).toBe(true);
+      await expect(win.locator('.own-account')).toBeInViewport({ ratio: 1 });
+      await okValue(page, 'login');
+      await button.scrollIntoViewIfNeeded();
+      await approve(win);
+      expect(await okValue(page, 'sign')).toMatchObject({ valid: true });
+    });
+  }
+
   test('Reject while the wallet loads: 4001 at once, the window closes, the sign-in goes on and nothing asks again', async ({ page, google }) => {
     test.setTimeout(90_000);
     const undelay = await loading(page, google as never, 'EW');

@@ -205,6 +205,29 @@ describe('not taken: `wait`, nothing shown, and the usual request works after it
   });
 });
 
+it('a sign-in loading over a live session: not taken, the live session signs as ever', { retry: 0 }, async () => {
+  const { t, ready } = await loading();
+  await ready();
+  const { overrides } = t.browser.backend;
+  let seen!: () => void;
+  const asked = new Promise<void>((r) => (seen = r));
+  let open!: () => void;
+  const gate = new Promise<undefined>((r) => (open = () => r(undefined)));
+  overrides.set('/v1/login', () => {
+    seen();
+    return gate;
+  });
+  const second = t.request('hana_login', { method: 'google' });
+  const run = await popupHello(t);
+  const token = await g.token(tokenClaims(run.params, {}, t.browser.timers.now));
+  await t.browser.backend.writeRelay(run.params.relayId as string, run.params.relayKey as Uint8Array, { idToken: token, accessToken: 'ya29.test' } as never);
+  await asked;
+  const answered = await Promise.race([early(t, evm()), sleepReal(200).then(() => 'held')]);
+  open();
+  expect((await second).error).toBeUndefined();
+  expect(answered).toMatchObject({ result: { wait: true } });
+});
+
 describe('how it ends', { retry: 0 }, () => {
   it('Cancel (or Reject) in the window: 4001 rejected at once; nothing is asked when the wallet comes', async () => {
     const { t, ready } = await loading();
@@ -215,6 +238,42 @@ describe('how it ends', { retry: 0 }, () => {
     await ready();
     await sleepReal(20);
     expect(sent(w, 'hana:approve-request')).toHaveLength(0);
+    expect(t.launcher.history).not.toContain(APPROVE_LABEL);
+  });
+
+  it('one a sign-in: after a Reject the next message of the same sign-in is not taken', async () => {
+    const { t, ready } = await loading();
+    const reply = early(t, evm());
+    cancel(t, await showing(t));
+    expect((await reply).error).toMatchObject({ code: 4001 });
+    const w2 = partnerApproval(t);
+    expect((await early(t, evm('Another one'))).result).toEqual({ wait: true });
+    expect(sent(w2, 'hana:approve-early')).toHaveLength(0);
+    await ready();
+  });
+
+  it.each(['rejected', 'closed by hand'] as const)('that “no” (%s) is to the message alone: another request that follows by itself is asked, not refused unseen', async (how) => {
+    const { t, ready } = await loading();
+    const reply = early(t, evm());
+    const w = await showing(t);
+    if (how === 'rejected') cancel(t, w);
+    else w.closed = true;
+    expect((await reply).error).toMatchObject({ code: 4001 });
+    await ready();
+    const other = t.request('stellar_signMessage', { message: 'the other' });
+    await waitLauncher(t, APPROVE_LABEL);
+    expect(await settled(other)).toBe(false);
+    await t.request('hana_logout');
+    await other;
+  });
+
+  it('handed over after a Cancel with no new window: refused by that Cancel when the wallet is there, with no button', async () => {
+    const { t, ready } = await loading();
+    cancel(t, partnerApproval(t));
+    const reply = early(t, evm());
+    expect(await settled(reply)).toBe(false);
+    await ready();
+    expect((await reply).error).toMatchObject({ code: 4001, data: { reason: 'rejected' } });
     expect(t.launcher.history).not.toContain(APPROVE_LABEL);
   });
 

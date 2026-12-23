@@ -659,7 +659,7 @@ button.addEventListener('click', async () => {
   that. It works for `hana.stellar.signMessage`, `hana.near.signMessage` and the new `hana.evm.signMessage(message)`,
   called in the click, for the first such call of a sign-in. You change nothing in the calls. A message shows only once
   the wallet is ready, as today, when it is a hash, isn't readable text, is longer than about 4 KiB, asks the user to sign in
-  ("… wants you to sign in with your …"), or has an address or a public key in it: Journear shows no address before the
+  ("… wants you to sign in with your …"), or has an address or a public key in it, whole or shortened: Journear shows no address before the
   wallet has confirmed it. Transactions always wait for the wallet.
 - <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part

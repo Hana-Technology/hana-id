@@ -7750,8 +7750,12 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
   - Nothing is signed early: the vault has no session yet, and the message goes through the ordinary signing path, with
     every check, once it has. The window can't answer it before the request: Approve is a picture until then.
   - No unconfirmed address: the message the window gets has none, its account is a grey bar, and a text that names an
-    address or public key is not shown early. That is a check on known shapes (EVM, Stellar, 32-byte hex, base58 keys); a
-    text naming an account some other way is still the app's own words, shown as its message.
+    address or public key is not shown early. That is a check on known shapes (EVM, Stellar, 32-byte hex, base58
+    keys, and any of them shortened with dots); a text naming an account some other way (`alice.near`) is still the
+    app's own words, shown as its message.
+  - The account is seen before Approve can turn on: if its row is out of view when it fills in, the window goes to the
+    top, and the guard's second starts only once the row has been in view for two frames
+    (`apps/e2e/tests/approval-early-message.spec.ts` "a long message scrolled to its buttons").
   - A sign-in message ("wants you to sign in with your") and a blind hash are never shown early.
   - One message a sign-in; it ends with that sign-in, and a later one never asks for it.
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**

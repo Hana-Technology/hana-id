@@ -608,18 +608,20 @@ export class Approvals {
   /**
    * The early layout: the waiting window was cancelled, or closed before it was sent a request. Every request already here
    * is refused: those asked about now (sent while the Cancel was on its way, or waiting for a read), those still in the
-   * vault's checks when they come to be asked (arrive). So is the next one that comes by itself (refusedByCancel).
+   * vault's checks when they come to be asked (arrive). So is the next one that comes by itself (refusedByCancel), unless
+   * the window showed a message: that "no" was to the message, and one "no" never refuses a request nobody saw.
    */
   private windowCancelled(how: 'rejected' | 'window_closed'): void {
-    if (this.held?.shown) {
-      this.held.settle(how);
+    const message = this.held?.shown ? this.held : null;
+    if (message) {
+      message.settle(how);
       this.held = null;
     }
     const items = [...(this.current ? [this.current] : []), ...this.queue];
     this.unfilled = false;
     for (const c of this.claims) c.cancelled = true;
     for (const a of this.arrivals) a.cancelled = true;
-    this.cancelled = { until: this.readyAt === null ? null : this.readyAt + AFTER_CANCEL_MS };
+    if (!message) this.cancelled = { until: this.readyAt === null ? null : this.readyAt + AFTER_CANCEL_MS };
     this.current = null;
     this.queue.length = 0;
     this.labelWait = null;

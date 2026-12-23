@@ -6000,16 +6000,19 @@ nothing from the wallet to be read, so the window can show it while the wallet l
 - **Vault** (`vault/early-message.ts`, `Approvals.holdMessage`). It takes one message a sign-in, only while that sign-in
   loads its wallet, and keeps one copy. `decodeEarlyMessage` (`packages/core/src/decode/early-message.ts`) decides
   whether it may show early: readable text up to 4 KiB, not a hash, not a sign-in message, and no address or public key
-  anywhere in it. The vault sends the waiting window `hana:approve-early {id, kind, bytes}`: no address. When the
+  anywhere in it, whole or shortened ("0x2c75…5c23"); names such as `alice.near` pass. The vault sends the waiting window `hana:approve-early {id, kind, bytes}`: no address. When the
   wallet is there, that copy goes through the ordinary signing path with every check, under the same id, and first in
   its window: no other request is sent to a window that still shows the message.
 - **Window** (`approve-page.ts` `showEarlyMessage`). It runs the same check itself, then draws the message with the
   request's own code: a grey bar for the account, **Reject** instead of Cancel, still a picture of Approve. The request
   must then have the same id, kind, site and bytes, or it gets no Approve. Only the account changes on screen; open
-  details, scroll and focus stay. Approve and its guard start at the request, as above. What is known only with the
+  details, scroll and focus stay. The exception: when the account's row is out of view (a long message scrolled down),
+  the window goes back to the top, and nothing arms Approve until the row has been in view for two frames
+  (`showAccount`). Approve and its guard start at the request, as above. What is known only with the
   wallet (the shared wallet's and the shared email's lines) goes under the message, above the buttons, instead of above
   it, so the text being read doesn't move.
-- **How it ends.** Reject: 4001 `rejected`; the window closed: 4001 `window_closed`; the sign-in failed, was replaced
+- **How it ends.** That "no" is to the message alone: a request that follows it is asked as usual, unlike after a Cancel
+  on the grey bars. Reject: 4001 `rejected`; the window closed: 4001 `window_closed`; the sign-in failed, was replaced
   or the user signed out: 4100 `signin_ended`. A message refused by the ordinary checks closes its window.
 
 **What the page is told while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**

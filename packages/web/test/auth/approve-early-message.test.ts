@@ -3,10 +3,13 @@
 // in the waiting layout, with a grey bar for the account; Approve stays a picture until the request with the same id and
 // bytes arrives, and its guard counts from then; only the account changes; anything else gets no Approve.
 import { type ApprovalDigestInput, type EarlyMessageKind, approvalDigest, encodeNep413Message, newRequestId, utf8 } from '@hana-id/core';
+import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANNOUNCE_ID, WAIT_TEXT, startApprovePage } from '../../src/auth/approve-page.ts';
 import { GUARD_DELAY_MS } from '../../src/auth/approve-guard.ts';
+import { NEW_CONTENT_MS } from '../../src/auth/early-layout.ts';
 import type { HanaEnv } from '../../src/hana-env.ts';
+import { policyJson } from '../../../core/test/policy-fixtures.ts';
 import { ENV, EVIL, FakeWindow, PARTNER, type RemoteWindow, asWindow, remoteWindow, resetDom } from './helpers.ts';
 
 const FRAME = `hana-vault-${'c'.repeat(32)}`;
@@ -152,6 +155,23 @@ describe('only what will be signed', () => {
     expect(results()).toMatchObject([{ id: r.id, approved: false }]);
   });
 
+  it('automatic approvals asked for instead of the message get no Allow', () => {
+    const checked = validateAutoApprovePolicy(policyJson());
+    if (!checked.ok) throw new Error(JSON.stringify(checked));
+    const consent = () => ({ v: 1, t: 'hana:consent-request', id: newRequestId(), appName: 'Example Swap', parentOrigin: PARTNER, policy: JSON.parse(JSON.stringify(checked.policy)), policyId: policyId(checked.policy), expiresAtMs: Date.now() + 12 * 3_600_000, position: 1, queued: 1, testApp: true });
+    waiting();
+    send(early());
+    send(consent());
+    expect(page.state).toBe('consent');
+    expect(approve()).toBeNull();
+    // The same one is fine in a window that shows no message.
+    page.stop();
+    start();
+    waiting();
+    send(consent());
+    expect(approve()).not.toBeNull();
+  });
+
   it('the request after it is an ordinary one again', () => {
     waiting();
     const e = early();
@@ -205,6 +225,98 @@ describe('only what will be signed', () => {
 });
 
 describe('for the person reading', () => {
+  it('a press that began on the grey bars does nothing on the message that takes their place', () => {
+    waiting();
+    press($('.early-request'));
+    send(early());
+    const summary = $('.request-details summary')!;
+    let seen = false;
+    summary.addEventListener('click', () => (seen = true));
+    release(summary);
+    expect(seen).toBe(false);
+    click(summary);
+    expect(seen).toBe(false);
+    vi.advanceTimersByTime(NEW_CONTENT_MS);
+    click(summary);
+    expect(seen).toBe(true);
+  });
+
+  describe('scrolled down when the account arrives', () => {
+    /** The account row's top on screen; scrollTo and frames as the test says. */
+    let top = 0;
+    let frames: FrameRequestCallback[] = [];
+    let stuck = false;
+    const frame = () => {
+      for (const f of frames.splice(0)) f(0);
+    };
+    beforeEach(() => {
+      frames = [];
+      stuck = false;
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return (this.matches('.account-facts') ? { top, bottom: top + 20 } : { top: 0, bottom: 0 }) as DOMRect;
+      });
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => frames.push(f) as never);
+      vi.spyOn(window, 'scrollTo').mockImplementation((() => {
+        if (!stuck) top = 90;
+      }) as never);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const filled = (at: number) => {
+      top = 90;
+      waiting();
+      const e = early('personal_sign', `${TEXT}\n`.repeat(90));
+      send(e);
+      top = at;
+      send(requestOf(e));
+    };
+
+    it('the window goes to the top, and Approve’s second starts once the account has been there for two frames', () => {
+      filled(-900);
+      expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'instant' });
+      // No frame drawn yet, however long: nothing turns it on.
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      move();
+      expect(approve()?.disabled).toBe(true);
+      frame();
+      move();
+      expect(approve()?.disabled).toBe(true);
+      frame();
+      vi.advanceTimersByTime(GUARD_DELAY_MS - 1);
+      move();
+      expect(approve()?.disabled).toBe(true);
+      vi.advanceTimersByTime(1);
+      move();
+      expect(approve()?.disabled).toBe(false);
+    });
+
+    it('a scroll still under way that takes it off again is undone, and the count starts again', () => {
+      filled(-900);
+      frame();
+      top = -400;
+      stuck = true;
+      frame();
+      frame();
+      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
+      move();
+      expect(approve()?.disabled).toBe(true);
+      stuck = false;
+      for (let i = 0; i < 3; i++) frame();
+      vi.advanceTimersByTime(GUARD_DELAY_MS);
+      move();
+      expect(approve()?.disabled).toBe(false);
+    });
+
+    it('already in view: nothing scrolls, and its second starts at once', () => {
+      filled(90);
+      expect(window.scrollTo).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(GUARD_DELAY_MS);
+      move();
+      expect(approve()?.disabled).toBe(false);
+    });
+  });
+
   it('Reject says no and closes; slow only changes the line', () => {
     waiting();
     send(early());

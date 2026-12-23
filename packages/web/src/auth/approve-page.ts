@@ -594,6 +594,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   /** When the request (or its message) filled that layout in, and when the last press began (NEW_CONTENT_MS). */
   let filledAt: number | null = null;
   let pressAt: number | null = null;
+  /** The account that filled in a message on show, while it is still being brought into view (showAccount). */
+  let unseen: Element | null = null;
   let spinTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   /** A request or consent screen was drawn in this window: from then on hana:approve-wait is ignored. */
@@ -718,8 +720,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   const onGesture = (type: GuardInput['type']) => (e: Event) => {
     if (type === 'pointerdown' || (type === 'keydown' && (e as KeyboardEvent).repeat !== true)) pressAt = now();
     if (!isGesture(e)) return;
-    // Something else is still pressed: nothing counts towards Approve, and a press starts the second again.
-    if (earlyOn && pressedBeside(type, e) && waited && !guard.armed()) {
+    // Something else is still pressed, or the account isn't in view yet: nothing counts towards Approve, and a press
+    // starts the second again.
+    if (earlyOn && (pressedBeside(type, e) || unseen) && waited && !guard.armed()) {
       if (type !== 'pointermove') holdOff();
       return;
     }
@@ -984,6 +987,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * the guard's first second (the guard starts now, and again at each press before it arms: `holdOff`).
    */
   function showScreen(screen: HTMLElement): void {
+    unseen = null;
     if (!waited) {
       d.show(screen);
       return;
@@ -991,6 +995,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const filled = early;
     const focused = filled !== null && win.document.activeElement === filled.cancel;
     const back = filled && earlyMessage ? keepPlace(filled.el, screen) : null;
+    const wasInView = filled !== null && inView(filled.el.querySelector('.account-facts'));
     early = null;
     earlyMessage = null;
     screen.classList.add('waited');
@@ -1003,6 +1008,42 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (filled) filledAt = now();
     back?.();
     if (focused) screen.querySelector<HTMLElement>('.actions.decide button.secondary')?.focus({ preventScroll: true });
+    if (back && !wasInView) showAccount(screen.querySelector('.account-facts'));
+  }
+
+  /** Whether all of `el` is inside the window. */
+  function inView(el: Element | null): boolean {
+    const box = el?.getBoundingClientRect();
+    return box !== undefined && box.top >= 0 && box.bottom <= (win.document.defaultView?.innerHeight ?? 0);
+  }
+
+  /**
+   * Someone who scrolled down a long message while the wallet loaded would not see its account fill in above. The window
+   * goes back to the top, at once, and Approve can't turn on (`onGesture`) until the account has been in view for two
+   * frames in a row, so it was on screen and no scrolling still under way took it off again; its second starts then.
+   */
+  function showAccount(account: Element | null): void {
+    const view = win.document.defaultView;
+    if (!account || !view) return;
+    unseen = account;
+    let frames = 0;
+    const look = (): void => {
+      if (stopped || unseen !== account) return;
+      if (inView(account)) frames += 1;
+      else {
+        frames = 0;
+        view.scrollTo({ top: 0, behavior: 'instant' });
+        // A window too short for the header and the account together.
+        if (!inView(account)) account.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+      if (frames < 2) {
+        view.requestAnimationFrame(look);
+        return;
+      }
+      unseen = null;
+      holdOff();
+    };
+    look();
   }
 
   /**

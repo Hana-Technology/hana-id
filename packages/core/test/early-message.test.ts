@@ -34,11 +34,21 @@ describe('decodeEarlyMessage', () => {
     ['a Stellar account', `Pay to ${G}, please`],
     ['a NEAR account', `account ${HEX32}`],
     ['a base58 key', `ed25519:${B58}`],
+    ['a shortened address', 'Pay 0x2c75…5c23 now'],
+    ['one shortened with dots', 'Pay 0x2c75...5c23 now'],
+    ['one with spaces round the dots', 'Pay 0x2c75 … 5c23 now'],
+    ['a shortened Stellar account', 'to GA7Q…VSGZ'],
+    ['a shortened key', 'key 4Nd1..q9Vd'],
     ['a hidden direction mark', 'pay \u202Eeve'],
   ])('not %s', (_what, text) => {
     expect(decodeEarlyMessage('personal_sign', utf8(text))).toBeNull();
     expect(decodeEarlyMessage('stellar_message', utf8(text))).toBeNull();
     expect(decodeEarlyMessage('near_message', near({ message: text }))).toBeNull();
+  });
+
+  it('ordinary dots and stars are no address; nor is a name one it knows', () => {
+    for (const text of ['Wait… then sign.', 'One more thing... sign here', 'Hello … world', '**Bold** words', 'v1.2.3 of app.example', 'I am alice.near'])
+      expect(decodeEarlyMessage('personal_sign', utf8(text)), text).not.toBeNull();
   });
 
   it('nor bytes that aren’t text, a Stellar hash in base64, a NEAR recipient or callback naming an account, or one too long', () => {

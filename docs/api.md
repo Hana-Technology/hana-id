@@ -963,15 +963,16 @@ waits reports no result: the hourly job does once it has started. `not_sent` is 
 | 409 | `wallet_not_open` | — | the account's side has no wallet yet. A wallet opened 1 to 2 seconds ago gets it too (the final block is a little behind): send the same body once more after about 2 s before showing anything; then it has to be opened with `/v1/login` first |
 | 502 | `near_unavailable` | — | a provider didn't answer, or the two differ: try again |
 | 409 | `other_sign_in_has_wallet` | `method`, `root: "passkey"` | this address already opens another wallet here by the other method |
-| 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known: try again later |
+| 409 | `other_sign_in_in_use` | `method` | the other method was used here a moment ago and its end isn't known, or a sign-in is added within about 7 s of using the first: send the same body once more after 8 s, then "try again later" |
 | 409 | `google_address_needed` | — | adding Google, whose address the issuer doesn't know: send its access token to `google-seen`, then the same body once more |
-| 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here before?", and after a "No" send the same body with `noGoogleHere: true` |
+| 409 | `google_wallet_unknown` | — | adding an email: ask "Used Google here with the email you're adding?" (of a wallet that has a Google sign-in: about another Google account; the unknown one may be the wallet's own), and after a "No" send the same body with `noGoogleHere: true` |
 | 409 | `link_pending` | — | the address's other sign-in waits to be linked **to another account**. Waiting for this same one it doesn't stand in the way ("The API's private calls") |
 | 503 | `wallet_check_unavailable` | `retry-after: 2` | no certain answer, or the switch is `closing`: try again |
 
 An added sign-in that has a wallet **itself** stays `422 link_refused` (`has_wallet`, `already_linked`), and an app
 without Google refuses a Google `newJwt` with `403 login_method_disabled`, both before the check. The access token goes to
-`google-seen`, not to `google-record`: that one wants an ID token whose nonce is a session's.
+`google-seen`, not to `google-record`: that one wants an ID token whose nonce is a session's. What the pages do with each
+answer: `architecture.md` "One wallet per person: adding a sign-in".
 
 Then the claim and the limits (D250, D252): one relay per set of tokens (sha256 of them reserved in the `link-tokens`
 object for 10 minutes, released when the relay certainly didn't execute; a duplicate is `409 link_in_flight`); per
@@ -1127,7 +1128,8 @@ A login of an app with email (batch 8b, D256) also uses **follow-up slots**: ord
 `followKey` only the vault and its popup hold (`@hana-id/core` `links.ts` `followSlot`), the vault writing its notices
 (google-match's screens, link banners, its last word) and the popup its answers (Google's access token, a link token, a
 proof), each slot written once and read once by the other side, each value AES-GCM under the login's `relayKey`. The
-API sees only ciphertext and slot ids; a writer can't forge a value without `relayKey`.
+API sees only ciphertext and slot ids; a writer can't forge a value without `relayKey`. A channel has 14 slots, the last
+two kept for the one question about a sign-in being added and the word after it.
 
 ### `GET {VAULT_ORIGIN}/vault?pk=<publishable key>` · B
 

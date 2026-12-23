@@ -265,10 +265,12 @@ export function decryptRelayPayload(relayKey: Uint8Array, relayId: string, value
 
 /**
  * A sign-in the vault asks the popup for: Google with this nonce (and the account to pick, `loginHint`, a Google
- * `sub`), or an email code with this purpose and commitment (the issuer computes the nonce from it).
+ * `sub`), or an email code with this purpose and commitment (the issuer computes the nonce from it). `address`: a Google
+ * sign-in being added to a wallet while each address may have one wallet only, so the window first asks Google for the
+ * account's address and tells the email service (`google-seen`), then for the token of `nonce` from that same account.
  */
 export type FollowProve =
-  | { method: 'google'; nonce: string; loginHint: string | null }
+  | { method: 'google'; nonce: string; loginHint: string | null; address?: true }
   | { method: 'email'; purpose: 'session' | 'link_new' | 'link_account' | 'link_change'; commitment: Record<string, unknown> };
 
 /**
@@ -328,7 +330,9 @@ export interface PasskeyChangeProve {
  *   declined Google's email permission (`declined`) or picked another Google account on Google's screen
  *   (`account_mismatch`): the popup explains why it is needed and offers "Sign in with email instead" (an email login,
  *   `as: 'session'`) or "Try Google again" (the access request again, `login_hint` the signed-in `sub`, whose answer,
- *   `{accessToken}` or `{error}`, is the reply).
+ *   `{accessToken}` or `{error}`, is the reply). `link`: this Google account is being added to a wallet, and the email
+ *   service doesn't know its address yet: Google again, or Cancel; never an email sign-in. Its answer is `{error:
+ *   'google_email_unverified'}` when Google says that this account's address isn't confirmed.
  * - `prove`: a link method's proof (`hana.linkAccount`'s two sign-ins).
  * - `done`: the vault's last word: close, or show these banners first.
  * - `stop`: the login ended with `code` (`link_pending`: this method's link activates at `effectiveAtMs`).
@@ -405,7 +409,9 @@ export interface PasskeyChangeProve {
  *   and `root: 'passkey'` when that wallet was made with a passkey).
  * - `google_before`: "Used Google here before?". `{choice: 'yes'}` goes on with Google in a fresh leg (an app without
  *   Google opens none: the vault's next notice says where to go), `{choice: 'no'}` goes on with this sign-in. `backup`:
- *   asked of the backup a passkey's sign-up chose, where a "yes" opens no leg either: the vault's next notice is its end.
+ *   asked of an email being added to a wallet (a passkey's sign-up with a backup too), where a "yes" opens no leg either:
+ *   the vault's next notice is its end. `another` (with `backup` only): that wallet has a Google sign-in already, so the
+ *   question is about another Google account. Both name the email being added.
  *
  * One notice lets the window go (instant sign-in's step 1): `leave`, written once the sign-in has reached its
  * `chain` step with no link attached in an app without the `at_login` email sheet, when nothing after that point can
@@ -418,7 +424,7 @@ export interface PasskeyChangeProve {
 export type FollowNotice =
   | { t: 'link_code'; challengeId: string; expiresAtMs: number; to: string }
   | { t: 'use_email'; reason: 'provider_taken' | 'account_full' | 'unavailable' }
-  | { t: 'email_consent'; reason: 'declined' | 'account_mismatch'; loginHint: string }
+  | { t: 'email_consent'; reason: 'declined' | 'account_mismatch'; loginHint: string; link?: true }
   | { t: 'prove'; why: 'link_new' | 'link_account'; prove: FollowProve | PasskeyProve; provider: string }
   | { t: 'done'; banners: LinkBanner[]; backup?: BackupProves; noBackup?: true }
   | { t: 'stop'; code: string; effectiveAtMs?: number; banners?: LinkBanner[] }
@@ -440,7 +446,7 @@ export type FollowNotice =
   | { t: 'removal_unchecked' }
   | { t: 'link_ask'; canLink: boolean; challenge?: { challengeId: string; expiresAtMs: number; to: string } }
   | { t: 'use_other'; method: 'google' | 'email'; why: 'in_use' | 'has_wallet'; root?: 'passkey' }
-  | { t: 'google_before'; backup?: true };
+  | { t: 'google_before'; backup?: true; another?: true };
 
 /**
  * What a window's challenge for a change to a waiting removal commits to: the `link_change` nonce's parts
@@ -625,7 +631,9 @@ const isBackupProves = (v: unknown): v is BackupProves =>
 export function isFollowProve(v: unknown): v is FollowProve {
   if (!isObj(v)) return false;
   if (v.method === 'google') {
-    return Object.keys(v).length === 3 && typeof v.nonce === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v.nonce) && (v.loginHint === null || isShortText(v.loginHint, 255));
+    // The address is asked for with the account chooser: never beside a named account.
+    if (v.address !== undefined && !(v.address === true && v.loginHint === null)) return false;
+    return Object.keys(v).length === (v.address === undefined ? 3 : 4) && typeof v.nonce === 'string' && /^[A-Za-z0-9_-]{43}$/u.test(v.nonce) && (v.loginHint === null || isShortText(v.loginHint, 255));
   }
   if (v.method === 'email') {
     return (
@@ -669,7 +677,7 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'use_email':
       return only('t', 'reason') && (v.reason === 'provider_taken' || v.reason === 'account_full' || v.reason === 'unavailable');
     case 'email_consent':
-      return only('t', 'reason', 'loginHint') && (v.reason === 'declined' || v.reason === 'account_mismatch') && typeof v.loginHint === 'string' && /^[0-9A-Za-z_-]{1,255}$/u.test(v.loginHint);
+      return only('t', 'reason', 'loginHint', 'link') && (v.link === undefined || (v.link === true && v.reason === 'declined')) && (v.reason === 'declined' || v.reason === 'account_mismatch') && typeof v.loginHint === 'string' && /^[0-9A-Za-z_-]{1,255}$/u.test(v.loginHint);
     case 'prove':
       if (!(keys.length === 4 && only('t', 'why', 'prove', 'provider') && (v.why === 'link_new' || v.why === 'link_account'))) return false;
       // Piece 6-4: a passkey wallet's root proves a later backup's `link_account` with its passkey (the window's prompt).
@@ -747,7 +755,7 @@ export function isFollowNotice(v: unknown): v is FollowNotice {
     case 'removal_unchecked':
       return only('t');
     case 'google_before':
-      return only('t', 'backup') && (v.backup === undefined || v.backup === true);
+      return only('t', 'backup', 'another') && (v.backup === undefined || v.backup === true) && (v.another === undefined || (v.another === true && v.backup === true));
     case 'link_ask':
       // A code only where the two can be joined.
       return (

@@ -393,7 +393,12 @@ export function judgeAutoLink(c: AutoLinkCheck): AutoLinkJudgement {
 export const RELAY_FOLLOW_DOMAIN = 'hana-id/relay-follow/v1';
 export const FOLLOW_KEY_BYTES = 32;
 /** Follow-up slots per login. */
-export const FOLLOW_SLOTS = 12;
+export const FOLLOW_SLOTS = 14;
+/**
+ * The slots every notice may use. The two after them are kept for the one question adding a sign-in may still ask
+ * (`google_before`, or `email_consent` with `link`): a passkey's later backup can have used all the others by then.
+ */
+export const PLAIN_FOLLOW_SLOTS = 12;
 
 /**
  * Slot `n` (1..FOLLOW_SLOTS) of a login's follow-up channel: its read key `HMAC-SHA256(followKey, "hana-id/relay-
@@ -422,7 +427,7 @@ export const RELAY_SWITCH_DOMAIN = 'hana-id/relay-switch/v1';
  */
 export function passkeySwitchLeg(followKey: Uint8Array, atSlot: number): { readKey: Bytes; id: string; followKey: Bytes } {
   if (followKey.length !== FOLLOW_KEY_BYTES) throw new Error(`followKey must be ${FOLLOW_KEY_BYTES} bytes`);
-  if (!Number.isInteger(atSlot) || atSlot < 2 || atSlot > FOLLOW_SLOTS || atSlot % 2 !== 0) throw new RangeError(`A notice slot is an even number 2..${FOLLOW_SLOTS}`);
+  if (!Number.isInteger(atSlot) || atSlot < 2 || atSlot > PLAIN_FOLLOW_SLOTS || atSlot % 2 !== 0) throw new RangeError(`A notice slot is an even number 2..${PLAIN_FOLLOW_SLOTS}`);
   const base = toBytes(hmac(nobleSha256, followKey, concatBytes(utf8(RELAY_SWITCH_DOMAIN), Uint8Array.of(atSlot))));
   try {
     const readKey = toBytes(hmac(nobleSha256, base, utf8('slot')));

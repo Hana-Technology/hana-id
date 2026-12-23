@@ -696,13 +696,13 @@ describe('the backup at sign-up (email only, D1038)', () => {
 
   it('one wallet per person: the check may ask "Used Google here before?" of the backup; "No" sends it once more, "Yes" and "has a wallet" end the sign-up; the window stays until then', async () => {
     const JSON_HEADERS = { 'content-type': 'application/json' };
-    for (const c of ['no', 'yes', 'has_wallet', 'pending', 'off'] as const) {
+    for (const c of ['no', 'yes', 'has_wallet', 'in_use', 'pending', 'off'] as const) {
       const b = v7Browser();
       if (c !== 'off') b.backend.app = { ...b.backend.app, oneWallet: true };
       const bodies: Record<string, unknown>[] = [];
       b.backend.overrides.set('/v1/login', async (call) => {
         bodies.push(call.body as Record<string, unknown>);
-        const code = c === 'has_wallet' ? 'other_sign_in_has_wallet' : c === 'pending' ? 'link_pending' : 'google_wallet_unknown';
+        const code = c === 'has_wallet' ? 'other_sign_in_has_wallet' : c === 'in_use' ? 'other_sign_in_in_use' : c === 'pending' ? 'link_pending' : 'google_wallet_unknown';
         if (c !== 'off' && bodies.length === 1) return new Response(JSON.stringify({ error: code, code, method: 'google', requestId: 'rq' }), { status: 409, headers: JSON_HEADERS });
         return null as never;
       });
@@ -711,12 +711,13 @@ describe('the backup at sign-up (email only, D1038)', () => {
       await signUp(t, run, await signIn(d, run, { form: 'registering' }), await backupToken(t, run, nonceOf(run, d)));
       const first = await notice(t, run, 2);
       if (c === 'off') expect(first.t).toBe('leave');
-      else if (c === 'has_wallet') expect(first).toEqual({ t: 'stop', code: 'link_refused' });
+      else if (c === 'has_wallet') expect(first).toEqual({ t: 'stop', code: 'email_has_wallet' });
+      else if (c === 'in_use') expect(first).toEqual({ t: 'stop', code: 'link_try_later' });
       else if (c === 'pending') expect(first).toEqual({ t: 'stop', code: 'link_pending' });
       else {
         expect(first).toEqual({ t: 'google_before', backup: true });
         await reply(t, run, 2, { choice: c });
-        expect((await notice(t, run, 4)).t).toBe(c === 'no' ? 'done' : 'stop');
+        expect(await notice(t, run, 4)).toEqual(c === 'no' ? expect.objectContaining({ t: 'done' }) : { t: 'stop', code: 'email_has_wallet' });
       }
       const { error } = await pending;
       expect(error === undefined, c).toBe(c === 'no' || c === 'off');

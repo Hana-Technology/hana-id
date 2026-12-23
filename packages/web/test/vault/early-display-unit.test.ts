@@ -768,3 +768,20 @@ describe('the answer reaching the vault starts the page’s settings read (`prim
     expect(() => new EarlyDisplay(null, handTimers()).answerReached()).not.toThrow();
   });
 });
+
+describe('the kept slots of the follow-up channel', () => {
+  const stop = { t: 'stop', code: 'x' } as const;
+  it('every plain notice used: the one question about an added sign-in still fits, and the last word after it; never a second question', async () => {
+    const { api, writes } = relayApi(async () => undefined);
+    const k = keys();
+    const ch = new FollowChannel(api, instantTimers, k.relay, k.follow);
+    for (let slot = 2; slot <= 10; slot += 2) expect(await ch.notice(stop)).toBe(slot);
+    expect([ch.hasRoom(1), ch.hasRoom(2), ch.hasQuestionRoom()]).toEqual([true, false, true]);
+    expect(await ch.notice({ t: 'google_before' }, true)).toBe(12);
+    expect([ch.hasRoom(1), ch.hasQuestionRoom()]).toEqual([false, false]);
+    expect(await ch.notice(stop)).toBe(14);
+    expect(writes).toHaveLength(7);
+    ch.close();
+    expect(ch.hasQuestionRoom()).toBe(false);
+  });
+});

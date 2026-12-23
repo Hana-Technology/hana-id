@@ -5875,7 +5875,8 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   lists `oauth2.googleapis.com` for the callback page only, in an env with an email issuer, in both the header and
   the `<meta>` policy). tokeninfo's answer includes the address: the popup, on Hana's auth origin, parses it in
   memory and keeps only `sub` (and checks `aud`, `azp`, `expires_in`); nothing of it is relayed, stored or logged
-  (D269, accepted). In an app with email login the callback ends the login on another client's token, no answer or
+  (D269, accepted), but for one word when a Google sign-in is added to a wallet and its address is asked for again: that
+  Google hasn't confirmed it (`google_email_unverified`, encrypted to the vault; the partner's page never hears it). In an app with email login the callback ends the login on another client's token, no answer or
   another account's ID token, never asking without the hint (D255). Every ID token the callback relays is checked
   against the claim allow-list first: one with `email`, `hd` or any other claim is never relayed (`token_has_pii`),
   and the vault and the API refuse it too, so a Google change locks logins out, never leaks the address on chain. An
@@ -6035,7 +6036,14 @@ providers; a linked member's export on both is e2e-tested, `apps/e2e/tests/linki
   shows or the link id: the second provider must give the same `effective_at_ms`.
 - **`hana.linkAccount`**: two fresh sign-ins (the new method over `link_new`, the account root over `link_account`,
   one salt and the epoch the vault read), the new identity checked to have no wallet and no account before the second;
-  pending for `change_delay_ms` on chain.
+  pending for `change_delay_ms` on chain. While "one wallet per person" is on, Google's access token for the new account
+  goes from the window to the email service (`google-seen`), never to the API; the vault gets one only as the answer to
+  "Your Google email address is needed", encrypted as at a sign-in, and doesn't use it. The ID token must be of that same account. `noGoogleHere` is sent only after the person's own "No"; no answer, or any other, adds nothing. A request
+  is repeated only after a refusal that sent nothing to NEAR, at most once for each reason, and never once the window is
+  seen closed, the user has signed out or (a passkey wallet) a signing request waits. The window says why it stopped;
+  the partner's page hears a plain cancel or "try again" (`forPage`), but may notice that the call took 2 or 8 s longer.
+  A closed window can't be seen after a passkey's sign-in (its offered backup) or where Google's page cut the handle off: an
+  add the person had already confirmed is then still sent, and waits its day like any other.
 - **`/login/email` reaches only the issuer and the API** (CSP `connect-src {issuer origin} {api}`; the auth Worker's
   `EMAIL_ISSUER_URL`, `packages/web/src/auth/pages.ts`); `/login` stays fetch-free (D77). The address goes only to
   the issuer's `start`, the code only to `verify`; neither is stored or logged. The token is held only until

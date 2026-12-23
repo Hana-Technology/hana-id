@@ -123,9 +123,9 @@ interface Wallet {
 }
 
 /** An app with Google, email and a passkey on a scope of its own, and a test passkey whose record is on the chain. */
-async function passkeyScope(context: BrowserContext, o: { device?: Passkey } = {}): Promise<Wallet> {
+async function passkeyScope(context: BrowserContext, o: { device?: Passkey; oneWallet?: 'complete' } = {}): Promise<Wallet> {
   const scopeId = `pkla${newSub().slice(0, 12)}`;
-  const app = await newApp({ scopeId, loginMethods: 'google,email,passkey' });
+  const app = await newApp({ scopeId, loginMethods: 'google,email,passkey', ...(o.oneWallet ? { oneWallet: o.oneWallet } : {}) });
   const passkey = newPasskey();
   await record(passkey);
   await devicePasskey(context, o.device ?? passkey);
@@ -293,4 +293,47 @@ test('email as the backup, and another passkey answers: “Wrong passkey.”, th
   expect(await linksOf(other.sub)).toBe(0);
   await runAction(page, 'acct', 'account');
   expect(((await okValue(page, 'acct')) as { methods: unknown[] }).methods).toHaveLength(2);
+});
+
+test('each address one wallet: a backup whose email has a wallet here is refused in the window, the page hears a cancel; a free one is added', async ({ page, context, google }, info) => {
+  test.setTimeout(240_000);
+  const w = await passkeyScope(context, { oneWallet: 'complete' });
+  const theirs = `e2epkla${newSub().slice(0, 12)}@gmail.com`;
+  const [taken, free] = [
+    { sub: newSub(), label: 'Taken', email: theirs, emailVerified: true },
+    { sub: newSub(), label: 'Free', email: `e2epkla${newSub().slice(0, 12)}@gmail.com`, emailVerified: true },
+  ];
+  const signIn = async (to: string, name: string): Promise<string> => {
+    await closeOf(await emailIn(page, to, name));
+    const { evm } = await okValue<{ evm: string }>(page, name, 60_000);
+    await waitPersisted(page, evm);
+    let sub = '';
+    await expect.poll(async () => (sub = (await walletDirectory(evm)).flatMap((u) => u.identities).find((i) => i.provider === 'email')?.sub ?? ''), { timeout: 15_000 }).not.toBe('');
+    await runAction(page, `${name}-out`, 'logout');
+    await okValue(page, `${name}-out`);
+    return sub;
+  };
+  await nameSdk(page, '0.8.0');
+  expect(await openPartner(page, w.app)).toBe('ok');
+  await signIn(theirs, 'theirs');
+  const to = `e2e-pkla-${info.project.name}-${newSub().slice(0, 10)}@mail-e2e.example.com`;
+  await passkeyWallet(w, { provider: 'email', sub: await signIn(to, 'own') });
+  await wasMe(page, await emailIn(page, to, 'login'), 'login', 'This email address');
+
+  google.accounts = [taken];
+  const popup = await toConfirm(page, 'google');
+  await popup.click('#backup-passkey-continue');
+  await expect(popup.locator('#backup-what')).toHaveText('This Google account already has a wallet here. Use another one.');
+  await shot(popup, '05-has-wallet');
+  expect(await peek(page, 'link')).toEqual({ state: 'pending' });
+  await clickMayClose(popup, '#backup-close');
+  expect(await errorOf(page, 'link', 30_000)).toEqual({ code: 'login_cancelled', reason: null });
+  expect(await linksOf(taken.sub)).toBe(0);
+
+  google.accounts = [free];
+  const again = await toConfirm(page, 'google');
+  await again.click('#backup-passkey-continue');
+  await expect(again.locator('h1')).toHaveText('Backup added.');
+  expect(await okValue(page, 'link', 60_000)).toMatchObject({ provider: 'google', status: 'pending' });
+  expect(await linksOf(free.sub)).toBe(1);
 });

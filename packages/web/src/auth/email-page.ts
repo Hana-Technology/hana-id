@@ -276,21 +276,32 @@ const TEXT = {
   resendWait: 'Wait a few seconds before asking for another code.',
 } as const;
 
+const LINK_PENDING_TEXT = 'This sign-in method was added to a wallet recently. It can open the wallet once its waiting period ends.';
+const TRY_AGAIN_TEXT = `${BRAND.company} couldn’t finish the sign-in. Close this window and try again from the app.`;
 /** What the vault's `stop` codes mean to the user. */
 const STOP_TEXT: Record<string, string> = {
-  link_pending: 'This sign-in method was added to a wallet recently. It can open the wallet once its waiting period ends.',
+  link_pending: LINK_PENDING_TEXT,
   link_refused: 'These sign-in methods can’t be linked. Sign in with the method that opened your wallet.',
   login_cancelled: 'The sign-in was cancelled.',
   login_timeout: 'This sign-in took too long. Start again from the app.',
-  api_unavailable: `${BRAND.company} couldn’t finish the sign-in. Close this window and try again from the app.`,
+  api_unavailable: TRY_AGAIN_TEXT,
   token_invalid: 'The sign-in couldn’t be checked. Start again from the app.',
   derive_failed: 'The sign-in couldn’t finish. Start again from the app.',
   wallet_check_failed: WALLET_CHECK_FAILED_TEXT,
   sign_in_not_offered: ONE_WALLET_TEXT.notOffered,
   google_email_unverified: ONE_WALLET_TEXT.unverified,
+  // The check before a sign-in is added to a wallet stopped it.
+  google_has_wallet: BACKUP_TEXT.taken('google'),
+  email_has_wallet: BACKUP_TEXT.taken('email'),
+  link_waits: LINK_PENDING_TEXT,
+  link_try_later: `${CHANGE_TEXT.busy} Try again later.`,
+  link_try_again: TRY_AGAIN_TEXT,
+  link_unverified: ONE_WALLET_TEXT.unverified,
 };
+/** Stops that stay until the person closes the window (the app is answered then): with a button for it. */
+const STOP_CLOSE: ReadonlySet<string> = new Set(['google_has_wallet', 'email_has_wallet', 'link_waits', 'link_try_later', 'link_try_again', 'link_unverified']);
 /** A stop with a heading of its own. */
-const STOP_TITLE: Record<string, string> = { google_email_unverified: ONE_WALLET_TEXT.unverifiedTitle };
+const STOP_TITLE: Record<string, string> = { google_email_unverified: ONE_WALLET_TEXT.unverifiedTitle, link_unverified: ONE_WALLET_TEXT.unverifiedTitle };
 
 /**
  * Instant sign-in: the words of the wait while the wallet's key is on its way. The window is only ever sent the
@@ -426,6 +437,12 @@ const NOTHING_SENT: ReadonlySet<string> = new Set([
   'nonce_mismatch',
   'token_expired',
   'near_unavailable',
+  // The check before a sign-in is added: nothing was added.
+  'wallet_check_unavailable',
+  'wallet_not_open',
+  'google_address_needed',
+  'google_wallet_unknown',
+  'link_try_later',
   'near_rejected',
   'relayer_busy',
   'relayer_unconfigured',
@@ -993,6 +1010,16 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
         showAddress('These sign-in methods can’t be linked now. Sign in with your email instead.');
         return;
       }
+      if (err instanceof ApiError && err.code === 'link_pending') {
+        // This address waits to join a wallet: another address, or Cancel (which tells the app no more than a cancel).
+        remember({ challengeId: null });
+        reason = 'email_cancelled';
+        if (codeOver()) return;
+        if (startAs.kind === 'prepared') leavePrepared();
+        notice = 'link_pending';
+        showAddress(LINK_PENDING_TEXT);
+        return;
+      }
       const p = issuerProblem(err);
       if (p === 'unavailable') return unavailable(err);
       notice = p.notice;
@@ -1010,7 +1037,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     if (verified.kind === 'google_wallet') {
       // Piece 6-4: an address that opens a wallet made with Google can't be the sign-up's backup: W19 on the address
       // screen (another address, or Cancel to skip the backup); the sign-up goes on.
-      if (ctx.signup && startAs.kind === 'link' && startAs.purpose === 'signup_backup') {
+      // An address being added to a wallet: the same words, and the same two ways on.
+      if (startAs.kind === 'link' && (startAs.purpose === 'link_new' || (ctx.signup && startAs.purpose === 'signup_backup'))) {
         notice = 'has_wallet';
         return showAddress(BACKUP_TEXT.taken('email'));
       }
@@ -1527,6 +1555,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'use_email':
         return showUseEmail(slot);
       case 'email_consent':
+        backupQuestion(slot);
         return showEmailConsent(n, slot);
       case 'prove':
         // Piece 6-4: a passkey wallet's later backup, the passkey's own `link_account` proof (W35).
@@ -1535,14 +1564,14 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'leave':
         return showLeave(n.banners, slot, serverTimeMs, n.backup ?? null);
       case 'done':
-        if (backupAt(slot, 4) && n.banners.length === 1) return showBackupAdded(n.banners[0] as LinkBanner, serverTimeMs);
+        if (backupLast(slot) && n.banners.length === 1) return showBackupAdded(n.banners[0] as LinkBanner, serverTimeMs);
         if (n.backup) return showDoneBackup(n.banners, slot, serverTimeMs, n.backup);
         // D1090: the vault's plain word after a choice on the offer, nothing added and the wallet may still have no
         // backup (`noBackup`). Without it (a backup came some other way) the plain finish, the offer counted as shown.
         if (waited !== null && n.noBackup === true && n.banners.length === 0) return showBackupNotAdded('Signed in');
         return showDone(n.banners, slot, serverTimeMs);
       case 'stop':
-        if (backupAt(slot, 2) || backupAt(slot, 4)) return showBackupStopped(n.code);
+        if (backupAt(slot, 2) || backupLast(slot)) return showBackupStopped(n.code);
         return showStop(n, slot, serverTimeMs);
       case 'link_waiting':
         return showLinkWaiting(n, slot);
@@ -1561,7 +1590,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       case 'use_other':
         return showUseOther(n, slot);
       case 'google_before':
-        return showGoogleBefore(n.backup === true, slot);
+        backupQuestion(slot);
+        return showGoogleBefore(n, slot);
       case 'removal_unchecked':
         return showRemovalUnchecked(slot);
       case 'passkey_removal':
@@ -1679,7 +1709,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     again.addEventListener('click', () => {
       viaEmail.setAttribute('disabled', '');
       again.setAttribute('disabled', '');
-      googleAgain(n.loginHint, slot);
+      googleAgain(n.loginHint, slot, n.link === true);
     });
     const cancelB = d.h('button', { class: `${BTN.secondary} jp-btn-lg`, attrs: { type: 'button', id: 'email-cancel' } }, 'Cancel');
     cancelB.addEventListener('click', () => {
@@ -1698,12 +1728,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
           'p',
           { attrs: { id: 'consent-text' } },
           declined
-            ? `${BRAND.company} checks whether your Google address already has a wallet. It keeps the address with your account and doesn’t share it with the app you’re signing in to. Without it you can’t open a new wallet with Google here.`
+            ? `${BRAND.company} checks whether your Google address already has a wallet. It keeps the address with your account and doesn’t share it with the app you’re signing in to. Without it you can’t ${n.link ? 'add this Google account' : 'open a new wallet with Google here'}.`
             : emailOffered
               ? 'You signed in with one Google account, then picked a different one when Google asked to share your email address. Try Google again and pick the account you signed in with, or sign in with email instead.'
               : ONE_WALLET_TEXT.otherAccount,
         ),
-        d.h('div', { class: 'actions stack' }, again, emailOffered ? viaEmail : null, cancelB),
+        d.h('div', { class: 'actions stack' }, again, emailOffered && !n.link ? viaEmail : null, cancelB),
       ),
     );
     notice = declined ? 'email_consent_declined' : 'google_account_mismatch';
@@ -1711,7 +1741,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /** "Try Google again": Google's email permission for `loginHint`, interactively; the callback answers slot + 1. */
-  function googleAgain(loginHint: string, slot: number): void {
+  function googleAgain(loginHint: string, slot: number, adding: boolean): void {
     const f = follow;
     const clientId = ctx.clientId;
     if (!f || !clientId) {
@@ -1720,7 +1750,7 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     }
     const state = followSlot(f.followKey, slot + 1).id;
     try {
-      storeLoginEntry(win.sessionStorage, state, f.relayKey, now(), undefined, { followKey: f.followKey, home: rid, next: slot + 2, leg: 'access', clientId, loginHint, interactive: true });
+      storeLoginEntry(win.sessionStorage, state, f.relayKey, now(), undefined, { followKey: f.followKey, home: rid, next: slot + 2, leg: 'access', clientId, loginHint, interactive: true, ...(adding ? { seen: 'again' as const } : {}) });
     } catch {
       void answer(slot, { error: 'storage_unavailable' }).finally(() => {
         endFollow();
@@ -1830,12 +1860,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   }
 
   /** "Used Google here before?" "Yes" goes on with Google where this sign-in can; else the vault says where to go. */
-  function showGoogleBefore(backup: boolean, slot: number): void {
+  function showGoogleBefore(n: Extract<FollowNotice, { t: 'google_before' }>, slot: number): void {
     const buttons = choiceButtons(
-      { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
+      { id: 'google-yes', text: ONE_WALLET_TEXT.yes, press: () => void (googleOffered && !n.backup ? otherLeg(slot, 'yes', () => restartGoogle({ back: 'chooser' })) : answer(slot, { choice: 'yes' })) },
       { id: 'google-no', text: ONE_WALLET_TEXT.no, press: () => void answer(slot, { choice: 'no' }) },
     );
-    choiceScreen(ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
+    choiceScreen(n.another ? ONE_WALLET_TEXT.anotherGoogle : n.backup ? ONE_WALLET_TEXT.googleBeforeAdding : ONE_WALLET_TEXT.googleBefore, null, buttons, 'google_before');
   }
 
   /**
@@ -1907,13 +1937,15 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       }
       const state = followSlot(follow.followKey, slot + 1).id;
       try {
-        storeLoginEntry(win.sessionStorage, state, follow.relayKey, now(), undefined, { followKey: follow.followKey, home: rid, next: slot + 2, leg: 'proof', clientId: ctx.clientId });
+        storeLoginEntry(win.sessionStorage, state, follow.relayKey, now(), undefined, { followKey: follow.followKey, home: rid, next: slot + 2, leg: 'proof', clientId: ctx.clientId, ...(p.address ? { seen: 'access' as const, nonce: p.nonce } : {}) });
       } catch {
         endFollow();
         fatal('Sign-in stopped', STORAGE_BLOCKED, 'storage_unavailable');
         return;
       }
-      const url = googleAuthUrl({ clientId: ctx.clientId, authOrigin: env.authOrigin, nonce: p.nonce, state, forceReauth: false, loginHint: p.loginHint });
+      const url = p.address
+        ? googleTokenFirstUrl({ clientId: ctx.clientId, authOrigin: env.authOrigin, state })
+        : googleAuthUrl({ clientId: ctx.clientId, authOrigin: env.authOrigin, nonce: p.nonce, state, forceReauth: false, loginHint: p.loginHint });
       zeroTaken({ relayKey: follow.relayKey, followKey: follow.followKey });
       follow = null;
       d.show(d.h('section', { class: 'panel' }, d.h('h1', {}, title ?? 'Confirm it’s you'), header(), d.h('p', { class: 'muted' }, 'Continuing to Google…')));
@@ -1971,6 +2003,12 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
   const backupAt = (slot: number, after: number): boolean => {
     const b: BackupStarted | null = ctx.backup ?? null;
     return b !== null && slot === b.at + after;
+  };
+  /** The slot of the vault's last word on a backup: after the passkey's `prove`, and after the one question it may ask. */
+  const backupLast = (slot: number): boolean => backupAt(slot, ctx.backup?.asked ? 6 : 4);
+  /** The vault asks about the backup being added where its last word would be: that word comes one notice later. */
+  const backupQuestion = (slot: number): void => {
+    if (ctx.backup && !ctx.backup.asked && backupAt(slot, 4)) remember({ backup: { ...ctx.backup, asked: true } });
   };
   /** Passkey linking piece 4: this window is `hana.linkAccount()`'s for a passkey wallet (its backup started at slot 0). */
   const linkTaskBackup = (): boolean => ctx.backup?.at === 0;
@@ -2204,6 +2242,8 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
     const app = () => appWords(d, ctx.appName, APP_IN_LINE);
     let body: (HTMLElement | null)[];
     if (code === 'has_wallet' || code === 'already_linked') body = [say(BACKUP_TEXT.taken(provider))];
+    else if (code === 'link_waits') body = [say(LINK_PENDING_TEXT)];
+    else if (code === 'link_unverified') body = [say(`${ONE_WALLET_TEXT.unverifiedTitle} ${ONE_WALLET_TEXT.unverified}`)];
     else if (code === 'link_unknown') body = [say(BACKUP_TEXT.unknown), d.h('p', { class: 'code' }, supportCode(code))];
     else {
       const failure = changeFailure(code);
@@ -2261,7 +2301,9 @@ export function startEmailPage(deps: EmailPageDeps): EmailPage {
       return;
     }
     endFollow();
-    d.show(errorView(d, STOP_TITLE[n.code] ?? 'Sign-in stopped', text, n.code));
+    const view = errorView(d, STOP_TITLE[n.code] ?? 'Sign-in stopped', text, n.code);
+    if (STOP_CLOSE.has(n.code)) view.append(d.h('div', { class: 'actions' }, closeButton('stop-close')));
+    d.show(view);
     settle('stopped');
   }
 

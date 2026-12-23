@@ -122,6 +122,7 @@ import {
   followSlot,
   passkeySwitchLeg,
   FOLLOW_SLOTS,
+  PLAIN_FOLLOW_SLOTS,
   fromHex,
   identityKey,
   identityKeyHex,
@@ -171,7 +172,7 @@ import { sharedViews } from './early-check.ts';
 import { type EarlyObserver, type EarlyOutcome, type EarlyWritePlan, type EarlyPage, type EarlySignin, type HeldAnswer, earlyStop, signedLookup, startEarlySignin } from './early-signin.ts';
 import { HELD_CANDIDATES_MAX, HeldLookup } from './early-held.ts';
 import { type EarlyLookupTiming, earlyCloseOn, earlySwitches, lateMatchOn, oneWalletOn } from './early-wire.ts';
-import { NewWalletRefused, OTHER_LEGS_MAX, OtherSignIn, REFUSED_ROUNDS_MAX, type Refusal, WALLET_CHECK_WAIT_MS, refusalOf, walletCheckUnavailable } from './one-wallet.ts';
+import { type LinkSend, type LinkStop, NewWalletRefused, OTHER_LEGS_MAX, OtherSignIn, REFUSED_ROUNDS_MAX, type Refusal, WALLET_CHECK_WAIT_MS, refusalOf, sendLink, walletCheckUnavailable } from './one-wallet.ts';
 import { type AccountRead, type MemberWhy, type MemberWord, type StandingRead, type StandingWhy, isPlainGoogleAnswer, judgeMember, judgeMemberIdentity, judgeStanding, memberLinkId } from './standing.ts';
 import { CARD_TEXT, SESSION_CUT_OFF_REASON } from './signin-card.ts';
 import {
@@ -1116,7 +1117,12 @@ export class FollowChannel {
 
   /** Whether `reserve` notice slots are still free (a screen whose outcome and the notices after it must all fit). */
   hasRoom(reserve: number): boolean {
-    return !this.closed && this.next + 2 * (Math.max(1, reserve) - 1) <= FOLLOW_SLOTS;
+    return !this.closed && this.next + 2 * (Math.max(1, reserve) - 1) <= PLAIN_FOLLOW_SLOTS;
+  }
+
+  /** Whether the question adding a sign-in may still ask fits, with the vault's last word after it (the kept slots). */
+  hasQuestionRoom(): boolean {
+    return !this.closed && this.next + 2 <= FOLLOW_SLOTS;
   }
 
   /**
@@ -1125,7 +1131,7 @@ export class FollowChannel {
    * Best effort, in the background; true when a slot was taken.
    */
   noticeIfRoom(n: FollowNotice, reserve: number): EarlyWrite | null {
-    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > PLAIN_FOLLOW_SLOTS) return null;
     const slot = this.next;
     this.next += 2;
     // Once a rewrite begins, the first write is superseded: it stops trying, and a 409 it gets from then on (most
@@ -1146,7 +1152,7 @@ export class FollowChannel {
    * settles once `send`'s write did (it stays pending until `send`: a hole the channel's close fills with `refill`).
    */
   reserveIfRoom(reserve: number): { write: EarlyWrite; send(n: FollowNotice): void } | null {
-    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > FOLLOW_SLOTS) return null;
+    if (this.closed || this.next + 2 * (Math.max(1, reserve) - 1) > PLAIN_FOLLOW_SLOTS) return null;
     const slot = this.next;
     this.next += 2;
     const first = { superseded: false };
@@ -1514,6 +1520,22 @@ abstract class PopupTask<T> {
     }
   }
 
+  /**
+   * A pause before a request is sent again, with the window still open: a person who closes it meanwhile leaves, as at any
+   * of its screens (`popup_closed`), and nothing more is sent. The task is aborted then; the caller checks.
+   */
+  protected async pauseWithWindow(ms: number): Promise<void> {
+    this.popupWaits += 1;
+    this.armClose();
+    try {
+      await sleep(this.ctx.timers, ms, this.abortCtl.signal);
+    } finally {
+      this.popupWaits -= 1;
+    }
+    // Closed in the pause's last moments, before the grace was over.
+    if (this.closeTimer !== null && this.popupGone) this.abort(fail('login_cancelled', 'The sign-in window was closed', { reason: 'popup_closed' }));
+  }
+
   /** `hana:auth-progress` `google` or `relayed` from the popup (the sender checked): what the watch needs to know. */
   protected notePopup(stage: PopupSignal): void {
     if (stage === 'google') this.leftForGoogleAt = this.ctx.perfNow();
@@ -1712,7 +1734,56 @@ abstract class PopupTask<T> {
 
   /** The window's `stop` notice for a flow that ends with `err` (a task may word it for the screens it drew). */
   protected stopFor(err: VaultError | null): FollowNotice {
-    return stopNotice(err);
+    return err && this.windowStop?.err === err ? this.windowStop.notice : stopNotice(err);
+  }
+
+  // ---- one wallet per person: what the partner's page hears of the check ----
+
+  /** Ends the sign-in with a line only the window shows (`forPage` says what the partner's page gets). */
+  protected stopWith(windowCode: string, err: VaultError): VaultError {
+    this.windowStop = { notice: { t: 'stop', code: windowCode }, err };
+    return err;
+  }
+  protected windowStop: { notice: FollowNotice; err: VaultError } | null = null;
+
+  /** The check before a new wallet stopped this sign-in, or this added sign-in, at least once. */
+  protected checked = false;
+  /** It has said something about this person's other sign-in. */
+  protected told = false;
+
+  /** `forPage`: whether `e` would tell the page how else this person signs in. */
+  protected tells(e: VaultError): boolean {
+    if (!this.told) return false;
+    // The app's own setting, not the person's: its sign-in method was turned off meanwhile.
+    if (e.data?.api === '403 login_method_disabled') return false;
+    if (TELLS_OF_LINKS.has(e.code)) return true;
+    return !this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (TELLS_OF_EMAIL_UNLESS_API.has(e.code) && e.requestId === null));
+  }
+
+  /**
+   * What the partner's page gets for a sign-in that failed. Once the check has said something about the person's other
+   * sign-in, an error about links or methods would tell the page how else that person signs in (in an app without email
+   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason. A
+   * window already let go shows nothing, so the page (and the card in it) gets a failure it can show instead. Before the
+   * check stopped the sign-in, and so always while it is off, every error is as it was.
+   */
+  protected forPage(e: unknown): unknown {
+    if (!this.checked || !(e instanceof VaultError) || e === this.abortError) return e;
+    // The answer to an add was lost: the page has to read the wallet's sign-in methods, and learns nothing of another one.
+    if (e.data?.reason === 'link_unknown') return e;
+    const tells = this.tells(e);
+    let plain: VaultError | null = null;
+    if (tells && !this.windowReleased) plain = cancelled();
+    else if (tells || e.code === 'api_unavailable') plain = fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId);
+    else if (this.told && e.data?.reason === 'link_restart') plain = fail('derive_failed', DERIVE_FAILED_MESSAGE).fromRequest(e.requestId);
+    if (!plain) return e;
+    this.windowStop = { notice: this.stopFor(e), err: plain };
+    return plain;
+  }
+
+  /** The check before a new wallet now, as the vault's newest GET /v1/app answer says it, else this task's own. */
+  protected oneWalletAt(app: AppConfig): boolean {
+    return this.ctx.oneWalletNow?.() ?? oneWalletOn(app);
   }
 
   /** D990: the flow failed; called before its stop is written. Never throws. */
@@ -1750,6 +1821,27 @@ function backupStopCode(err: VaultError | null): string {
   return (stopNotice(err) as { code: string }).code;
 }
 
+/** The window's codes for an added sign-in whose address has a wallet here (by the sign-in), and for "again later". */
+const takenStop = (added: TokenLoginMethod): string => (added === 'google' ? 'google_has_wallet' : 'email_has_wallet');
+const LINK_LATER = 'link_try_later';
+/** The window's code where the check stopped an added sign-in; `backup`: on the backup's own screen. */
+function linkStopCode(stop: LinkStop, from: ApiError, added: TokenLoginMethod, backup: boolean): string {
+  switch (stop) {
+    case 'has_wallet':
+      return backup ? 'has_wallet' : takenStop(added);
+    case 'link_pending':
+      return 'link_waits';
+    case 'try_later':
+      return LINK_LATER;
+    case 'unverified':
+      return 'link_unverified';
+    case 'try_again':
+      return backup ? from.code : 'link_try_again';
+  }
+}
+/** A sign-in that can't be added because it has a wallet, or is in one. */
+const isTaken = (e: VaultError): boolean => e.code === 'link_refused' && (e.data?.reason === 'has_wallet' || e.data?.reason === 'already_linked');
+
 /** The popup's `stop` notice for a flow that ends with `err`. */
 function stopNotice(err: VaultError | null): FollowNotice {
   const code = err && /^[a-z_]{1,64}$/u.test(String(err.code)) ? String(err.code) : 'api_unavailable';
@@ -1782,7 +1874,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
   /** D990: the reserved `leave` slot until it is settled (the notice, or `early_discard`), then null. */
   private leaveSlot: { send(n: FollowNotice): void } | null = null;
   /** Piece 6-4: the later backup this passkey sign-in may offer (its answer read beside the sign-in), and the passkey's id. */
-  private backup: { offer: Promise<BackupOffer | null>; credentialId: string } | null = null;
+  private backup: { offer: Promise<BackupOffer | null>; credentialId: string; oneWallet: boolean } | null = null;
   /** Piece 6-4: the offer as read when `leave` was written (it rides in `leave`, so the window stays to show it). */
   private leaveBackup: BackupOffer | null = null;
   private leaveTimer: unknown = null;
@@ -3019,8 +3111,8 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     // has room for the offer's notices.
     const follow = this.follow;
     this.backup =
-      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
-        ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id }
+      follow && signIn.form === 'ordinary' && signIn.view.opened && !removalWaits && follow.noticesSent <= PLAIN_FOLLOW_SLOTS / 2 - BACKUP_NOTICES && !ctx.signingWaits?.()
+        ? { offer: readBackupOffer(ctx, signIn.sub, used), credentialId: used.id, oneWallet: this.oneWalletAt(x.app) }
         : null;
     // D990: the banners for `leave` (a failed read is made once more; two failures keep the window).
     const readOnce = (): Promise<LinkBanner[] | null> => (this.aborted || this.leaveClosed || this.leaveSettled ? Promise.resolve(null) : accountBanners(ctx, who, path, null, null).catch(() => null));
@@ -3090,16 +3182,19 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     };
     const { result, appKey, chain, pairing } = await sendLogin(false).catch(async (e: unknown) => {
       if (mayAsk) this.pendingTells(e);
-      if (!(e instanceof NewWalletRefused)) throw e;
+      if (!(e instanceof NewWalletRefused)) throw mayAsk && e instanceof VaultError && isTaken(e) ? this.stopWith(takenStop(EMAIL_PROVIDER), e) : e;
       this.checked = true;
       this.told = true;
-      const refused = (): VaultError => fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(e.refusal.from);
+      const refused = (r: Refusal = e.refusal): VaultError =>
+        // Asked about Google and answered, a question asked again is no answer about a wallet.
+        this.stopWith(r.code === 'other_sign_in_in_use' ? LINK_LATER : r !== e.refusal && r.code !== 'other_sign_in_has_wallet' ? 'link_try_again' : takenStop(EMAIL_PROVIDER), fail('link_refused', 'The backup chosen at sign-up has a wallet of its own', { reason: 'has_wallet' }).fromRequest(r.from));
       // Only the backup's address can be refused here (nothing was sent to NEAR): never signed up without it.
       if (e.refusal.code !== 'google_wallet_unknown' || signupBackup === null) throw signupBackup === null ? apiErrorToVault(e.refusal.from) : refused();
       const { reply } = await this.askWindow({ t: 'google_before', backup: true });
       if ('choice' in reply && reply.choice === 'no') {
         return sendLogin(true).catch((again: unknown) => {
-          throw again instanceof NewWalletRefused ? refused() : again;
+          if (again instanceof NewWalletRefused) throw refused(again.refusal);
+          throw again instanceof VaultError && isTaken(again) ? this.stopWith(takenStop(EMAIL_PROVIDER), again) : again;
         });
       }
       if ('choice' in reply && reply.choice === 'yes') throw refused();
@@ -4167,55 +4262,11 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     throw fail('login_cancelled', 'The sign-in was cancelled');
   }
 
-  /** Ends the sign-in with a line only the window shows (`forPage` says what the partner's page gets). */
-  private stopWith(windowCode: string, err: VaultError): VaultError {
-    this.windowStop = { notice: { t: 'stop', code: windowCode }, err };
-    return err;
-  }
-  private windowStop: { notice: FollowNotice; err: VaultError } | null = null;
-
-  protected override stopFor(err: VaultError | null): FollowNotice {
-    return err && this.windowStop?.err === err ? this.windowStop.notice : super.stopFor(err);
-  }
-
-  /** The check before a new wallet stopped this sign-in at least once. */
-  private checked = false;
-  /** It has said something about this person's other sign-in. */
-  private told = false;
-
   /** `link_pending` from POST /v1/login while the check is on: it may be the other sign-in with this address that waits. */
   private pendingTells(e: unknown): void {
     if (!(e instanceof VaultError) || e.code !== 'link_pending') return;
     this.checked = true;
     this.told = true;
-  }
-
-  /** `forPage`: whether `e` would tell the page how else this person signs in. */
-  private tells(e: VaultError): boolean {
-    if (!this.told) return false;
-    // The app's own setting, not the person's: its sign-in method was turned off meanwhile.
-    if (e.data?.api === '403 login_method_disabled') return false;
-    if (TELLS_OF_LINKS.has(e.code)) return true;
-    return !this.emailOffered && (TELLS_OF_EMAIL.has(e.code) || (TELLS_OF_EMAIL_UNLESS_API.has(e.code) && e.requestId === null));
-  }
-
-  /**
-   * What the partner's page gets for a sign-in that failed. Once the check has said something about the person's other
-   * sign-in, an error about links or methods would tell the page how else that person signs in (in an app without email
-   * login, any error of the email step would). The page then gets the plain cancel, and the window keeps the reason. A
-   * window already let go shows nothing, so the page (and the card in it) gets a failure it can show instead. Before the
-   * check stopped the sign-in, and so always while it is off, every error is as it was.
-   */
-  private forPage(e: unknown): unknown {
-    if (!this.checked || !(e instanceof VaultError) || e === this.abortError) return e;
-    const tells = this.tells(e);
-    let plain: VaultError | null = null;
-    if (tells && !this.windowReleased) plain = cancelled();
-    else if (tells || e.code === 'api_unavailable') plain = fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(e.requestId);
-    else if (this.told && e.data?.reason === 'link_restart') plain = fail('derive_failed', DERIVE_FAILED_MESSAGE).fromRequest(e.requestId);
-    if (!plain) return e;
-    this.windowStop = { notice: this.stopFor(e), err: plain };
-    return plain;
   }
 
   /** The other sign-in opens this person's wallet, but the app doesn't offer it. */
@@ -4307,11 +4358,6 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     }
     if ('error' in reply) throw this.emailAnswerError(reply.error);
     throw fail('token_invalid', 'The sign-in answer was refused');
-  }
-
-  /** The check before a new wallet now, as the vault's newest GET /v1/app answer says it, else this sign-in's own. */
-  private oneWalletAt(app: AppConfig): boolean {
-    return this.ctx.oneWalletNow?.() ?? oneWalletOn(app);
   }
 
   /** Whether `identity` answers, before google-match does, that this Google account has no wallet and is in none. */
@@ -4694,7 +4740,7 @@ export class PendingLogin extends PopupTask<LoginSuccess> {
     const ctx = this.ctx;
     const emailOn = this.emailOffered;
     const last = backup
-      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn).run() : new Afterword(ctx, follow, who, path, linked, passkey).run()))
+      ? backup.offer.then((o) => (o ? new BackupAfterword(ctx, follow, who, o, backup.credentialId, emailOn, backup.oneWallet).run() : new Afterword(ctx, follow, who, path, linked, passkey).run()))
       : new Afterword(ctx, follow, who, path, linked, passkey).run();
     void Promise.allSettled([last, this.windowSlotsFilled()]).finally(() => follow.close());
   }
@@ -5149,7 +5195,7 @@ export class PendingLink extends PopupTask<MadeLink> {
   private backupWindow = false;
   /** The window's code for the stop that follows the error about to be thrown, when it differs from the error's. */
   private windowCode: string | null = null;
-  /** The backup window was given its last word (a `stop` it shows until the person closes it). */
+  /** The window was given its last word (a `stop` it shows until the person closes it). */
   private windowShows = false;
   /** Ends `windowLeft`'s wait early (an abort after the failure: a sign-out, a replacing sign-in). */
   private wakeWait: (() => void) | null = null;
@@ -5170,10 +5216,16 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   protected run(): Promise<MadeLink> {
-    return this.withStop(() => this.runLink()).catch(async (e: unknown) => {
-      // The page closes the window when the call rejects (the SDK's rule for every refusal): a backup window showing
-      // why it stopped is answered once it has gone, so the person reads it first. Not after an abort (a sign-out, a
-      // replacing sign-in, the time limit): the page is answered at once.
+    return this.withStop(() =>
+      this.runLink().catch((e: unknown) => {
+        // What the check said about the person's other sign-in is the window's to tell, never the partner's page's.
+        throw this.forPage(e);
+      }),
+    ).catch(async (e: unknown) => {
+      // The page closes the window when the call rejects (the SDK's rule for every refusal): a window showing why it
+      // stopped (a passkey wallet's backup, or any window the check before an added sign-in stopped) is answered once it
+      // has gone, so the person reads it first. Not after an abort (a sign-out, a replacing sign-in, the time limit):
+      // the page is answered at once.
       if (this.windowShows && !this.aborted) {
         this.onWindowShows?.();
         await this.windowLeft();
@@ -5191,8 +5243,10 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   protected override stopFor(err: VaultError | null): FollowNotice {
-    if (!this.backupWindow) return stopNotice(err);
+    const given = err && this.windowStop?.err === err ? this.windowStop.notice : null;
+    if (!this.backupWindow && !given) return stopNotice(err);
     this.windowShows = true;
+    if (given) return given;
     const code = this.windowCode ?? backupStopCode(err);
     return { t: 'stop', code };
   }
@@ -5227,36 +5281,70 @@ export class PendingLink extends PopupTask<MadeLink> {
   }
 
   /** `err`, the window to be told `code` (one of the 6-4 backup screens' codes) when it is thrown. */
-  private told(code: string, err: VaultError): VaultError {
+  private saying(code: string, err: VaultError): VaultError {
     this.windowCode = code;
     return err;
   }
 
   /** The partner's rejection for a passkey step that added nothing (every code an existing one), the window's code with it. */
   private refusal(end: Exclude<PasskeyLinkEnd, { kind: 'added' }>): VaultError {
+    if (end.kind === 'stopped') return this.checkStop(end.stop, end.from);
+    if (end.kind === 'declined') return cancelled();
     const unsupported = () => fail('link_refused', 'This wallet can’t take another sign-in method now', { reason: 'unsupported' });
     if (end.kind === 'no_answer' || end.kind === 'aborted') return fail('login_cancelled', 'The sign-in was cancelled');
     if (end.kind === 'not_passkey') {
       const r = end.reply;
       // The window's browser can't make a passkey's proof (no WebAuthn, a set-up fault): it says so.
-      if ('error' in r && r.error === 'passkey_unavailable') return this.told('passkey_unavailable', unsupported());
+      if ('error' in r && r.error === 'passkey_unavailable') return this.saying('passkey_unavailable', unsupported());
       if ('error' in r) return fail('login_cancelled', 'The sign-in was cancelled');
-      return this.told('token_invalid', fail('token_invalid', 'The sign-in answer was refused'));
+      return this.saying('token_invalid', fail('token_invalid', 'The sign-in answer was refused'));
     }
     if (end.kind === 'refused') {
-      if (end.why === 'unchecked') return this.told(end.code, fail('api_unavailable', 'Journear Passport couldn’t check this passkey; try again', { reason: 'passkey_unchecked' }));
-      if (end.why === 'removed' || end.why === 'removal_waiting') return this.told(end.code, unsupported());
+      if (end.why === 'unchecked') return this.saying(end.code, fail('api_unavailable', 'Journear Passport couldn’t check this passkey; try again', { reason: 'passkey_unchecked' }));
+      if (end.why === 'removed' || end.why === 'removal_waiting') return this.saying(end.code, unsupported());
       // Another passkey than this wallet's: "Wrong passkey." (D1041's line).
-      if (end.why === 'wrong_passkey') return this.told('passkey_mismatch', fail('link_refused', 'Confirm with this wallet’s own passkey', { reason: 'wrong_account' }));
-      if (end.why === 'signing') return this.told(end.code, fail('busy', 'A signing request is waiting; try again after it'));
-      return this.told(end.code, fail('token_invalid', 'The sign-in answer was refused'));
+      if (end.why === 'wrong_passkey') return this.saying('passkey_mismatch', fail('link_refused', 'Confirm with this wallet’s own passkey', { reason: 'wrong_account' }));
+      if (end.why === 'signing') return this.saying(end.code, fail('busy', 'A signing request is waiting; try again after it'));
+      return this.saying(end.code, fail('token_invalid', 'The sign-in answer was refused'));
     }
     if (end.kind === 'api_refused') {
       const e = end.error;
-      if (e.code === 'removal_waiting' || e.code === 'sign_in_removed') return this.told(end.code, unsupported().fromRequest(e));
-      return this.told(end.code, linkedApiError(e));
+      if (e.code === 'removal_waiting' || e.code === 'sign_in_removed') return this.saying(end.code, unsupported().fromRequest(e));
+      return this.saying(end.code, linkedApiError(e));
     }
-    return this.told(end.code, fail('api_unavailable', 'Journear Passport couldn’t tell whether the backup was added; read the wallet’s sign-in methods', { reason: 'link_unknown' }));
+    return this.saying(end.code, fail('api_unavailable', 'Journear Passport couldn’t tell whether the backup was added; read the wallet’s sign-in methods', { reason: 'link_unknown' }));
+  }
+
+  /**
+   * The check stopped this added sign-in: the window says why. The partner's page hears of the added sign-in's own
+   * refusal as before (`link_refused`), of an uncertain answer and of an address Google hasn't confirmed as "try again"; what the check said about the person's
+   * other sign-in it hears as a plain cancel.
+   */
+  private checkStop(stop: LinkStop, from: ApiError): VaultError {
+    const code = linkStopCode(stop, from, this.task.method, this.backupWindow);
+    if (stop === 'try_again' || stop === 'unverified') return this.stopWith(code, fail('api_unavailable', API_FAILED_MESSAGE).fromRequest(from));
+    return this.stopWith(code, !this.told && from.code === 'link_refused' ? linkedApiError(from) : cancelled());
+  }
+
+  /** What every POST /v1/link of this task asks the window (`sendLink`). */
+  private linkAsks(app: AppConfig, follow: FollowChannel): Pick<LinkSend, 'on' | 'wait' | 'ask' | 'heard'> {
+    return {
+      on: () => this.oneWalletAt(app),
+      wait: (ms) => this.pauseWithWindow(ms),
+      ask: async (n) => {
+        if (!follow.hasQuestionRoom()) return null;
+        const slot = await follow.notice(n, true).catch(() => null);
+        this.check();
+        if (slot === null) return null;
+        const reply = await this.popupWait(() => follow.answer(slot, this.abortCtl.signal, () => this.abortError));
+        this.check();
+        return reply;
+      },
+      heard: (tells) => {
+        this.checked = true;
+        this.told ||= tells;
+      },
+    };
   }
 
   private async runLink(): Promise<MadeLink> {
@@ -5333,7 +5421,7 @@ export class PendingLink extends PopupTask<MadeLink> {
       const newNonce = linkNewNonce(env.signer, scopeId, rootIk, task.method, epoch, salt);
       const prove: FollowProve =
         task.method === 'google'
-          ? { method: 'google', nonce: newNonce, loginHint: null }
+          ? { method: 'google', nonce: newNonce, loginHint: null, ...(this.oneWalletAt(app) ? { address: true as const } : {}) }
           : { method: 'email', purpose: 'link_new', commitment: { scopeId, rootIk: identityKeyHex(scopeId, root.provider, root.sub), epoch, salt: Array.from(salt) } };
       // The session fields are unused by a link task, but well formed (the popup checks the nonce over them).
       const expiresAtMs = Math.floor(ctx.clock.now()) + LOGIN_PENDING_MS;
@@ -5394,11 +5482,14 @@ export class PendingLink extends PopupTask<MadeLink> {
       this.check();
       const newIkHex = identityKeyHex(scopeId, newRef.provider, newRef.sub);
       if (nView.key !== newIkHex) throw fail('api_unavailable', 'The NEAR RPC answered another identity', { reason: 'identity_unchecked' });
-      if (nView.status !== 'own' || (nAccount !== null && nAccount.members.length > 0)) throw fail('link_refused', 'This sign-in method is already linked to a wallet', { reason: 'already_linked' });
-      if (nView.opened) throw fail('link_refused', 'This sign-in method already has a wallet of its own', { reason: 'has_wallet' });
+      // While each address may have one wallet only, a window that isn't a passkey wallet's backup says so too.
+      const taken = (err: VaultError): VaultError => (!passkeyRoot && this.oneWalletAt(app) ? this.stopWith(takenStop(task.method), err) : err);
+      if (nView.status !== 'own' || (nAccount !== null && nAccount.members.length > 0)) throw taken(fail('link_refused', 'This sign-in method is already linked to a wallet', { reason: 'already_linked' }));
+      if (nView.opened) throw taken(fail('link_refused', 'This sign-in method already has a wallet of its own', { reason: 'has_wallet' }));
 
       const follow = this.follow as FollowChannel;
-      if (passkeyRoot) return await this.passkeyProves(follow, root.sub, newIkHex, first.idToken, epoch, salt);
+      const hasGoogle = root.provider === 'google' || members.some((m) => m.provider === 'google');
+      if (passkeyRoot) return await this.passkeyProves(app, follow, hasGoogle, root.sub, newRef.sub, newIkHex, first.idToken, epoch, salt);
 
       // The account's proof: a fresh sign-in of the root over `link_account`.
       const accountNonce = linkAccountNonce(env.signer, scopeId, rootIk, fromHex(newIkHex), epoch, salt);
@@ -5418,14 +5509,23 @@ export class PendingLink extends PopupTask<MadeLink> {
       const acct = root.provider === 'google' ? await verify.google(answer.idToken, accountNonce) : await verify.email(answer.idToken, accountNonce);
       if (acct.ref.provider !== root.provider || acct.ref.sub !== root.sub) throw fail('link_refused', 'Sign in with the method that opened this wallet', { reason: 'wrong_account' });
 
-      let effectiveAtMs: number;
-      try {
-        effectiveAtMs = (await ctx.api.link({ accountJwt: answer.idToken, newJwt: first.idToken, epoch, salt: Array.from(salt) })).result.effectiveAtMs;
-      } catch (e) {
+      const sent = await sendLink({
+        body: { accountJwt: answer.idToken, newJwt: first.idToken, epoch, salt: Array.from(salt) },
+        added: task.method,
+        sub: newRef.sub,
+        hasGoogle,
+        send: async (body) => (await ctx.api.link(body)).result,
+        mayGoOn: () => !this.aborted,
+        ...this.linkAsks(app, follow),
+      });
+      if (sent.kind !== 'added') {
         this.check();
-        if (e instanceof ApiError) throw linkedApiError(e);
+        if (sent.kind === 'stopped') throw this.checkStop(sent.stop, sent.from);
+        if (sent.kind !== 'failed') throw cancelled();
+        if (sent.error instanceof ApiError) throw linkedApiError(sent.error);
         throw fail('api_unavailable', 'The link could not be sent');
       }
+      const { effectiveAtMs } = sent;
       const made: MadeLink = { provider: task.method, status: 'pending', effectiveAtMs };
       this.follow = null;
       void follow.notice({ t: 'done', banners: [{ provider: task.method, status: 'pending', effectiveAtMs, fresh: true }] }).finally(() => follow.close());
@@ -5442,12 +5542,16 @@ export class PendingLink extends PopupTask<MadeLink> {
    * signing call waits; a lost answer judged from the chain both ways. Every refusal is the partner's rejection with an
    * existing code, and the window's `stop` with the 6-4 screens' code.
    */
-  private async passkeyProves(follow: FollowChannel, rootSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
+  private async passkeyProves(app: AppConfig, follow: FollowChannel, hasGoogle: boolean, rootSub: string, newSub: string, newIkHex: string, newJwt: string, epoch: number, salt: Uint8Array): Promise<MadeLink> {
     const { ctx, task } = this;
     const end = await passkeyLinkStep(ctx, follow, {
       rootSub,
+      added: task.method,
+      newSub,
+      hasGoogle,
       newIkHex,
       newJwt,
+      ...this.linkAsks(app, follow),
       epoch,
       salt,
       credentialId: task.credentialId ?? null,
@@ -5780,6 +5884,7 @@ class BackupAfterword {
     private readonly offer: BackupOffer,
     private readonly credentialId: string,
     private readonly emailOn: boolean,
+    private readonly oneWallet: boolean,
   ) {}
 
   async run(): Promise<void> {
@@ -5816,11 +5921,13 @@ class BackupAfterword {
       }
       const rootIk = identityKey(scopeId, PASSKEY_PROVIDER, who.ref.sub);
       const rootIkHex = toHex(rootIk);
+      /** Whether each address may have one wallet only, as the vault's newest GET /v1/app answer says it. */
+      const on = (): boolean => ctx.oneWalletNow?.() ?? this.oneWallet;
       const googleNonce = linkNewNonce(signer, scopeId, rootIk, 'google', epoch, salt);
       const emailNonce = this.emailOn ? linkNewNonce(signer, scopeId, rootIk, EMAIL_PROVIDER, epoch, salt) : null;
       const backup: BackupProves = {
         deviceBound: this.offer.deviceBound,
-        google: { method: 'google', nonce: googleNonce, loginHint: null },
+        google: { method: 'google', nonce: googleNonce, loginHint: null, ...(on() ? { address: true as const } : {}) },
         ...(emailNonce ? { email: { method: 'email' as const, purpose: 'link_new' as const, commitment: { scopeId, rootIk: rootIkHex, epoch, salt: Array.from(salt) } } } : {}),
       };
       const slot = await follow.notice({ t: 'done', banners: [], backup });
@@ -5871,8 +5978,20 @@ class BackupAfterword {
       // The account's side: this wallet's passkey over `link_account` (the step `hana.linkAccount()` shares).
       const end = await passkeyLinkStep(ctx, follow, {
         rootSub: who.ref.sub,
+        added: newRef.provider === 'google' ? 'google' : 'email',
+        newSub: newRef.sub,
+        // Offered only to a wallet without another sign-in.
+        hasGoogle: false,
         newIkHex,
         newJwt: answer.idToken,
+        on,
+        wait: (ms) => sleep(ctx.timers, ms, this.signal.signal),
+        ask: async (n) => {
+          if (!follow.hasQuestionRoom()) return null;
+          const at = await follow.notice(n, true).catch(() => null);
+          if (at === null) return null;
+          return follow.answer(at, this.signal.signal).catch(() => ({ error: 'login_cancelled' }));
+        },
         epoch,
         salt,
         credentialId: this.credentialId,
@@ -5880,8 +5999,17 @@ class BackupAfterword {
         answer: (slot) => follow.answer(slot, this.signal.signal).catch(() => null),
         removalWaiting: 'allow',
       });
-      if (end.kind === 'no_answer' || end.kind === 'aborted') return timedOut();
+      if (end.kind === 'no_answer' || end.kind === 'aborted' || (end.kind === 'declined' && this.signal.signal.aborted)) return timedOut();
+      if (end.kind === 'declined') {
+        // A window that closed on the question reads no more; one back from Google does.
+        await follow.notice({ t: 'stop', code: 'login_cancelled' });
+        return;
+      }
       if (end.kind === 'not_passkey') return;
+      if (end.kind === 'stopped') {
+        await follow.notice({ t: 'stop', code: linkStopCode(end.stop, end.from, newRef.provider === 'google' ? 'google' : 'email', true) });
+        return;
+      }
       if (end.kind !== 'added') {
         await follow.notice({ t: 'stop', code: end.code });
         return;
@@ -5901,7 +6029,10 @@ class BackupAfterword {
 interface PasskeyLinkInput {
   /** The wallet's own passkey identity (the account's root). */
   rootSub: string;
-  /** The new sign-in, already checked: its identity key, and its token over `link_new`. */
+  /** The new sign-in, already checked: its kind, `sub` and identity key, and its token over `link_new`. */
+  added: TokenLoginMethod;
+  newSub: string;
+  hasGoogle: LinkSend['hasGoogle'];
   newIkHex: string;
   newJwt: string;
   /** The account's epoch and the link's salt, as the new sign-in's nonce committed to them. */
@@ -5917,6 +6048,11 @@ interface PasskeyLinkInput {
    * nothing then, so only a removal asked meanwhile meets this) or `refuse` (`hana.linkAccount()`: nothing is sent).
    */
   removalWaiting: 'allow' | 'refuse';
+  /** `sendLink`'s: whether the check of the added address is on, its questions, and its answers as they come. */
+  on: LinkSend['on'];
+  wait: LinkSend['wait'];
+  ask: LinkSend['ask'];
+  heard?: LinkSend['heard'];
 }
 
 /**
@@ -5941,6 +6077,9 @@ type PasskeyLinkEnd =
   | { kind: 'not_passkey'; reply: RelayPayload }
   | { kind: 'refused'; why: 'unchecked' | 'removed' | 'removal_waiting' | 'not_ordinary' | 'wrong_passkey' | 'signing'; code: string }
   | { kind: 'api_refused'; error: ApiError; code: string }
+  /** The check of the added address stopped it, or the person did at one of its questions: nothing was added. */
+  | { kind: 'stopped'; stop: LinkStop; from: ApiError }
+  | { kind: 'declined' }
   | { kind: 'unknown'; code: 'link_unknown' };
 
 /**
@@ -5994,9 +6133,23 @@ async function passkeyLinkStep(ctx: LoginContext, follow: FollowChannel, i: Pass
   // A signing call of the page that began to wait meanwhile: nothing is sent (6.3 E).
   if (ctx.signingWaits?.()) return { kind: 'refused', why: 'signing', code: 'rate_limited' };
   if (i.signal.aborted) return { kind: 'aborted' };
-  try {
-    return { kind: 'added', effectiveAtMs: (await ctx.api.link({ accountJwt: signIn.proof, newJwt: i.newJwt, epoch: i.epoch, salt: Array.from(i.salt) })).result.effectiveAtMs };
-  } catch (e) {
+  const sent = await sendLink({
+    body: { accountJwt: signIn.proof, newJwt: i.newJwt, epoch: i.epoch, salt: Array.from(i.salt) },
+    added: i.added,
+    sub: i.newSub,
+    hasGoogle: i.hasGoogle,
+    on: i.on,
+    send: async (body) => (await ctx.api.link(body)).result,
+    ask: i.ask,
+    wait: i.wait,
+    // A signing call that began to wait meanwhile, or the task's end: nothing more is sent.
+    mayGoOn: () => !i.signal.aborted && !ctx.signingWaits?.(),
+    ...(i.heard ? { heard: i.heard } : {}),
+  });
+  if (sent.kind === 'held') return i.signal.aborted ? { kind: 'aborted' } : { kind: 'refused', why: 'signing', code: 'rate_limited' };
+  if (sent.kind !== 'failed') return sent;
+  {
+    const e = sent.error;
     ctx.linksChanged?.();
     // The API's refusal (a 4xx with its code): nothing was added. Not `link_in_flight`: another link of this
     // account is under way (perhaps this one), so the chain says.

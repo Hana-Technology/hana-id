@@ -8,6 +8,9 @@ export const ONE_WALLET_TEXT = Object.freeze({
   withEmail: 'Continue with email',
   usedEmail: 'You just used email here. Use it again to sign in.',
   googleBefore: 'Used Google here before?',
+  /** Of an email being added to a wallet: about that email only, and of a wallet with Google, about another account. */
+  googleBeforeAdding: 'Used Google here with the email you’re adding?',
+  anotherGoogle: 'Used another Google account here with the email you’re adding?',
   yes: 'Yes',
   no: 'No',
   hasWalletTitle: 'This email already has a wallet',

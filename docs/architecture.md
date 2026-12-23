@@ -4479,7 +4479,7 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
   unrecorded wallets, and the first time also until the hourly job has sent the directory's older sign-ins. A scope made while it is on is `complete`: every
   wallet of it is known, and the issuer needs no read of NEAR there.
 - **When something is missing**, a new wallet or a link waits and everybody else signs in: the issuer down, the binding gone, an
-  answer after 2 s. In report nobody waits: the same is tried beside each sign-in and counted (`would:unavailable`). When the API's D1 is down nobody signs in, as before.
+  answer after 2 s. In report nobody waits: the same is tried beside each sign-in that is sent, and counted (`would:unavailable`). When the API's D1 is down nobody signs in, as before.
 
 ### One wallet per person: the sign-in (`packages/web/src/vault/one-wallet.ts`, `vault/login.ts`, `auth/email-page.ts`; built, off)
 

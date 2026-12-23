@@ -13098,7 +13098,9 @@ covers the first two when a person runs it.
 |---|---|
 | `API`, `… keys`, or a page: `HTTP 5xx` or no answer | Cloudflare's status page, then the last deploy (`corepack pnpm --filter @hana-id/scripts run deploy-check sandbox-dev`) |
 | `app N, address M: HTTP 403` | The address or the app was removed or suspended: `app:list` |
-| `balance of …` | Send testnet NEAR to that account |
+| `app N, address M: HTTP 409`, or no sign-in method is on | The app has no usable sign-in method, or its scope isn't registered: `app:settings` |
+| `balance of …: N NEAR left` | Send testnet NEAR to that account |
+| `balance of …: no RPC answered` | Both public NEAR RPCs were down; nothing of ours changed, unless sign-ins fail too |
 | `… on npm` only | npm's status page; nothing of ours changed |
 
 ## Email issuer (`apps/email-issuer`)

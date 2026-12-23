@@ -75,7 +75,11 @@ async function get(fetchFn: typeof fetch, url: string, headers: Record<string, s
 }
 
 async function getJson(fetchFn: typeof fetch, url: string, headers?: Record<string, string>): Promise<Record<string, unknown>> {
-  const v: unknown = await (await get(fetchFn, url, headers)).json().catch(() => null);
+  const v: unknown = await (await get(fetchFn, url, headers)).json().catch((err: unknown) => {
+    // A stalled answer is reported as that, not as bad JSON.
+    if (err instanceof Error && err.name === 'TimeoutError') throw err;
+    return null;
+  });
   if (typeof v !== 'object' || v === null) throw new Problem('the answer is not JSON');
   return v as Record<string, unknown>;
 }

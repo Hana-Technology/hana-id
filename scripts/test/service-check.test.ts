@@ -53,8 +53,15 @@ describe('service-check', () => {
     const w = world();
     await w.run();
     for (const s of w.seen) {
-      if (s.url === m.rpc) expect(JSON.parse(String(s.init.body)).method).toBe('query');
-      else expect(s.init.method ?? 'GET', s.url).toBe('GET');
+      // Every request gives up by itself, so a stalled server can't hold the run.
+      expect(s.init.signal, s.url).toBeInstanceOf(AbortSignal);
+      if (s.url === m.rpc) {
+        expect(JSON.parse(String(s.init.body)).method).toBe('query');
+        continue;
+      }
+      expect(s.init.method ?? 'GET', s.url).toBe('GET');
+      // A page that redirects to any working page is not a working page.
+      expect(s.init.redirect, s.url).toBe('manual');
     }
   });
 
@@ -81,6 +88,13 @@ describe('service-check', () => {
     expect(await w.run()).toBe(1);
     expect(w.lines).toContain(line);
     expect(w.slept()).toBeGreaterThanOrEqual(ATTEMPTS - 1);
+  });
+
+  it('reports an answer that stalls half way as no answer, not as bad JSON', async () => {
+    const stalled = () => Object.assign(new Response('{}'), { json: () => Promise.reject(new DOMException('x', 'TimeoutError')) });
+    const w = world((u) => (u.endsWith('/v1/health') ? stalled() : undefined));
+    expect(await w.run()).toBe(1);
+    expect(w.lines).toContain('PROBLEM  API: no answer in 15 s');
   });
 
   it('asks the second RPC when the first does not answer', async () => {

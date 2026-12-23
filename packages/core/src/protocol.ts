@@ -389,6 +389,13 @@ export const PORT_METHODS = [
    * vault is ready. The answer says whether this app may receive them at all; a vault that predates it answers 4200.
    */
   'hana_unconfirmedAddresses',
+  /**
+   * A message to sign (EARLY_SIGN_METHODS), handed over while the sign-in is still loading the wallet, so its approval
+   * window can show the text at once. Never carries `popupOpened`. Answered `{wait: true}` at once when the vault doesn't
+   * take it (the page then asks as usual once the wallet is there), else with that method's own answer once the user
+   * has decided. A vault that predates it answers 4200.
+   */
+  'hana_signEarly',
 ] as const;
 
 export type PortMethod = (typeof PORT_METHODS)[number];
@@ -422,6 +429,17 @@ export const isSignMethod = (m: unknown): m is SignMethod => (SIGN_METHODS as re
 export const APPROVAL_POPUP_METHODS = [...SIGN_METHODS, 'hana_requestAutoApprove'] as const satisfies readonly PortMethod[];
 export type ApprovalPopupMethod = (typeof APPROVAL_POPUP_METHODS)[number];
 export const isApprovalPopupMethod = (m: unknown): m is ApprovalPopupMethod => (APPROVAL_POPUP_METHODS as readonly unknown[]).includes(m);
+
+/** The sign methods whose request can be handed over before there is a wallet (hana_signEarly): messages only. */
+export const EARLY_SIGN_METHODS = ['personal_sign', 'stellar_signMessage', 'near_signMessage'] as const satisfies readonly SignMethod[];
+export type EarlySignMethod = (typeof EARLY_SIGN_METHODS)[number];
+const isEarlySignMethod = (m: unknown): m is EarlySignMethod => (EARLY_SIGN_METHODS as readonly unknown[]).includes(m);
+
+/** hana_signEarly's params: the method and its params as the method takes them; `personal_sign` has no address yet. */
+export type EarlySignParams =
+  | { method: 'personal_sign'; params: [message: `0x${string}`] }
+  | { method: 'stellar_signMessage'; params: PortParamsMap['stellar_signMessage'] }
+  | { method: 'near_signMessage'; params: PortParamsMap['near_signMessage'] };
 
 export interface PortParamsMap {
   hana_status: undefined;
@@ -497,6 +515,7 @@ export interface PortParamsMap {
    */
   sui_signPersonalMessage: { message: string };
   hana_unconfirmedAddresses: { mode: 'read-only' };
+  hana_signEarly: EarlySignParams;
 }
 
 /** One call of evm_sendSponsored: the target, `0x0` (always), and its calldata (a 4-byte selector and its arguments). */
@@ -658,6 +677,12 @@ const PARAMS: { [M in PortMethod]: (p: unknown) => PortParamsMap[M] | null } = {
   solana_signMessage: (p) => (isPlainObject(p) && exactKeys(p, ['message']) && (p.message === '' || isBase64(p.message, XDR_MAX)) ? { message: p.message as string } : null),
   sui_signPersonalMessage: (p) => (isPlainObject(p) && exactKeys(p, ['message']) && (p.message === '' || isBase64(p.message, XDR_MAX)) ? { message: p.message as string } : null),
   hana_unconfirmedAddresses: (p) => (isPlainObject(p) && exactKeys(p, ['mode']) && p.mode === 'read-only' ? { mode: 'read-only' } : null),
+  hana_signEarly: (p) => {
+    if (!isPlainObject(p) || !exactKeys(p, ['method', 'params']) || !isEarlySignMethod(p.method)) return null;
+    if (p.method === 'personal_sign') return Array.isArray(p.params) && p.params.length === 1 && isHex(p.params[0]) ? { method: p.method, params: [p.params[0]] } : null;
+    const params = PARAMS[p.method](p.params);
+    return params === null ? null : ({ method: p.method, params } as EarlySignParams);
+  },
 };
 
 /** The longest base64 of a Solana transaction (SOLANA_MAX_TRANSACTION_BYTES, padded). */
@@ -896,6 +921,9 @@ const isLinkChange = (v: unknown): v is LinkChange =>
   (v.status === 'pending' || v.status === 'active' || v.status === 'removed') &&
   (v.effectiveAtMs === null || isMs(v.effectiveAtMs));
 
+/** hana_signEarly's answer: `wait` (not taken: ask as usual once the wallet is there), or the method's own answer. */
+export type EarlySignResult = { wait: true } | { [M in EarlySignMethod]: { method: M; result: PortResultMap[M] } }[EarlySignMethod];
+
 export interface PortResultMap {
   hana_status: StatusResult;
   hana_login: LoginResult;
@@ -950,6 +978,7 @@ export interface PortResultMap {
    * enough). False changes nothing else: sign-in works as without the request.
    */
   hana_unconfirmedAddresses: { enabled: boolean };
+  hana_signEarly: EarlySignResult;
 }
 
 /**
@@ -1093,6 +1122,7 @@ const RESULTS: { [M in PortMethod]: (r: unknown) => boolean } = {
   solana_signMessage: (r) => isPlainObject(r) && exactKeys(r, ['address', 'signature']) && isAddressFor('solana', r.address) && isBase58Signature(r.signature),
   sui_signPersonalMessage: (r) => isPlainObject(r) && exactKeys(r, ['address', 'signature']) && isAddressFor('sui', r.address) && isSuiSignature(r.signature),
   hana_unconfirmedAddresses: (r) => isPlainObject(r) && exactKeys(r, ['enabled']) && typeof r.enabled === 'boolean',
+  hana_signEarly: (r) => isPlainObject(r) && ((exactKeys(r, ['wait']) && r.wait === true) || (exactKeys(r, ['method', 'result']) && isEarlySignMethod(r.method) && RESULTS[r.method](r.result))),
 };
 
 export type PortReply<M extends PortMethod = PortMethod> = { v: 1; id: string; result: PortResultMap[M] } | { v: 1; id: string; error: ProtocolError };
@@ -1663,6 +1693,13 @@ export interface WindowMessageMap {
     frame?: FrameSite;
   };
   /**
+   * Vault → approval popup, only in a build with the early layout on, to a window waiting for the wallet: the message
+   * it will be asked to approve, exactly as it will be signed (`bytes` as in hana:approve-request), so the window can
+   * show it before there is an account. It asks nothing: the hana:approve-request with the same `id`, sent once the
+   * wallet is ready and every check has passed, does. A page that predates it (or has the switch off) drops it.
+   */
+  'hana:approve-early': { id: string; kind: EarlyMessageKind; bytes: Uint8Array };
+  /**
    * Approval popup → vault: Cancel was pressed in a window still waiting for its request, just before
    * hana:approve-bye. It answers no request the window was sent (it showed none). A vault that predates it drops it and
    * takes the bye as before.
@@ -1820,6 +1857,11 @@ export const APPROVAL_KIND: Readonly<Record<SignMethod, ApprovalKind>> = {
   solana_signMessage: 'solana_message',
   sui_signPersonalMessage: 'sui_message',
 };
+/** The approval kinds of EARLY_SIGN_METHODS: what hana:approve-early can carry. */
+export type EarlyMessageKind = 'personal_sign' | 'stellar_message' | 'near_message';
+const isEarlyMessageKind = (v: unknown): v is EarlyMessageKind => EARLY_SIGN_METHODS.some((m) => APPROVAL_KIND[m] === v);
+/** The longest message shown before the wallet is there. The port's and the window's limits hold it with room to spare. */
+export const EARLY_MESSAGE_MAX_BYTES = 4096;
 const isApprovalKind = (v: unknown): v is ApprovalKind => (APPROVAL_KINDS as readonly unknown[]).includes(v);
 
 /** approval.ts's check that kind, chain, context and bytes fit together, as a predicate. */
@@ -1985,6 +2027,7 @@ const FIELDS: { [K in WindowMessageType]: (m: Obj) => boolean } = {
     (m.mainnetDemo === undefined || (m.mainnetDemo === true && m.testApp === true)) &&
     (m.logoUrl === undefined || isLogoUrl(m.logoUrl)) &&
     (m.frame === undefined || isFrameSite(m.frame, m.parentOrigin)),
+  'hana:approve-early': (m) => exactKeys(m, ['v', 't', 'id', 'kind', 'bytes']) && isRequestId(m.id) && isEarlyMessageKind(m.kind) && isBytes(m.bytes, 1, EARLY_MESSAGE_MAX_BYTES),
   'hana:approve-cancel': (m) => exactKeys(m, ['v', 't']),
   'hana:export-hello': (m) => exactKeys(m, ['v', 't']),
   'hana:export-end': (m) => exactKeys(m, ['v', 't']),

@@ -487,6 +487,6 @@ describe('switched off: the window byte for byte as before', () => {
 });
 
 it('the words', () => {
-  expect(EARLY_TEXT).toEqual({ cancel: 'Cancel', approve: 'Approve', account: 'Your account' });
+  expect(EARLY_TEXT).toEqual({ cancel: 'Cancel', reject: 'Reject', approve: 'Approve', account: 'Your account' });
   expect(WAIT_TEXT).toEqual({ loading: 'Almost ready…', slow: 'Taking a bit longer…' });
 });

@@ -34,6 +34,11 @@
 //   hana:approve-waiting → a window told to wait for a loading sign-in shows the wait (quiet sign-in, D1009)
 //   hana:approve-cancel  → Cancel pressed in a waiting window's layout (only with the build's earlyLayout on)
 //
+// A message handed over while the wallet loads (hana_signEarly; the same `earlyLayout`): `holdMessage` keeps the one copy
+// and shows it to the waiting window (hana:approve-early, the bytes and no account). It asks nothing. Once the wallet is
+// ready the vault runs its usual signing path on that copy, and the hana:approve-request that comes out of it has the
+// same id. While the window shows the message no other request is sent to it; if the message is refused, it closes.
+//
 // Quiet sign-in (D1009): a partner-opened window that says hello while a sign-in is loading the wallet, with nothing
 // to show, is adopted and told to wait (hana:approve-wait `loading`, then `slow`, then `done`). The message carries
 // nothing of a request, and no request can be queued before the session exists (the vault refuses to sign without
@@ -69,6 +74,7 @@
 import {
   type ApprovalSubject,
   type AutoApproveNote,
+  type EarlyMessageKind,
   ErrorCode,
   approvalDigest,
   consentDigest,
@@ -279,6 +285,8 @@ export interface PopupClaim {
 export interface Arrival {
   /** The waiting window was cancelled while the request was here: it is refused instead of asked. */
   readonly cancelled: boolean;
+  /** The id its approval request takes: the held message's (holdMessage), which its window already shows. */
+  messageId?: string;
   /** The request ended. Idempotent. */
   release(): void;
 }
@@ -344,6 +352,25 @@ export interface ApprovalDeps {
   onShown?(subject: ApprovalSubject): void;
 }
 
+/** A message the vault holds until the wallet is ready (holdMessage). */
+export interface HeldMessage {
+  /** `ready`: ask for it now, as usual. Otherwise it ends unasked: the person said no, or the sign-in ended. */
+  readonly outcome: Promise<'ready' | 'ended' | NotApproved>;
+  /** The sign-in it was handed over under finished, or ended without a wallet. */
+  signin(to: 'ready' | 'ended'): void;
+  /** The vault is done with it, asked or not. A window left showing it unasked closes. */
+  release(): void;
+}
+
+interface Held {
+  readonly id: string;
+  readonly kind: EarlyMessageKind;
+  readonly bytes: Uint8Array;
+  settle(outcome: 'ready' | 'ended' | NotApproved): void;
+  /** The window in use was sent it. */
+  shown: boolean;
+}
+
 export class Approvals {
   private readonly queue: Item[] = [];
   private current: Item | null = null;
@@ -379,6 +406,8 @@ export class Approvals {
   private readyAt: number | null = null;
   /** The early layout: a waiting window was cancelled; the request that follows by itself is refused, until then. */
   private cancelled: { until: number | null } | null = null;
+  /** The message handed over before the wallet was there, until its request is sent to a window or it ends. */
+  private held: Held | null = null;
   /** D1054: the popup in use was told this vault answers every result (hana:approve-confirms). */
   private confirmsTold = false;
   /** The window whose hana:approve-takes came last, until its hello (messages from one window arrive in order). */
@@ -443,6 +472,51 @@ export class Approvals {
       },
       release: () => void this.arrivals.delete(a),
     };
+  }
+
+  /**
+   * A message handed over while a sign-in loads the wallet: held, and shown to the window that waits for that sign-in
+   * (now, or when it says hello), never to any other. `bytes` are copied: nothing the page does later reaches them.
+   * `arrival`: its request (requestApproval) then has the message's id. Null when one is held already.
+   */
+  holdMessage(kind: EarlyMessageKind, bytes: Uint8Array, arrival: Arrival): HeldMessage | null {
+    if (!this.d.earlyLayout || this.held) return null;
+    let settle: Held['settle'] = () => undefined;
+    const outcome = new Promise<'ready' | 'ended' | NotApproved>((r) => (settle = r));
+    const held: Held = { id: newRequestId(), kind, bytes: Uint8Array.from(bytes), settle, shown: false };
+    this.held = held;
+    arrival.messageId = held.id;
+    const claims: PopupClaim[] = [];
+    this.showHeld();
+    return {
+      outcome,
+      signin: (to) => {
+        // Its window may still be on its way: no button for it meanwhile, as for a request flagged in the click. After a
+        // Cancel there is none on its way, and a claim would lift the refusal.
+        if (to === 'ready' && this.held === held && !this.cancelled) claims.push(this.claim());
+        settle(to);
+      },
+      release: () => {
+        if (this.held === held) {
+          this.held = null;
+          if (held.shown) this.dropPopup(true);
+        }
+        for (const c of claims) c.release();
+        this.pump();
+      },
+    };
+  }
+
+  /** Shows the held message to the waiting window in use, once per window (and again to one that reloaded). */
+  private showHeld(): void {
+    const held = this.held;
+    if (!held || !this.popup || !this.waiting || !this.connected) return;
+    held.shown = true;
+    try {
+      this.popup.postMessage({ v: 1, t: 'hana:approve-early', id: held.id, kind: held.kind, bytes: Uint8Array.from(held.bytes) }, this.d.authOrigin);
+    } catch {
+      // Closed or navigated away.
+    }
   }
 
   /**
@@ -524,6 +598,8 @@ export class Approvals {
     this.queue.length = 0;
     this.labelWait = null;
     this.cancelled = null;
+    this.held?.settle('ended');
+    this.held = null;
     for (const item of items) this.finish(item, outcome);
     this.dropPopup(true);
     this.syncLauncher();
@@ -534,7 +610,11 @@ export class Approvals {
    * is refused: those asked about now (sent while the Cancel was on its way, or waiting for a read), those still in the
    * vault's checks when they come to be asked (arrive). So is the next one that comes by itself (refusedByCancel).
    */
-  private windowCancelled(): void {
+  private windowCancelled(how: 'rejected' | 'window_closed'): void {
+    if (this.held?.shown) {
+      this.held.settle(how);
+      this.held = null;
+    }
     const items = [...(this.current ? [this.current] : []), ...this.queue];
     this.unfilled = false;
     for (const c of this.claims) c.cancelled = true;
@@ -571,7 +651,7 @@ export class Approvals {
     });
     let settled = false;
     const item = make({
-      id: newRequestId(),
+      id: arrival?.messageId ?? newRequestId(),
       createdAt: this.d.now(),
       timer: null,
       settle: (o) => {
@@ -589,7 +669,9 @@ export class Approvals {
       return Promise.reject(new VaultError(ErrorCode.unauthorized, 'The request is too large or malformed to show', { reason: 'invalid_request' }));
     }
     item.timer = this.d.timers.setTimeout(() => this.expire(item), APPROVAL_TTL_MS);
-    this.queue.push(item);
+    // The message on show in its window is asked for first (pump).
+    if (arrival?.messageId !== undefined) this.queue.unshift(item);
+    else this.queue.push(item);
     this.pump();
     return done;
   }
@@ -636,7 +718,8 @@ export class Approvals {
       return;
     }
     const next = this.queue[0];
-    if (!next) {
+    // A window showing a message not asked for yet is sent nothing else: no other request takes its place under the reader.
+    if (!next || (this.held?.shown && next.id !== this.held.id)) {
       this.syncLauncher();
       return;
     }
@@ -752,6 +835,7 @@ export class Approvals {
       this.readyAt = null;
       this.tellApp(popup);
       tellWait(popup, this.d.authOrigin, wait);
+      this.showHeld();
     }
     this.pump();
   }
@@ -777,6 +861,7 @@ export class Approvals {
     this.fresh = false;
     this.waiting = false;
     this.unfilled = false;
+    if (this.held) this.held.shown = false;
     this.confirmsTold = false;
     this.takes = 0;
     this.takesFrom = null;
@@ -802,7 +887,12 @@ export class Approvals {
    * person (its own idle close says bye first): before it was sent a request, that is a Cancel (the early layout).
    */
   private popupGone(closed = false): void {
-    if (closed && this.unfilled) this.windowCancelled();
+    if (closed && this.unfilled) this.windowCancelled('window_closed');
+    // A window that gave up on its own while it showed the message: the SDK takes it as closed too.
+    else if (this.held?.shown) {
+      this.held.settle('window_closed');
+      this.held = null;
+    }
     this.dropPopup(false);
     const shown = this.current;
     this.current = null;
@@ -831,6 +921,7 @@ export class Approvals {
     const labels = this.labelsFor(item);
     if (labels === 'wait') return;
     this.queue.shift();
+    if (this.held?.id === item.id) this.held = null; // Asked for now: a request like any other.
     this.current = item;
     this.fresh = false;
     this.unfilled = false;
@@ -1042,6 +1133,7 @@ export class Approvals {
           else {
             this.tellApp(this.popup);
             tellWait(this.popup, this.d.authOrigin, wait);
+            this.showHeld();
           }
         }
         this.pump();
@@ -1052,7 +1144,7 @@ export class Approvals {
         break;
       case 'hana:approve-cancel':
         // Its bye follows: the window goes there.
-        this.windowCancelled();
+        this.windowCancelled('rejected');
         break;
       case 'hana:approve-result':
       case 'hana:consent-result': {

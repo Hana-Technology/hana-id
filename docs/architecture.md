@@ -5821,7 +5821,7 @@ they were, drawn for the live session's own account.
 **The window's layout while the wallet loads (D1245; built, switched off in every env).** With the manifest's
 `approvalWindow.earlyLayout` on, the waiting window shows its normal layout instead of the fixed words alone
 (`packages/web/src/auth/early-layout.ts`). The switch is a constant of the vault's build and of the auth pages' build
-(`HanaEnv.earlyLayout`); no SDK, API or contract change. Off, both are as described above, byte for byte.
+(`HanaEnv.earlyLayout`); no API or contract change, and only the message below needs a newer SDK. Off, both are as described above, byte for byte.
 
 - **What it shows.** Who is asking (the request's own header, from `hana:approve-app`, which the vault sends just before
   each `hana:approve-wait`: app name, site, logo, badge), "Your account" with a grey bar, grey bars, **Cancel**, a
@@ -5851,6 +5851,29 @@ they were, drawn for the live session's own account.
   a new click and goes to the card's button.
 - **Old and new mix**: an old page ignores `hana:approve-app` and shows the words alone; an old vault ignores
   `hana:approve-cancel` and takes the bye; an old SDK needs nothing.
+
+**A message at once (D1245's second part; same switch, off in every env; needs an SDK after 0.10.2).** A message needs
+nothing from the wallet to be read, so the window can show it while the wallet loads.
+
+- **SDK** (`client.ts` `#messageWait`). `hana.stellar.signMessage`, `hana.near.signMessage` and `hana.evm.signMessage`,
+  called while the wallet loads, open the window as before and send the vault `hana_signEarly {method, params}`: the
+  signing call's own params, with no address for EVM. Only the sign-in's first waiting call does. The vault answers
+  `{wait: true}` or, at the end, `{method, result}`. On `wait`, and from an older vault (unsupported, 4200), the call
+  waits for the wallet and is sent as today.
+- **Vault** (`vault/early-message.ts`, `Approvals.holdMessage`). It takes one message a sign-in, only while that sign-in
+  loads its wallet, and keeps one copy. `decodeEarlyMessage` (`packages/core/src/decode/early-message.ts`) decides
+  whether it may show early: readable text up to 4 KiB, not a hash, not a sign-in message, and no address or public key
+  anywhere in it. The vault sends the waiting window `hana:approve-early {id, kind, bytes}`: no address. When the
+  wallet is there, that copy goes through the ordinary signing path with every check, under the same id, and first in
+  its window: no other request is sent to a window that still shows the message.
+- **Window** (`approve-page.ts` `showEarlyMessage`). It runs the same check itself, then draws the message with the
+  request's own code: a grey bar for the account, **Reject** instead of Cancel, still a picture of Approve. The request
+  must then have the same id, kind, site and bytes, or it gets no Approve. Only the account changes on screen; open
+  details, scroll and focus stay. Approve and its guard start at the request, as above. What is known only with the
+  wallet (the shared wallet's and the shared email's lines) goes under the message, above the buttons, instead of above
+  it, so the text being read doesn't move.
+- **How it ends.** Reject: 4001 `rejected`; the window closed: 4001 `window_closed`; the sign-in failed, was replaced
+  or the user signed out: 4100 `signin_ended`. A message refused by the ordinary checks closes its window.
 
 **What the page is told while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
 All of it is in the SDK (`packages/web/src/client/client.ts`); nothing new leaves the vault. `hana.walletLoading` is

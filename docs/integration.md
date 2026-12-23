@@ -653,6 +653,14 @@ button.addEventListener('click', async () => {
   once, with your app's name and logo, grey bars and a Cancel button, and fills in when the request arrives. If the user
   presses Cancel or closes it, the request your page then sends by itself is refused once with `4001`
   (`data.reason: 'rejected'`). Treat it as any other "no", and ask again only on a new click.
+
+  Also later, with an SDK version after 0.10.2: a **message** shows its whole text at once in that window, before the
+  wallet is ready. The user reads it while the wallet loads and approves when it is there; nothing is signed before
+  that. It works for `hana.stellar.signMessage`, `hana.near.signMessage` and the new `hana.evm.signMessage(message)`,
+  called in the click, for the first such call of a sign-in. You change nothing in the calls. A message shows only once
+  the wallet is ready, as today, when it is a hash, isn't readable text, is longer than about 4 KiB, asks the user to sign in
+  ("… wants you to sign in with your …"), or has an address or a public key in it: Journear shows no address before the
+  wallet has confirmed it. Transactions always wait for the wallet.
 - <a id="your-own-loading-state"></a>**Your own loading state** (SDK 0.7.0).
   - `hana.walletLoading` is `true` while the wallet loads: from the moment the sign-in window has done its part
     (`loginProgress: chain`) until the sign-in ends, however it ends. A sign-out meanwhile (`logout()`, a
@@ -1631,6 +1639,11 @@ disconnect (`wallet_revokePermissions`). A sign-in or approval window open at th
 `4900`. `eth_accounts` and `eth_requestAccounts` made while any sign-out runs (`logout()`, a disconnect) wait for it,
 at most 5 seconds, so a connect right after a disconnect is a new sign-in (it may then need the button fallback, as
 after any await).
+
+**`hana.evm.signMessage(message)`** (in the SDK version after 0.10.2) signs a message like `personal_sign`, without
+an address: the signed-in account signs. A string is always text (its UTF-8 bytes); pass a `Uint8Array` for bytes. It
+resolves the signature (`0x`, 65 bytes) and rejects with a `HanaError`: `4001` when the user says no, `4100` when
+refused or signed out.
 
 **Gas sponsorship (not live).** `eth_sendTransaction` is never sponsored; ask for a sponsored action by name with
 `hana.evm.sendSponsored` or EIP-5792 `wallet_sendCalls` (next section).

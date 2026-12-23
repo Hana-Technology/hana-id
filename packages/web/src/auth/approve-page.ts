@@ -40,6 +40,7 @@ import {
   type OwnAddresses,
   type WindowMessage,
   approvalDigest,
+  bytesEqual,
   consentDigest,
   ownAddressesOf,
   suiWholeCoinOf,
@@ -48,7 +49,7 @@ import {
   SUI_MAINNET_CHAIN_IDENTIFIER,
   from0xHex,
 } from '@hana-id/core';
-import { type DecodedApproval, type OwnSpender, decodeApprovalRequest, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
+import { type DecodedApproval, type OwnSpender, decodeApprovalRequest, decodeEarlyMessage, shortId, sodaxReviewedReading } from '@hana-id/core/decode';
 import { type AutoApprovePolicyV1, type AutoApproveReason, policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
@@ -58,7 +59,7 @@ import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, s
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appLogo, appTile } from './logo.ts';
-import { NEW_CONTENT_MS, approveSpinner, type EarlyLayout, earlyLayout, greyHeader, keptLine } from './early-layout.ts';
+import { NEW_CONTENT_MS, accountBar, approveSpinner, type EarlyLayout, earlyLayout, greyHeader, keepPlace, keptLine } from './early-layout.ts';
 import { type GestureCheck, type PageWindow, VAULT_FRAME_NAME, childFrame, fromPartnerVault, isFramed, isUserGesture } from './page-window.ts';
 import { DETAILS_LABELS, RED_REASON_ID, fullId, renderApproval, testAppNoteKind, watchOverflowing } from './render-approval.ts';
 import { windowLabelDocuments } from './render-labels.ts';
@@ -583,9 +584,13 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   let waitApp: WindowMessage<'hana:approve-app'> | null = null;
   /** The layout on show while this window waits for its request. */
   let early: EarlyLayout | null = null;
+  /** The message that layout shows (hana:approve-early), until the request for it arrives. */
+  let earlyMessage: WindowMessage<'hana:approve-early'> | null = null;
   /** This window waited in that layout: its buttons stay at the bottom of the window, on every screen it shows. */
   let waited = false;
-  /** When the request filled that layout in, and when the last press began (NEW_CONTENT_MS). */
+  /** The line under that layout's buttons. */
+  let waitText = '';
+  /** When the request (or its message) filled that layout in, and when the last press began (NEW_CONTENT_MS). */
   let filledAt: number | null = null;
   let pressAt: number | null = null;
   let spinTimer: ReturnType<typeof setTimeout> | undefined;
@@ -792,10 +797,14 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
   function onMessage(event: Event): void {
     const e = event as MessageEvent;
     if (stopped || !fromVault(e)) return;
-    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered', ...(earlyOn ? (['hana:approve-app'] as const) : [])]);
+    const msg = parseWindowMessage(e.data, ['hana:approve-request', 'hana:consent-request', 'hana:approve-close', 'hana:approve-wait', 'hana:email-revoked', 'hana:approve-confirms', 'hana:approve-answered', ...(earlyOn ? (['hana:approve-app', 'hana:approve-early'] as const) : [])]);
     if (!msg) return;
     if (msg.t === 'hana:approve-app') {
       waitApp = msg;
+      return;
+    }
+    if (msg.t === 'hana:approve-early') {
+      showEarlyMessage(msg);
       return;
     }
     if (msg.t === 'hana:approve-confirms') {
@@ -856,23 +865,70 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   /** The wait in the window's normal layout (early-layout.ts): drawn once, then only its line changes. */
   function showEarly(text: string): void {
+    waitText = text;
     if (early) early.say(text);
     else {
       const app = waitApp;
-      const header = app ? requestHeader({ ...app, appName: shownAppName(app.appName), position: 1, queued: 1 }, marksFor(app, null, false).badge) : greyHeader(d);
-      early = earlyLayout(d, header, text);
-      early.cancel.addEventListener('click', (e) => {
-        if (!isGesture(e) || state !== 'signin-wait') return;
-        post({ t: 'hana:approve-cancel' });
-        byeAndClose();
-      });
-      waited = true;
-      d.show(early.el);
+      drawEarly(app ? requestHeader({ ...app, appName: shownAppName(app.appName), position: 1, queued: 1 }, marksFor(app, null, false).badge) : greyHeader(d));
     }
     // Heard once, from the announcer; the request that fills this in is announced after it.
     if (announcer && announcer.textContent !== text) announcer.textContent = text;
     drawnBefore = true;
   }
+
+  /** Draws the waiting layout: the bars, or `message` in their place. A focus on its button stays on its button. */
+  function drawEarly(header: HTMLElement, message?: HTMLElement): void {
+    const focused = early !== null && win.document.activeElement === early.cancel;
+    early = earlyLayout(d, header, waitText, message);
+    early.cancel.addEventListener('click', (e) => {
+      if (!isGesture(e) || state !== 'signin-wait') return;
+      post({ t: 'hana:approve-cancel' });
+      byeAndClose();
+    });
+    waited = true;
+    d.show(early.el);
+    if (focused) early.cancel.focus({ preventScroll: true });
+  }
+
+  /**
+   * The message this window will be asked to approve, from the vault's one copy, while the wallet loads: read here from
+   * its bytes (decodeEarlyMessage, this window's own check of what may be shown before there is an account) and drawn as
+   * its request will be, with a bar for the account. Only in a window waiting in the layout, told who is asking, once.
+   * It enables nothing: Approve stays a picture until the request with the same id and bytes arrives.
+   */
+  function showEarlyMessage(msg: WindowMessage<'hana:approve-early'>): void {
+    const app = waitApp;
+    if (state !== 'signin-wait' || !early || !app || earlyMessage) return;
+    const decoded = decodeEarlyMessage(msg.kind, msg.bytes);
+    if (!decoded) return;
+    const appName = shownAppName(app.appName);
+    try {
+      const marks = marksFor(app, decoded, false);
+      const view = renderRequest(d, decoded, appName, {
+        envNetwork: env.network,
+        testApp: app.testApp === true,
+        testAppNoteHere: app.testApp === true && !demoOn(app),
+        parentOrigin: app.parentOrigin,
+        accountFact: [accountBar(d)],
+        notes: [marks.inView === null ? null : alert(d, 'info', { class: 'note test-app' }, marks.inView)],
+        detailsExtra: [rows(d, [row(d, 'Your account', accountBar(d))], 'jp-kv facts your-account'), testAppDetails(marks.inDetails)],
+        nowMs: now(),
+        ...(rejectFirst ? { markRed: true as const } : {}),
+      });
+      drawEarly(requestHeader({ ...app, appName, position: 1, queued: 1 }, marks.badge), view);
+    } catch {
+      return; // The bars stay; its request is drawn, or refused, as any other.
+    }
+    earlyMessage = { ...msg, bytes: Uint8Array.from(msg.bytes) };
+    filledAt = now();
+    if (announcer && early) announcer.textContent = announcementOf(early.el);
+    stopWatching?.();
+    stopWatching = watchOverflowing(win.document, win as unknown as Parameters<typeof watchOverflowing>[1]);
+  }
+
+  /** Whether `msg` asks for exactly the message on show: its id, kind and bytes, from the same app. */
+  const isMessageShown = (shown: WindowMessage<'hana:approve-early'>, msg: WindowMessage<'hana:approve-request'>): boolean =>
+    msg.id === shown.id && msg.kind === shown.kind && msg.parentOrigin === waitApp?.parentOrigin && bytesEqual(msg.bytes, shown.bytes);
 
   /**
    * Shows a request's or consent's screen. In a window that waited, its buttons stay at the bottom; on the one that
@@ -886,7 +942,9 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     const filled = early;
     const focused = filled !== null && win.document.activeElement === filled.cancel;
+    const back = filled && earlyMessage ? keepPlace(filled.el, screen) : null;
     early = null;
+    earlyMessage = null;
     screen.classList.add('waited');
     if (filled && primary) {
       const spinner = approveSpinner(d);
@@ -895,6 +953,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     }
     d.show(screen);
     if (filled) filledAt = now();
+    back?.();
     if (focused) screen.querySelector<HTMLElement>('.actions.decide button.secondary')?.focus({ preventScroll: true });
   }
 
@@ -1269,6 +1328,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   function showRequest(msg: WindowMessage<'hana:approve-request'>): void {
     replaceCurrent(msg.id);
+    // A window showing a message takes only the request for it; the vault never sends it another first.
+    const shownFirst = earlyMessage;
     const input: ApprovalDigestInput = {
       id: msg.id,
       kind: msg.kind,
@@ -1281,6 +1342,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     let decoded: DecodedApproval | null = null;
     let problem = '';
     try {
+      if (shownFirst && !isMessageShown(shownFirst, msg)) throw new DecodeError('unsupported', 'This isn’t the message shown before');
       // A Solana request only in a build with the Solana switch on (the vault has no Solana address otherwise): this
       // window's own check, not the vault's word. Shown as unreadable, with no Approve.
       if (msg.chain === 'solana' && !env.solana) throw new DecodeError('unsupported', 'Solana is off in this Journear Passport build');
@@ -1430,13 +1492,17 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         { class: 'panel approve' },
         requestHeader(msg, marks.badge),
         // D912: right under who is asking, before anything else: the other apps that use this wallet (none: nothing).
-        sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
+        shownFirst ? null : sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown),
         // D974: a request the window reads has the account as a row among its facts; one it can't keeps the line.
         decoded ? null : accountLine(d, msg.chain, msg.address),
-        msg.emailShared ? emailSharedLine(msg.appName) : null,
+        msg.emailShared && !shownFirst ? emailSharedLine(msg.appName) : null,
         // D808: the plain summary first, then the warnings and these notes (never folded), then the details, where the
         // Support ID goes. An unreadable request keeps the Support ID and the notes in view.
         view,
+        // The two lines above, known only now, when the message was already on show: under it, right above the buttons,
+        // so nothing being read moves.
+        shownFirst ? sharedWalletLine(d, msg.otherApps, msg.otherAppsUnknown) : null,
+        shownFirst && msg.emailShared ? emailSharedLine(msg.appName) : null,
         // In a window that waited nothing sits under the buttons, so they stay where they were.
         waited && auto?.active ? stopAutoApproveButton(auto.label) : null,
         row.el,
@@ -1485,7 +1551,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     // one the vault will store the consent under.
     let policy: AutoApprovePolicyV1 | null = null;
     const validated = validateAutoApprovePolicy(msg.policy);
-    if (validated.ok) {
+    // A window showing a message takes only the request for it (showRequest).
+    if (validated.ok && !earlyMessage) {
       try {
         policy = policyId(validated.policy) === msg.policyId ? validated.policy : null;
       } catch {

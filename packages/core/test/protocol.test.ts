@@ -72,6 +72,7 @@ const VALID_PARAMS: Record<(typeof PORT_METHODS)[number], unknown> = {
   hana_linkAccount: { method: 'email' },
   hana_requestEmailSharing: { popupBlocked: true },
   hana_unconfirmedAddresses: { mode: 'read-only' },
+  hana_signEarly: { method: 'stellar_signMessage', params: { message: 'hello' } },
   ...NEAR_PARAMS,
   evm_sendSponsored: { chainId: 84532, calls: [{ to: EVM, value: '0x0', data: '0x183ff085' }] },
   solana_signTransaction: { network: 'devnet', transaction: base64Encode(PLAIN_LEGACY()) },
@@ -454,6 +455,7 @@ const VALID_WINDOW: Record<WindowMessageType, Record<string, unknown>> = {
   'hana:approve-wait': { v: 1, t: 'hana:approve-wait', state: 'loading' },
   'hana:approve-waiting': { v: 1, t: 'hana:approve-waiting' },
   'hana:approve-app': { v: 1, t: 'hana:approve-app', appName: 'Partner', parentOrigin: 'https://partner.example' },
+  'hana:approve-early': { v: 1, t: 'hana:approve-early', id: newRequestId(), kind: 'personal_sign', bytes: new Uint8Array([104, 105]) },
   'hana:approve-cancel': { v: 1, t: 'hana:approve-cancel' },
   'hana:export-hello': { v: 1, t: 'hana:export-hello' },
   'hana:export-end': { v: 1, t: 'hana:export-end' },
@@ -1081,5 +1083,61 @@ describe('hana:approve-app and hana:approve-cancel (the waiting window’s layou
   it('a receiver that does not list them (an older page or vault) drops them', () => {
     expect(parseWindowMessage(app, ['hana:approve-request', 'hana:approve-wait', 'hana:approve-close'])).toBeNull();
     expect(parseWindowMessage({ v: 1, t: 'hana:approve-cancel' }, ['hana:approve-hello', 'hana:approve-bye', 'hana:approve-waiting'])).toBeNull();
+  });
+});
+
+describe('hana_signEarly and hana:approve-early (a message while the wallet loads, D1245)', () => {
+  const near = { message: 'hello', recipient: 'app.example', nonce: base64Encode(new Uint8Array(32)) };
+  it.each([
+    [{ method: 'personal_sign', params: ['0x6869'] }],
+    [{ method: 'stellar_signMessage', params: { message: 'hi' } }],
+    [{ method: 'stellar_signMessage', params: { message: new Uint8Array([1]), address: G } }],
+    [{ method: 'near_signMessage', params: near }],
+  ])('takes %j', (p) => {
+    expect(parsePortRequest(req('hana_signEarly', p))?.params).toEqual(p);
+  });
+  it.each([
+    [{ method: 'personal_sign', params: ['0x6869', EVM] }],
+    [{ method: 'personal_sign', params: ['hi'] }],
+    [{ method: 'eth_signTypedData_v4', params: [EVM, '{}'] }],
+    [{ method: 'eth_signTransaction', params: { tx: TX } }],
+    [{ method: 'hana_signRaw', params: { chain: 'evm', digest: new Uint8Array(32) } }],
+    [{ method: 'stellar_signMessage', params: { message: 'hi', kind: 'x' } }],
+    [{ method: 'near_signMessage', params: { ...near, nonce: 'AAAA' } }],
+    [{ method: 'stellar_signMessage', params: { message: 'hi' }, popupOpened: true }],
+    [{ method: 'constructor', params: {} }],
+    [undefined],
+  ])('refuses %j', (p) => {
+    expect(parsePortRequest(req('hana_signEarly', p))).toBeNull();
+  });
+  it('never carries popupOpened, and has the ordinary size limit: one that is too long is refused here, before it is sent', () => {
+    const p = { method: 'stellar_signMessage', params: { message: 'hi' } };
+    expect(parsePortRequest({ ...req('hana_signEarly', p), popupOpened: true })).toBeNull();
+    expect(parsePortRequest(req('hana_signEarly', { method: 'stellar_signMessage', params: { message: 'x'.repeat(9000) } }))).toBeNull();
+  });
+  it('its answer: wait, or that method’s own answer', () => {
+    const ok = (result: unknown) => parsePortReply({ v: 1, id: 'a', result }, 'hana_signEarly') !== null;
+    const sig = `0x${'ab'.repeat(65)}`;
+    expect([ok({ wait: true }), ok({ method: 'personal_sign', result: sig }), ok({ method: 'stellar_signMessage', result: { signedMessage: base64Encode(new Uint8Array(64)), signerAddress: G } })]).toEqual([true, true, true]);
+    expect([ok({ wait: false }), ok({ wait: true, method: 'personal_sign', result: sig }), ok({ method: 'stellar_signMessage', result: sig }), ok({ method: 'hana_logout', result: null }), ok(null)]).toEqual([false, false, false, false, false]);
+  });
+  const m = { v: 1, t: 'hana:approve-early', id: newRequestId(), kind: 'personal_sign', bytes: new Uint8Array([1]) };
+  it.each([
+    [{ ...m, kind: 'evm_tx' }],
+    [{ ...m, kind: 'raw' }],
+    [{ ...m, kind: 'solana_message' }],
+    [{ ...m, bytes: new Uint8Array(0) }],
+    [{ ...m, bytes: new Uint8Array(4097) }],
+    [{ ...m, bytes: 'hello' }],
+    [{ ...m, id: 'x' }],
+    // No address and nothing else of a request fits in it.
+    [{ ...m, address: EVM }],
+    [{ ...m, context: {} }],
+  ])('the window’s message refuses %j', (bad) => {
+    expect(parseWindowMessage(m, ['hana:approve-early'])).not.toBeNull();
+    expect(parseWindowMessage(bad, ['hana:approve-early'])).toBeNull();
+  });
+  it('a page that does not list it (an older one) drops it', () => {
+    expect(parseWindowMessage(m, ['hana:approve-request', 'hana:approve-wait', 'hana:approve-close'])).toBeNull();
   });
 });

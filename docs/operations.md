@@ -5983,7 +5983,8 @@ nothing here: its manifest doesn't have the key, and `packages/env`'s tests fail
    doesn't matter: in the seconds between them the window says the words alone, or shows a grey header.
 3. Check in Chrome, on a page that lets you press Sign while the wallet loads (the demo, signed out, then in): the
    window shows the app's name and logo, grey bars, Cancel and Approve with a spinner; the request then appears with the
-   buttons in the same place; Approve turns on after a moment and a mouse move. Again with Cancel: the window closes, no
+   buttons in the same place; Approve turns on after a moment and a mouse move. With an SDK after 0.10.2, a message
+   (not a transaction) shows its text at once, with a grey bar for the account and Reject. Again with Cancel: the window closes, no
    "Review in Journear Passport" button follows, and pressing Sign again asks as usual.
 
 To switch it off: remove the key (or set it to `false`; the block needs at least one key), restore the test, and deploy

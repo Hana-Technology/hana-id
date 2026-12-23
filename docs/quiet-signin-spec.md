@@ -14,8 +14,8 @@ end, as `simpler-approvals-spec.md` does.
 
 Changed since (D1245, 2026-12-23; built, switched off in every env): this spec's waiting window shows fixed words and no
 button. With `approvalWindow.earlyLayout` on it shows the window's normal layout instead (who is asking, grey bars,
-Cancel, a picture of Approve), and a request that follows a Cancel by itself is refused once. Still nothing of the
-request in it. See `architecture.md` "The window's layout while the wallet loads".
+Cancel, a picture of Approve), and a request that follows a Cancel by itself is refused once. With an SDK version after
+0.10.2 a message's text is in it too, before the wallet is there; of any other request, still nothing. See `architecture.md` "The window's layout while the wallet loads".
 
 Paths are relative to the repo root. The files that carry almost everything:
 

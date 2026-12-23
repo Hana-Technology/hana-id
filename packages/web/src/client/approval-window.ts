@@ -23,11 +23,18 @@
 // SECURITY: the page holds a WindowProxy to this popup, as any page holds the popups it opens: it can navigate or close
 // it, but the popup accepts requests only from the authenticated vault and answers only the vault (docs/security.md
 // "Approval popup opened by the partner page").
+import type { EarlySignMethod, EarlySignParams, PortResultMap } from '@hana-id/core';
 import { randomHex } from './random.ts';
 
 export const APPROVE_POPUP_FEATURES = 'popup,width=420,height=680';
 /** A window this page opened is claimed by a signing request sent this long after it (the popup's own adopt timeout). */
 export const CLAIM_MS = 8_000;
+
+/**
+ * HanaClient's messageWait, for the methods that sign a message: while a sign-in is loading the wallet, hands the message
+ * to the vault now and settles with the call's answer; null when it can't, and the caller goes on as without it.
+ */
+export type MessageWait<M extends EarlySignMethod> = (method: M, params: () => Extract<EarlySignParams, { method: M }>['params'], send: () => Promise<PortResultMap[M]>) => Promise<PortResultMap[M]> | null;
 
 /** What a signing entry point gets back from prepare(): cancel() closes the window if no request claimed it. */
 export interface ApprovalTicket {
@@ -136,6 +143,11 @@ export class ApprovalWindows {
     if (!own || own.claimed || own.waiting || isClosed(own.popup) || this.now() - own.openedAt > CLAIM_MS) return false;
     own.claimed = true;
     return true;
+  }
+
+  /** The request that claimed the window turned out not to use it: the next one may. */
+  unclaim(): void {
+    if (this.#own) this.#own.claimed = false;
   }
 
   /**

@@ -93,6 +93,7 @@ import {
   parseVaultBroadcast,
   parseWindowMessage,
   signVaultMessage,
+  type EarlySignResult,
   unsupportedMethodId,
   SUPPORT_ID_SDK_MIN,
   API_REQUEST_ID_SDK_MIN,
@@ -145,7 +146,8 @@ import { SHARE_LAUNCHER_HELLO_MS, type ConsentSigner, type SheetOutcome, ShareSh
 import { type CachedIdentity, cacheUsable, copyProofs, demoEventBody, makeWalletProofs, mintBody, tokenIatMs } from './identity.ts';
 import { nearRecordedIn, nearRefusedIn, reportWallets, signWalletRecords } from './wallet-record.ts';
 import { type ActivitySession, ActivityReporter } from './activity.ts';
-import { type Arrival, Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses, demoOwnAddresses } from './approvals.ts';
+import { type Arrival, type HeldMessage, Approvals, type ConsentOutcome, type NotApproved, type WindowLabelSet, type WindowOwnAddresses, demoOwnAddresses } from './approvals.ts';
+import { earlyMessage } from './early-message.ts';
 import { NEAR_CODE_FRESH_MS, PARTNER_LABELS_FRESH_MS, PARTNER_LABELS_WAIT_MS, type VerifiedLabel, agreedCodeHash, nearLabelAccounts, verifyDeliveredLabels, windowLabelTexts } from './partner-labels.ts';
 import { autoApproveStatus, consentActive, consentEnd, newConsent, withUsage } from './auto-approve.ts';
 import { type Persistence, type PolicyInForce, type RawSign, type VaultConfig, parentAllowed, policyInForce } from './config.ts';
@@ -1120,6 +1122,8 @@ export class Vault {
   private readonly seenIds = new Set<string>();
   /** The early layout: each request in progress as the approvals know it (approvals.ts arrive). */
   private readonly arrivals = new WeakMap<PortRequest, Arrival>();
+  /** The message handed over under each sign-in (hana_signEarly): one at most, taken once. */
+  private readonly earlyMessages = new WeakMap<PendingLogin, HeldMessage>();
   /** Google's keys as last fetched; `early` when the fetch was started before a token needed it (D979). */
   private jwksCache: { keys: Jwk[]; at: number; early: boolean } | null = null;
   /** D979: the fetch a login started as it headed to Google, while it runs (never rejects). */
@@ -2494,6 +2498,8 @@ export class Vault {
         return null;
       case 'hana_signinNudge':
         return this.signinNudge();
+      case 'hana_signEarly':
+        return this.signEarly(r);
       case 'hana_logout':
         await this.logout();
         return null;
@@ -2979,9 +2985,40 @@ export class Vault {
 
   /** The sign-in `pending` got slow, finished or failed: the approval window waiting for it (if any) hears it. */
   private signinEnded(pending: PendingLogin, to: 'slow' | 'done' | 'failed'): void {
-    if (this.windowWaitsFor !== pending) return;
-    if (to !== 'slow') this.windowWaitsFor = null;
-    this.approvals?.signinChanged(to);
+    if (this.windowWaitsFor === pending) {
+      if (to !== 'slow') this.windowWaitsFor = null;
+      this.approvals?.signinChanged(to);
+    }
+    if (to !== 'slow') this.earlyMessages.get(pending)?.signin(to === 'done' ? 'ready' : 'ended');
+  }
+
+  /**
+   * hana_signEarly: a message handed over while this vault's sign-in loads the wallet (only with the build's early
+   * layout on). Taken once per sign-in, and only when it can be shown before there is an account (vault/early-message.ts);
+   * anything else is answered `wait`, and the page asks as usual later. Taken, the approvals show this vault's own copy to
+   * the window waiting for that sign-in; nothing is asked or signed. When that sign-in finishes, the copy goes through
+   * `dispatch` as the page's own request would have: every check, the approval, the signature. It ends with the sign-in.
+   */
+  private async signEarly(r: Extract<PortRequest, { method: 'hana_signEarly' }>): Promise<EarlySignResult> {
+    const pending = this.pending;
+    const arrival = this.arrivals.get(r);
+    if (!arrival || !pending || pending.aborted || !this.loadingLogins.has(pending) || this.live() || this.earlyMessages.has(pending)) return { wait: true };
+    const message = earlyMessage(r.params);
+    const held = message && this.approvals?.holdMessage(message.kind, message.bytes, arrival);
+    if (!message || !held) return { wait: true };
+    this.earlyMessages.set(pending, held);
+    try {
+      const outcome = await held.outcome;
+      if (outcome === 'ended') throw new VaultError(ErrorCode.unauthorized, 'The sign-in ended before the wallet was ready', { reason: 'signin_ended' });
+      if (outcome !== 'ready') throw notApproved(outcome);
+      const s = this.live();
+      if (!s) throw sessionEnded(null);
+      const request = message.request(r.id, s.addresses);
+      this.arrivals.set(request, arrival);
+      return { method: request.method, result: await this.dispatch(request) } as EarlySignResult;
+    } finally {
+      held.release();
+    }
   }
 
   /**

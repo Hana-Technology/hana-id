@@ -19,6 +19,9 @@
 // destroy() (React's HanaProvider unmount; then `destroyed`, D936), `eip6963` (the announcement wallet lists hold,
 // D936), and the `loginProgress`, `autoApproved` and `launcher` events.
 import {
+  type EarlySignMethod,
+  type EarlySignParams,
+  parsePortRequest,
   ErrorCode,
   IDENTITY_MAX_MAX_AGE_MS,
   IDENTITY_MIN_MAX_AGE_MS,
@@ -451,7 +454,7 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.authOrigin = deps.origins.authOrigin;
 
     this.stellar = new HanaStellarSigner(
-      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p), testApp: this.#testApp },
+      { stellarAddress: () => this.#addresses?.stellar ?? null, login: () => this.login(), request: (m, p) => this.#request(m, p), messageWait: (m, p, send) => this.#messageWait(m, p, send), testApp: this.#testApp },
       stellar,
     );
     this.evm = new HanaEvm({
@@ -459,6 +462,8 @@ export class HanaClient extends Emitter<HanaEvents> {
       sponsoredChains: () => this.#sponsoredChains,
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      messageWait: (m, p, send) => this.#messageWait(m, p, send),
+      testApp: this.#testApp,
       // `sponsorship()` before `ready` waits for it (D871): the chains come with it.
       ready: () => this.ready,
       apiUrl: deps.origins.apiUrl ?? null,
@@ -493,6 +498,7 @@ export class HanaClient extends Emitter<HanaEvents> {
       nearAccountId: () => this.#addresses?.near ?? null,
       request: (m, p) => this.#request(m, p),
       walletWait: () => this.#walletWait(),
+      messageWait: (m, p, send) => this.#messageWait(m, p, send),
       apiUrl: deps.origins.apiUrl ?? null,
       publishableKey: config.publishableKey,
       fetch: deps.fetch,
@@ -977,6 +983,72 @@ export class HanaClient extends Emitter<HanaEvents> {
     this.#openWaiting(wait);
     const hold = this.#windows.hold();
     return wait.promise.then(() => hold);
+  }
+
+  /**
+   * A message to sign while a sign-in is loading the wallet: the vault gets it now (`hana_signEarly`), so its waiting
+   * window can show the text at once, and asks for it itself when the wallet is there; this settles with that answer. Only
+   * the first call of the wait, and only with that window open: a message never goes ahead of a call made before it.
+   * Where the vault doesn't take it (`wait`, or 4200 from one that predates it) the call is `send` once the wallet is
+   * there, as any call that waited. Null when there is nothing to hand over: the caller goes on as it does without this.
+   */
+  #messageWait<M extends EarlySignMethod>(method: M, params: () => Extract<EarlySignParams, { method: M }>['params'], send: () => Promise<PortResultMap[M]>): Promise<PortResultMap[M]> | null {
+    const wait = this.#waitFor();
+    if (wait === null || wait.calls > 0) return null;
+    let early: EarlySignParams;
+    try {
+      early = { method, params: params() } as EarlySignParams;
+    } catch {
+      return null; // Not a message this method takes: refused where it is today.
+    }
+    // One the port wouldn't carry goes the usual way too (an older vault gives no answer to one that is too long).
+    if (!parsePortRequest({ v: 1, id: '0', method: 'hana_signEarly', params: early })) return null;
+    const wallet = this.#walletWait();
+    if (wallet === null) return null;
+    let refused = false;
+    const go = async (hold: ApprovalTicket): Promise<PortResultMap[M]> => {
+      try {
+        return await send();
+      } catch (e) {
+        hold.cancel();
+        throw e;
+      }
+    };
+    if (this.#windows.waitingWindow() !== 'open') return wallet.then(go); // Blocked: nothing to show it in.
+    const asked = this.#conn.request('hana_signEarly', early).then(
+      (r) => {
+        refused = 'wait' in r;
+        return 'wait' in r ? null : { result: r.result as PortResultMap[M] };
+      },
+      (e: unknown) => {
+        const h = asHanaError(e);
+        if (h.code !== ErrorCode.unsupportedMethod) throw h;
+        refused = true;
+        return null;
+      },
+    );
+    const later = wallet.then((hold) => {
+      if (refused) return go(hold);
+      // The vault's own request uses the waiting window from here on: no other call claims it.
+      const claimed = this.#windows.claim();
+      return asked.then(
+        (r) => {
+          if (r) return r.result;
+          if (claimed) this.#windows.unclaim();
+          return go(hold);
+        },
+        (e: unknown) => {
+          hold.cancel();
+          throw e;
+        },
+      );
+    });
+    const answered = asked.then(
+      (r) => (r ? r.result : later),
+      // The sign-in ended: said as every waiting call says it.
+      (e: HanaError) => ((e.data as { reason?: unknown } | undefined)?.reason === 'signin_ended' ? later : Promise.reject(e)),
+    );
+    return Promise.race([later, answered]);
   }
 
   /** Ends a pending login: it rejects with `login_cancelled`, or `popup_blocked` if it was waiting on the launcher. */

@@ -12,6 +12,7 @@
 //   that click (client.ts, D99).
 // - getNetwork(): from `stellar.networkPassphrase`.
 import { ErrorCode, type PortMethod, type PortParamsMap, type PortResultMap, TEST_APP_HASH_RULE, isStellarHashMessage, utf8 } from '@hana-id/core';
+import type { MessageWait } from './approval-window.ts';
 import { HanaError, RpcCode } from './errors.ts';
 import { serviceUrl } from './urls.ts';
 
@@ -37,6 +38,8 @@ export interface StellarHost {
   stellarAddress(): string | null;
   login(): Promise<{ stellar: string }>;
   request<M extends PortMethod>(method: M, params?: PortParamsMap[M]): Promise<PortResultMap[M]>;
+  /** While a sign-in is loading the wallet, synchronously in the click: hands the message over now, else null (`send` it). */
+  messageWait?: MessageWait<'stellar_signMessage'>;
   /** A pk_test_ app: a message that is a blind hash is refused before any window opens (the vault refuses it too). */
   testApp?: boolean;
 }
@@ -81,7 +84,9 @@ export class HanaStellarSigner {
     if (this.#host.testApp === true && (typeof message === 'string' || message instanceof Uint8Array) && isStellarHashMessage(typeof message === 'string' ? utf8(message) : message)) {
       throw new HanaError(ErrorCode.unauthorized, TEST_APP_HASH_RULE, { reason: 'hash_message_not_allowed_for_test_apps' });
     }
-    return this.#host.request('stellar_signMessage', withAddress({ message }, opts));
+    const params = () => withAddress({ message }, opts);
+    const send = () => this.#host.request('stellar_signMessage', params());
+    return this.#host.messageWait?.('stellar_signMessage', params, send) ?? send();
   }
 
   async getNetwork(): Promise<{ network: string; networkPassphrase: string }> {

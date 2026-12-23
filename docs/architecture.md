@@ -6006,13 +6006,13 @@ nothing from the wallet to be read, so the window can show it while the wallet l
 - **Window** (`approve-page.ts` `showEarlyMessage`). It runs the same check itself, then draws the message with the
   request's own code: a grey bar for the account, **Reject** instead of Cancel, still a picture of Approve. The request
   must then have the same id, kind, site and bytes, or it gets no Approve. Only the account changes on screen; open
-  details, scroll and focus stay. The exception: when the account's row is out of view (a long message scrolled down),
-  the window goes back to the top, and nothing arms Approve until the row has been in view for two frames
-  (`showAccount`). Approve and its guard start at the request, as above. What is known only with the
+  details, scroll and focus stay. The exception: when the account is out of view (a long message scrolled
+  down, or a zoomed-in window), the window goes back to it, once, and nothing arms Approve until it has been in view for
+  two frames; one too large to fit counts once its top is in view (`showAccount`). Approve and its guard start at the request, as above. What is known only with the
   wallet (the shared wallet's and the shared email's lines) goes under the message, above the buttons, instead of above
   it, so the text being read doesn't move.
-- **How it ends.** That "no" is to the message alone: a request that follows it is asked as usual, unlike after a Cancel
-  on the grey bars. Reject: 4001 `rejected`; the window closed: 4001 `window_closed`; the sign-in failed, was replaced
+- **How it ends.** That "no" is to the message and to any request the vault already had behind it (the rule a
+  Cancel has); one that comes later is asked as usual, unlike after a Cancel on the grey bars. Reject: 4001 `rejected`; the window closed: 4001 `window_closed`; the sign-in failed, was replaced
   or the user signed out: 4100 `signin_ended`. A message refused by the ordinary checks closes its window.
 
 **What the page is told while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**

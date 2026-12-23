@@ -7753,11 +7753,14 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
     address or public key is not shown early. That is a check on known shapes (EVM, Stellar, 32-byte hex, base58
     keys, and any of them shortened with dots); a text naming an account some other way (`alice.near`) is still the
     app's own words, shown as its message.
-  - The account is seen before Approve can turn on: if its row is out of view when it fills in, the window goes to the
-    top, and the guard's second starts only once the row has been in view for two frames
+  - The account is seen before Approve can turn on: if it is out of view when it fills in (what is on screen when pinch-zoomed
+    included), the window goes back to it, once, and the guard's second starts only once it has been in view for two
+    frames, or its top has when it can't fit
     (`apps/e2e/tests/approval-early-message.spec.ts` "a long message scrolled to its buttons").
   - A sign-in message ("wants you to sign in with your") and a blind hash are never shown early.
   - One message a sign-in; it ends with that sign-in, and a later one never asks for it.
+  - A Reject on it also refuses the requests the vault already had behind it (the rule a Cancel has), but not the next
+    one that comes later: that one is asked.
 - **What the SDK tells the page while the wallet loads (quiet sign-in piece 4, D1009; live on sandbox-dev since 2026-12-10).**
   `walletLoading`, `walletReady()` and the screen-reader status are worked out inside the SDK from what the page
   already gets (its own `login()` and the `chain` step): the vault sends nothing new, and no address or account

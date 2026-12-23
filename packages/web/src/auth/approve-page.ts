@@ -995,7 +995,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     const filled = early;
     const focused = filled !== null && win.document.activeElement === filled.cancel;
     const back = filled && earlyMessage ? keepPlace(filled.el, screen) : null;
-    const wasInView = filled !== null && inView(filled.el.querySelector('.account-facts'));
+    const bar = back && filled ? filled.el.querySelector('.account-facts .early-bar') : null;
+    const wasInView = bar !== null && inView(bar);
     early = null;
     earlyMessage = null;
     screen.classList.add('waited');
@@ -1008,34 +1009,39 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     if (filled) filledAt = now();
     back?.();
     if (focused) screen.querySelector<HTMLElement>('.actions.decide button.secondary')?.focus({ preventScroll: true });
-    if (back && !wasInView) showAccount(screen.querySelector('.account-facts'));
+    const account = back && screen.querySelector('.own-account');
+    if (account && !(wasInView && inView(account))) showAccount(account);
   }
 
-  /** Whether all of `el` is inside the window. */
-  function inView(el: Element | null): boolean {
-    const box = el?.getBoundingClientRect();
-    return box !== undefined && box.top >= 0 && box.bottom <= (win.document.defaultView?.innerHeight ?? 0);
+  /**
+   * Whether `el` can be seen: all of it inside the part of the page on screen (when pinch-zoomed, a part of the window).
+   * One too tall or too wide to fit counts once its start is there. Within a pixel: a scroll stops between two.
+   */
+  function inView(el: Element): boolean {
+    const view = win.document.defaultView;
+    if (!view) return false;
+    const part = view.visualViewport;
+    const box = el.getBoundingClientRect();
+    const within = (start: number, end: number, from: number, size: number): boolean => start >= from - 1 && (end <= from + size + 1 || (end - start > size && start < from + size));
+    return within(box.top, box.bottom, part?.offsetTop ?? 0, part?.height ?? view.innerHeight) && within(box.left, box.right, part?.offsetLeft ?? 0, part?.width ?? view.innerWidth);
   }
 
   /**
    * Someone who scrolled down a long message while the wallet loaded would not see its account fill in above. The window
-   * goes back to the top, at once, and Approve can't turn on (`onGesture`) until the account has been in view for two
-   * frames in a row, so it was on screen and no scrolling still under way took it off again; its second starts then.
+   * then goes back to it, at once and once only: scrolling stays the person's. Approve can't turn on (`onGesture`) until
+   * the account has been in view for two frames in a row, so it was on screen; its second starts then.
    */
-  function showAccount(account: Element | null): void {
+  function showAccount(account: Element): void {
     const view = win.document.defaultView;
-    if (!account || !view) return;
+    if (!view) return;
     unseen = account;
+    view.scrollTo({ top: 0, behavior: 'instant' });
+    // A window too short, or zoomed too far in, for the top of the page and the account together.
+    if (!inView(account)) account.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     let frames = 0;
     const look = (): void => {
       if (stopped || unseen !== account) return;
-      if (inView(account)) frames += 1;
-      else {
-        frames = 0;
-        view.scrollTo({ top: 0, behavior: 'instant' });
-        // A window too short for the header and the account together.
-        if (!inView(account)) account.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-      }
+      frames = inView(account) ? frames + 1 : 0;
       if (frames < 2) {
         view.requestAnimationFrame(look);
         return;
@@ -1043,7 +1049,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       unseen = null;
       holdOff();
     };
-    look();
+    view.requestAnimationFrame(look);
   }
 
   /**

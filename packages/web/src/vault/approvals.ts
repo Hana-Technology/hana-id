@@ -609,7 +609,7 @@ export class Approvals {
    * The early layout: the waiting window was cancelled, or closed before it was sent a request. Every request already here
    * is refused: those asked about now (sent while the Cancel was on its way, or waiting for a read), those still in the
    * vault's checks when they come to be asked (arrive). So is the next one that comes by itself (refusedByCancel), unless
-   * the window showed a message: that "no" was to the message, and one "no" never refuses a request nobody saw.
+   * the window showed a message: that "no" was to the message and what was here behind it, not to one that comes later.
    */
   private windowCancelled(how: 'rejected' | 'window_closed'): void {
     const message = this.held?.shown ? this.held : null;

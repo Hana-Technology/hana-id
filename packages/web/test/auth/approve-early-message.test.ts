@@ -245,23 +245,24 @@ describe('for the person reading', () => {
     /** The account row's top on screen; scrollTo and frames as the test says. */
     let top = 0;
     let frames: FrameRequestCallback[] = [];
-    let stuck = false;
+    let height = 20;
     const frame = () => {
       for (const f of frames.splice(0)) f(0);
     };
     beforeEach(() => {
       frames = [];
-      stuck = false;
+      height = 20;
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-        return (this.matches('.account-facts') ? { top, bottom: top + 20 } : { top: 0, bottom: 0 }) as DOMRect;
+        return (this.matches('.own-account') ? { top, bottom: top + height, left: 100, right: 200 } : { top: 0, bottom: 0, left: 0, right: 0 }) as DOMRect;
       });
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((f) => frames.push(f) as never);
       vi.spyOn(window, 'scrollTo').mockImplementation((() => {
-        if (!stuck) top = 90;
+        top = 90;
       }) as never);
     });
     afterEach(() => {
       vi.restoreAllMocks();
+      vi.unstubAllGlobals();
     });
     const filled = (at: number) => {
       top = 90;
@@ -291,21 +292,47 @@ describe('for the person reading', () => {
       expect(approve()?.disabled).toBe(false);
     });
 
-    it('a scroll still under way that takes it off again is undone, and the count starts again', () => {
+    /** Approve can turn on now: a full second passes, then the mouse moves. */
+    const turnsOn = () => {
+      vi.advanceTimersByTime(GUARD_DELAY_MS);
+      move();
+      return approve()?.disabled === false;
+    };
+
+    it('scrolled off again before it was seen: the window never takes the person back twice, and it counts once they are', () => {
       filled(-900);
       frame();
       top = -400;
-      stuck = true;
+      for (let i = 0; i < 5; i++) frame();
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+      expect(turnsOn()).toBe(false);
+      top = 90;
       frame();
       frame();
-      vi.advanceTimersByTime(GUARD_DELAY_MS * 3);
-      move();
-      expect(approve()?.disabled).toBe(true);
-      stuck = false;
-      for (let i = 0; i < 3; i++) frame();
-      vi.advanceTimersByTime(GUARD_DELAY_MS);
-      move();
-      expect(approve()?.disabled).toBe(false);
+      expect(turnsOn()).toBe(true);
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('zoomed in so far that it can’t fit: seen once its top is in view, and no more scrolling', () => {
+      height = window.innerHeight + 50;
+      filled(-900);
+      frame();
+      frame();
+      expect(turnsOn()).toBe(true);
+      expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('pinch-zoomed: in the window but off the part on screen is not seen', () => {
+      const part = { offsetTop: 300, offsetLeft: 0, height: 200, width: 250 };
+      vi.stubGlobal('visualViewport', part);
+      vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+      filled(90);
+      for (let i = 0; i < 5; i++) frame();
+      expect(turnsOn()).toBe(false);
+      part.offsetTop = 0;
+      frame();
+      frame();
+      expect(turnsOn()).toBe(true);
     });
 
     it('already in view: nothing scrolls, and its second starts at once', () => {

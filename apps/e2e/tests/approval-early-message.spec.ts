@@ -85,6 +85,60 @@ test.describe('a message while the wallet loads', () => {
     });
   }
 
+  test('a popup zoomed to 400%, scrolled down: Approve still turns on, and the window scrolls back at most once', async ({ page, google }) => {
+    test.setTimeout(90_000);
+    const undelay = await loading(page, google as never, 'EU');
+    const win = await sign(page, 'evm');
+    // 420 × 680 at 400%.
+    await win.setViewportSize({ width: 105, height: 170 });
+    await expect(win.locator('pre.message')).toHaveText(TEXT);
+    await win.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await expect(win.locator('.own-account')).toBeVisible({ timeout: 30_000 });
+    await undelay();
+    let i = 0;
+    await expect(async () => {
+      await win.mouse.move(20 + (i++ % 30), 60);
+      expect(await win.getByRole('button', { name: 'Approve', exact: true }).isEnabled({ timeout: 100 })).toBe(true);
+    }).toPass({ timeout: 30_000, intervals: [40] });
+    // The person scrolls down again, and stays there.
+    const down = await win.evaluate(() => {
+      scrollTo(0, document.documentElement.scrollHeight);
+      return scrollY;
+    });
+    await animationsDone(win);
+    expect(await win.evaluate(() => scrollY)).toBe(down);
+    await approve(win);
+    expect(await okValue(page, 'sign')).toMatchObject({ valid: true });
+  });
+
+  test('pinch-zoomed on the message: the account is brought to the part on screen before Approve turns on', async ({ page, google }) => {
+    test.setTimeout(90_000);
+    const undelay = await loading(page, google as never, 'EP');
+    const win = await sign(page, 'evm');
+    await win.setViewportSize(SIZES.phone);
+    await expect(win.locator('pre.message')).toHaveText(TEXT);
+    const cdp = await win.context().newCDPSession(win);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...SIZES.phone, deviceScaleFactor: 1, mobile: true });
+    await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 3 });
+    const where = () =>
+      win.evaluate(() => {
+        const v = visualViewport!;
+        const b = document.querySelector('.own-account, .account-facts .early-bar')!.getBoundingClientRect();
+        return { zoom: v.scale, seen: b.top >= v.offsetTop && b.bottom <= v.offsetTop + v.height && b.left >= v.offsetLeft && b.right <= v.offsetLeft + v.width };
+      });
+    await win.locator('.details-toggle, .request-details').first().evaluate((e) => e.scrollIntoView({ block: 'end' }));
+    expect(await where()).toEqual({ zoom: 3, seen: false });
+    await expect(win.locator('.own-account')).toBeAttached({ timeout: 30_000 });
+    await undelay();
+    const button = win.getByRole('button', { name: 'Approve', exact: true });
+    let i = 0;
+    await expect(async () => {
+      await win.mouse.move(20 + (i++ % 30), 60);
+      expect(await button.isEnabled({ timeout: 100 })).toBe(true);
+    }).toPass({ timeout: 30_000, intervals: [40] });
+    expect(await where()).toEqual({ zoom: 3, seen: true });
+  });
+
   for (const size of ['popup', 'phone'] as const) {
     test(`a long message scrolled to its buttons, ${size}: the window goes back to the top for the account, and Approve turns on only with it in view`, async ({ page, google }) => {
       test.setTimeout(90_000);

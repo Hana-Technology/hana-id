@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emailSub } from '@hana-id/email';
 import { NearChain } from '../src/chain.ts';
 import type { Env } from '../src/env.ts';
+import { GOOGLE_JWKS_URL } from '@hana-id/jwks';
 import { Google } from '../src/google.ts';
 import { type LogFields, STEPS, log } from '../src/log.ts';
 import { StepTimes, timed } from '../src/timing.ts';
@@ -175,6 +176,24 @@ describe('google-match', () => {
     expect((await google(h, clock, app, account())).line.rpcFailover).toBe(false);
   });
 
+  it('Google’s keys are fetched once per sign-in that needs them, never for an unknown app, and a failed fetch is not tried twice', async () => {
+    const { h, clock } = await slow();
+    const app = await seedApp(h, SHARED);
+    // The stand-in for Google is shared by this file's tests: only what this one adds counts.
+    const all = (): number => h.google.requests.filter((r) => r.url === GOOGLE_JWKS_URL).length;
+    const before = all();
+    const fetches = (): number => all() - before;
+    await google(h, clock, app, account(), { pk: 'pk_test_1111111111111111' });
+    expect([fetches(), h.chain.sharedReads]).toEqual([0, 0]);
+    await google(h, clock, app, account());
+    await google(h, clock, app, account());
+    expect(fetches()).toBe(1);
+    let asked = 0;
+    h.deps.google = new Google((async () => (asked++, new Response('', { status: 503 }))) as unknown as typeof fetch, () => clock.t);
+    const down = await google(h, clock, app, account());
+    expect([down.res.status, down.line.code, asked]).toEqual([502, 'google_unavailable:google', 1]);
+  });
+
   it('a failed request logs the steps it reached, and only those', async () => {
     const { h, clock, down } = await slow();
     const app = await seedApp(h, SHARED);
@@ -271,8 +290,8 @@ describe('what the timing fields can hold', () => {
     }
     for (const phases of [secret, [secret], 7, null, { toJSON: () => secret }, Object.create({ limit: 3 })]) expect(await written({ phases })).not.toHaveProperty('phases');
     for (const bad of [secret, 1, 0, null, { a: secret }]) {
-      const l = await written({ firstInInstance: bad, scopeCached: bad, rpcFailover: bad });
-      for (const k of ['firstInInstance', 'scopeCached', 'rpcFailover']) expect(l).not.toHaveProperty(k);
+      const l = await written({ firstInInstance: bad, scopeCached: bad, rpcFailover: bad, complete: bad, google: bad });
+      for (const k of ['firstInInstance', 'scopeCached', 'rpcFailover', 'complete', 'google']) expect(l).not.toHaveProperty(k);
     }
     const good = Object.fromEntries(STEPS.map((s, i) => [s, i]));
     expect(await written({ latencyMs: 9, phases: { ...good, [secret]: 5 }, firstInInstance: true, scopeCached: false, rpcFailover: false })).toMatchObject({ latencyMs: 9, phases: good, firstInInstance: true, scopeCached: false, rpcFailover: false });

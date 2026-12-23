@@ -571,7 +571,11 @@ describe('the logs', () => {
     for (const l of lines) expect(l.startsWith('{"level"')).toBe(true);
     // The check's line: which scope, and the answer's own words.
     const check = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === 'request' && l.endpoint === '/v1/email/wallet-check' && l.decision === 'refused')!;
-    expect(check).toMatchObject({ scopeId: app.scope, code: 'in_use' });
+    expect(check).toMatchObject({ scopeId: app.scope, code: 'in_use', complete: true, google: false });
+    // And which kind of check it was, in yes and no.
+    const kinds = lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request' && l.endpoint === '/v1/email/wallet-check' && l.status === 200).map((l) => [l.complete, l.google]);
+    expect(kinds).toContainEqual([true, true]);
+    expect(kinds).toContainEqual([false, false]);
   });
 
   it('neither new table holds a readable address', async () => {

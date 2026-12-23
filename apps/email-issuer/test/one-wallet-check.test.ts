@@ -1203,6 +1203,89 @@ describe('trial: beside a sign-in that report has let in, whether `on` would hav
   });
 });
 
+describe('trips to the database', () => {
+  /** The batches a check sends (its taking back of a mark is not one). */
+  const counted = (h: Harness): (() => number) => {
+    const db = h.deps.env.DB;
+    let n = 0;
+    h.deps.env = { ...h.deps.env, DB: { prepare: db.prepare.bind(db), batch: (s: D1PreparedStatement[]) => (n++, db.batch(s)) } as unknown as D1Database };
+    return () => {
+      const was = n;
+      n = 0;
+      return was;
+    };
+  };
+
+  it('one for a sign-in nothing stands against, a wallet without a mark possible or not, joining a wallet or not', async () => {
+    const h = await harness();
+    const trips = counted(h);
+    const joins = { joins: { provider: 'passkey' as const, sub: PASSKEY } };
+    for (const complete of [true, false]) {
+      for (const over of [{ complete }, { complete, ...joins }]) {
+        expect(await ask(h, newScope(), ['email', newEmail()], over)).toEqual(opened('first'));
+        expect(trips(), JSON.stringify(over)).toBe(1);
+      }
+    }
+    for (const over of [{}, joins]) {
+      const { scope, g } = await pair(h);
+      trips();
+      expect(await ask(h, scope, ['google', g], over)).toEqual(opened('first'));
+      expect(trips()).toBe(1);
+    }
+    expect(h.chain.standingReads).toEqual([]);
+  });
+
+  it('one for a sign-in refused by a mark: the write that failed has read what refuses it, and wrote nothing', async () => {
+    const h = await harness();
+    const trips = counted(h);
+    for (const complete of [true, false]) {
+      const { scope, g, e } = await pair(h);
+      await putMark(scope, `google:${g}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+      h.chain.open(scope, 'google', g);
+      trips();
+      expect(await ask(h, scope, ['email', e], { complete })).toEqual(refusal('has_wallet', { method: 'google' }));
+      expect(trips()).toBe(1);
+      expect(await names(scope)).toEqual([`google:${g}`]);
+    }
+  });
+
+  it('where a wallet may have no mark, a Google account known at the address is read on NEAR before anything is written', async () => {
+    const h = await harness();
+    const { scope, g, e } = await pair(h);
+    h.chain.open(scope, 'google', g);
+    expect(await ask(h, scope, ['email', e], { complete: false })).toEqual(refusal('has_wallet', { method: 'google' }));
+    expect(h.chain.standingReads).toHaveLength(1);
+    expect(await marksOf(scope)).toEqual([]);
+    const free = await pair(h);
+    let before: string[] | null = null;
+    h.chain.duringStandings = async () => void (before = await names(free.scope));
+    expect(await ask(h, free.scope, ['email', free.e], { complete: false })).toEqual(opened('first'));
+    expect(before).toEqual([]);
+  });
+
+  it('a late address: the look that finds it writes the mark too, and one with a wallet at it still refuses', async () => {
+    const h = await harness();
+    const { scope, g } = { scope: newScope(), g: newGoogle() };
+    const db = h.deps.env.DB;
+    let n = 0;
+    const e = newEmail();
+    let arrives: () => Promise<unknown> = () => confirm(g, e, h.clock.now);
+    // The address arrives just before the second look.
+    h.deps.env = { ...h.deps.env, DB: { prepare: db.prepare.bind(db), batch: async (s: D1PreparedStatement[]) => (++n === 2 && (await arrives()), db.batch(s)) } as unknown as D1Database };
+    expect(await ask(h, scope, ['google', g])).toEqual(opened('first'));
+    expect(n).toBe(2);
+    expect(await names(scope)).toEqual([`google:${g}`]);
+
+    const late = newGoogle();
+    await putMark(scope, `email:${e}`, { at_ms: 1, token_end_ms: 1, has_wallet: 1 });
+    h.chain.open(scope, 'email', e);
+    n = 0;
+    arrives = () => confirm(late, e, h.clock.now);
+    expect(await ask(h, scope, ['google', late])).toEqual(refusal('has_wallet', { method: 'email' }));
+    expect(await names(scope)).not.toContain(`google:${late}`);
+  });
+});
+
 describe('time and failures', () => {
   const slowDb = (h: Harness, when: (sql: string) => boolean, ms: number): void => {
     const db = h.deps.env.DB;

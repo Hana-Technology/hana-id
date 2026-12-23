@@ -12,13 +12,13 @@ const rand = (): string => crypto.randomUUID().replace(/-/gu, '').slice(0, 10);
 const RELAY_LEG = ['hana-signin:callback', 'hana-signin:relay', 'hana-signin:relayed'];
 
 /**
- * The callback page's two runs: the first leg (tokeninfo asked and slot 1 sent side by side, their two answers in
+ * The callback page's two runs: the first leg (the head start sent to the email issuer, tokeninfo asked and slot 1 sent side by side, their two answers in
  * whichever order they came, then leaving for Google), then the leg that relays.
  */
 function expectCallbackMarks(names: string[]): void {
-  expect(names.slice(0, 3)).toEqual(['hana-signin:callback', 'hana-signin:tokeninfo', 'hana-signin:slot1']);
-  expect([...names.slice(3, 5)].sort()).toEqual(['hana-signin:slot1-done', 'hana-signin:tokeninfo-done']);
-  expect(names.slice(5)).toEqual(['hana-signin:to-google', ...RELAY_LEG]);
+  expect(names.slice(0, 4)).toEqual(['hana-signin:callback', 'hana-signin:google-seen', 'hana-signin:tokeninfo', 'hana-signin:slot1']);
+  expect([...names.slice(4, 6)].sort()).toEqual(['hana-signin:slot1-done', 'hana-signin:tokeninfo-done']);
+  expect(names.slice(6)).toEqual(['hana-signin:to-google', ...RELAY_LEG]);
 }
 
 /** Every `performance.mark` call of the sign-in window's pages, as `[path, name, argument count]`, in order. */

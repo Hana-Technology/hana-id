@@ -382,7 +382,7 @@ export function renderRelease(d, o = {}) {
     const shown = waiting && o.tagPress && o.tagPress.run === r.id ? o.tagPress.commit : null;
     const changed = shown && shown !== q.push.commit ? `<p><strong>The commit changed.</strong> It was <code title="${esc(shown)}">${esc(short(shown))}</code> when you pressed Tag. Now it is:</p>` : '';
     const ask = waiting
-      ? `<div class="jp-alert jp-alert-warning confirm">
+      ? `<div class="jp-alert jp-alert-warning confirm tag-ask">
           ${changed}${commitLine(q.push.commit)}
           <p>Pushes <code>${esc(q.push.tag)}</code> on this commit. Type <code>${esc(q.code ?? '')}</code> or <code>${esc(q.env)}</code> to push.</p>
           <div class="actions"><input id="confirm-input" class="jp-input" autocomplete="off" spellcheck="false" aria-label="Your answer" data-question="${esc(q.id)}" data-code="${esc(q.code ?? '')}" data-env="${esc(q.env)}">

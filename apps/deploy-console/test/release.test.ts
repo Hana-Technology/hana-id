@@ -1255,6 +1255,7 @@ describe('the page: the SDK tag and tarballs', () => {
     expect(html).toContain('<div class="big">Waiting for you</div><div class="sub">Check the commit, then type the code.</div>');
     expect(html).toContain('jp-badge-warning">Waiting</span>');
     expect(html).not.toContain('Tagging');
+    expect(html).toContain('class="jp-alert jp-alert-warning confirm tag-ask"');
     expect(html).toContain(`<p class="commit"><code title="${HEADC}">${HEADC.slice(0, 8)}</code></p>`);
     expect(html).not.toContain('The commit changed');
     expect(html).toContain('Pushes <code>sdk-v0.9.0</code> on this commit. Type <code>sdk-v0.9.0-4be210</code> or <code>sandbox-dev</code> to push.');

@@ -56,6 +56,8 @@ details[open] > summary { margin-bottom: 8px; }
 .upgrade h3 { margin: 0; font-size: var(--jp-text-xs); letter-spacing: var(--jp-tracking-caps); text-transform: uppercase; color: var(--jp-fg-muted); font-weight: var(--jp-weight-semibold); }
 .small { font-size: var(--jp-text-xs); margin-top: 2px; }
 .confirm p { margin: 0 0 6px; }
+/* One thing under the other (an alert is a row), so the commit has its own line. */
+.confirm.tag-ask { display: block; }
 .confirm .commit { margin: 4px 0 8px; }
 .commit code { font-size: var(--jp-text-xl); font-weight: var(--jp-weight-semibold); overflow-wrap: anywhere; }
 .confirm .actions { margin: 4px 0 0; }

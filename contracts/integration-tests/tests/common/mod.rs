@@ -571,6 +571,30 @@ pub fn take_v7_view_fields(views: &mut Value) {
     }
 }
 
+/// `before` (a `get_config` answer) as the same state reads in the UTC hour of `after`'s exit window. `get_config`
+/// shows the exit window rolled to the block's hour (`ExitWindow::at`), so unchanged state read across a fast-forward
+/// that crosses an hour boundary reads differently: this rolls the earlier answer the contract's way (the hour just
+/// after keeps its count as `previous`, a later one starts empty) and leaves every other field as it was. An `after`
+/// whose window is not later leaves `before` as it is, so any other difference still fails the comparison.
+pub fn rolled_to_hour_of(before: &Value, after: &Value) -> Value {
+    const HOUR_MS: u64 = 3_600_000;
+    let mut out = before.clone();
+    let (Some(from), Some(to)) = (before["exit_window"]["window_start_ms"].as_u64(), after["exit_window"]["window_start_ms"].as_u64()) else {
+        return out;
+    };
+    if to > from {
+        let previous = if to == from + HOUR_MS { before["exit_window"]["current"].clone() } else { json!(0) };
+        out["exit_window"] = json!({"window_start_ms": to, "current": 0, "previous": previous});
+    }
+    out
+}
+
+/// A set of views (an object with `config`) as the same state reads in the hour of `after`: see `rolled_to_hour_of`.
+pub fn views_rolled_to_hour_of(mut before: Value, after: &Value) -> Value {
+    before["config"] = rolled_to_hour_of(&before["config"], &after["config"]);
+    before
+}
+
 /// `contracts/hana-signer` at `commit`, exported with `git archive` into `target/<label>-src/<commit>` and built there
 /// with its own Cargo.lock and rust-toolchain.toml, into `target/wasm-<label>`.
 fn build_signer_at(commit: &str, label: &str) -> Result<Vec<u8>> {

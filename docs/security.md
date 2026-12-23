@@ -9731,8 +9731,8 @@ Fixed:
   publishes and reads no npm settings), so no version with code is ever published outside the workflow, and "disallow
   tokens" is on from that day (D1221). A trusted publisher's link is made on the release day: npm drops one that
   hasn't published within 2 days. The npm set-up is done (2026-12-22; the "disallow tokens" setting as the Tech Lead
-  reports it, since it can't be read from outside). The trusted publishers were linked and 0.10.1 published from its
-  tag (0.10.0's publish of 2026-12-22 failed, D1237;
+  reports it, since it can't be read from outside). The trusted publishers were linked and 0.10.2 published from its
+  tag (the publishes of 0.10.0 and 0.10.1 failed, D1237, D1238;
   `docs/operations.md`, "Publish a version to npm").
 - **OPER-7 (Low; D457)**: `deploy-contract` reports a full-access key it doesn't know on the relayer, on an owner
   account, on a dev env's signer and on the council DAO: a warning in dev envs, a blocker elsewhere. A first deploy

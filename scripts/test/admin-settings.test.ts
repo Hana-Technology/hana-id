@@ -502,7 +502,7 @@ describe('app:settings --passkey (D1069: passkey sign-in for a staff test app)',
     expect(row(h.db).settings_version).toBe(1);
     h.out.length = 0;
     await h.run([], pk);
-    expect(output()).toContain('sign-in methods: google,email,passkey');
+    expect(output()).toContain('sign-in methods: Google, email and passkey');
     // Off: always allowed, even where on is refused (no passkey block here).
     await h.run(['--passkey', 'off', '--reason', 'done', '--yes']);
     expect(methods()).toBe('google,email');
@@ -574,6 +574,18 @@ describe('app:settings --passkey (D1069: passkey sign-in for a staff test app)',
     const result = d1Of(h.db)(writeCommand(plan.write!));
     expect(Number(result[result.length - 1]?.committed ?? 0)).toBe(0);
     expect(methods()).toBe('google,email');
+  });
+
+  it('the settings of one app say how people sign in to it, and unknown on a database from before migration 0048', async () => {
+    set({ login_methods: 'email' });
+    await h.run([]);
+    expect(h.out).toContain('  sign-in methods: Email only');
+    const old = newHotDb({ before: '0048' });
+    seedHotApp(old, { id: APP, key: KEY, scope: SCOPE });
+    h.db = old;
+    h.out.length = 0;
+    await h.run([]);
+    expect(h.out).toContain('  sign-in methods: unknown (migration 0048 not applied)');
   });
 
   it('reads the column as the API does', () => {

@@ -285,23 +285,30 @@ export function publishableProblems(pkg: SdkPackage, manifest: Record<string, Js
 // ---- the partner guide's code samples ----
 
 /** The `ts` code blocks of one part of a Markdown file: from the line `start` to the line `end` (exclusive). */
-export function codeBlocks(markdown: string, start: string, end: string): string[] {
+export const codeBlocks = (markdown: string, start: string, end: string): string[] =>
+  fencedBlocks(markdown, start, end)
+    .filter((b) => b.lang === 'ts')
+    .map((b) => b.text);
+
+/** Every code block of the part with its language; one indented in a list loses that indent. */
+export function fencedBlocks(markdown: string, start: string, end: string): { lang: string; text: string }[] {
   const lines = markdown.split('\n');
   const from = lines.indexOf(start);
   const to = lines.indexOf(end, from + 1);
   if (from < 0 || to < 0) throw new Error(`No part from ${JSON.stringify(start)} to ${JSON.stringify(end)}`);
-  const blocks: string[] = [];
-  let open: string[] | null = null;
+  const blocks: { lang: string; text: string }[] = [];
+  let open: { lang: string; indent: string; body: string[] } | null = null;
   for (const line of lines.slice(from + 1, to)) {
     if (open === null) {
-      if (line === '```ts') open = [];
+      const m = /^( *)```([a-z]*)$/u.exec(line);
+      if (m) open = { lang: m[2]!, indent: m[1]!, body: [] };
       continue;
     }
-    if (line === '```') {
-      blocks.push(open.join('\n'));
+    if (line === `${open.indent}\`\`\``) {
+      blocks.push({ lang: open.lang, text: open.body.join('\n') });
       open = null;
     } else {
-      open.push(line);
+      open.body.push(line.startsWith(open.indent) ? line.slice(open.indent.length) : line.trimStart());
     }
   }
   if (open !== null) throw new Error(`An unclosed code block after ${JSON.stringify(start)}`);
@@ -356,7 +363,8 @@ export function sampleModule(blocks: readonly string[], prelude: string, prelude
 }
 
 /**
- * The partner guide's parts whose `ts` samples are type-checked, one module each (sampleModule): from the line `start`
+ * The partner guide's parts whose `ts` samples build on one another, type-checked as one module each (sampleModule;
+ * the others: GUIDE_APP_PARTS below): from the line `start`
  * to the line `end` of docs/integration.md. Each prelude declares what the guide's earlier sections set up: the client
  * (`hana`, section 3), a button and the page's own functions.
  */
@@ -425,24 +433,64 @@ export const GUIDE_PARTS = [
       'declare function verifyOnServer(bytes: string, signature: string, address: string): Promise<void>;',
     ],
   },
-  {
-    file: 'guide-errors.ts',
-    start: '## 13. Errors',
-    end: '## 14. Security notes for integrators',
-    prelude: [
-      'declare const payButton: HTMLButtonElement;',
-      'declare const errorBox: HTMLElement;',
-      'declare const tx: { to: string; value: string };',
-      'declare function onSent(hash: unknown): void;',
-      // The "Why a request wasn't signed" sample.
-      'declare const xdr: string;',
-      'declare const note: HTMLElement;',
-    ],
-  },
 ] as const;
 
 /** One part of the guide (`guide`: docs/integration.md's text) as the module the pack check writes into its project. */
 export function guideModule(part: (typeof GUIDE_PARTS)[number], guide: string): string {
   const prelude = [`// docs/integration.md "${part.start.replace(/^#+ /u, '')}": its \`ts\` samples, in order (scripts/pack-check.ts writes this file).`, GUIDE_CLIENT, ...part.prelude].join('\n');
   return sampleModule(codeBlocks(guide, part.start, part.end), prelude, { '@hana-id/web': ['createHana'] });
+}
+
+// ---- the partner guide's samples, each as written ----
+
+/** The npm packages the guide's samples use beside Hana's and React, at the versions checked. */
+export const GUIDE_APP_PACKAGES = {
+  '@creit.tech/stellar-wallets-kit': '1.9.5',
+  '@sodax/sdk': '2.4.0',
+  '@vitejs/plugin-react': '5.2.0',
+  buffer: '6.0.3',
+  ethers: '6.17.0',
+} as const;
+
+const HANA = "import('@hana-id/web').HanaClient";
+const BUTTON = 'HTMLButtonElement';
+const DONE = '(result: unknown) => void';
+/**
+ * The guide's parts whose every `ts` and `tsx` block is a file of its own in the pack check's second project, unchanged:
+ * a missing import, a name declared twice or an undefined name fails, as it would for a partner who copies it.
+ * `given`: names a block may use without declaring them (the page's own, and `hana` of section 3), with their types.
+ * Never add a name here that the guide should show.
+ */
+export const GUIDE_APP_PARTS: readonly { name: string; start: string; end: string; given: Readonly<Record<string, string>> }[] = [
+  { name: 'quick-start', start: '### Testnet quick start (Sodax)', end: '## 3. Create the client', given: {} },
+  { name: 'client', start: '## 3. Create the client', end: '### Turning the wallet off and on', given: { hana: HANA } },
+  { name: 'login', start: '## 4. Log in, log out', end: '### Addresses before sign-in finishes (opt-in)', given: { hana: HANA, button: BUTTON, signButton: BUTTON, message: 'string' } },
+  { name: 'signing', start: '## 8. Signing', end: '### What your users see', given: { hana: HANA, button: BUTTON, signButton: BUTTON, onSent: DONE, onError: DONE, getQuote: '() => Promise<{ xdr: string }>' } },
+  { name: 'stellar', start: '### Stellar', end: '### EVM (EIP-1193)', given: { hana: HANA, xdr: 'string', preimageXdr: 'string' } },
+  { name: 'evm', start: '### EVM (EIP-1193)', end: '### Gas sponsorship (not live)', given: { hana: HANA, sendButton: BUTTON, messageButton: BUTTON, onSent: DONE, onSigned: DONE, onError: DONE } },
+  { name: 'react', start: '## 10. React', end: '## 11. Sodax adapter', given: {} },
+  { name: 'sodax', start: '## 11. Sodax adapter', end: '## 12. Test and live keys', given: {} },
+  { name: 'errors', start: '## 13. Errors', end: '## 14. Security notes for integrators', given: { hana: HANA, payButton: BUTTON, errorBox: 'HTMLElement', note: 'HTMLElement', tx: '{ to: string; value: string }', onSent: DONE, xdr: 'string' } },
+];
+
+/**
+ * The files of those parts, under a folder per part: a block whose first line is a path (`// src/swap.ts`) is that
+ * file, so the part's files can import each other; any other is `sample-<n>`. After the block come the `given` names it
+ * uses and doesn't declare.
+ */
+export function guideAppFiles(guide: string): { path: string; text: string }[] {
+  const files = GUIDE_APP_PARTS.flatMap((part) => {
+    const blocks = fencedBlocks(guide, part.start, part.end).filter((b) => b.lang === 'ts' || b.lang === 'tsx');
+    if (blocks.length === 0) throw new Error(`No code sample from ${JSON.stringify(part.start)}`);
+    return blocks.map((b, i) => {
+      const named = /^\/\/ ([\w.-]+(?:\/[\w.-]+)*\.tsx?)$/mu.exec(b.text.split('\n', 1)[0]!)?.[1];
+      const given = Object.entries(part.given)
+        .filter(([name]) => new RegExp(`\\b${name}\\b`, 'u').test(b.text) && !new RegExp(`^(?:export )?(?:const|let|function|class) ${name}\\b`, 'mu').test(b.text))
+        .map(([name, type]) => `declare const ${name}: ${type};\n`);
+      return { path: `${part.name}/${named ?? `sample-${i + 1}.${b.lang}`}`, text: `${b.text}\n\n${given.join('')}export {};\n` };
+    });
+  });
+  const twice = files.find((f, i) => files.findIndex((g) => g.path === f.path) !== i);
+  if (twice) throw new Error(`Two samples are ${twice.path}`);
+  return files;
 }

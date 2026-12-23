@@ -33,6 +33,7 @@ import {
   isBillingRun,
   isHourlyRun,
   isLateOutcomesRun,
+  isOneWalletRun,
   isQuarterHourRun,
   isRemovalCutoffRun,
   isSafetyRun,
@@ -41,6 +42,7 @@ import {
 import worker from '../src/index.ts';
 import { GOOGLE_JWKS_URL, ISSUER_TX_FETCHES, ISSUER_VIEWS_PER_RUN, JWKS_FETCHES_PER_RUN } from '../src/issuer-keys.ts';
 import { NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS, RECORD_NEAR_RELAYED_SQL, nearBillingBacklog, nearBillingMaintenance } from '../src/near/relay-billing.ts';
+import { ONE_WALLET_IMPORT_CALLS } from '../src/one-wallet-job.ts';
 import { MAX_RPC_FALLBACKS, Rpc, RpcError, RpcHealth, isTransient, nearRpc, rpcHealth } from '../src/near/rpc.ts';
 import { LATE_BATCH, LATE_MIN_AGE_MS, lateCallBudget, settleLatePasskeyOutcomes } from '../src/passkey/late.ts';
 import { REMOVALS_PER_RUN, removalCutoffRunCalls } from '../src/removal-cutoff.ts';
@@ -240,10 +242,11 @@ describe('the declared worst case per minute (from the code’s constants)', () 
     usage: 5 + ROLLUP_CALLS,
     owner_allowance: 4,
     relay_funds: 4,
+    one_wallet: 5,
     hourly_d1: 0,
   };
   // D1162: the removal cut-off's 8 at :02 and :10 (every late-outcome minute but :05).
-  const PER_MINUTE_4 = { ':00': 33, ':01': 31 + ROLLUP_CALLS, ':16': 26, ':02': 39, ':05': 39, ':10': 39 };
+  const PER_MINUTE_4 = { ':00': 33, ':01': 31 + ROLLUP_CALLS, ':16': 26, ':31': 31, ':02': 39, ':05': 39, ':10': 39 };
 
   it('each job’s worst case with four endpoints is the table’s (update docs/operations.md with it)', () => {
     const got = Object.fromEntries(CRON_JOBS.map((j) => [j.job, j.worst(4)]));
@@ -259,6 +262,7 @@ describe('the declared worst case per minute (from the code’s constants)', () 
     expect([NEAR_BILLING_FETCHES, NEAR_BILLING_LEDGER_CALLS]).toEqual([10, 1]);
     expect([USAGE_PARTITION_CALLS, IDENTITY_SYNC_MAX_CALLS, EMAIL_SYNC_MAX_CALLS]).toEqual([1, 2, 2]);
     expect(EVM_RELAY_CHECK_CALLS_OFF).toBe(5);
+    expect(ONE_WALLET_IMPORT_CALLS).toBe(5);
     expect(CRON_CALL_BUDGET).toBe(40);
   });
 
@@ -288,6 +292,7 @@ describe('the minute gates', () => {
     expect(minutes(isUsageRun)).toEqual([1]);
     expect(minutes(isSafetyRun)).toEqual([5]);
     expect(minutes(isHourlyRun)).toEqual([10]);
+    expect(minutes(isOneWalletRun)).toEqual([31]);
     // Late outcomes skip the 8 busiest minutes (D1141 answer 3): 52 runs an hour.
     expect(minutes(isLateOutcomesRun)).toEqual(Array.from({ length: 60 }, (_, m) => m).filter((m) => m % 15 > 1));
     // D1162: the removal cut-off on the same minutes but the safety minute (51 runs an hour).

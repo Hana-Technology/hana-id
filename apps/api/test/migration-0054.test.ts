@@ -13,7 +13,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 const db = env.FRESH_DB;
 const FILE = '0054_app_usage_days.sql';
 const NEW_KIND = 'usage_rollup_stale';
-const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND);
+/** Kinds later migrations added. */
+const LATER_KINDS: readonly string[] = ['one_wallet'];
+const OLD_KINDS = SECURITY_EVENT_KINDS.filter((k) => k !== NEW_KIND && !LATER_KINDS.includes(k));
 const DAY = 86_400_000;
 type Obj = { type: string; name: string; tbl_name: string; sql: string | null };
 const schema = async (): Promise<Map<string, Obj>> =>
@@ -127,7 +129,7 @@ describe('migration 0054_app_usage_days', () => {
   it('the CHECK list is console-core’s SECURITY_EVENT_KINDS; the new kind is taken, an unknown one refused', async () => {
     const sql = (await schema()).get('security_events')!.sql!;
     const kinds = [.../kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)/u.exec(sql)![1]!.matchAll(/'([^']*)'/gu)].map((m) => m[1]);
-    expect([...kinds].sort()).toEqual([...SECURITY_EVENT_KINDS].sort());
+    expect([...kinds].sort()).toEqual(SECURITY_EVENT_KINDS.filter((k) => !LATER_KINDS.includes(k)).sort());
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_new', 1, ?1, '{}')", NEW_KIND)).toBe(true);
     expect(await accepted("INSERT INTO security_events (id, detected_at, kind, detail_json) VALUES ('se_x', 1, 'usage_rollup_other', '{}')")).toBe(false);
     await db.prepare("DELETE FROM security_events WHERE id = 'se_new'").run();

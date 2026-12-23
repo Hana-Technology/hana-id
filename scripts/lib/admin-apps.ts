@@ -47,7 +47,7 @@ import {
   suspensionWrite,
   writeCommand,
 } from './admin-sql.ts';
-import { APP_USER_IDS_COLUMN_SQL, PASSKEY_LOGIN_METHOD_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint, loginMethodsOf, signInWords } from './admin-settings.ts';
+import { APP_USER_IDS_COLUMN_SQL, ONE_WALLET_TABLE_SQL, PASSKEY_LOGIN_METHOD_SQL, SHARED_SCOPE_COLUMNS_SQL, announceHint, loginMethodsOf, signInWords } from './admin-settings.ts';
 import { parseLoginMethodsArg, signInOfScopeSql } from './admin-sign-in.ts';
 import { type Args, CliError } from './cli.ts';
 import { newAppId } from './pk.ts';
@@ -247,7 +247,8 @@ export async function appCreate(m: M, args: Args, where: string, deps: AppCmdDep
   if (origins.length && marked) throw new Error(FOUR_EYES_CLI);
   if (!origins.length && !marked) throw new CliError('At least one --origin is required');
   const userIds = userIdsColumn ? (marked ? 'app' : 'scope') : undefined;
-  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId, siblings, sharedWallet, ...(userIds ? { userIds } : {}) }))) throw new Error(STALE_WRITE);
+  const beforeOneWallet = !(Number(deps.d1(ONE_WALLET_TABLE_SQL)[0]?.n ?? 0) > 0);
+  if (!commit(deps, createAppWrite(app, { createScope: !scope, now, actor: deps.actor, requestId, siblings, sharedWallet, ...(userIds ? { userIds } : {}), ...(beforeOneWallet ? { beforeOneWallet } : {}) }))) throw new Error(STALE_WRITE);
   // D919: what the write gave the app, read back (the mark could have been set meanwhile).
   const ownIds = userIdsColumn && (deps.d1(appUserIdsSql(app.id))[0]?.user_ids ?? null) === 'app';
   deps.log(`${at(now)} Created app ${app.id} "${printable(name)}" (org ${orgId}, ${environment} scope ${scopeId}${scope ? '' : ', new'}${sharedWallet ? ', shared by several partners’ apps: no auto-approve' : ''}${ownIds ? ', its own User IDs' : ''}, plan ${plan}) in ${where}`);

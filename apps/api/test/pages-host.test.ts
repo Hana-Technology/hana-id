@@ -229,7 +229,8 @@ describe('auth origin Worker', () => {
     const withIssuer = authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' });
     const callback = await call(authWorker, withIssuer, `${AUTH}/login/callback`);
     expect(callback.status).toBe(200);
-    expect(csp(callback)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://oauth2.googleapis.com`);
+    // And the issuer, for the head start of a first Google sign-in.
+    expect(csp(callback)).toBe(`${AUTH_BASE}; frame-ancestors 'none'; connect-src https://api.test https://oauth2.googleapis.com https://issuer.test`);
     // No other page gets it: the chooser, the email step, the approval popup and the export window.
     for (const path of ['/login', '/login/email', '/approve', '/export']) {
       expect(csp(await call(authWorker, authEnv({ EMAIL_ISSUER_URL: 'https://issuer.test/' }), `${AUTH}${path}`)), path).not.toContain('oauth2.googleapis.com');

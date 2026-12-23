@@ -81,6 +81,7 @@ export async function startStack(fingerprint: string): Promise<void> {
   // The stack's Cloudflare Access stand-in (access.ts): one team key, for the issuer's staff routes and the admin lanes.
   const access = newAccessKeys();
   const issuer = await LocalIssuer.start(d1, issuerKey, access);
+  api.env.EMAIL_ISSUER = issuer.binding();
   const loopback = ['127.0.0.1'];
 
   // Browsers resolve localhost and *.localhost to 127.0.0.1 or ::1; listen on both where the machine has IPv6 loopback.

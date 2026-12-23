@@ -57,10 +57,11 @@ function mpcAnswer(pk1: string, path: string) {
 }
 
 /** A stateful fake of the API + chain: enough of the API's session checks to see replays rejected. */
-function mockBackend(opts: { signer?: string; rejectPii?: boolean } = {}) {
+function mockBackend(opts: { signer?: string; rejectPii?: boolean; noWallet?: boolean; member?: boolean; lag?: number } = {}) {
   const calls: { url: string; body: Json | null; headers: Headers }[] = [];
   const sessions = new Map<string, { path: string; used: number; revoked: boolean; maxUses: number }>();
   let txs = 0;
+  let lag = opts.lag ?? 0;
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const reqBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : null;
@@ -69,18 +70,19 @@ function mockBackend(opts: { signer?: string; rejectPii?: boolean } = {}) {
     switch (url) {
       case 'https://api.example/v1/app':
         return Response.json({ scopeId: 's1', signer: opts.signer ?? baseEnv.signer, google: { clientId: OWN, mode: 'own' }, requestId: 'r1' });
-      case 'https://api.example/v1/sessions': {
+      case 'https://api.example/v1/login': {
         // As the API answers a token with a claim outside its allow-list (always on, D271).
         if (opts.rejectPii) return Response.json({ error: 'The ID token carries a claim outside the allow-list', code: 'token_has_pii', data: { claim: 'email' }, requestId: 'rq' }, { status: 400 });
-        const b = reqBody as { jwt: string; sessionPublicKey: number[]; keyIndex: number; maxUses: number; expiresAtMs: number; salt: number[] };
+        const b = reqBody as { jwt: string; sessionPublicKey: number[]; keyIndex: number; maxUses: number; expiresAtMs: number; salt: number[]; pk1: string };
+        if (opts.noWallet) return apiError(409, 'google_unknown', 'Google has not said which email address this account uses');
         const key = toHex(Uint8Array.from(b.sessionPublicKey));
         if (sessions.has(key)) return apiError(409, 'session_exists', 'This session key is already in use');
         const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b.jwt.split('.')[1]!.replace(/-/gu, '+').replace(/_/gu, '/')), (c) => c.charCodeAt(0)))) as { nonce: string };
         const expected = sessionNonce({ signer: baseEnv.signer, scopeId: 's1', sessionPublicKey: Uint8Array.from(b.sessionPublicKey), expiresAtMs: b.expiresAtMs, keyIndex: b.keyIndex, maxUses: b.maxUses, salt: Uint8Array.from(b.salt) });
         if (claims.nonce !== expected) return apiError(400, 'nonce_mismatch', 'The ID token nonce does not commit to this session');
-        const path = `s1#google#${SUB}#${b.keyIndex}`;
-        sessions.set(key, { path, used: 0, revoked: false, maxUses: b.maxUses });
-        return Response.json({ result: { path, scope_id: 's1', expires_at_ms: b.expiresAtMs, max_uses: b.maxUses, used: 0 }, nearTx: tx(), requestId: 'r2' });
+        const path = opts.member ? `s1#email#e1.root#${b.keyIndex}` : `s1#google#${SUB}#${b.keyIndex}`;
+        sessions.set(key, { path, used: 1, revoked: false, maxUses: b.maxUses });
+        return Response.json({ result: mpcAnswer(b.pk1, path), session: { scope_id: 's1', expires_at_ms: b.expiresAtMs, max_uses: b.maxUses, used: 1 }, nearTx: tx(), requestId: 'r2' });
       }
       case 'https://api.example/v1/derive':
       case 'https://api.example/v1/sessions/revoke': {
@@ -98,13 +100,17 @@ function mockBackend(opts: { signer?: string; rejectPii?: boolean } = {}) {
         return Response.json({ result: mpcAnswer(b.pk1!, s.path), nearTx: tx(), requestId: 'r3' });
       }
       case 'https://rpc.example': {
-        const rpc = reqBody as { method: string; params: { method_name?: string } };
+        const rpc = reqBody as { method: string; params: { method_name?: string; args_base64?: string } };
         if (rpc.method === 'tx') {
           return Response.json({ jsonrpc: '2.0', id: 'x', result: { transaction_outcome: { outcome: { gas_burnt: 2e12, tokens_burnt: '0' } }, receipts_outcome: [{ outcome: { gas_burnt: 1e13, tokens_burnt: '0' } }] } });
         }
         if (rpc.params.method_name === 'get_scope') return view({ id: 's1', clients: [['google', OWN]], allow_shared: true, owners: [], pending: [] });
         if (rpc.params.method_name === 'get_config') return view({ shared_clients: [['google', SHARED]], pending_shared_clients: [], mpc: 'm', ckd_domain_id: 2 });
-        if (rpc.params.method_name === 'get_session') return view(null);
+        if (rpc.params.method_name === 'get_session') {
+          const { session_public_key } = JSON.parse(atob(rpc.params.args_base64!)) as { session_public_key: number[] };
+          const s = lag-- > 0 ? undefined : sessions.get(toHex(Uint8Array.from(session_public_key)));
+          return view(s && !s.revoked ? { path: s.path, scope_id: 's1', expires_at_ms: 1, max_uses: s.maxUses, used: s.used } : null);
+        }
         return new Response('unknown rpc', { status: 500 });
       }
       default:
@@ -217,7 +223,7 @@ describe('smoke page', () => {
     expect(button('start').disabled).toBe(true);
   });
 
-  it('runs a whole session: sign-in, create_session, derive, derive again, replays, revoke', async () => {
+  it('runs a whole session: sign-in, login, derive again, replays, revoke', async () => {
     const backend = mockBackend();
     const google = mockGoogle();
     await boot({ ckdNetworkKey: validKey });
@@ -248,10 +254,10 @@ describe('smoke page', () => {
     await idle();
     const path = `s1#google#${SUB}#1`;
     expect(text('session')).toContain(path);
-    const create = backend.calls.find((c) => c.url.endsWith('/v1/sessions'))!;
+    const create = backend.calls.find((c) => c.url.endsWith('/v1/login'))!;
     expect(create.body).toMatchObject({ keyIndex: 1, maxUses: 5 });
     expect(create.body).not.toHaveProperty('scopeId');
-    // The session key's proof of possession (D137), 64 bytes.
+    // The session key's signature for the first derive, 64 bytes.
     expect(create.body!.signature).toHaveLength(64);
     const result = text('result');
     expect(result).toMatch(/G[A-Z2-7]{55}/u);
@@ -271,7 +277,7 @@ describe('smoke page', () => {
     await vi.waitFor(() => expect(document.querySelectorAll('#runs tr')).toHaveLength(2));
     await idle();
     const derives = backend.calls.filter((c) => c.url.endsWith('/v1/derive'));
-    expect(derives.map((c) => c.body!.counter)).toEqual([1, 2]);
+    expect(derives.map((c) => c.body!.counter)).toEqual([2]);
     // Same path in the same session: same addresses, check is OK.
     expect(document.querySelectorAll('#runs tr')[1]!.textContent).toMatch(/#1: OK — same path, same session: same addresses/);
     await vi.waitFor(() => expect(text('timings')).toContain('12.00 Tgas'));
@@ -280,7 +286,7 @@ describe('smoke page', () => {
     await vi.waitFor(() => expect(text('log')).toMatch(/Replay of derive rejected as expected: 409 counter_used/));
     await idle();
     button('replay-session').click();
-    await vi.waitFor(() => expect(text('log')).toMatch(/Replay of create_session rejected as expected: 409 session_exists/));
+    await vi.waitFor(() => expect(text('log')).toMatch(/Replay of login rejected as expected: 409 session_exists/));
     await idle();
 
     button('revoke').click();
@@ -300,7 +306,7 @@ describe('smoke page', () => {
     expect(text('result')).toBe('');
   });
 
-  it.each(['email', 'email_verified', 'name', 'picture', 'hd', 'unknown_claim'])('never sends a token carrying %s: refused in the page, no /v1/sessions call', async (claim) => {
+  it.each(['email', 'email_verified', 'name', 'picture', 'hd', 'unknown_claim'])('never sends a token carrying %s: refused in the page, no /v1/login call', async (claim) => {
     const backend = mockBackend();
     const google = mockGoogle();
     await boot({ ckdNetworkKey: validKey });
@@ -310,7 +316,7 @@ describe('smoke page', () => {
     google.signIn({ [claim]: claim === 'email' ? 'ada@example.com' : 'x' });
     await vi.waitFor(() => expect(text('log')).toContain(`the claim "${claim}", outside the allow-list (openid only): not sent`));
     await idle();
-    expect(backend.calls.some((c) => c.url.endsWith('/v1/sessions') || c.url.endsWith('/v1/derive'))).toBe(false);
+    expect(backend.calls.some((c) => c.url.endsWith('/v1/login') || c.url.endsWith('/v1/derive'))).toBe(false);
     expect(document.body.innerHTML).not.toContain('ada@example.com');
     expect(document.querySelectorAll('#runs tr')).toHaveLength(0);
   });
@@ -329,6 +335,32 @@ describe('smoke page', () => {
     expect(document.querySelectorAll('#runs tr')).toHaveLength(0);
   });
 
+  it('opens existing wallets only: the API’s refusal of a new one is shown, and nothing is derived', async () => {
+    const backend = mockBackend({ noWallet: true });
+    const google = mockGoogle();
+    await boot({ ckdNetworkKey: validKey });
+    await loadApp();
+    button('start').click();
+    await clickSignIn();
+    google.signIn();
+    await vi.waitFor(() => expect(text('log')).toMatch(/409 google_unknown/u));
+    await idle();
+    expect(backend.calls.some((c) => c.url.endsWith('/v1/derive'))).toBe(false);
+    expect(document.querySelectorAll('#runs tr')).toHaveLength(0);
+  });
+
+  it('takes the path from NEAR, asked again while the node is behind: a linked sign-in opens its account’s wallet', async () => {
+    mockBackend({ member: true, lag: 1 });
+    const google = mockGoogle();
+    await boot({ ckdNetworkKey: validKey });
+    await loadApp();
+    button('start').click();
+    await clickSignIn();
+    google.signIn();
+    await vi.waitFor(() => expect(document.querySelectorAll('#runs tr')).toHaveLength(1), { timeout: 4000 });
+    expect(text('session')).toContain('s1#email#e1.root#0');
+  });
+
   it('takes only its own sign-in’s fragment: another state, another origin and a repeated state are ignored', async () => {
     const backend = mockBackend();
     const google = mockGoogle();
@@ -342,7 +374,7 @@ describe('smoke page', () => {
     google.deliver(good, 'https://evil.example');
     google.deliver(`${good}&state=${state}`);
     await new Promise((r) => setTimeout(r, 20));
-    expect(backend.calls.some((c) => c.url.endsWith('/v1/sessions'))).toBe(false);
+    expect(backend.calls.some((c) => c.url.endsWith('/v1/login'))).toBe(false);
     // The right one still works afterwards.
     google.deliver(good);
     await vi.waitFor(() => expect(document.querySelectorAll('#runs tr')).toHaveLength(1));

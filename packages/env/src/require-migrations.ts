@@ -4,8 +4,8 @@
 // database in that config, asks wrangler which migrations that database lacks (`wrangler d1 migrations list <database>
 // --remote -c <that config>`, which reads its `d1_migrations`), and refuses the deploy if the required migration, or any
 // before it, is among them. It fails closed: a binding it doesn't find, wrangler failing or printing something it
-// doesn't recognise, all refuse. The required file is the latest migration the app's code reads (the API's 0034, the
-// console's 0007); a test holds each to its migrations folder.
+// doesn't recognise, all refuse. The required file is the latest migration the app's code reads (the API's, the
+// console's and the email issuer's); a test holds each to its migrations folder.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

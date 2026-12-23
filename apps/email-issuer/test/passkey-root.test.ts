@@ -2,7 +2,8 @@
 // `auto_link` doesn't look at the target root's kind, so the issuer is the gate: for a target account whose root is a
 // passkey it decides "not linkable" and mints nothing an automatic link could use: no silent token at google-match
 // (A', hosted), no code challenge (A', not hosted), no case-B ticket at verify (B'). The decision is still reported;
-// verify's case-B answer says `root: 'passkey'`. A Google or email root's answers are unchanged, key for key.
+// verify's case-B answer says `root: 'passkey'`. A Google or email root's answers are unchanged, key for key (but for google-match's
+// `check` and `address`, which every answer has).
 import { describe, expect, it } from 'vitest';
 import { emailSub, normalizeEmail } from '@hana-id/email';
 import { toHex } from '../src/bytes.ts';
@@ -48,7 +49,7 @@ describe('A′: the address is an email backup of a passkey wallet; Google signs
     const before = await issued();
     const { status, body } = await match(h, app, gAccount(email));
     expect(status).toBe(200);
-    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: false, sealedEmail: SEALED });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: false, check: 'match', address: 'known', sealedEmail: SEALED });
     expect(await issued()).toBe(before);
     expect(h.sender.sent).toEqual([]);
   });
@@ -59,7 +60,7 @@ describe('A′: the address is an email backup of a passkey wallet; Google signs
     const email = `pn${uid()}@corp.example`;
     passkeyWallet(h, app, ['email', await sub(h, email)]);
     const { body } = await match(h, app, gAccount(email));
-    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: false, sealedEmail: SEALED });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: false, check: 'match', address: 'known', sealedEmail: SEALED });
     expect(h.sender.sent).toEqual([]);
     // Every live-challenge slot is still free: five `start`s are admitted (the cap is five).
     for (let i = 0; i < 5; i++) {
@@ -101,7 +102,7 @@ describe('B′: the address’s Google account is a backup of a passkey wallet; 
       const sent = h.sender.sent.length;
       for (const link of [true, false]) {
         const { body } = await match(h, app, acc, { link });
-        expect(body).toEqual({ decision: 'case_b', googleHosted: tag === 'Google-hosted', linkable: false, sealedEmail: SEALED });
+        expect(body).toEqual({ decision: 'case_b', googleHosted: tag === 'Google-hosted', linkable: false, check: 'clear', address: 'known', sealedEmail: SEALED });
       }
       expect(await issued()).toBe(before);
       expect(h.sender.sent.length).toBe(sent);
@@ -120,7 +121,7 @@ describe('B′: the address’s Google account is a backup of a passkey wallet; 
     expect(first.linkTicket).toBeDefined();
     passkeyWallet(h, app, ['google', acc.sub]);
     const { body } = await match(h, app, acc, { linkTicket: first.linkTicket! });
-    expect(body).toEqual({ decision: 'case_b', googleHosted: true, linkable: false, sealedEmail: SEALED });
+    expect(body).toEqual({ decision: 'case_b', googleHosted: true, linkable: false, check: 'clear', address: 'known', sealedEmail: SEALED });
     const { commitment: _c, ...again } = await emailLogin(h, app, address);
     expect(again).toEqual({ googleWallet: true, deviceTicket: expect.any(String), root: 'passkey' });
   });
@@ -182,7 +183,7 @@ describe('a Google or email root: unchanged, key for key', () => {
     const email = `ua${uid()}@gmail.com`;
     h.chain.open(app.scope, 'email', await sub(h, email));
     const { body } = await match(h, app, gAccount(email));
-    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, sealedEmail: SEALED, emailToken: expect.any(String), linkImmediate: true });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: true, check: 'match', address: 'known', sealedEmail: SEALED, emailToken: expect.any(String), linkImmediate: true });
   });
 
   it('case A, not hosted, email root: the challenge as before; no `root`', async () => {
@@ -191,7 +192,7 @@ describe('a Google or email root: unchanged, key for key', () => {
     const email = `un${uid()}@corp.example`;
     h.chain.open(app.scope, 'email', await sub(h, email));
     const { body } = await match(h, app, gAccount(email));
-    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, sealedEmail: SEALED, challenge: { challengeId: expect.any(String), expiresAtMs: expect.any(Number), to: expect.any(String) } });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: false, linkable: true, check: 'match', address: 'known', sealedEmail: SEALED, challenge: { challengeId: expect.any(String), expiresAtMs: expect.any(Number), to: expect.any(String) } });
   });
 
   it('case A where E is a member of a Google root: as before (no `root`)', async () => {
@@ -203,7 +204,7 @@ describe('a Google or email root: unchanged, key for key', () => {
     h.chain.link(app.scope, ['google', g], ['email', await sub(h, email)]);
     // A Google account is the account's root already: provider taken, as before.
     const { body } = await match(h, app, gAccount(email));
-    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: false, sealedEmail: SEALED });
+    expect(body).toEqual({ decision: 'case_a', googleHosted: true, linkable: false, check: 'match', address: 'known', sealedEmail: SEALED });
   });
 
   it('case B, Google root: verify’s answer is exactly as before (a ticket and the `sub`, no `root`)', async () => {

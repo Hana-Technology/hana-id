@@ -4,10 +4,10 @@
 // public. A log-capture test greps every line of every flow for the address, the code, the `sub` and the tokens.
 
 /** The timed steps of a request (timing.ts), the only names `phases` can hold; docs/api.md says what each one waits for. */
-export const STEPS = ['limit', 'app', 'scope', 'keys', 'tokeninfo', 'userinfo', 'hint', 'identities', 'config', 'sign'] as const;
+export const STEPS = ['limit', 'app', 'scope', 'keys', 'tokeninfo', 'userinfo', 'hint', 'identities', 'config', 'sign', 'marks', 'address'] as const;
 export type Step = (typeof STEPS)[number];
 
-/** Durations in whole milliseconds and yes/no answers, on the `request` line of google-match, google-record and verify. */
+/** Durations in whole milliseconds and yes/no answers, on the `request` line of the timed routes (handlers.ts `TIMED_ROUTES`). */
 export interface TimingFields {
   latencyMs?: number | undefined;
   phases?: Partial<Record<Step, number>> | undefined;

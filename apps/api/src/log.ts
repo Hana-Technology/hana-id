@@ -20,6 +20,8 @@ export interface LogFields {
   phases?: Record<string, number>;
   /** Cloudflare data center that ran the request (e.g. SIN). */
   colo?: string;
+  /** POST /v1/login's check before a new wallet (one-wallet.ts): `open`, `listed` or the reason it was refused. */
+  walletCheck?: string;
   /** The relayer key object instance that served a relay (see relayer-key.ts RelayInstance). */
   relayInstance?: { cold: boolean; coldChainRead: boolean; blockRefresh: boolean; served: number; ageMs: number; warmed?: boolean };
   nearTx?: string;
@@ -37,6 +39,8 @@ export interface LogFields {
   pruned?: number;
   /** Instant sign-in's hourly count of records written (fingerprints/volume.ts): a count, never a wallet. */
   records?: number;
+  /** The one-wallet job (one-wallet-job.ts): directory rows it could not send because a value is out of shape. */
+  skipped?: number;
   /** Consents deleted by the same run (vault/consent-store.ts `pruneConsents`). */
   prunedConsents?: number;
   /** vault_maintenance: dead shares whose wrapped key was blanked this run (D1008). */

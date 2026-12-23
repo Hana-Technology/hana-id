@@ -4,7 +4,7 @@
 // vault, a cancel, a network failure) carries none, and an older SDK gets exactly the error shapes it knows.
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { API_REQUEST_ID_SDK_MIN } from '@hana-id/core';
-import { Browser, type Google, type Tab, apiError, google, login, makeConfig, popupHello, readyTab, relaySlotOf } from './harness.ts';
+import { Browser, type Google, type Tab, apiError, google, login, makeConfig, popupHello, readyTab, relaySlotOf, returning } from './harness.ts';
 
 const NEW_SDK = API_REQUEST_ID_SDK_MIN;
 /** As apps/api makes them: a cf-ray, or a random UUID. */
@@ -71,12 +71,12 @@ describe('an error from an API answer carries its request ID', () => {
   it('the split flow: /v1/sessions refused, and a refused /v1/derive after a good /v1/sessions', async () => {
     const browser = new Browser();
     browser.backend.overrides.set('/v1/sessions', () => refusal(401, 'invalid_token', RAY));
-    const t = await tab(browser, { loginFlow: 'split' });
+    const t = await tab(returning(browser), { loginFlow: 'split' });
     expect((await login(t, g)).reply.error).toMatchObject({ code: 'token_invalid', data: { requestId: RAY } });
 
     const b2 = new Browser();
     b2.backend.overrides.set('/v1/derive', () => refusal(409, 'bad_counter', UUID));
-    const t2 = await tab(b2, { loginFlow: 'split' });
+    const t2 = await tab(returning(b2), { loginFlow: 'split' });
     expect((await login(t2, g)).reply.error).toEqual({ code: 'derive_failed', message: 'The key derivation was refused', data: { api: '409 bad_counter', requestId: UUID } });
   });
 

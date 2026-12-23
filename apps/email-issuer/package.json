@@ -8,7 +8,7 @@
   "scripts": {
     "gen": "tsx scripts/gen-wrangler.ts",
     "dev": "wrangler dev",
-    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts",
+    "deploy": "tsx ../../packages/env/src/stamped-deploy.ts --require-migrations DB:0007_one_wallet.sql",
     "test": "vitest run && vitest run -c vitest.scripts.config.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p scripts"
   },

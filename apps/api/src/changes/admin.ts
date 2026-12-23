@@ -110,6 +110,8 @@ export async function createApp(
   if (createScope) {
     stmts.push(
       q`INSERT INTO scopes (scope_id, org_id, environment, first_session_at, created_at, assigned_at, app_user_ids) SELECT ${i.scopeId}, ${i.orgId}, ${i.environment}, NULL, ${w.now}, ${w.now}, ${mark ? 1 : 0} WHERE ${when}`,
+      // A scope made while the check before a new wallet decides has every wallet known to it, from the first (one-wallet.ts).
+      q`INSERT INTO one_wallet_scopes (scope_id, at, how) SELECT ${i.scopeId}, ${w.now}, 'created' FROM one_wallet WHERE id = 1 AND state = 'on' AND ${when}`,
     );
     // The mark's own ledger row (drift reads it, and retention keeps it), under a request id derived from this one.
     if (mark) {

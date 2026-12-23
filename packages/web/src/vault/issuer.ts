@@ -24,6 +24,13 @@ type Fetch = typeof fetch;
 export const MATCH_DECISIONS = ['none', 'linked', 'pending', 'both_wallets', 'unlinked', 'case_a', 'case_b'] as const;
 export type MatchDecision = (typeof MATCH_DECISIONS)[number];
 
+/** Whether another sign-in with this address stands in a new wallet's way. Never permission: POST /v1/login decides. */
+export const MATCH_CHECKS = ['clear', 'match', 'in_use', 'pending', 'unsure'] as const;
+export type MatchCheck = (typeof MATCH_CHECKS)[number];
+/** What Google said about the account's address. */
+export const MATCH_ADDRESSES = ['known', 'not_shared', 'not_verified'] as const;
+export type MatchAddress = (typeof MATCH_ADDRESSES)[number];
+
 export interface GoogleMatch {
   decision: MatchDecision;
   googleHosted: boolean;
@@ -36,6 +43,8 @@ export interface GoogleMatch {
   challenge: { challengeId: string; expiresAtMs: number; to: string } | null;
   /** D438: the Google address sealed for the API and this session, or null (unverified, or an issuer without the key). */
   sealedEmail: string | null;
+  check: MatchCheck | null;
+  address: MatchAddress | null;
 }
 
 export interface MatchRequest {
@@ -45,6 +54,8 @@ export interface MatchRequest {
   commitment: { scopeId: string; sessionPublicKey: number[]; expiresAtMs: number; keyIndex: number; maxUses: number; salt: number[] };
   link: boolean;
   linkTicket?: string;
+  /** An app without email login: the person chose "Link and continue", so the link's token or code may be made now. */
+  confirmed?: true;
 }
 
 /** How long google-match gets before the vault gives up on it (it calls Google twice and the chain a few times). */
@@ -100,11 +111,14 @@ export function parseGoogleMatch(body: Record<string, unknown>): GoogleMatch {
     linkImmediate: (linkImmediate as boolean | undefined) ?? null,
     challenge: c,
     sealedEmail: isSealedEmailText(body.sealedEmail) ? body.sealedEmail : null,
+    // An issuer before them, or a value this build doesn't know: none, and the window waits for the sign-in's own answer.
+    check: (MATCH_CHECKS as readonly unknown[]).includes(body.check) ? (body.check as MatchCheck) : null,
+    address: (MATCH_ADDRESSES as readonly unknown[]).includes(body.address) ? (body.address as MatchAddress) : null,
   };
 }
 
 /** google-record's body: google-match's, without `link` and `linkTicket`. */
-export type RecordRequest = Omit<MatchRequest, 'link' | 'linkTicket'>;
+export type RecordRequest = Omit<MatchRequest, 'link' | 'linkTicket' | 'confirmed'>;
 
 /** How long google-record gets (it runs in the background; the caller's signal bounds it too). */
 export const RECORD_REQUEST_TIMEOUT_MS = 15_000;

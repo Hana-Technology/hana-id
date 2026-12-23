@@ -29,7 +29,10 @@ allowBuilds:
   bigint-buffer: false
 
 # Security floors for transitive packages (dev and e2e only; none reaches shipped code). Scoped to the vulnerable
-# ranges so other majors are untouched. ws: GHSA-37g9-w4hg-h9qr; semver: GHSA-rfgr-cjwv-66j6.
+# ranges so other majors are untouched. ws: GHSA-37g9-w4hg-h9qr; semver: GHSA-rfgr-cjwv-66j6;
+# axios: GHSA-6746-99mh-37fc; es-toolkit: GHSA-mc5p-3gj7-h877.
 overrides:
   'ws@>=8.0.0 <8.23.0': ^8.23.0
   'semver@>=7.0.0 <7.8.6': ^7.8.6
+  'axios@>=1.7.6 <1.21.0': ^1.21.0
+  'es-toolkit@>=1.26.0 <1.53.1': ^1.53.1

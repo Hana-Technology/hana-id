@@ -27,6 +27,8 @@ const other = { google: 'email', email: 'google' } as const;
 
 export class FakeIssuer {
   readonly checks: WalletCheckRequest[] = [];
+  /** Report's second question, beside the sign-in (kept apart from `checks`). */
+  readonly trials: WalletCheckRequest[] = [];
   readonly results: WalletResultRequest[] = [];
   readonly imports: WalletImportRequest[] = [];
   /** The marks as the issuer holds them: `${scope} ${sign-in}` and the attempt. */
@@ -35,6 +37,8 @@ export class FakeIssuer {
   readonly addresses = new Map<string, string>();
   /** What `wallet-check` answers instead of its own judgement. */
   onCheck: ((body: WalletCheckRequest) => Response | WalletCheckAnswer | Promise<Response | WalletCheckAnswer>) | null = null;
+  /** What a trial answers; by default, that the check would have had an answer. */
+  onTrial: ((body: WalletCheckRequest) => Response | WalletCheckAnswer | Promise<Response | WalletCheckAnswer>) | null = null;
   onResult: ((body: WalletResultRequest) => Response | Promise<Response>) | null = null;
   onImport: ((body: WalletImportRequest) => Response | WalletImportAnswer | Promise<Response | WalletImportAnswer>) | null = null;
 
@@ -56,6 +60,10 @@ export class FakeIssuer {
     if (url.pathname === WALLET_CHECK_PATH) {
       const body = parseWalletCheckRequest(raw);
       if (!body) return new Response(null, { status: 400 });
+      if (body.mode === 'trial') {
+        this.trials.push(body);
+        return answer(this.onTrial ? await this.onTrial(body) : { v: 1, result: 'open', marked: false, how: 'first' }, parseWalletCheckAnswer);
+      }
       this.checks.push(body);
       return answer(this.onCheck ? await this.onCheck(body) : this.judge(body), parseWalletCheckAnswer);
     }

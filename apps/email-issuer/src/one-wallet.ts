@@ -238,6 +238,7 @@ async function removeOwnQuietly(deps: Deps, req: WalletCheckRequest): Promise<vo
  */
 export async function walletCheck(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest): Promise<WalletCheckAnswer> {
   if (req.mode === 'report') return report(deps, times, req);
+  if (req.mode === 'trial') return trial(deps, times, req);
   const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), WALLET_CHECK_ANSWER_MS)));
@@ -584,6 +585,48 @@ async function report(deps: Deps, times: StepTimes | undefined, req: WalletCheck
   const hasIt = (r.at(-1)!.results as { x: number }[])[0]?.x === 1;
   if (state.noAddress && !req.noGoogleHere && !hasIt && req.marks.some((m) => m.provider === 'email')) return { ...answer, would: 'google_unknown' };
   return answer;
+}
+
+/**
+ * Beside a sign-in that `report` has let in: whether `on` would have had an answer for it, in time. It reads what `on`
+ * would read on NEAR and writes nothing. No sign-in waits for it, and it says one thing only: `unavailable`.
+ */
+async function trial(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest): Promise<WalletCheckAnswer> {
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const late = new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), WALLET_CHECK_ANSWER_MS)));
+  const work = couldAnswer(deps, times, req, stop.signal);
+  try {
+    const could = await Promise.race([work, late]);
+    return { v: 1, result: 'open', marked: false, how: 'first', ...(could ? {} : { would: 'unavailable' as const }) };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    stop.abort();
+    work.catch(() => undefined);
+  }
+}
+
+/** Whether the first judgement of `decide` would have ended in an answer, whichever; false: "unavailable". */
+async function couldAnswer(deps: Deps, times: StepTimes | undefined, req: WalletCheckRequest, signal: AbortSignal): Promise<boolean> {
+  const db = deps.env.DB;
+  const known = db.prepare('SELECT EXISTS (SELECT 1 FROM wallet_marks WHERE scope_id = ?1 AND sign_in = ?2 AND has_wallet = 1) AS x').bind(req.scopeId, signInOf(req.marks[0]!));
+  const r = await timed(times, 'marks', () => db.batch([...readStatements(db, req), known]));
+  const state = snapshotOf(req, r, deps.now());
+  // As WRITE_KNOWN: its owner comes in without NEAR.
+  if (req.unread && !req.joins && state.seen[0]!.set === '' && (r.at(-1)!.results as { x: number }[])[0]?.x === 1) return true;
+  // Refused for the missing address, before anything is read.
+  if (state.seen.some((s) => !s.fresh)) return true;
+  const calls = { left: MAX_NEAR_CALLS };
+  const others = state.seen.map((s) => othersOf(s, req.complete));
+  let intoOwn: boolean | null = null;
+  if (others.some((o) => o.size > 0)) {
+    const verdict = await timed(times, 'identities', () => judgeOthers(deps, req, others, calls, signal));
+    if (verdict.kind === 'refused') return !(verdict.answer.result === 'refused' && verdict.answer.reason === 'unavailable');
+    if (verdict.kind === 'known' || verdict.member) return true;
+    intoOwn = verdict.intoOwn;
+  }
+  if (!state.noAddress || req.noGoogleHere || !joinsItsEmail(req) || intoOwn !== null) return true;
+  return (await timed(times, 'identities', () => readIntoOwn(deps, req, calls, signal))) !== null;
 }
 
 // ---- google-match: what the marks say beside NEAR ----

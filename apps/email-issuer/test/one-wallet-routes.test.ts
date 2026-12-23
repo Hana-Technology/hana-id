@@ -3,8 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import type { IssuerRpcClient } from '@hana-id/console-core';
 import { Google } from '../src/google.ts';
+import { SEEN_LIMITS } from '../src/limits.ts';
 import { type GoogleAccount, GOOGLE_CLIENT, type Harness, SHARED_CLIENT, type TestApp, VAULT, captureLogs, emailLogin, env, harness, nonceFor, seedApp, sessionCommitment, setOneWallet, uid } from './helpers.ts';
-import { HOUR, api, ask, confirm, marksOf, newGoogle, newMarkId, newScope, putMark, request, subOf } from './one-wallet-helpers.ts';
+import { HOUR, MIN, api, ask, confirm, marksOf, newGoogle, newMarkId, newScope, putMark, request, subOf } from './one-wallet-helpers.ts';
 
 const ON = { on: true, complete: true };
 /** The switch's four states as the API tells them (only `on` is `on: true`), and an API from before the switch. */
@@ -126,6 +127,47 @@ describe('google-seen', () => {
     const statuses: number[] = [];
     for (let i = 0; i < 31; i++) statuses.push((await seen(h, token, { ip })).status);
     expect(statuses).toEqual([...Array<number>(30).fill(202), 429]);
+  });
+
+  it('past what all IPs together may ask in a minute: the same answer, and Google isn’t asked; the next minute it is again. Nor is it asked when that can’t be counted', async () => {
+    const h = await harness();
+    const token = h.google.accessToken(account(`all${uid()}@gmail.com`), SHARED_CLIENT);
+    const all = h.deps.env.RATE_LIMITER.get(h.deps.env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:google-seen`));
+    expect(SEEN_LIMITS[0]!.max).toBe(600);
+    for (let i = 0; i < 599; i++) await all.hit(SEEN_LIMITS, h.clock.now);
+    const calls = async (): Promise<number> => {
+      const before = h.google.requests.length;
+      const res = await seen(h, token);
+      expect([res.status, await res.json()]).toEqual([202, { accepted: true }]);
+      return h.google.requests.length - before;
+    };
+    expect(await calls()).toBe(2);
+    const { lines } = await captureLogs(async () => expect(await calls()).toBe(0));
+    expect(lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'google_seen')).toEqual([expect.objectContaining({ outcome: 'rejected', decision: 'limit' })]);
+    h.clock.now += MIN;
+    expect(await calls()).toBe(2);
+    const real = h.deps.env.RATE_LIMITER;
+    const down = { idFromName: (n: string) => n, get: (n: string) => (n.endsWith(':google-seen') ? { hit: () => Promise.reject(new Error('down')) } : real.get(real.idFromName(n))) } as unknown as typeof real;
+    h.deps.env = { ...h.deps.env, RATE_LIMITER: down };
+    expect(await calls()).toBe(0);
+  });
+
+  it('while others use all of it up: a sign-in still brings its address itself, but a Google account nobody has seen can’t be added to a wallet until it is over', async () => {
+    const h = await harness();
+    setOneWallet(h, ON);
+    const app = await seedApp(h);
+    const all = h.deps.env.RATE_LIMITER.get(h.deps.env.RATE_LIMITER.idFromName(`${h.deps.env.ENV_NAME}:google-seen`));
+    for (let i = 0; i < 600; i++) await all.hit(SEEN_LIMITS, h.clock.now);
+    const [signsIn, added] = [account(`in${uid()}@gmail.com`), account(`add${uid()}@gmail.com`)];
+    for (const acc of [signsIn, added]) expect((await seen(h, h.google.accessToken(acc, SHARED_CLIENT))).status).toBe(202);
+    expect([await addresses(signsIn.sub), await addresses(added.sub)]).toEqual([[], []]);
+    expect((await match(h, app, signsIn)).status).toBe(200);
+    expect(await ask(h, app.scope, ['google', signsIn.sub])).toMatchObject({ result: 'open' });
+    const wallet = { provider: 'email', sub: await subOf(h, `wallet${uid()}@corp.example`) } as const;
+    expect(await ask(h, app.scope, ['google', added.sub], { joins: wallet })).toEqual({ v: 1, result: 'refused', reason: 'no_address' });
+    h.clock.now += MIN;
+    expect((await seen(h, h.google.accessToken(added, SHARED_CLIENT))).status).toBe(202);
+    expect(await ask(h, app.scope, ['google', added.sub], { joins: wallet })).toMatchObject({ result: 'open' });
   });
 
   it('the time stored is when the request came in, however long Google takes', async () => {

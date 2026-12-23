@@ -2133,7 +2133,7 @@ check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run ev
   steps still to run). To go back instead, roll back each Worker this run deployed, newest first, with `wrangler
   rollback` from its app's folder (the API's page Workers with `--name`), as `go-live-after-freeze.md` "Rollback",
   phase 3, lists them, the partly deployed step included; then `deploy-check <env> --skip-head` shows whether every piece agrees again (below D994, run it from a checkout at the rollback point's commit: D1012).
-  **Before rolling the API back, check its two floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened). Below D1077's build the owner's "end every session" no longer ends the unlock ("Ending every session reaches the unlock", its rollback paragraph).
+  **Before rolling the API back, check its three floors:** batch C3 ("Rolling the API back below batch C3") and, once any app has a session length over 23h50m, D1008 ("Longer sessions (up to 7 days)", "Rolling the API back below this build": not until 7 days after the last longer session was opened), and, below the build of D1231 where one wallet per person has ever left `off`: `one-wallet:reset` before the rollback, and again once the newer API is back ("One wallet per person"), or two sign-ins of one person open two wallets. Below D1077's build the owner's "end every session" no longer ends the unlock ("Ending every session reaches the unlock", its rollback paragraph).
 - **At the read before the pages** (`relay-route`): the live API doesn't answer the login relay's fixed route, so the
   pages weren't deployed (in a full run the files and the API were). A network error or a 404 is asked three times
   over about 30 s first, since an API deployed a moment before may not answer everywhere yet. With the API deployed in
@@ -3280,15 +3280,16 @@ command only says what it would do. Each change leaves a line in `one_wallet_cha
 | Command | What happens |
 |---|---|
 | `status` | the switch, its last changes, counts of today and 7 days, the list still to copy, how many sign-ins the hourly job still has to send. Reads only |
-| `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused |
-| `on --reason "<why>"` | the check decides. Takes about a minute, in which new wallets are refused. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
-| `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two |
+| `report --reason "<why>"` | new wallets are marked and what the check would refuse is counted. Nobody is refused. Run while the switch is `on`, it stops the check as `off` does, so in production it asks for the environment's name too |
+| `on --reason "<why>"` | the check decides. First copies the list with new wallets still open, however long that takes; then new wallets are refused for about a minute, while the last minute's sign-ins are copied. Reads NEAR first: refused unless the contract's `get_config().unrecorded_wallets` is `false` |
+| `off --reason "<why>"` | no check. **Only in an outage, with the Tech Lead's yes each time**: two wallets a person opens meanwhile stay two. In production (every env but `local*` and `sandbox*`) it also asks for the environment's name, typed in a terminal |
 | `complete --scope <id> --reason "<why>"` | only while on: a scope nobody ever used needs no read of NEAR. Refused with any sign of use |
-| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent. An `on` that is running stops with "changed meanwhile" |
+| `reset --reason "<why>"` | no new wallets; the list and the directory go to the email service again; `on` only after 70 minutes and once the directory is sent. An `on` that is running stops with "changed meanwhile". In production it asks for the name too |
 
 **Migration.** `apps/api/migrations/0062_one_wallet.sql` makes six tables and rebuilds `security_events` with one more kind
 (`one_wallet`; the copy checks itself, and the file rolls back whole if it differs). The API of this build requires it. An
-API from before it runs on top unchanged. The email issuer needs its own 0007 (D1230) before `on`.
+API from before it runs on top unchanged. The email issuer of this build requires its
+own 0007 (D1230) the same way (`--require-migrations DB:0007_one_wallet.sql`): `google-seen` writes to it whatever the switch says.
 
 **Switching it on, the first time.** Not before the linking piece is live, its server part (`/v1/link` checked too, D1234) and
 its pages: an API without it leaves no mark for a sign-in added to a wallet, and older pages don't know the new answers of
@@ -3302,16 +3303,17 @@ Accepted isn't recorded: a wallet from before contract v3 that never signed in a
 3. Wait until both are true (`on` refuses earlier): **70 minutes** have passed, so that the last sign-in sent by a server
    of the older build has ended, and `status` says that **0** sign-ins "must go before one-wallet:on". The job sends up to
    1,000 an hour. In `status`, `would:no_address` should be near zero (it counts old pages that can't give Google's address),
-   and `would:has_wallet` says whom the check would have stopped.
-4. `one-wallet:on`. If it stops half-way, new wallets stay refused: run it again, it carries on. Then add to
+   and `would:has_wallet` says whom the check would have stopped. **`would:unavailable` near zero** too: the people `on` would
+   have turned away for no reason of their own ("Reading `would:unavailable`" below).
+4. `one-wallet:on`. If it stops after it said `closing`, new wallets stay refused: run it again, it carries on. Then add to
    `integration.md`, under "Email and Google together", titled "One person, one wallet": "Google and email with the same
    address open the same wallet. Passkeys can open a separate one."
 5. `one-wallet:complete` for scopes nobody has used. Scopes made from now on are complete by themselves.
 
 A brand-new environment: steps 1 to 4 before its first app is made.
 
-**After a restore or a move of either database (the API's or the issuer's), or a new `EMAIL_SUB_KEY`:** `one-wallet:reset`
-before anybody signs in; when 70 minutes have passed and `status` says 0 "must go before one-wallet:on", `one-wallet:on`. New wallets
+**A restore or a move of either database (the API's or the issuer's), or a new `EMAIL_SUB_KEY`:** `one-wallet:reset`
+**before** it and **again right after**, before anybody signs in ("Restoring a D1 database (Time Travel)" says why); when 70 minutes have passed and `status` says 0 "must go before one-wallet:on", `one-wallet:on`. New wallets
 and links are refused meanwhile; everybody else signs in as before.
 
 **Before an API rollback to a build without the check:** `one-wallet:reset`. That older API opens wallets nobody lists, so
@@ -3334,6 +3336,12 @@ seconds the job runs.
 
 **Reading the counts.** `new` is logins sent for a new wallet, `link` sign-ins added to one; `refused:` and `would:` cover both.
 `unknown` is attempts nobody knows the end of. A link that went out and waits its day isn't among them: `link_waits` counts those.
+
+**Reading `would:unavailable` in `report`.** New people `on` would have told "try again" because the check had no certain answer in
+time: the email service gave none, or NEAR couldn't be read, disagreed, or took over 1.8 s. In report they all got in. Report itself never
+waits for NEAR, so this is tried beside each sign-in that is sent (one the app's quota refuses counts by its other reason only); `status` always shows the count. It is counted instead of the attempt's other `would:`,
+so the reasons add up to people. Many of them: look at `wallet_check_failed` in the API's log (`trial_…` is the one beside the
+sign-in), and in the email service's `request` lines with `decision` `trial` at `identities`, the time NEAR took.
 
 **Reading `would:google_unknown` in `report`.** It counts the people `on` would ask "Used Google here before?". Somebody who
 joins the wallet their email sign-in already has is left out when a mark shows that wallet; `on` reads NEAR for it instead, so
@@ -15443,8 +15451,8 @@ signer (D1142).
 
 ## Restoring a D1 database (Time Travel)
 
-Both D1 databases, the API's `DB` (`cloudflare.d1Name`) and the watchdog's (`watchdog.cloudflare.d1Name`, on the
-watchdog's Cloudflare account), are restored with **D1 Time Travel**
+The D1 databases, the API's `DB` (`cloudflare.d1Name`), the email service's (`emailIssuer.cloudflare.d1Name`) and the
+watchdog's (`watchdog.cloudflare.d1Name`, on the watchdog's Cloudflare account), are restored with **D1 Time Travel**
 (<https://developers.cloudflare.com/d1/reference/time-travel/>; commands:
 <https://developers.cloudflare.com/workers/wrangler/commands/d1/#d1-time-travel-info>, checked 2026-10-30). What
 Cloudflare guarantees: a restore to any minute of the last 30 days on the Workers Paid plan (7 days on Free); a
@@ -15465,6 +15473,12 @@ written, confirmed or shown while the database changes:
 with `--yes`. Switch it off **again right after** the restore (the restored switch is as it was at the restore point,
 and may be on), then follow the playbook `instant-signin-after-restore` before turning it on (Instant sign-in
 section, "After a restore of the API's D1").
+
+**One wallet per person too** (in an env where `one-wallet:status` ever said anything but `off`): **before** the restore,
+`corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:reset --reason "<why>" --remote` (a dry run), then with
+`--yes`; and **again right after** it. Before: so nobody opens a wallet while the database changes. Again: the restored switch is as
+it was at the restore point and may be `on` or `off`, and the scopes, the list and the hourly job's place are as old. New wallets and links are
+refused until `one-wallet:on`, 70 minutes later at the earliest; everybody else signs in as before ("One wallet per person").
 
 ```sh
 corepack pnpm --dir apps/api exec wrangler d1 time-travel info <cloudflare.d1Name>                                        # the current bookmark: note it (it undoes everything below)
@@ -15509,6 +15523,32 @@ timer starts again (its removal proposal comes up to 24 h later, D422), and D33'
    partners and the audit trail say (the `app_changes` rows in the export of step 1 list every app write).
 5. Check: `admin <env> app:list --remote` against the known apps, `GET /v1/governance` `.updater` (the cron's next
    run), a smoke login and a reload unlock.
+
+### The email service's D1
+
+From the repo root, with `apps/email-issuer/wrangler.jsonc` generated for the env and logged in to its Cloudflare account.
+
+**One wallet per person first**, as for the API's `DB` above: `one-wallet:reset` **before** the restore and **again right
+after**. The switch is in the API's database, so it stays closed in between; the second one is for what the hourly job sent to the
+old database meanwhile, which the restored one has lost: it sends the list and the directory again. Without it the check calls
+wallets unknown that exist, and a person can open a second one.
+
+```sh
+corepack pnpm --dir apps/email-issuer exec wrangler d1 time-travel info <emailIssuer.cloudflare.d1Name>                                        # the current bookmark: note it (it undoes everything below)
+corepack pnpm --dir apps/email-issuer exec wrangler d1 time-travel info <emailIssuer.cloudflare.d1Name> --timestamp=<RFC 3339 time before the loss>   # the bookmark to restore
+corepack pnpm --dir apps/email-issuer exec wrangler d1 time-travel restore <emailIssuer.cloudflare.d1Name> --bookmark=<bookmark>
+corepack pnpm --dir apps/email-issuer exec wrangler d1 migrations apply <emailIssuer.cloudflare.d1Name> --remote                               # a point before a later migration has the older schema
+```
+
+**What is lost**: every write after the restore point. The addresses Google confirmed (`google_addresses`, `email_hints`) and the user
+directory's rows (`user_emails`) come back as each person signs in again; until then somebody may be asked "Used Google here before?". The marks
+(`wallet_marks`) come back after the second reset: the wallet directory's with the job at minute 31 of each hour, the list's with
+`one-wallet:on`. Addresses blocked after bounces since (`email_suppressions`) get mail again until they bounce again. The
+audit trails of tokens and staff actions (`email_issuance`, `email_admin_audit`) keep a gap. Codes, limits and signing keys are not
+in this database, and no address of a wallet changes.
+
+**Check**: a sign-in with an emailed code, one with Google, and `one-wallet:status`: `closing`, until 70 minutes have passed and
+0 sign-ins "must go before one-wallet:on"; then `one-wallet:on`.
 
 ### The watchdog's D1
 

@@ -46,6 +46,7 @@ const deps = (o: Partial<OneWalletDeps> = {}): OneWalletDeps => ({
   },
   log: (line) => out.push(line),
   actor: { id: 'cli:tester' },
+  typeLine: () => Promise.reject(new Error('asked')),
   newRequestId: () => `cli_${++ids}`,
   ...o,
 });
@@ -233,10 +234,51 @@ describe('on', () => {
     expect(state().ready_at).toBe(readyAt);
   });
 
-  it('stopped half-way, at any step: the door stays closed, and the same command finishes without a second mark', async () => {
-    list(COPY_PAGE * 2 + 1);
+  it('the door is closed for the last minute’s list only: everything older is copied before', async () => {
+    list(COPY_PAGE * 3);
     await oneWalletReport(M, YES, deps());
     clock += READY_AFTER_MS;
+    // The last minute: one of them is still being sent, and may yet be taken off the list again.
+    list(2, 'google', clock - CLOSING_WAIT_MS + 1, 'late');
+    const pages: string[] = [];
+    const real = deps();
+    const watched = deps({ issuer: async (s) => {
+      if (s.startsWith('INSERT INTO wallet_marks')) pages.push(state().state);
+      return real.issuer!(s);
+    } });
+    expect(await oneWalletOn(M, YES, watched)).toBe(true);
+    expect(pages).toEqual(['report', 'report', 'report', 'closing']);
+    expect(marks()).toHaveLength(COPY_PAGE * 3 + 2);
+    expect(waits).toEqual([CLOSING_WAIT_MS]);
+  });
+
+  it('a copy that fails before the door is closed closes nothing; a reset meanwhile stops it', async () => {
+    list(COPY_PAGE + 1);
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    const real = deps();
+    const losing = deps({ issuer: async (s) => (s.startsWith('INSERT INTO wallet_marks') ? [{ n: 2 }] : real.issuer!(s)) });
+    await expect(oneWalletOn(M, YES, losing)).rejects.toThrow(/holds 2 of the 100 .*Run one-wallet:on again/u);
+    expect(state().state).toBe('report');
+    let reset = false;
+    const meanwhile = deps({ issuer: async (s) => {
+      const rows = await real.issuer!(s);
+      if (!reset && s.startsWith('INSERT INTO wallet_marks')) {
+        reset = true;
+        clock += 1;
+        await oneWalletReset(M, YES, deps());
+      }
+      return rows;
+    } });
+    await expect(oneWalletOn(M, YES, meanwhile)).rejects.toThrow(/changed meanwhile/u);
+    expect(state()).toEqual({ state: 'closing', ready_at: null });
+    expect(api.prepare('SELECT COUNT(*) AS n FROM one_wallet_unchecked WHERE copied_at IS NULL').get()).toEqual({ n: COPY_PAGE + 1 });
+  });
+
+  it('stopped half-way, at any step: the door stays closed, and the same command finishes without a second mark', async () => {
+    await oneWalletReport(M, YES, deps());
+    clock += READY_AFTER_MS;
+    list(COPY_PAGE * 2 + 1);
     const real = deps();
     /** Fails the n-th statement after the door closed. */
     const failing = (n: number): OneWalletDeps => {
@@ -258,9 +300,9 @@ describe('on', () => {
   });
 
   it('a copy the email service doesn’t hold in full keeps the door closed', async () => {
-    list(3);
     await oneWalletReport(M, YES, deps());
     clock += READY_AFTER_MS;
+    list(3);
     const real = deps();
     const losing = deps({ issuer: async (s) => {
       const rows = await real.issuer!(s);
@@ -278,6 +320,50 @@ describe('on', () => {
     issuer = new Sqlite(':memory:');
     await expect(oneWalletOn(M, YES, deps())).rejects.toThrow(/lacks migration 0007/u);
     expect(state().state).toBe('report');
+  });
+});
+
+describe('off, reset and report from on: in production they ask for the environment’s name', () => {
+  const PROD = { name: 'production' };
+  const typing = (name: string, asked: string[] = []): OneWalletDeps => deps({ typeLine: async (prompt) => (asked.push(prompt), name) });
+
+  it.each([['off', oneWalletOff], ['reset', oneWalletReset]] as const)('%s: nothing is written unless it is typed exactly, whatever --yes says', async (_name, command) => {
+    await oneWalletReport(PROD, YES, deps());
+    const before = changes();
+    const asked: string[] = [];
+    // A dry run asks nothing.
+    expect(await command(PROD, { ...YES, yes: false }, typing('production', asked))).toBe(false);
+    expect(asked).toEqual([]);
+    for (const wrong of ['', 'y', 'yes', 'Production', 'sandbox-test']) await expect(command(PROD, YES, typing(wrong, asked)), wrong).rejects.toThrow(/nothing was written/u);
+    await expect(command(PROD, YES, deps({ typeLine: () => Promise.reject(new Error('no terminal')) }))).rejects.toThrow('no terminal');
+    expect([state().state, changes()]).toEqual(['report', before]);
+    expect(asked[0]).toContain('production');
+    expect(await command(PROD, YES, typing(' production\n', asked))).toBe(true);
+    expect(changes()).toHaveLength(before.length + 1);
+  });
+
+  it('report while on stops the check as off does, so it asks too; a sandbox doesn’t', async () => {
+    await turnOn();
+    const before = changes();
+    const asked: string[] = [];
+    expect(await oneWalletReport(PROD, { ...YES, yes: false }, typing('production', asked))).toBe(false);
+    expect(asked).toEqual([]);
+    await expect(oneWalletReport(PROD, YES, typing('yes', asked))).rejects.toThrow(/nothing was written/u);
+    expect([state().state, changes(), asked.length]).toEqual(['on', before, 1]);
+    expect(await oneWalletReport(PROD, YES, typing('production'))).toBe(true);
+    expect(state().state).toBe('report');
+    expect(await oneWalletOn(M, YES, deps())).toBe(true);
+    expect(await oneWalletReport(M, YES, deps())).toBe(true);
+  });
+
+  it('a sandbox asks nothing, and the other commands don’t ask in production', async () => {
+    const never = deps({ typeLine: () => Promise.reject(new Error('asked')) });
+    await oneWalletReport(PROD, YES, never);
+    expect(await oneWalletOff(M, YES, never)).toBe(true);
+    expect(await oneWalletReset(M, YES, never)).toBe(true);
+    expect(await oneWalletReport(PROD, YES, never), 'from closing').toBe(true);
+    clock += READY_AFTER_MS;
+    expect(await oneWalletOn(PROD, YES, never)).toBe(true);
   });
 });
 
@@ -419,6 +505,9 @@ describe('reset and status', () => {
     expect(text).toContain('one wallet per person in sandbox-test (local D1): report');
     expect(text).toContain('new: 3 / 7');
     expect(text).toContain('would:has_wallet: 1 / 1');
+    // Shown at 0 too, and explained.
+    expect(text).toContain('would:unavailable: 0 / 0');
+    expect(text).toMatch(/would:unavailable is how many new people `on` would turn away because the check had no answer in time/u);
     expect(text).toContain('not yet copied to the email service: 2');
     expect(text).toContain('report (off → report) by cli:tester: "because"');
     await turnOnFrom();

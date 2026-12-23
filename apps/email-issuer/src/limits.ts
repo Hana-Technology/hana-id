@@ -142,6 +142,13 @@ export const IP_RECORD_LIMITS: Limit[] = [{ name: 'ip:record:10m', windowMs: 10 
  * its own and a short one. Junk costs one call to Google each; a refused one only makes that person's check wait.
  */
 export const IP_SEEN_LIMITS: Limit[] = [{ name: 'ip:seen:1m', windowMs: MIN, max: 30 }];
+/**
+ * And all of them together, whatever the IP: any string costs one call to Google from here.
+ * Past it nothing is asked and nobody is told: a sign-in only loses its head start, as google-match brings the address too.
+ * Adding a Google account to a wallet has no other way to bring it: while somebody uses this up (it takes 20 IPs), an
+ * account whose address isn't known yet can't be added. Ten a second is far more than real sign-ins.
+ */
+export const SEEN_LIMITS: Limit[] = [{ name: 'seen:1m', windowMs: MIN, max: 600 }];
 /** The SendGrid webhook per IP (it posts batches; L5). */
 export const IP_WEBHOOK_LIMITS: Limit[] = [{ name: 'ip:webhook:10m', windowMs: 10 * MIN, max: 120 }];
 /** Staff actions (client proofs, unlocks, unsuppressions, revocations together) per staff member. */

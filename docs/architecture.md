@@ -4466,6 +4466,8 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
 
 - **Two at the same moment.** The mark is written before the relay, in one transaction with the look for the other
   sign-in's mark: of two, one is refused. A mark is taken back only by its own attempt, and only when nothing was sent.
+- **Refused is free.** A sign-in the check refuses gives its place in the app's quota back before it is answered; the per-IP
+  count stays (D1242).
 - **Who isn't asked.** A login without a link whose wallet NEAR shows: no call, no wait, whatever the state. The switch is
   read beside the chain reads and waited for only where it is needed. Two logins of people who have a wallet are asked
   about: one that links another sign-in, and one while NEAR can't be read (the issuer lets in whom it knows).
@@ -4475,12 +4477,12 @@ hourly (:31) ─ wallet directory ─▶ issuer: wallet-import
 - **The doors beside `/v1/login`.** `/v1/sessions`, an unused session at `/v1/derive`, and Passport Home open wallets that
   exist and never a new one, in every state. What is made straight on the contract without the API is out of reach.
 - **The switch** is one row in the API's D1, read fresh for each new wallet (20 s at most between read and use), and
-  changed by staff only. Turning it on closes the door for a minute, hands the issuer the sign-ins that went out
-  unchecked, and then opens it (`operations.md` "One wallet per person"). It is refused while the contract has
+  changed by staff only. Turning it on hands the issuer the sign-ins that went out unchecked, closes the door for about a
+  minute for the last of them, and then opens it (`operations.md` "One wallet per person"). It is refused while the contract has
   unrecorded wallets, and the first time also until the hourly job has sent the directory's older sign-ins. A scope made while it is on is `complete`: every
   wallet of it is known, and the issuer needs no read of NEAR there.
 - **When something is missing**, a new wallet or a link waits and everybody else signs in: the issuer down, the binding gone, an
-  answer after 2 s. When the API's D1 is down nobody signs in, as before.
+  answer after 2 s. In report nobody waits: the same is tried beside each sign-in that is sent, and counted (`would:unavailable`). When the API's D1 is down nobody signs in, as before.
 
 ### One wallet per person: the sign-in (`packages/web/src/vault/one-wallet.ts`, `vault/login.ts`, `auth/email-page.ts`; built, off)
 

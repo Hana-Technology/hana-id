@@ -49,6 +49,7 @@ describe('requireMigrations', () => {
   it('each app’s deploy requires its latest migration, through the one wrapper', () => {
     for (const [app, binding, prefix] of [
       ['api', 'DB', ''],
+      ['email-issuer', 'DB', ''],
       ['console', 'CONSOLE_DB', 'vite build && '],
     ] as const) {
       const deploy = (JSON.parse(readFileSync(join(repoRoot, 'apps', app, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts.deploy!;

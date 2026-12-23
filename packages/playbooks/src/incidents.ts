@@ -981,6 +981,12 @@ const d1Loss: Playbook = {
   ],
   steps: [
     {
+      title: 'One wallet per person: close the door before the restore, and again right after',
+      who: 'the Tech Lead',
+      detail: 'Where `one-wallet:status` ever said anything but `off`. Before: so nobody opens a wallet while the database changes. Right after: the restored switch is as it was at the restore point, and may be `on` or `off`. New wallets are refused until `one-wallet:on`, 70 minutes later at the earliest; everybody else signs in. The first command is a dry run. The email service’s own database needs the same two resets when it is the one restored (docs/operations.md "The email service\'s D1"). In production the command asks for the environment’s name.',
+      commands: [c.oneWalletReset, `${c.oneWalletReset} --yes`],
+    },
+    {
       title: 'Restore from Time Travel',
       who: 'the Tech Lead',
       detail: "D1 Time Travel restores any minute of the last 30 days (7 on the Free plan), in place. Note the current bookmark first (it undoes the restore), get the bookmark of a time before the loss, export the damaged state to `.secrets/` (it holds wrapped vault shares: 0600), then restore. Everything written after that point is lost, including suspensions and share revocations made since.",
@@ -999,10 +1005,10 @@ const d1Loss: Playbook = {
       commands: [c.d1Migrate, 'corepack pnpm --filter @hana-id/scripts run admin <env> app:create --name <name> --scope <scope_id> --origin <origin> --remote', c.appSettings],
     },
   ],
-  verify: ['`admin <env> app:list --remote` matches the known apps; suspended apps are still suspended; a smoke login and a reload unlock work.'],
+  verify: ['`admin <env> app:list --remote` matches the known apps; suspended apps are still suspended; a smoke login and a reload unlock work. Where one wallet per person is in use, `one-wallet:status` says `closing` right after the restore, and `on` in the end.'],
   followUps: ['Batch C moves the ledger to Neon with point-in-time restore (D73); the API\'s D1 still needs a backup kept beyond Time Travel\'s 30 days.', 'Rehearse a Time Travel restore on sandbox-dev (D152).'],
   refs: ['docs/operations.md#restoring-a-d1-database-time-travel', 'docs/architecture.md#data-stores', 'docs/operations.md#admin-cli-scriptsadmints', 'docs/operations.md#vault_kek', 'D152'],
-  related: ['vault-kek-leaked', 'api-or-cloudflare-compromised'],
+  related: ['vault-kek-leaked', 'api-or-cloudflare-compromised', 'one-wallet-check'],
 };
 
 const partnerClientCompromised: Playbook = {
@@ -1830,13 +1836,13 @@ const oneWalletCheck: Playbook = {
       title: 'Only in a long outage: turn the check off',
       who: 'the Tech Lead',
       detail:
-        'Each time a decision of the Tech Lead’s, never a routine step: new people get in again, and somebody with two sign-ins can end up with two wallets for good. A dry run without `--yes`. Sign-ins that open a wallet meanwhile are listed, and given to the email service by the next `one-wallet:on`.',
+        'Each time a decision of the Tech Lead’s, never a routine step: new people get in again, and somebody with two sign-ins can end up with two wallets for good. A dry run without `--yes`. Sign-ins that open a wallet meanwhile are listed, and given to the email service by the next `one-wallet:on`. In production it also asks for the environment’s name, in a terminal.',
       commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:off --reason "<why>" --remote --yes'],
     },
     {
       title: 'Turn it on again',
       who: 'the Tech Lead',
-      detail: 'As soon as the email service answers. It takes about a minute, in which new wallets are refused. If it stops half-way, new wallets stay refused: run the same command again.',
+      detail: 'As soon as the email service answers. It takes about a minute, in which new wallets are refused. It first copies the list with new wallets still open, which can take longer. If it stops half-way, run the same command again: once it has said `closing`, new wallets stay refused until it ends.',
       commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:on --reason "<why>" --remote --yes'],
     },
     {
@@ -1844,11 +1850,11 @@ const oneWalletCheck: Playbook = {
       who: 'the Tech Lead',
       detail:
         'First rule out the harmless cause: a person whose wallet is older than the directory, seen there for the first time now. Otherwise the wallet was opened past the API (a transaction straight to the contract), or by an API from before the check (a rollback). Was the API rolled back? Then `one-wallet:reset`, and `one-wallet:on` 70 minutes after the newer API is back. If neither explains it, tell an engineer, with the scope ids and the hour.',
-      commands: ['corepack pnpm --filter @hana-id/scripts run admin <env> one-wallet:reset --reason "<why>" --remote'],
+      commands: [c.oneWalletReset],
     },
   ],
   verify: ['`one-wallet:status` says `on`, `new` goes up and `refused:unavailable` doesn’t. No new `one_wallet` event in the next hour.'],
-  followUps: ['After an `off`: note how many sign-ins the next `one-wallet:on` copied. After a restore or a move of either database: `one-wallet:reset` before anybody signs in (docs/operations.md “One wallet per person”).'],
+  followUps: ['After an `off`: note how many sign-ins the next `one-wallet:on` copied. After a restore or a move of either database: `one-wallet:reset` before it and again right after, before anybody signs in (docs/operations.md “One wallet per person”).'],
   related: ['d1-data-loss'],
   refs: ['docs/operations.md#one-wallet-per-person', 'D1231'],
 };

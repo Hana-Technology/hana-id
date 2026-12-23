@@ -354,19 +354,35 @@ export async function appGate(request: Request, env: Env, ctx: Ctx, kind: 'relay
  * The app's relay quota (plan `per_minute` and `per_day`, one RateLimiter object per app): asked right before a
  * relay, once the request passed every off-chain check (token, nonce, session signature, scope, session precheck), so
  * only requests that would plausibly succeed count. Null when it accepts; a refusal is 429 with Retry-After, a
- * limiter that fails refuses (503), never lets through.
+ * limiter that fails refuses (503), never lets through. `at`: the caller's time, the same one it would give the place
+ * back with (`unhitAppQuota`), so that only the minute and day this was counted in can be given back.
  */
-export async function appQuota(env: Env, ctx: Ctx, app: App): Promise<Response | null> {
+export async function appQuota(env: Env, ctx: Ctx, app: App, at: number = Date.now()): Promise<Response | null> {
   try {
-    const appHit = await limiter(env, `app:${app.id}`).hit([
-      { name: 'minute', windowMs: MINUTE, max: app.per_minute },
-      { name: 'day', windowMs: DAY, max: app.per_day },
-    ]);
+    const appHit = await limiter(env, `app:${app.id}`).hit(appQuotaWindows(app), at);
     if (!appHit.ok) return reject(ctx, 429, 'rate_limited', `Rate limit exceeded (app per ${appHit.limit})`, { 'retry-after': String(appHit.retryAfterS) });
   } catch {
     return reject(ctx, 503, 'rate_limiter_unavailable', 'Try again');
   }
   return null;
+}
+
+const appQuotaWindows = (app: App): Limit[] => [
+  { name: 'minute', windowMs: MINUTE, max: app.per_minute },
+  { name: 'day', windowMs: DAY, max: app.per_day },
+];
+
+/**
+ * Gives back the place an accepted `appQuota` took (`at`: the time given to it), for a request that was refused after all
+ * and relayed nothing: one token, sent again and again, must not use up what every user of the app shares. The per-IP
+ * window (`appGate`) keeps its count.
+ */
+export async function unhitAppQuota(env: Env, ctx: Ctx, app: App, at: number): Promise<void> {
+  try {
+    await limiter(env, `app:${app.id}`).unhit(appQuotaWindows(app), at);
+  } catch {
+    log({ event: 'rate_limit_unhit_failed', requestId: ctx.requestId, appId: app.id, endpoint: ctx.endpoint }, 'warn');
+  }
 }
 
 // ---- GET /v1/app ----

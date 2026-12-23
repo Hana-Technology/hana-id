@@ -16,8 +16,9 @@
 // - Everything from the check to its clean-up is kept alive after the caller has gone (`waitUntil`).
 //
 // The switch (`one_wallet`, one row in this database, staff only) says what happens to a new wallet: `off`, the sign-in
-// is listed here before it is sent; `report`, the issuer marks it and says what it would have refused; `closing`, no new
-// wallets for about a minute; `on`, the check decides.
+// is listed here before it is sent; `report`, the issuer marks it and says what it would have refused, and is asked once
+// more, beside the sign-in, whether it would have had an answer at all; `closing`, no new wallets for about a minute; `on`,
+// the check decides.
 //
 // SECURITY: a `sub`, a mark id or a token never goes into a log line, an error, a count or an alert here.
 import {
@@ -135,6 +136,10 @@ export class NewWalletAttempt {
   private markId: string | undefined;
   private readonly listed: string[] = [];
   private readonly counts: string[] = [];
+  /** Report: what the check would have refused with, once it is known. Nothing but the count waits for it. */
+  private would: Promise<RefusalReason | undefined> | undefined;
+  /** Report: tries what `on` would also have waited for. Only for a sign-in that is sent: each may cost many reads of NEAR. */
+  private trial: (() => Promise<RefusalReason | undefined>) | undefined;
   private relayed = false;
   private linkIsWaiting = false;
   private ended = false;
@@ -195,9 +200,12 @@ export class NewWalletAttempt {
     if (answer?.person) this.counts.push('held_people');
     if (mode === 'report') {
       if (answer?.result === 'open') {
-        if (answer.would) this.counts.push(`would:${answer.would}`);
+        this.would = Promise.resolve(answer.would);
+        this.trial = () => this.couldAnswer(complete).then((could) => (could ? answer.would : 'unavailable'));
         return { open: true, how: 'open' };
       }
+      // `on` would have refused this person.
+      this.counts.push('would:unavailable');
       // Report never keeps anyone out, but a sign-in nobody marked has to be on the list, or "complete" would be wrong.
       return (await this.list()) ? { open: true, how: 'listed' } : UNAVAILABLE;
     }
@@ -214,23 +222,42 @@ export class NewWalletAttempt {
     const markId = newMarkId();
     const body: WalletCheckRequest = { v: 1, mode, scopeId: this.at.scopeId, complete, markId, marks: signIns, joins: joins as WalletCheckRequest['joins'], unread, noGoogleHere };
     this.markId = markId;
-    const answered = (async (): Promise<WalletCheckAnswer | null> => {
-      try {
-        const res = await askIssuer(issuer, WALLET_CHECK_PATH, body);
-        if (res.status !== 200) {
-          await res.body?.cancel();
-          return this.failed(`issuer_${res.status}`);
-        }
-        return parseWalletCheckAnswer(await res.json()) ?? this.failed('bad_answer');
-      } catch {
-        return this.failed('issuer_unreachable');
-      }
-    })();
+    const answered = this.askOnce(issuer, body);
     this.answered = answered;
     try {
       return await before(answered, Date.now() + WALLET_CHECK_WAIT_MS);
     } catch {
       return this.failed('timeout');
+    }
+  }
+
+  private async askOnce(issuer: Fetcher, body: WalletCheckRequest): Promise<WalletCheckAnswer | null> {
+    const of = body.mode === 'trial' ? 'trial_' : '';
+    try {
+      const res = await askIssuer(issuer, WALLET_CHECK_PATH, body);
+      if (res.status !== 200) {
+        await res.body?.cancel();
+        return this.failed(`${of}issuer_${res.status}`);
+      }
+      return parseWalletCheckAnswer(await res.json()) ?? this.failed(`${of}bad_answer`);
+    } catch {
+      return this.failed(`${of}issuer_unreachable`);
+    }
+  }
+
+  /**
+   * Report: `on` also reads the other sign-ins on NEAR, which report doesn't wait for. Tried beside the sign-in, within
+   * the same limit, for the count alone. Never rejects.
+   */
+  private async couldAnswer(complete: boolean): Promise<boolean> {
+    const { signIns, joins, unread, noGoogleHere } = this.ask;
+    const body: WalletCheckRequest = { v: 1, mode: 'trial', scopeId: this.at.scopeId, complete, markId: this.markId!, marks: signIns, joins: joins as WalletCheckRequest['joins'], unread, noGoogleHere };
+    try {
+      const answer = await before(this.askOnce(this.env.EMAIL_ISSUER!, body), Date.now() + WALLET_CHECK_WAIT_MS);
+      return answer?.result === 'open' && answer.would !== 'unavailable';
+    } catch {
+      this.failed('trial_timeout');
+      return false;
     }
   }
 
@@ -245,6 +272,7 @@ export class NewWalletAttempt {
    */
   sent(relayed: Promise<PoolRelayResult>, walletOpened: (r: PoolRelayResult) => boolean): void {
     this.relayed = true;
+    if (this.trial) this.would = this.trial();
     const metric = this.ask.adds ? 'link' : 'new';
     relayed.then(
       (r) => {
@@ -280,12 +308,17 @@ export class NewWalletAttempt {
       if (!verdict.open && verdict.reason !== 'match_first') this.counts.push(`refused:${verdict.reason}`);
       // Its marks have no result for a day, though nothing about them is unknown: the hourly job takes them off that count.
       const waiting = this.linkIsWaiting && verdict.open && verdict.how === 'open' ? this.ask.signIns.map(() => LINK_WAITS) : [];
-      await Promise.all([this.tell(end), end === 'not_sent' ? this.unlist() : null, countOneWallet(this.env, this.at.appId, this.counts), countOneWallet(this.env, this.at.scopeId, waiting, jobHourOf(this.startedAt))]);
+      await Promise.all([this.tell(end), end === 'not_sent' ? this.unlist() : null, countOneWallet(this.env, this.at.appId, this.counts), this.countWould(), countOneWallet(this.env, this.at.scopeId, waiting, jobHourOf(this.startedAt))]);
     } catch {
       log({ event: 'wallet_check_cleanup_failed', requestId: this.at.requestId, endpoint: this.at.endpoint, appId: this.at.appId, code: 'internal' }, 'error');
     } finally {
       this.close();
     }
+  }
+
+  private async countWould(): Promise<void> {
+    const would = await this.would;
+    if (would) await countOneWallet(this.env, this.at.appId, [`would:${would}`]);
   }
 
   /** Tells the issuer how the attempt ended, once its own answer is in: a late mark can only be taken back after it was written. */

@@ -206,10 +206,9 @@ function record(b: Browser): string[] {
 describe('the marks of a new person’s sign-in, for measuring with the browser’s tools', () => {
   const ours = (marks: readonly string[]): string[] => marks.filter((m) => m.startsWith('hana-wallet:'));
   const { sent, refused, clear } = NEW_WALLET_MARKS;
-  const run = async (o: Opts, match: () => unknown): Promise<{ marks: string[]; timings: Record<string, number> }> => {
+  const run = async (o: Opts, match: () => unknown, marks: string[] = []): Promise<{ marks: string[]; timings: Record<string, number> }> => {
     const b = browser(o);
     b.backend.googleMatch = match as typeof b.backend.googleMatch;
-    const marks: string[] = [];
     const t = await tab(b, marks);
     const { leg, pending } = await start(t);
     await leg.google();
@@ -220,9 +219,9 @@ describe('the marks of a new person’s sign-in, for measuring with the browser�
 
   it('every login sent, a refusal between two, and the match that lets the window go; fixed names only', async () => {
     expect(Object.isFrozen(NEW_WALLET_MARKS)).toBe(true);
-    let open!: () => void;
-    const cleared = new Promise<void>((r) => (open = r));
-    const plain = await run({ login: () => cleared.then(() => sleepReal(20)).then(() => undefined) }, () => (open(), base));
+    // The login is answered once the match has been.
+    const marks: string[] = [];
+    const plain = await run({ login: () => until(() => marks.includes(clear), 'the match').then(() => undefined) }, () => base, marks);
     expect(plain.marks).toEqual([sent, clear]);
     // The match ran beside the login, not in `verify`, and its round trip is still reported.
     expect(plain.timings.matchRtt).toBeGreaterThanOrEqual(0);

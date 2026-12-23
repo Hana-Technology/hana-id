@@ -42,7 +42,7 @@ class Slow {
   }
 }
 
-const MS = { limit: 44, app: 45, get_scope: 238, get_config: 200, jwks: 60, tokeninfo: 100, userinfo: 130, hint: 45, get_identity: 233, get_account: 340, signers: 7, box: 40 };
+const MS = { limit: 44, app: 45, get_scope: 238, get_config: 200, jwks: 60, tokeninfo: 100, userinfo: 130, hint: 45, get_identity: 233, get_account: 340, signers: 7 };
 
 /** A harness whose outside answers take `MS`, read through the real NearChain over two providers. */
 async function slow(): Promise<{ h: Harness; clock: Slow; down: Set<string>; ms: typeof MS }> {
@@ -90,7 +90,7 @@ async function slow(): Promise<{ h: Harness; clock: Slow; down: Set<string>; ms:
     ...real,
     API: { appByKey: async (i: { pk: string }) => (await clock.wait(ms.app), real.API!.appByKey(i)), appById: async (i: { appId: string }) => (await clock.wait(ms.app), real.API!.appById(i)) },
     DB: slowCall(real.DB, { batch: ms.hint }),
-    RATE_LIMITER: { idFromName: (n: string) => real.RATE_LIMITER.idFromName(n), get: (id: DurableObjectId) => slowCall(real.RATE_LIMITER.get(id), { hit: ms.limit, refundGuess: ms.box, releaseLive: ms.box, noteVerified: ms.box, registerTicket: ms.box }) },
+    RATE_LIMITER: { idFromName: (n: string) => real.RATE_LIMITER.idFromName(n), get: (id: DurableObjectId) => slowCall(real.RATE_LIMITER.get(id), { hit: ms.limit }) },
   } as unknown as Env;
   Object.assign(h0.deps, {
     env: slowEnv,
@@ -259,15 +259,51 @@ describe('verify', () => {
     const plain = await verifyLine(h, app, acc.email);
     expect(plain.status).toBe(200);
     expect(plain.line.phases).toEqual({ limit: 44, app: 45, hint: 0, sign: 7 });
-    // The app is looked up beside the first of the mailbox's three counts, not after the last.
-    expect(plain.line.latencyMs).toBe(44 + 3 * 40 + 40 + 7);
     expect(plain.line).not.toHaveProperty('scopeCached');
     await google(h, clock, app, acc);
     await google(h, clock, app, { ...account(), email: acc.email });
-    const known = (await verifyLine(h, app, acc.email)).line;
-    expect(known.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
-    // The Google accounts are read and judged beside the device ticket's registration.
-    expect(known.latencyMs).toBe(44 + 3 * 40 + 340 + 7);
+    expect((await verifyLine(h, app, acc.email)).line.phases).toEqual({ limit: 44, app: 45, hint: 0, identities: 340, sign: 7 });
+  });
+
+  it('the app is looked up beside the mailbox’s counts, and the Google accounts are read beside the device ticket’s registration', async () => {
+    const h = await harness();
+    const app = await seedApp(h);
+    const acc = account();
+    const c = sessionCommitment(app.scope, h.clock.now);
+    const match = { pk: app.pk, accessToken: h.google.accessToken(acc, GOOGLE_CLIENT), googleIdToken: await h.google.idToken(acc, GOOGLE_CLIENT, nonceFor(c)), commitment: c.json, link: true };
+    expect((await h.call('/v1/email/google-match', match)).status).toBe(200);
+    // Each write waits until the read beside it was asked for: made one after the other, the request would never end.
+    const gate = () => {
+      let open!: () => void;
+      const asked = new Promise<void>((r) => (open = r));
+      return { asked, open };
+    };
+    const [appAsked, googleAsked] = [gate(), gate()];
+    const waitsFor: Record<string, Promise<void>> = { refundGuess: appAsked.asked, registerTicket: googleAsked.asked };
+    const waited: string[] = [];
+    const real = h.deps.env;
+    h.deps.env = {
+      ...real,
+      API: { appByKey: (i: { pk: string }) => real.API!.appByKey(i), appById: (i: { appId: string }) => (appAsked.open(), real.API!.appById(i)) },
+      RATE_LIMITER: {
+        idFromName: (n: string) => real.RATE_LIMITER.idFromName(n),
+        get: (id: DurableObjectId) =>
+          new Proxy(real.RATE_LIMITER.get(id), {
+            get: (t, p) => async (...a: unknown[]) => {
+              const before = waitsFor[String(p)];
+              if (before) waited.push((await before, String(p)));
+              return (t as unknown as Record<string | symbol, (...x: unknown[]) => unknown>)[p]!(...a);
+            },
+          }),
+      },
+    } as unknown as Env;
+    const identity = h.chain.identity.bind(h.chain);
+    h.chain.identity = (scope, provider, sub, ...rest) => {
+      if (provider === 'google' && sub === acc.sub) googleAsked.open();
+      return identity(scope, provider, sub, ...rest);
+    };
+    expect((await verifyLine(h, app, acc.email)).status).toBe(200);
+    expect(waited).toEqual(['refundGuess', 'registerTicket']);
   });
 });
 

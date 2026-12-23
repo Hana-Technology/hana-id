@@ -928,7 +928,8 @@ describe('cost and limits', () => {
     expect((await get(net.k, `/v1/platform/usage${RANGE}`, { now })).status).toBe(200);
     const over = await get(net.k, `/v1/platform/usage${RANGE}`, { now: now + 500 });
     expect([over.status, over.body.limit]).toEqual([429, 'platform:key:report:day']);
-    expect(Number(over.res.headers.get('retry-after'))).toBeGreaterThan(60);
+    // Until the UTC day ends, however little of it is left when the test runs.
+    expect(Number(over.res.headers.get('retry-after'))).toBe(Math.ceil((DAY - ((now + 500) % DAY)) / 1000));
     expect((await get(net.k, '/v1/platform/apps', { now: now + 1000 })).status).toBe(200);
     // Only the admitted calls are in the log: the refused one isn't recorded.
     expect((await callsOf(net.k.id)).map((c) => [c.route, c.status])).toEqual([

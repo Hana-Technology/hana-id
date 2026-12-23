@@ -5954,17 +5954,19 @@ they were, drawn for the live session's own account.
 (`packages/web/src/auth/early-layout.ts`). The switch is a constant of the vault's build and of the auth pages' build
 (`HanaEnv.earlyLayout`); no SDK, API or contract change. Off, both are as described above, byte for byte.
 
-- **What it shows.** Who is asking (the request's own header, from `hana:approve-app`, which the vault sends just before
+- **What it shows.** Who is asking (the request's own header with the app's tile, from `hana:approve-app`, which the vault sends just before
   each `hana:approve-wait`: app name, site, logo, badge), "Your account" with a grey bar, grey bars, **Cancel**, a
   picture of Approve with a spinner, and "Almost ready…" or "Taking a bit longer…" under them. Never an address, amount,
-  fee or guess. Without `hana:approve-app` (an older vault) the header is grey too. The picture of Approve is not a
+  coin or network logo, fee or guess. Without `hana:approve-app` (an older vault) the header is grey too. The picture of Approve is not a
   button.
 - **When the request arrives** it is drawn as always, by the same code. In a window that waited (`.waited`) the button
   row sits at the bottom, before and after, so Reject is where Cancel was; a request taller than the window (in a
   wide one, than the 720 px card) pushes the row down. The guard starts at that draw, as before; Approve
   keeps the spinner for the guard's first second. People may still be pressing the picture then, so in a window that
   waited every press (mouse, touch, pen or key, held keys too, anywhere in it) before Approve is on starts the guard's
-  second again (`approve-page.ts` `holdOff`): Approve turns on only after a full second with no press. The guard itself
+  second again, and so does letting go; while anything is held (a finger, a mouse button, Enter or Space) nothing arms
+  it, moves included (`approve-page.ts` `holdOff`, `pressedBeside`): Approve turns on only after a full second with
+  nothing pressed. A release that never comes (a cancelled touch, a lost focus) doesn't keep it off. The guard itself
   (`approve-guard.ts`) and every window that didn't wait are unchanged.
   A press that began before the content came, or in the 500 ms after (`NEW_CONTENT_MS`), does nothing on anything new
   except Reject. A focus on Cancel moves to Reject. Screen readers hear one status: the wait's words, then the request's

@@ -7732,8 +7732,9 @@ it only as the fallback. So the partner page, and any script on it, holds a Wind
     even an unconfirmed one.
   - Its Approve is a picture with nothing behind it. The real one appears with the request and its guard starts then:
     time, moves and presses on the layout never arm it. Presses that run on into the request don't either: in a window
-    that waited each press before Approve is on starts its second again, so it needs a full second with no press
-    (`apps/e2e/tests/approval-early-layout.spec.ts` "impatient presses", three browsers, mouse and touch).
+    that waited each press and each release before Approve is on starts its second again, and nothing arms it while
+    anything is held, so it needs a full second with nothing pressed (`apps/e2e/tests/approval-early-layout.spec.ts`
+    "impatient presses", three browsers, mouse and touch; "a finger held on Approve").
   - The primed click: Reject takes Cancel's place and means the same; a press that began before the content came, or
     within 500 ms after, does nothing on anything else that is new.
   - What is decoded, shown, hashed and signed is unchanged: the request goes through the same message, drawing code and

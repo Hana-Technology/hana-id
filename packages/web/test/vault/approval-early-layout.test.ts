@@ -214,6 +214,19 @@ describe('after Cancel, or closing the waiting window', { retry: 0 }, () => {
     expect((await sign).error).toBeUndefined();
   });
 
+  for (const when of ['while still loading', 'once the wallet is ready'] as const) {
+    it(`a new click that only opens a window (prepareApproval), ${when}: its hello alone ends the refusal, and the request that follows by itself shows in it`, async () => {
+      const { t, ready } = await loading();
+      await cancel(t, partnerApproval(t));
+      if (when === 'once the wallet is ready') await ready();
+      const w2 = partnerApproval(t);
+      if (when === 'while still loading') await ready();
+      const sign = message(t, 'in the second window');
+      answer(t, w2, await w2.next('hana:approve-request'), true);
+      expect((await sign).error).toBeUndefined();
+    });
+  }
+
   it('a request sent to the window while Cancel was on its way is refused by that Cancel, and so is the next one that comes by itself; the one after is asked', async () => {
     const { t, ready } = await loading();
     const w = partnerApproval(t);

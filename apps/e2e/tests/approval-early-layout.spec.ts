@@ -11,8 +11,10 @@
 // POST /v1/login is delayed by a fixed time (as a real derivation takes), never held on the test's own steps.
 // Pictures, only with HANA_SHOTS_DIR set: the layout and the request that follows, on three sizes, light and dark.
 import type { Page } from '@playwright/test';
+import { approvalContent } from '@hana-id/core';
+import { parseFunctionSignature } from '@hana-id/core/decode';
 import { routeEarlyLayout } from '../src/browser-routes.ts';
-import { EVM_CHAIN_ID } from '../src/stack.ts';
+import { AUTH_ORIGIN, EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { LOGIN_ENDPOINT, animationsDone, approve, clickAction, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
 import { card, delay, googleStart, newSub } from './instant-signin-steps.ts';
 
@@ -176,6 +178,79 @@ test.describe('the layout while the wallet loads', () => {
   });
 });
 
+// The coins' and networks' logos (tests/approval-logos.spec.ts), in a window that waited: the window opened as the SDK
+// opens it, its messages sent as the vault's frame would.
+test.describe('logos, the red box and narrow windows', () => {
+  const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const TO = '0x4444444444444444444444444444444444444444';
+  const word = (v: bigint | string) => (typeof v === 'string' ? v.slice(2).toLowerCase() : v.toString(16)).padStart(64, '0');
+  const usdc = (sig: string, amount: bigint) => ({ to: USDC, data: `${parseFunctionSignature(sig).selector}${word(TO)}${word(amount)}` });
+  const SENDS = {
+    'a send': { tx: usdc('transfer(address,uint256)', 25_000_000n), red: false },
+    'a red box (no limit)': { tx: usdc('approve(address,uint256)', 2n ** 256n - 1n), red: true },
+  } as const;
+
+  for (const [name, { tx, red }] of Object.entries(SENDS)) {
+    test(`${name}: only the app’s tile before the request; then ${red ? 'letters' : 'the logos'}; from 210 px up the buttons stay where they were and nothing is cut`, async ({ page }) => {
+      await routeEarlyLayout(page.context());
+      const { bytes } = approvalContent({ v: 1, id: 'e2e', method: 'eth_signTransaction', params: { tx: { type: '0x2', nonce: '0x1', gas: '0x186a0', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', value: '0x0', ...tx, chainId: '0x2105' } as never } });
+      for (const width of [420, 320, 300, 210]) {
+        await page.goto(`${VAULT_ORIGIN}/e2e-early-opener`);
+        const frame = `hana-vault-${'e'.repeat(32)}`;
+        const [win] = await Promise.all([
+          page.waitForEvent('popup'),
+          page.evaluate(
+            ({ frame, auth }) => {
+              const f = document.createElement('iframe');
+              f.name = frame;
+              document.body.append(f);
+              window.open(`${auth}/approve?from=partner&v=${frame}`, 'hana-approve', 'popup,width=420,height=680');
+            },
+            { frame, auth: AUTH_ORIGIN },
+          ),
+        ]);
+        await win.setViewportSize({ width, height: 900 });
+        await expect(win.getByText('Loading the request…')).toBeVisible();
+        const say = (message: Record<string, unknown>, content: number[] = []) =>
+          win.evaluate(
+            ({ message, content, frame, origin }) => {
+              const event = new MessageEvent('message', { data: { v: 1, ...message, ...(content.length > 0 ? { bytes: new Uint8Array(content) } : {}) }, origin });
+              Object.defineProperty(event, 'source', { value: (window.opener as Window & Record<string, unknown>)[frame] });
+              window.dispatchEvent(event);
+            },
+            { message, content, frame, origin: VAULT_ORIGIN },
+          );
+        const who = { appName: 'SwapDemo', parentOrigin: PARTNER_ORIGIN };
+        await say({ t: 'hana:approve-app', ...who });
+        await say({ t: 'hana:approve-wait', state: 'loading' });
+        await expect(layout(win)).toBeVisible();
+        await fontsLoaded(win);
+        await animationsDone(win);
+        await expect(win.locator('header.app .app-tile')).toHaveText('S');
+        await expect(win.locator('.tok, .net-plate, .tok-mark, .net-mark, section.moves')).toHaveCount(0);
+        const tile = await win.locator('header.app .app-tile').boundingBox();
+        const before = await places(win);
+
+        await say({ t: 'hana:approve-request', id: 'e'.repeat(32), ...who, kind: 'evm_tx', chain: 'evm', address: '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23', context: { chainId: 8453 }, position: 1, queued: 1 }, Array.from(bytes));
+        await expect(win.locator('section.moves .move').first()).toBeVisible();
+        await animationsDone(win);
+        await expect(win.locator('.danger-box')).toHaveCount(red ? 1 : 0);
+        await expect(win.locator('.tok > img')).toHaveCount(red ? 0 : 1);
+        await expect(win.locator('.account-facts .net-plate > img')).toHaveCount(1);
+        expect(await win.locator('header.app .app-tile').boundingBox()).toEqual(tile);
+        const fits = await win.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, tall: document.documentElement.scrollHeight > innerHeight }));
+        expect(fits.wide, `${width} px`).toBeLessThanOrEqual(0);
+        // The same row in the same place; pushed down only by a request taller than the window.
+        const after = await places(win);
+        const row = (all: number[][]) => all.map(([x, y, w, h]) => (fits.tall ? [x, w, h] : [x, y, w, h]));
+        expect(row(after), `${width} px`).toEqual(row(before));
+        if (width === 420) expect(fits.tall).toBe(false);
+        await win.close();
+      }
+    });
+  }
+});
+
 // Every browser: this is about which presses each one reports, on a button that is off too. The clock is the test's own
 // (it moves only when told to), so the time between two presses is 200 ms on any machine.
 test.describe('impatient presses on Approve', () => {
@@ -229,6 +304,51 @@ test.describe('impatient presses on Approve', () => {
       });
     });
   }
+});
+
+// Chromium: only its DevTools protocol holds a finger down and moves it. The clock is the test's own, as above.
+test.describe('a finger held on Approve', () => {
+  test.describe.configure({ retries: 0 });
+  test.use({ hasTouch: true });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Chromium: held touches');
+  test('held on the picture and moving while the request arrives: it never turns Approve on, and lifting and tapping once signs nothing; after a pause it is approved as usual', async ({ page, google }) => {
+    test.setTimeout(120_000);
+    const undelay = await loading(page, google as never, 'EH');
+    const win = await windowOf(page, 'sign', 'prepared', TX);
+    await expect(cancel(win)).toBeVisible();
+    await animationsDone(win);
+    const [x, y, w, h] = (await places(win))[1] as [number, number, number, number];
+    const at = [x + w / 2, y + h / 2] as const;
+    await page.clock.install({ time: Date.now() });
+    await page.clock.pauseAt(Date.now() + 1_000);
+    const cdp = await win.context().newCDPSession(win);
+    let n = 0;
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd') => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at[0] + (n++ % 2), y: at[1] }] });
+    const button = win.getByRole('button', { name: 'Approve', exact: true });
+    await touch('touchStart');
+    await expect(async () => {
+      await page.clock.runFor(100);
+      await touch('touchMove');
+      expect(await button.count()).toBe(1);
+    }).toPass({ timeout: 60_000, intervals: [50] });
+    await undelay();
+    for (let i = 0; i < 40; i++) {
+      await page.clock.runFor(100);
+      await touch('touchMove');
+      expect(await button.isDisabled()).toBe(true);
+    }
+    await touch('touchEnd');
+    await win.touchscreen.tap(...at);
+    await expect(button).toBeDisabled();
+    expect((await peek(page, 'sign'))?.state).toBe('pending');
+
+    await page.clock.runFor(1_000);
+    await win.touchscreen.tap(20, 200);
+    await expect(button).toBeEnabled();
+    await win.touchscreen.tap(...at);
+    await page.clock.resume();
+    expect((await okValue<{ raw: string }>(page, 'sign')).raw).toMatch(/^0x02/u);
+  });
 });
 
 test.describe('pictures', () => {

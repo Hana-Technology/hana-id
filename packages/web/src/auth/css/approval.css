@@ -956,17 +956,18 @@ section.moves h3.group-title {
   font-size: var(--jp-text-md);
 }
 
-/* A very narrow window, or one zoomed to 200%: every amount goes under its token, as a long one does. */
+/* A very narrow window, or one zoomed to 200%: every amount goes under its token, as a long one does. Only in a build
+   with the logos on (`data-logos`, scripts/build-auth-pages.ts); `:where` keeps the rules as light as without it. */
 @media (max-width: 300px) {
-  .move {
+  :where(html[data-logos]) .move {
     flex-wrap: wrap;
   }
 
-  .move .what {
+  :where(html[data-logos]) .move .what {
     flex-basis: calc(100% - 44px);
   }
 
-  .move .amt {
+  :where(html[data-logos]) .move .amt {
     flex-basis: 100%;
     align-items: flex-start;
     text-align: left;
@@ -974,7 +975,7 @@ section.moves h3.group-title {
     font-size: var(--jp-text-md);
   }
 
-  .move .amt small {
+  :where(html[data-logos]) .move .amt small {
     margin-left: 0;
   }
 }

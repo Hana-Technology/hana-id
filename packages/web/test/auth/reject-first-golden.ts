@@ -10,6 +10,7 @@ import { policyId, validateAutoApprovePolicy } from '@hana-id/core/policy';
 import { vi } from 'vitest';
 import { startApprovePage } from '../../src/auth/approve-page.ts';
 import { policyJson } from '../../../core/test/policy-fixtures.ts';
+import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, PARTNER, asWindow, remoteWindow, resetDom } from './helpers.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS } from './reject-first-fixtures.ts';
 
@@ -34,8 +35,8 @@ function consentWindows(): Record<string, Record<string, unknown>> {
   };
 }
 
-/** Every window's `#app` HTML with the switch off (ENV: no `rejectMainOnRed`), by name. Uses fake timers itself. */
-export function goldenOffWindows(): Record<string, string> {
+/** Every window's `#app` HTML with the switch off (ENV: no `rejectMainOnRed`), by name; `over` on top of the test env. Uses fake timers itself. */
+export function goldenOffWindows(over: Partial<HanaEnv> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   const draw = (name: string, msg: Record<string, unknown>, sponsor: boolean) => {
     resetDom();
@@ -43,7 +44,7 @@ export function goldenOffWindows(): Record<string, string> {
     const win = new FakeWindow('/approve');
     const vault = remoteWindow();
     win.opener = asWindow(vault);
-    const page = startApprovePage({ win, env: sponsor ? { ...ENV, ...SPONSOR_ENV } : ENV, isGesture: () => true });
+    const page = startApprovePage({ win, env: { ...ENV, ...(sponsor ? SPONSOR_ENV : {}), ...over }, isGesture: () => true });
     win.dispatch('focus');
     win.message(msg, ENV.vaultOrigin, vault);
     out[name] = (document.getElementById('app') as HTMLElement).innerHTML;

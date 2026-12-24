@@ -2,12 +2,16 @@
 // drawn, on the disc's exact place; nothing moves when it comes, or when it is taken out; it asks the network for nothing
 // and `/approve`'s policy is unchanged; a window with a red box shows letters; and "Bridged USDT" and "Wrapped ETH" fit
 // a 320 px window, whole. Which token gets which: packages/web/test/auth/marks.test.ts.
+// Every test here has the logos switched on (tests/fixtures.ts `logos`), but for the last ones: off, as in every env, the
+// same windows are as they were before the logos.
 // With HANA_SHOTS_DIR set, each window is also saved, light and dark, at 420 and 320 px.
 import type { Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
 import { AUTH_ORIGIN, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { animationsDone, expect, fontsLoaded, test } from './fixtures.ts';
+
+test.use({ logos: true });
 
 const SHOTS = process.env.HANA_SHOTS_DIR;
 const ME = '0x2c7536E3605D9C16a7a3D7b1898e529396a65c23';
@@ -165,6 +169,31 @@ test('210 to 320 px wide (210: a 420 px window zoomed to 200%): no word of a coi
     }
     await popup.close();
   }
+});
+
+test.describe('switched off (every env)', () => {
+  test.use({ logos: false });
+
+  test('no logo is drawn or asked for, every coin has its symbol and its letter, and a very narrow window is laid out as before', async ({ page }) => {
+    test.setTimeout(120_000);
+    const SYMBOLS: Readonly<Record<string, string>> = { 'Bridged USDT': 'USDT', 'Wrapped ETH': 'WETH' };
+    for (const w of WINDOWS) {
+      const { popup, requests } = await open(page, w);
+      const row = popup.locator('section.moves .move').first();
+      const symbol = SYMBOLS[w.row] ?? w.row;
+      await expect(row.locator('.name')).toHaveText(symbol);
+      await expect(row.locator('.tok')).toHaveText(symbol.charAt(0));
+      if (symbol !== 'S' && symbol !== 'ETH') await expect(row.locator('.move-sub')).toHaveText(`Real ${symbol}, checked by Journear`);
+      await expect(popup.locator('img, .net-plate, [data-tile]')).toHaveCount(0);
+      expect(await popup.evaluate(() => document.documentElement.hasAttribute('data-logos'))).toBe(false);
+      await popup.setViewportSize({ width: 300, height: 680 });
+      // A long amount goes under its token at any width, as before; a short one stays beside it.
+      const long = await row.evaluate((e) => e.classList.contains('stack'));
+      expect(await row.evaluate((e) => getComputedStyle(e).flexWrap), w.name).toBe(long ? 'wrap' : 'nowrap');
+      expect(requests.filter((u) => !/^\/assets\/files\/[\w-]+\.woff2$/u.test(u.slice(AUTH_ORIGIN.length))), w.name).toEqual([]);
+      await popup.close();
+    }
+  });
 });
 
 test('saved, light and dark, wide and narrow (HANA_SHOTS_DIR)', async ({ page, browserName }) => {

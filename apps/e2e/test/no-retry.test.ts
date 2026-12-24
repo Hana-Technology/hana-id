@@ -72,7 +72,7 @@ interface SpecTest {
 }
 
 /** A spec file's tests (blocks by indentation: each ends at the first `})` at its own), and whether each is in a scope
- * with retries 0 (the file's top level, or a `test.describe` whose own body sets it). */
+ * with retries 0 (`bothLogos`, tests/fixtures.ts, is a test run twice) (the file's top level, or a `test.describe` whose own body sets it). */
 function specTests(file: string, text: string): SpecTest[] {
   const lines = text.split('\n');
   const fileLevel = lines.includes(NO_RETRY);
@@ -80,7 +80,7 @@ function specTests(file: string, text: string): SpecTest[] {
   const scopes: { end: number; noRetry: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
     while (scopes.length && i > scopes.at(-1)!.end) scopes.pop();
-    const m = /^(\s*)test(\.describe)?(?:\.(?:only|fixme|fail|slow|serial|parallel))?\(\s*(['"`])((?:\\.|(?!\3).)*)\3/u.exec(lines[i]!);
+    const m = /^(\s*)(?:test|bothLogos)(\.describe)?(?:\.(?:only|fixme|fail|slow|serial|parallel))?\(\s*(['"`])((?:\\.|(?!\3).)*)\3/u.exec(lines[i]!);
     if (!m) continue;
     const indent = m[1]!;
     let end = i + 1;

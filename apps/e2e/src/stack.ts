@@ -384,6 +384,22 @@ export const EARLY_LAYOUT_VAULT_UPSTREAM = `http://127.0.0.1:${PORTS.earlyLayout
 export const EARLY_LAYOUT_AUTH_UPSTREAM = `http://127.0.0.1:${PORTS.earlyLayoutAuth}`;
 export const EARLY_LAYOUT_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: EARLY_LAYOUT_ENV_NAME, earlyLayout: true as const });
 
+// ---- The coin and network logos, switched on (D1244) ----
+//
+// Off in E2E_ENV and in every manifest, so every spec has the windows as they were before the logos. LOGOS_ENV is E2E_ENV
+// with `logos` on and nothing else changed; LOGOS_ALL_ENV has the shorter automatic-approvals window, the queue's line and
+// the early layout on beside it, as sandbox-dev will once all of them are on. Only the auth pages read the switch, so only
+// they are built, served as if at AUTH_ORIGIN (src/browser-routes.ts `routeLogos`; the `logos` option of
+// tests/fixtures.ts).
+
+export const LOGOS_ENV_NAME = 'local-e2e-logos';
+export const LOGOS_ALL_ENV_NAME = 'local-e2e-logos-all';
+/** Where their auth pages are served (a spec's route sends AUTH_ORIGIN's requests here). */
+export const LOGOS_UPSTREAM = `http://127.0.0.1:${PORTS.logosAuth}`;
+export const LOGOS_ALL_UPSTREAM = `http://127.0.0.1:${PORTS.logosAllAuth}`;
+export const LOGOS_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: LOGOS_ENV_NAME, logos: true as const });
+export const LOGOS_ALL_ENV: HanaEnv = Object.freeze({ ...E2E_ENV, name: LOGOS_ALL_ENV_NAME, logos: true as const, simplerConsent: true as const, queueLine: true as const, earlyLayout: true as const });
+
 // ---- Solana and Sui mainnet sends in the staff mainnet demo, switched on (this test env only) ----
 //
 // No manifest has `solana.mainnet.demoSends` or `sui.mainnet.demoSends`, and E2E_ENV has no Solana or Sui at all, so

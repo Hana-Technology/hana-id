@@ -1278,9 +1278,9 @@ what this does" line without its bracketed reason, D810, D974), then the amber b
 `approve` and `increaseAllowance`, `setApprovalForAll(true)`, EIP-2612, DAI and Permit2 typed data checked strictly,
 SEP-41 `approve` anywhere in a Soroban authorization, NEP-178 `nft_approve`, red at no or no practical limit, D811;
 NEP-413's recipient lines). Then the "What changes" card (D974, `movementsCard` over the summary's exact `movements`:
-groups "You send", "You get", "You allow"; one row per movement with a lettered disc (since D1244 the coin's logo over
+groups "You send", "You get", "You allow"; one row per movement with a lettered disc (with the logos switch on, D1244, the coin's logo over
 the letter, below), the token (a listed one with
-"Real USDC, checked by Journear", a bridged or wrapped one with "On Journear's list" and no check mark, an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
+"Real USDC, checked by Journear", with that switch on a bridged or wrapped one with "On Journear's list" and no check mark, an unlisted one as "Unlisted token" and units), the amount ("−" red, "+" green, "at
 most", "at least", "up to", "No limit", "and maybe more"), each row a `role="group"` named "You send 25 USDC"; then
 the recipient, spender or program whole, or "Your account"), for an EVM coin send, an ERC-20 `transfer`, a listed
 ERC-20 `approve`, NEAR transfers, one standard `ft_transfer`, a Stellar payment from the user's own account or a path
@@ -1363,7 +1363,15 @@ Journear can't tell what it is worth. Addresses and keys in sentences are short,
 labelled row (D859), the label above it, in one piece on nearly even lines (D876; spacing them in groups of four
 was rejected by the Tech Lead for the counterparty rows too, and stays one constant away, `COUNTERPARTY_GROUPS`); the details' first row
 is the user's whole account with a Copy button (D876).
-**Logos and the names of copies (D1244, 2026-12-23; not deployed).** `packages/web/src/auth/marks.ts` is one table by
+**Logos and the names of copies (D1244; built, switched off in every env).** All of this part, very narrow windows, the
+app tile on five more windows and Passport Home's notices included, needs the manifest's `approvalWindow.logos`, a constant of
+the auth pages' build only (`HanaEnv.logos`; no API, vault, SDK or contract change). Off, every window has the text and
+markup it had before the logos (`packages/web/test/auth/logos-switch.test.ts` compares both ways with windows saved from
+the code before and after): a letter for every coin, "USDT" and "Real USDT, checked by Journear" for a bridged coin too,
+"This is the real USDT token (0x…)", and the app's plain logo, if it has one, on the five windows. The pictures are then
+unused text in the approve page's script: never drawn, and nothing asks for them (on or off, no logo is a request). The
+console's preview of a partner label has no env constants, so it always shows the windows without logos.
+On: `packages/web/src/auth/marks.ts` is one table by
 exact network and token id: each listed token's kind (`official`, `bridged`, `wrapped`), its logo and its coin. The row is
 called "USDC", "Bridged USDT" or "Wrapped ETH" everywhere it is named (the card, a fee's "Part of the 10 Bridged USDT",
 the test run's rows, the names for screen readers); titles and warnings keep the token's own symbol. In "More details" a
@@ -4723,7 +4731,7 @@ sends included:
   result can differ.", then its warning lines (red "more leaving" first; amber "would fail", "short of funds",
   "didn't agree", "too many", "may not show everything"; red "more allowed" with "more leaving"), then "You send",
   "You allow" (phase 3, below) and "You get" rows built like the exact card's
-  but each named "Estimate: …" for screen readers, a listed token said as "Real USDC (on Journear's list)", or "On Journear's list" for a bridged or wrapped one (D1244), with no
+  but each named "Estimate: …" for screen readers, a listed token said as "Real USDC (on Journear's list)", or, with the logos switch on, "On Journear's list" for a bridged or wrapped one (D1244), with no
   check mark (the exact card's "checked by Journear" would vouch for an estimated amount), and, only for a complete
   run with no rows, "In the test run none of your coins or tokens moved, apart from the network fee. It can't see
   every kind of change.". Every outflow is in view, an unlisted one with its contract's row under it (which token

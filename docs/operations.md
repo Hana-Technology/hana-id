@@ -6178,7 +6178,22 @@ To switch it off: remove the key (or set it to `false`) and deploy again.
 ## Coin and network logos (D1244)
 
 The approval windows' logos are in `packages/web/src/auth/marks-register.ts`; which coin or network has which is in
-`marks.ts` beside it. Both reach users with the next deploy of the pages.
+`marks.ts` beside it. **Built, off in every env** (`architecture.md` "Logos and the names of copies"): the switch is the
+manifest's `approvalWindow.logos`, independent of the others. Who turns it on: the Tech Lead, and **not before Sodax's
+testing period is over** (2026-12-24). Until then a deploy of sandbox-dev for any other reason changes nothing here: its
+manifest doesn't have the key, and `packages/env`'s tests fail if one gets it (step 1).
+
+**Switching it on for a testnet env:**
+
+1. Add `"logos": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md` "approvalWindow"), and
+   let that env have it in `packages/env/src/approval-window.test.ts` (the test that says no checked-in manifest has it
+   on) and `packages/web/test/gen-envs.test.ts`. Merge as usual.
+2. Deploy the env as usual (`pnpm deploy:all <env>`). Only the auth pages' Worker changes; no SDK update is needed.
+3. Check in Chrome: a USDC send on Base shows the coin's logo and, under "Network", Base's; a USDT one on Base says
+   "Bridged USDT" and "On Journear's list"; the sign-in window shows the app's tile.
+
+To switch all of it off: remove the key (or set it to `false`; the block needs at least one key), restore the tests, and
+deploy again.
 
 **Switch one back to its letter** (its owner objects, say): in `MARK_ART`, change its line to `null`, for example
 `usdc: null,`. Nothing else: the words stay, the picture leaves the build. Then deploy the env.
@@ -17342,13 +17357,19 @@ limit is 60 seconds from 0.10.2; the tag `sdk-v0.10.1` holds the old one (D1238)
   | Contract (cargo test + wasm); beside it the sandbox e2e in two jobs (one with the API's `test:sandbox`) | something changed under `contracts/` (not `contracts/evm-delegate/`), or in a file the Rust tests read outside it (`scripts/lib/contract.ts`, `apps/api/src/gas.ts`, `apps/api/src/relayer-config.ts`, `packages/core/test/vectors/wallet-fingerprint-v1.json`, and since 2026-12-09 the passkey verifier's inputs: `packages/core/test/vectors/passkey-v1.json`, `passkey-proof-v1.json`, `passkey-diff-v1.json`, the three files under `vectors/wycheproof/`, and `packages/core/src/passkey/errors.ts`) | contract 3 min with a warm cache, 5 from cold; sandbox e2e 7 and 10 min with a warm cache, 14 and 21 from cold (a manual run on a branch, which can't read `next`'s cache) | 30, 60 each |
   | EVM delegate (forge fmt, test + artifacts check) | something changed under `contracts/evm-delegate/`, in `pnpm-lock.yaml` or in `packages/core/test/vectors/evm-sponsor-v1.json` (`evmChanged`) | 2–4 min | 15 |
   | SDK pack check | something changed outside `docs/`, `contracts/` and Markdown (a package README counts: it ships in the tarball) | 1–2 min | 15 |
-  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
+  | Playwright (four jobs per browser, a quarter of the suite each: Chromium on a PR that isn't a draft, all three browsers otherwise) | something changed that can reach its stack (`e2e`, `reachesE2e`: not `docs/`, Markdown, `scripts/`, `contracts/` but the files the stack loads, `apps/deploy-console`, `apps/watchdog`, or a unit test or test config) | 5–9 min each (597 tests per browser) | 40 each |
   | everything | a change to `ci.yml`, `scripts/ci-changes.mjs` or `scripts/change-reach.mjs`; a push to `main`; a manual run (Actions → CI → Run workflow, or `gh workflow run CI --ref <branch>`) | about 10 min when runners are free | |
 
   A push is measured from the head of the last successful push run on its branch, so the changes of a run that was
   cancelled (a newer push to the same PR; on a branch, only a waiting run is replaced: `concurrency`) or failed count
   again on the next push. A PR is measured from where it branched. No usable base (none yet, as for `next`'s first
-  push, or a force push) runs everything. The Playwright suite runs Chromium on PRs, and all three browsers on a push
+  push, or a force push) runs everything.
+  **A draft PR skips the browser tests (D1248)**; every other job runs on each push to it. Marking it ready for review
+  starts a new run with them, and each later push runs them too. The job **Full run** is the one to look for before a
+  merge: it passes only when every job passed or wasn't needed, and it is skipped on a draft. So merge only when
+  "Full run" is green on the last commit; a draft's green run is not enough. "Re-run" on a draft's old run still skips
+  them.
+  The Playwright suite runs Chromium on PRs, and all three browsers on a push
   (after a merge into `next`, `develop` or `main`) and on manual runs: a WebKit- or Firefox-only regression (D381's
   kind) is caught on the merge that brought it. Each browser has its own four jobs, `Playwright (<browser> <n>/4)`, from the
   `changes` job's `playwright_browsers` list (a JSON list, `strategy.matrix`), side by side and with `fail-fast` off,

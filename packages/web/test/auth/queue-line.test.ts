@@ -15,7 +15,6 @@ import { ANSWERED_BACK, ANSWER_WAIT_MS, KEEP_OPEN_MS, NOT_APPROVED_TEXT, QUEUE_L
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { ENV, FakeWindow, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
 import { onGoldenDevice } from './golden-device.ts';
-import { withoutLogos } from './without-logos.ts';
 import { jargonWatch } from './plain-words.ts';
 import { FIXTURES, SPONSOR_ENV, SPONSOR_NOW_MS, coinSend, evmTx, unknownProgram } from './reject-first-fixtures.ts';
 import { PLACES, VARIANTS, answeredScreens, consentAt, drawWindow, keptWhole, placeName, queueSources, queueWindows, sha256 } from './queue-line-golden.ts';
@@ -149,7 +148,7 @@ onGoldenDevice();
 const GOLDEN_PATH = fileURLToPath(import.meta.url).replace(/queue-line\.test\.ts$/u, 'queue-line-golden.json');
 const GOLDEN = JSON.parse(readFileSync(GOLDEN_PATH, 'utf8')) as { whole: Record<string, string>; sha256: Record<string, string> };
 const goldenNames = () => [...Object.keys(GOLDEN.whole), ...Object.keys(GOLDEN.sha256)].sort();
-const matchesGolden = (name: string, drawn: string, html = withoutLogos(drawn)) => (keptWhole(name) ? expect(html, name).toBe(GOLDEN.whole[name]) : expect(sha256(html), name).toBe(GOLDEN.sha256[name]));
+const matchesGolden = (name: string, html: string) => (keptWhole(name) ? expect(html, name).toBe(GOLDEN.whole[name]) : expect(sha256(html), name).toBe(GOLDEN.sha256[name]));
 
 describe('switch off: byte for byte the page before piece 7 (golden HTML written from next @ 440e7c9b)', () => {
   let now: Record<string, string> | null = null;

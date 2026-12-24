@@ -142,8 +142,8 @@ const FIXTURES: readonly (readonly [string, () => DecodedApproval, string])[] = 
 const plain = jargonWatch();
 /** The page's clock in these tests: before the fixtures' deadlines (Permit2 rows need one). */
 const NOW_MS = 1_800_000_000_000;
-const render = (decoded: DecodedApproval, address: string): HTMLElement => {
-  const el = renderApproval(dom(document), decoded, 'Partner App', { envNetwork: 'testnet', testApp: false, parentOrigin: PARTNER, address, nowMs: NOW_MS });
+const render = (decoded: DecodedApproval, address: string, logos: { logos?: true } = {}): HTMLElement => {
+  const el = renderApproval(dom(document), decoded, 'Partner App', { envNetwork: 'testnet', testApp: false, parentOrigin: PARTNER, address, nowMs: NOW_MS, ...logos });
   document.body.replaceChildren(el);
   plain(el);
   return el;
@@ -156,11 +156,11 @@ const aboveFold = (el: HTMLElement): string => [...el.children].filter((c) => !c
 beforeEach(() => document.body.replaceChildren());
 
 describe('every fixture (D974): what must stay in view stays there', () => {
-  for (const [name, decode, address] of FIXTURES) {
+  for (const [name, decode, address, logos] of FIXTURES.flatMap(([n, d, a]) => [[n, d, a, {}], [`${n} (logos on)`, d, a, { logos: true }]] as const)) {
     it(name, () => {
       const decoded = decode();
       const summary = summarizeApproval(decoded, { address, nowMs: NOW_MS });
-      const el = render(decoded, address);
+      const el = render(decoded, address, logos);
       // D1049: with the reject-first switch's mark, the view says exactly whether a red box is in view (any danger
       // alert outside the fold), and names the box's reason; without it, no mark.
       const marked = renderApproval(dom(document), decoded, 'Partner App', { envNetwork: 'testnet', testApp: false, parentOrigin: PARTNER, address, nowMs: NOW_MS, markRed: true });
@@ -194,8 +194,8 @@ describe('every fixture (D974): what must stay in view stays there', () => {
       const card = el.querySelector(':scope > section.moves');
       expect(card !== null).toBe(moves.length > 0);
       for (const m of moves) {
-        // A wrapped coin's row says so ("Wrapped NEAR"); every other row has the summary's own unit.
-        const unit = m.token.kind === 'listed' && m.token.symbol === 'wNEAR' ? 'Wrapped NEAR' : m.unit;
+        // With the logos on a wrapped coin's row says so ("Wrapped NEAR"); every other row has the summary's own unit.
+        const unit = 'logos' in logos && m.token.kind === 'listed' && m.token.symbol === 'wNEAR' ? 'Wrapped NEAR' : m.unit;
         const g = [...el.querySelectorAll(`section.moves .group.${m.direction} > .move`)].find((x) => x.getAttribute('aria-label')?.startsWith(`${movementName(m, unit)}, `));
         expect(g, movementName(m)).toBeDefined();
         expect(g?.getAttribute('role')).toBe('group');

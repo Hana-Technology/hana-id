@@ -400,10 +400,10 @@ export function longSessionsDevEnvProblem(m: { name: string; longSessions?: { en
  * (`local*`, `sandbox*`) only until a go-live decision: any one set to `true` elsewhere is refused (false is the same
  * build as absent, so it passes). One message per switch that is on.
  */
-export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined; earlyLayout?: boolean | undefined } | undefined }): string[] {
+export function approvalWindowProblems(m: { name: string; network: string; approvalWindow?: { rejectMainOnRed?: boolean | undefined; simplerConsent?: boolean | undefined; queueLine?: boolean | undefined; reviewedPrograms?: boolean | undefined; earlyLayout?: boolean | undefined; logos?: boolean | undefined } | undefined }): string[] {
   const w = m.approvalWindow;
   if (!w || (isDevEnv(m.name) && m.network === 'testnet')) return [];
-  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms', 'earlyLayout'] as const)
+  return (['rejectMainOnRed', 'simplerConsent', 'queueLine', 'reviewedPrograms', 'earlyLayout', 'logos'] as const)
     .filter((k) => w[k] === true)
     .map((k) => `approvalWindow.${k} is for a testnet dev env (local*, sandbox*) only: turning it on for ${m.name} on ${m.network} needs its own decision first`);
 }
@@ -830,14 +830,19 @@ export const manifestSchema = z
      * included: it goes live only after Sodax's testing period, on the Tech Lead's word (docs/operations.md "The
      * approval window's early layout").
      *
-     * The five switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
+     * `logos: true` puts `HanaEnv.logos` into the auth pages' build: the logos of listed coins and networks, "Bridged
+     * USDT" and "Wrapped ETH" for the copies, the app's tile on every window that names the app, and Passport Home's
+     * trademark notices. Absent or false: every page is as before them. Off in every env, sandbox-dev included: it goes
+     * live only after the partner's testing period, on the Tech Lead's word (docs/operations.md "Coin and network logos").
+     *
+     * The six switches are independent; each is optional, but the block names at least one (`{}` is refused). Each
      * is refused `true` outside a testnet dev env (`local*`, `sandbox*`): `approvalWindowProblems`.
      */
     // queueLine: D1056 (simpler approvals piece 7); how to turn it on: docs/operations.md "The line for queued requests".
     approvalWindow: z
-      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional(), earlyLayout: z.boolean().optional() })
+      .object({ rejectMainOnRed: z.boolean().optional(), simplerConsent: z.boolean().optional(), queueLine: z.boolean().optional(), reviewedPrograms: z.boolean().optional(), earlyLayout: z.boolean().optional(), logos: z.boolean().optional() })
       .strict()
-      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined || w.earlyLayout !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms, earlyLayout)' })
+      .refine((w) => w.rejectMainOnRed !== undefined || w.simplerConsent !== undefined || w.queueLine !== undefined || w.reviewedPrograms !== undefined || w.earlyLayout !== undefined || w.logos !== undefined, { message: 'approvalWindow names at least one switch (rejectMainOnRed, simplerConsent, queueLine, reviewedPrograms, earlyLayout, logos)' })
       .optional(),
     /** Hana Home derives per UTC day across the env; 0 turns them off. Absent: the API's default (500). */
     homeDerivesPerDay: z.number().int().min(0).max(9_999_999).optional(),

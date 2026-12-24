@@ -118,7 +118,7 @@ export const HOME_TEXT = Object.freeze({
   walletsEmpty: (account: string): string => `You don’t have a wallet with this ${account} yet. A wallet appears here after you sign in to an app with ${BRAND.company}.`,
   /** The signed-out small print (the Tech Lead, 2026-12-11, D1039), whatever ways to sign in Home offers. */
   signedOutHow: 'Sign in the way you do in those apps. You stay signed in for a short time, and not after you close or reload this page.',
-  /** The signed-out page's last line: the notices Stellar's brand policy asks for (its own words) and Circle's suggests. */
+  /** The signed-out page's last line, with the build's `logos` on: the notices Stellar's brand policy asks for (its own words) and Circle's suggests. */
   trademarks: 'This is independent software, not affiliated with, sponsored or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved. All trademarks are property of their respective owners.',
   walletsFailedTitle: 'Your wallets didn’t load',
   walletsFailed: `${BRAND.home} couldn’t load your wallets. Try again in a moment.`,
@@ -2290,7 +2290,7 @@ export function startHomePage(deps: HomePageDeps): HomePage {
         signInError ? problemView(signInError, 'home-sign-in-problem') : null,
         d.h('div', { class: 'providers' }, ...buttons),
         passkeyLine,
-        d.h('p', { class: 'muted home-trademarks', attrs: { id: 'home-trademarks' } }, HOME_TEXT.trademarks),
+        env.logos === true ? d.h('p', { class: 'muted home-trademarks', attrs: { id: 'home-trademarks' } }, HOME_TEXT.trademarks) : null,
       ),
     );
   }

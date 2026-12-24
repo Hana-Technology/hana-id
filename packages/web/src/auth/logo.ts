@@ -42,9 +42,11 @@ const tileLetter = (appName: string): string | null => {
 /**
  * The same tile for the boxes that say who is asking in a sentence ("Signing in to {App} at …": sign-in, email,
  * automatic approvals, export, sharing; css/base.css `[data-tile]`). Its letter is drawn by the stylesheet, from
- * `data-letter`, so the box's text, copied or read out, stays the sentence.
+ * `data-letter`, so the box's text, copied or read out, stays the sentence. With the build's `logos` off: the app's logo
+ * alone, or nothing, as before the tile.
  */
-export function askerTile(d: Dom, env: Pick<HanaEnv, 'filesOrigin'>, logoUrl: unknown, appName: string): HTMLElement {
+export function askerTile(d: Dom, env: Pick<HanaEnv, 'filesOrigin' | 'logos'>, logoUrl: unknown, appName: string): HTMLElement | null {
+  if (env.logos !== true) return appLogo(d, env, logoUrl);
   const letter = tileLetter(appName);
   return d.h('span', { class: letter ? 'app-tile' : 'app-tile no-letter', attrs: { 'aria-hidden': 'true', ...(letter ? { 'data-letter': letter } : {}) } }, letter ? null : icon(d, 'wallet'), appLogo(d, env, logoUrl));
 }

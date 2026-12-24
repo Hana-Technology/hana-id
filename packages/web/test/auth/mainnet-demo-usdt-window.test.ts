@@ -119,29 +119,30 @@ afterEach(() => {
 });
 
 describe('the USDT bridge in the window, its three rows cleared, under the Sonic switch', () => {
-  it.each([
+  it.each(([
     ['sonic', 'base'],
     ['sonic', 'arbitrum'],
     ['base', 'sonic'],
     ['arbitrum', 'sonic'],
     ['base', 'arbitrum'],
     ['arbitrum', 'base'],
-  ])('%s → %s: the short view with "USDT", previewed on Sonic and Base (Arbitrum has no mainnet preview)', async (from, to) => {
+  ] as const).flatMap(([from, to]) => [[from, to, 'off'], [from, to, 'on']] as const))('%s → %s, logos %s: the short view with "USDT", previewed on Sonic and Base (Arbitrum has no mainnet preview)', async (from, to, logos) => {
+    const on = logos === 'on';
     const mainnet = scripted({ kind: 'unavailable', why: 'network' });
-    start(WITH_SONIC, mainnet);
+    start(on ? { ...WITH_SONIC, logos: true } : WITH_SONIC, mainnet);
     send(request(IDS[from]!, SONIC_ON, bridge(from, to)));
     expect(heading()).toContain(`Move USDT to ${NAMES[to]}`);
     expect(card()).toContain('−1');
     expect(card()).toContain(`+1On ${NAMES[to]}`);
-    // Both rows by the bridged coin's name, on both networks, with the network it arrives on by its own logo.
+    // With the logos, both rows by the bridged coin's name, on both networks, and the network it arrives on by its own
+    // logo; without, both by the symbol and a letter, as before.
     const rows = [...document.querySelectorAll('.moves .move')];
-    expect(rows.map((r) => r.getAttribute('aria-label')?.split(', ')[0])).toEqual(['You send 1 Bridged USDT', 'You get 1 Bridged USDT']);
-    expect(rows.map((r) => [r.querySelector('.name')?.textContent, r.querySelector('.move-sub')?.textContent, r.querySelector('img')?.className])).toEqual([
-      ['Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'],
-      ['Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'],
-    ]);
-    expect(document.querySelector('.move-network img')?.className).toBe(`net-mark mark-${to}`);
-    expect(pageText()).not.toMatch(/\breal USDT|Real /u);
+    expect(rows.map((r) => r.getAttribute('aria-label')?.split(', ')[0])).toEqual(on ? ['You send 1 Bridged USDT', 'You get 1 Bridged USDT'] : ['You send 1 USDT', 'You get 1 USDT']);
+    expect(rows.map((r) => [r.querySelector('.name')?.textContent, r.querySelector('.move-sub')?.textContent, r.querySelector('img')?.className])).toEqual(
+      Array.from({ length: 2 }, () => (on ? ['Bridged USDT', 'On Journear’s list', 'tok-mark mark-usdt'] : ['USDT', 'Real USDT, checked by Journear', undefined])),
+    );
+    expect(document.querySelector('.move-network img')?.className).toBe(on ? `net-mark mark-${to}` : undefined);
+    if (on) expect(pageText()).not.toMatch(/\breal USDT|Real /u);
     expect(pageText()).not.toContain('USD₮0');
     await vi.advanceTimersByTimeAsync(0);
     const previewed = from === 'arbitrum' ? [] : [IDS[from]];

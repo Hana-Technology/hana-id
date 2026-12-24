@@ -248,7 +248,12 @@ nothing on screen. The auth pages' build only (`HanaEnv.reviewedPrograms`). Abse
 follows a Cancel by itself. The vault's build and
 the auth pages' build (`HanaEnv.earlyLayout`). Absent or `false`: off. No manifest has it, sandbox-dev included, until
 Sodax's testing period is over (`docs/operations.md` "The approval window's early layout").
-Each of the five is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
+`{ "logos": true }` (D1244) has the approval windows draw the coins and networks we list by their logos, name bridged
+and wrapped coins "Bridged USDT" and "Wrapped ETH" ("On Journear's list" under them), and show the app's tile on the
+sign-in, email, automatic-approvals, export and email-sharing windows. The auth pages' build only (`HanaEnv.logos`).
+Absent or `false`: off, the windows as before the logos. No manifest has it, sandbox-dev included, until Sodax's testing
+period is over (`docs/operations.md` "Coin and network logos").
+Each of the six is refused `true` outside a testnet dev env (`local*`, `sandbox*`): turning one on for another env
 needs its own decision first (`approvalWindowProblems`).
 
 `rpcFallback` (optional): a second NEAR JSON-RPC endpoint, `https` only and not `rpc` itself, ideally from another

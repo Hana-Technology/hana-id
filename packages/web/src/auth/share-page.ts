@@ -27,7 +27,7 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import type { AuthApi } from './api.ts';
 import { ApproveGuard, type GuardInput, guardInputOf } from './approve-guard.ts';
-import { type Dom, dom, errorView, frameNote, originText } from './dom.ts';
+import { type Dom, dom, errorView, frameNote, originText, tileRoom } from './dom.ts';
 import { appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { askerTile } from './logo.ts';
@@ -200,7 +200,8 @@ export function startSharePage(deps: SharePageDeps): SharePage {
 
   function header(m: WindowMessage<'hana:email-share-request'>): HTMLElement {
     // P11 (D934): a framed page asking gets the approval window's neutral line under its address.
-    return d.h('header', { class: 'app', attrs: { 'data-tile': '' } }, d.h('p', {}, askerTile(d, env, m.logoUrl, m.appName), 'From ', d.h('strong', {}, appTitle(m.appName))), originText(d, m.parentOrigin, 'p'), m.frame ? frameNote(d, m.frame) : null);
+    const tile = askerTile(d, env, m.logoUrl, m.appName);
+    return d.h('header', { class: 'app', ...tileRoom(tile) }, d.h('p', {}, tile, 'From ', d.h('strong', {}, appTitle(m.appName))), originText(d, m.parentOrigin, 'p'), m.frame ? frameNote(d, m.frame) : null);
   }
 
   function answer(a: 'granted' | 'declined' | 'revoke' | 'keep'): void {

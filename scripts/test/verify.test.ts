@@ -711,7 +711,7 @@ describe('.github/workflows/ci.yml: every job has its step, with the same comman
   const cmds = (...ids: string[]) => p.steps.filter((s) => ids.includes(s.id)).flatMap((s) => s.run.map((c) => [c.cmd, ...c.args].join(' ')));
 
   it('knows every CI job (a new job needs a verify step, or a reason here)', () => {
-    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil', 'anvil-preview'], packages: ['pack'], playwright: ['e2e', 'e2e-firefox', 'e2e-webkit'], e2e: ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest'] };
+    const covered: Record<string, string[]> = { audit: ['audit'], changes: [], 'full-run': [], secrets: ['secrets'], contract: ['contract'], evm: ['evm'], typescript: ['install', 'typecheck', 'unit', 'anvil', 'anvil-preview'], packages: ['pack'], playwright: ['e2e', 'e2e-firefox', 'e2e-webkit'], e2e: ['sandbox-build', 'sandbox-e2e', 'sandbox-governance', 'sandbox', 'sandbox-rest'] };
     expect(jobs.sort()).toEqual(Object.keys(covered).sort());
   });
 
@@ -833,7 +833,7 @@ describe("the Playwright stacks' ports (D942)", () => {
     // Another run's stack on an overlapping base (here 4910 … 4960): an error at once, naming the ports and the way out.
     const other = new Set(V.STACK_PORT_OFFSETS.map((o) => 4910 + o));
     const err = await V.checkLanePorts(lanes, { isListening: async (p) => other.has(p), health: async () => false });
-    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4914, 4920, 4921, 4922, 4923, 4930, 4931, 4932, 4933, 4934, 4935, 4936, 4937, 4938, 4939, 4940 in use/u);
+    expect(err).toMatch(/firefox's stack \(base 4890 … 4940\): ports 4910, 4911, 4912, 4913, 4914, 4920, 4921, 4922, 4923, 4924, 4925, 4930, 4931, 4932, 4933, 4934, 4935, 4936, 4937, 4938, 4939, 4940 in use/u);
     expect(err).toMatch(/webkit's stack \(base 4950 … 5000\): ports 4950, 4951, 4952, 4953, 4954, 4960/u);
     expect(err).toContain('4830 … 5000');
     expect(err).toContain(`at least ${V.PORT_BASE_SPACING.full} apart`);

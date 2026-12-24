@@ -26,6 +26,17 @@ export class ConsoleIssuerRpc extends WorkerEntrypoint {
   }
 }
 
+// Stands in for the admin Worker's NoticesNow (the console's NOTICE_NOW binding): records each call; `notice_now:mode`
+// `"fail"` throws, `"slow"` answers only after 3 s.
+export class NoticesNow extends WorkerEntrypoint {
+  async sendNow(input) {
+    const mode = await stored(this.env, 'notice_now:mode');
+    await this.env.FAKE_UPSTREAM.prepare('INSERT INTO upstream (key, json) VALUES (?, ?)').bind(`notice_now:call:${crypto.randomUUID()}`, JSON.stringify(input)).run();
+    if (mode === '"fail"') throw new Error('admin Worker down');
+    if (mode === '"slow"') await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);

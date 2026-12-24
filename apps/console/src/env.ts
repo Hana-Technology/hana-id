@@ -115,12 +115,22 @@ export interface ConsoleRpcClient {
   confirmOrigins(c: ConfirmOriginsInput): Answer<{ confirmedAt: number; changes: { changeId: string; origin: string; display: string; idn: boolean }[] }>;
   getConfirmation(c: GetConfirmationInput): Answer<{ confirmation: ConfirmationView }>;
   removalPreview(c: RemoveOriginByLinkInput): Answer<{
-    removal: { changeId: string; appName: string; origin: string; display: string; idn: boolean; confirmedAt: number; confirmedByKind: 'member' | 'hana'; confirmedBy: string; orgId: string; until: number; removable: boolean };
+    removal: { changeId: string; appName: string; origin: string; display: string; idn: boolean; confirmedAt: number; confirmedByKind: 'member' | 'hana'; confirmedBy: string; orgId: string; until: number; removable: boolean; added?: true };
   }>;
   removeOriginByLink(c: RemoveOriginByLinkInput): Answer<{ removed: { changeId: string; appName: string; origin: string; display: string; idn: boolean } }>;
 }
 
+/** The admin Worker's `NoticesNow` entrypoint (apps/admin/src/notices-now.ts): sends one owner-add notice now; answers nothing. */
+export interface NoticesNowClient {
+  sendNow(input: { changeId: string }): Promise<void>;
+}
+
 export interface Env {
+  /**
+   * Only where the manifest's `ownerOriginAdds` is `instant`: after an owner adds a web address, its notice is asked to go
+   * out at once (notice-now.ts). Absent: it goes out at the admin Worker's next 5-minute run.
+   */
+  NOTICE_NOW?: NoticesNowClient;
   /**
    * The email issuer's `ConsoleIssuerRpc` (build plan batch 9, D447): the Email login page's client proof and
    * deliverability. Absent on an env without an email issuer: the page says email isn't offered there.

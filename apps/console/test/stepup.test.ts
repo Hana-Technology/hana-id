@@ -8,6 +8,7 @@
 import { SHARED_WALLET_NO_AUTO_APPROVE, hex, labelChangeDigest, originChangeDigest, ownerActionNonce, nonceOf, sha256, stepUpDigest, utf8 } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askNoticeNow, background } from '../src/notice-now.ts';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
 import { MockGoogle, account, signIn } from './google.ts';
@@ -54,6 +55,67 @@ async function ownerWithApp(o: { onChain?: boolean } = {}) {
 }
 
 const hotChanges = (appId: string) => env.HOT_DB.prepare("SELECT kind, origin, status FROM guarded_changes WHERE app_id = ? ORDER BY proposed_at").bind(appId).all<{ kind: string; origin: string; status: string }>().then((r) => r.results);
+
+/** The changes the admin Worker was asked to send the notice of now (test/fake-upstream.js NoticesNow). */
+const askedNow = async () => (await env.FAKE_UPSTREAM.prepare("SELECT json FROM upstream WHERE key LIKE 'notice_now:call:%'").all<{ json: string }>()).results.map((r) => JSON.parse(r.json) as { changeId: string });
+const nowMode = (mode: 'ok' | 'fail' | 'slow') => env.FAKE_UPSTREAM.prepare('INSERT INTO upstream (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json').bind('notice_now:mode', JSON.stringify(mode)).run();
+
+describe('origin.add: its notice is asked to go out now', () => {
+  afterEach(() => nowMode('ok'));
+  const idsOf = async (appId: string) => (await env.HOT_DB.prepare('SELECT id FROM guarded_changes WHERE app_id = ?').bind(appId).all<{ id: string }>()).results.map((r) => r.id);
+  const asked = async (appId: string) => {
+    const ids = await idsOf(appId);
+    return (await askedNow()).filter((x) => ids.includes(x.changeId));
+  };
+
+  it('once per add, however many web addresses, with a change’s id and nothing else', async () => {
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example', 'https://two.partner.example'] });
+    await stepUp(google, m, a.id);
+    expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'ok' });
+    await vi.waitFor(async () => expect(await asked(app.id)).toHaveLength(1));
+    expect(Object.keys((await asked(app.id))[0]!)).toEqual(['changeId']);
+  });
+
+  it.each(['fail', 'slow'] as const)('the admin Worker %s: the add is done all the same, and does not wait for it', async (mode) => {
+    await nowMode(mode);
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example'] });
+    const caught: Promise<unknown>[] = [];
+    let settled = false;
+    vi.spyOn(background, 'run').mockImplementation((p) => {
+      caught.push(p.then(() => (settled = true)));
+    });
+    const s = await stepUp(google, m, a.id);
+    expect(s.callback!.status).toBe(303);
+    expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'ok' });
+    expect(caught).toHaveLength(1);
+    if (mode === 'slow') expect(settled).toBe(false);
+    // Never a rejection.
+    await Promise.all(caught);
+  });
+
+  it('nothing is asked for a refused add, a policy, or where the binding is absent', async () => {
+    const run = vi.spyOn(background, 'run');
+    const { m, app } = await ownerWithApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example'] });
+    await env.HOT_DB.prepare('UPDATE apps SET origins_version = origins_version + 1 WHERE id = ?').bind(app.id).run();
+    await stepUp(google, m, a.id);
+    expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'failed' });
+    const p = await createAction(m, 'policy.set', { appId: app.id, policy: policyJson() });
+    await stepUp(google, m, p.id);
+    expect((await actionOf(m, p.id)).body).toMatchObject({ status: 'ok' });
+    askNoticeNow({ ...env, NOTICE_NOW: undefined }, 'gc_1', 'req_1');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('a runtime that takes no background work: still nothing thrown', () => {
+    vi.spyOn(background, 'run').mockImplementation(() => {
+      throw new Error('no context');
+    });
+    expect(() => askNoticeNow(env, 'gc_1', 'req_1')).not.toThrow();
+  });
+});
 
 describe('origin.add: build, confirm with Google, the API verifies and proposes', () => {
   it('the nonce is the origin-change layout at the app’s version; the step-up asks for openid with the session’s sub', async () => {

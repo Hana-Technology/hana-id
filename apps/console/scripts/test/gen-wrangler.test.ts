@@ -187,6 +187,13 @@ describe('across Workers (config snapshots)', () => {
     expect(configs.filter(([, c]) => (c.services ?? []).some((s) => s.entrypoint === 'StaffRpc')).map(([n]) => n)).toEqual(['admin']);
   });
 
+  it('the console binds the admin Worker’s NoticesNow only with `ownerOriginAdds: instant`, and nothing else binds that Worker', () => {
+    const onAdmin = (c: Config) => (c.services ?? []).filter((s) => s.service === m.admin!.workerName);
+    expect(configs.flatMap(([, c]) => onAdmin(c))).toEqual([]);
+    expect(onAdmin(wranglerConfig({ ...m, ownerOriginAdds: 'wait' }, LOCAL_D1_ID) as Config)).toEqual([]);
+    expect(onAdmin(wranglerConfig({ ...m, ownerOriginAdds: 'instant' }, LOCAL_D1_ID) as Config)).toEqual([{ binding: 'NOTICE_NOW', service: m.admin!.workerName, entrypoint: 'NoticesNow' }]);
+  });
+
   it('console-auth has no secret, D1, Hyperdrive or R2 binding', () => {
     const auth = configs.find(([n]) => n === 'console-auth')![1];
     expect(JSON.stringify(auth)).not.toMatch(/d1_databases|hyperdrive|r2_buckets|SECRET/iu);

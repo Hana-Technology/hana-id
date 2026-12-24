@@ -709,15 +709,15 @@ describe('D955: the wallet settings page by one name, from every page that links
     expect(await screen.findByRole('link', { name: 'wallet settings page' })).toBeTruthy();
   });
 
-  it('Web addresses: the wait is “up to 24 hours”, true for your own and for Journear’s additions', async () => {
+  it('Web addresses: “at once, or within 24 hours”, true with and without a wait', async () => {
     signedIn();
     at('/orgs/org_a/apps/app_1/origins');
-    expect(await screen.findByText('A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.')).toBeTruthy();
+    expect(await screen.findByText('Journear emails your organisation, then the web address works: at once, or within 24 hours. An owner can remove it at any time.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('production deployments');
     cleanup();
     routes['/api/actions/act_888888888888'] = { body: { id: 'act_888888888888', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 60_000 } };
     at('/actions/act_888888888888');
-    expect(await screen.findByText('Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.')).toBeTruthy();
+    expect(await screen.findByText('Once Journear has emailed your organisation: at once, or within 24 hours. An owner can remove it at any time.')).toBeTruthy();
   });
 
   it('the Apps list and a shared wallet’s overview say “wallet settings”, the ID a labelled value; the error texts too', async () => {

@@ -11,6 +11,8 @@ export interface Loaded<T> {
   data: T | undefined;
   error: ApiError | undefined;
   reload: () => void;
+  /** As `reload`, but a failed read keeps what is shown (a repeated re-read must never replace the page by an error). */
+  refresh: () => void;
 }
 
 const unreachable = () => new ApiError(0, 'network', 'The console could not be reached');
@@ -19,7 +21,7 @@ const unreachable = () => new ApiError(0, 'network', 'The console could not be r
 export function useApi<T>(path: ApiPath | null): Loaded<T> {
   const navigate = useNavigate();
   const [state, setState] = useState<{ path: string | null; data?: T; error?: ApiError }>({ path: null });
-  const [tick, setTick] = useState(0);
+  const [tick, setTick] = useState({ quiet: false });
   useEffect(() => {
     if (path === null) return;
     let live = true;
@@ -29,16 +31,17 @@ export function useApi<T>(path: ApiPath | null): Loaded<T> {
         if (!live) return;
         const e = err instanceof ApiError ? err : unreachable();
         if (e.status === 401) navigate('/signin', { replace: true });
-        else setState({ path, error: e });
+        else if (!tick.quiet) setState({ path, error: e });
       },
     );
     return () => {
       live = false;
     };
   }, [path, tick, navigate]);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
+  const reload = useCallback(() => setTick({ quiet: false }), []);
+  const refresh = useCallback(() => setTick({ quiet: true }), []);
   const current = state.path === path;
-  return { data: current ? state.data : undefined, error: current ? state.error : undefined, reload };
+  return { data: current ? state.data : undefined, error: current ? state.error : undefined, reload, refresh };
 }
 
 /**

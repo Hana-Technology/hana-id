@@ -16,7 +16,7 @@ export const FRAME_WORDS = {
   tightenDetail: (address: string): string => `Takes effect at once: pages that open ${address} on its own stop loading the wallet. To undo it, remove it and add it again.`,
   tightenDone: (address: string): string => `${address} now works only inside your other web addresses.`,
   /** Under such a web address in the list: the way back. */
-  wayBack: 'Works only inside your other web addresses. To let it work on its own, remove it and add it again: that waits like any new web address.',
+  wayBack: 'Works only inside your other web addresses. To let it work on its own, remove it and add it again.',
   /** In the fresh sign-in's review, after the web address. */
   review: ' (only inside your other web addresses)',
   reviewNote: 'A web address marked “only inside your other web addresses” works only when one of this app’s other web addresses shows it in an iframe, never when it is opened on its own.',

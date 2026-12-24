@@ -113,7 +113,7 @@ export function Overview() {
         </Panel>
       )}
       {a.changes.some((c) => isWaiting(c, now)) && (
-        <Panel title="Changes waiting" description="These take effect on their own after the security delay unless someone cancels them.">
+        <Panel title="Changes waiting" description="These take effect on their own unless someone cancels them.">
           <PendingChanges ctl={ctl} kinds={['origin_add', 'policy_set', 'raw_sign_on']} title={null} />
         </Panel>
       )}

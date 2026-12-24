@@ -1,5 +1,5 @@
-// D931 (docs/partner-platform-spec.md A11 "Remove a confirmed web address", A15; D917): the page the confirmation
-// notice's removal link opens, `/remove/:changeId#t=`. No sign-in: the token is the proof. As on the cancel pages
+// D931 (docs/partner-platform-spec.md A11 "Remove a confirmed web address", A15; D917): the page the removal link of a
+// confirmation's notice, or of the notice of a web address an owner added, opens, `/remove/:changeId#t=`. No sign-in: the token is the proof. As on the cancel pages
 // (Cancel.tsx), the token is read from the fragment (which no server sees), dropped from the address bar at once and
 // sent only in a POST body: first to `POST /api/remove/preview`, which only reads (the app, the web address, who
 // confirmed it and when, until when the link works), then to `POST /api/remove` when the person presses the one
@@ -25,6 +25,8 @@ export interface RemovalPreview {
   confirmedBy: string | null;
   until: number;
   removable: boolean;
+  /** An owner added it and nobody confirmed it: `confirmedAt` and `confirmedBy` are when and who added it. */
+  added?: true;
 }
 
 export const TITLE = 'Remove a web address';
@@ -89,7 +91,7 @@ export function RemoveOrigin() {
         <dd>
           <OriginText origin={p.origin} display={p.display} idn={p.idn} />
         </dd>
-        <dt>Confirmed by</dt>
+        <dt>{p.added ? 'Added by' : 'Confirmed by'}</dt>
         <dd>
           {who}, {when(p.confirmedAt)}
         </dd>

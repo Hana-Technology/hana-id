@@ -44,6 +44,8 @@ export function changeState(c: GuardedChange, now: number): string {
       : c.secondPerson === true
         ? CONFIRM_WORDS.secondPersonLine(when(c.activeFrom))
         : CONFIRM_WORDS.waitingLine(when(c.activeFrom));
+  // Told when it works by the next read: at once, or after the security delay (the environment's rule).
+  if (isWaiting(c, now) && c.kind === 'origin_add' && c.proposedByKind === 'member' && c.notifiedAt === undefined) return 'Sending the email';
   if (isWaiting(c, now)) return c.notifiedAt === undefined ? 'Waiting for the announcement email: the delay starts once it is sent' : `Pending: active from ${new Date(c.activeFrom ?? 0).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
   if (c.status === 'active' || c.status === 'pending') return 'In effect';
   return c.status === 'cancelled' ? 'Cancelled' : 'Ended';
@@ -116,7 +118,7 @@ export function PendingChanges({ ctl, kinds, title = 'Waiting to take effect' }:
           </li>
         ))}
       </ul>
-      <p className="muted small">Each change is announced by email to your organisation’s security contacts, then takes effect after the security delay. Until then any owner can cancel it here, or anyone with the email can use its cancel link.</p>
+      <p className="muted small">Each change is emailed to your organisation’s security contacts first. Until it takes effect, any owner can cancel it here, or anyone with the email can use its link.</p>
       {list.some(waitsForConfirmation) && <p className="muted small">Only confirm a web address you know belongs to this app. If one isn’t yours, cancel it.</p>}
       <WriteNote error={w.error} />
     </div>

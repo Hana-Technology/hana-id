@@ -84,6 +84,7 @@ import { issueInvite } from './invites.ts';
 import { ipPrefix } from './ip.ts';
 import type { RequestInfo } from './links.ts';
 import { log } from './log.ts';
+import { askNoticeNow } from './notice-now.ts';
 import { setMember, setOrgPolicy } from './members.ts';
 import { NearUnavailable, type ScopeView, oidcOwners, viewScope } from './near.ts';
 import { type OwnerSet, decodeChange, orgOwnerSet, scopeOfOrg, scopeSignInOf } from './scopes.ts';
@@ -928,6 +929,8 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
         ok: r.ok,
         details: r.ok ? { version: r.version, added: (act.add as string[]).length, removed: (act.remove as string[]).length, ...(frameOnly.length ? { frameOnly: frameOnly.length } : {}) } : { code: r.code },
       });
+      // One request, one email: any of its changes names it.
+      if (r.ok && r.changes[0]) askNoticeNow(env, r.changes[0].id, ctx.requestId);
       return r.ok ? { status: 'ok', version: r.version, changeIds: r.changes.map((x) => x.id).join(',') } : failed(r.code, r.error);
     }
     case 'policy.set':

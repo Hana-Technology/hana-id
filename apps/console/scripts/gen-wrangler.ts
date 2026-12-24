@@ -99,6 +99,10 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { assetsDir?: st
       // The Email login page (build plan batch 9, D447): the client proof and an app's deliverability. The console is
       // this entrypoint's only caller; an env without an email issuer has none.
       ...(m.emailIssuer ? [{ binding: 'ISSUER', service: m.emailIssuer.cloudflare.workerName, entrypoint: 'ConsoleIssuerRpc' }] : []),
+      // The notice of a web address an owner added, sent right after the add. Only with `ownerOriginAdds: instant`: the
+      // admin Worker must be deployed before this one then, and it binds this one itself, so a new env's first deploy
+      // leaves the setting out (docs/operations.md).
+      ...(m.ownerOriginAdds === 'instant' ? [{ binding: 'NOTICE_NOW', service: m.admin!.workerName, entrypoint: 'NoticesNow' }] : []),
     ],
     // LOGOS: the console writes logos (C11) and deletes replaced ones; STATEMENTS: read only by code (a source check).
     r2_buckets: [

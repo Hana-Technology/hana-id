@@ -1,6 +1,6 @@
 // An app's allowed web addresses (origins): each with its state (active, or waiting with its timeline and Cancel), Remove for an owner
 // (immediate, a kill switch: open in a frozen org), and the add form (a fresh sign-in: `origin.add`, announced, then
-// active after the delay; at most 20 per request), shown only to an on-chain owner of the app's scope (the API refuses
+// working at once or after the delay, as the environment says; at most 20 per request), shown only to an on-chain owner of the app's scope (the API refuses
 // anyone else, `not_owner`; ChainOwner.tsx says who can instead, D954). The form flags a path or too many origins once the
 // field is left (validate on blur), and never sends either.
 // D931: a web address that came into force by a confirmation says when, and whether an owner or Journear staff
@@ -60,7 +60,7 @@ export function Origins() {
       >
         {app.origins.length === 0 ? (
           <Empty title="No web addresses yet">
-            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'The note under “Add web addresses” below says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one is active, the wallet won’t load anywhere.</p>
+            <p>{chain.state === 'yes' ? 'Add the web address your app runs on below.' : chain.state === 'no' ? 'The note under “Add web addresses” below says who can add the web address your app runs on.' : 'An owner adds the web addresses your app runs on.'} Until one works, the wallet won’t load anywhere.</p>
           </Empty>
         ) : (
           <div className="jp-table-wrap">
@@ -96,15 +96,15 @@ export function Origins() {
                   </td>
                   <td>
                     {o.activeFrom === null ? (
-                      <Badge tone="warn">Waiting</Badge>
+                      <Badge tone="warn">Sending the email…</Badge>
                     ) : o.activeFrom <= now ? (
                       <>
-                        <Badge tone="ok">Active</Badge>
+                        <Badge tone="ok">Working now</Badge>
                         {o.changeId !== undefined && confirmed.has(o.changeId) && <div className="muted small">{confirmedWords(confirmed.get(o.changeId)!)}</div>}
                       </>
                     ) : (
                       <>
-                        <Badge tone="warn">Waiting</Badge> <span className="muted small">active from {when(o.activeFrom)}</span>
+                        <Badge tone="warn">Waiting</Badge> <span className="muted small">works from {when(o.activeFrom)}</span>
                       </>
                     )}
                   </td>
@@ -154,7 +154,7 @@ export function Origins() {
         <PendingChanges ctl={ctl} kinds={['origin_add']} title="Web addresses waiting to take effect" />
       </Panel>
 
-      <Panel title="Add web addresses" description="A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.">
+      <Panel title="Add web addresses" description="Journear emails your organisation, then the web address works: at once, or within 24 hours. An owner can remove it at any time.">
         {!owner ? (
           <Why>Only owners can add or remove web addresses.</Why>
         ) : frozen ? (

@@ -9,6 +9,8 @@ name: CI
 # a secret, and every checkout leaves no credentials behind (persist-credentials: false).
 on:
   pull_request:
+    # ready_for_review: a draft skips the browser tests, so marking it ready has to run everything.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [develop, next, main]
   # Everything, all three browsers.
@@ -320,12 +322,13 @@ jobs:
   # One job per browser and quarter of the suite, side by side (D1203; quarters since D1224: a whole browser took 22-29
   # min on a runner with the config's 2 workers). Playwright's own `--shard` splits the tests, so none can be in no
   # quarter. 40 minutes: a quarter takes about 9; once the system packages alone took 18 (a slow mirror, 2026-12-22).
+  # Not on a draft PR (D1248): they run once it is marked ready to merge.
   # Chromium on PRs; all three after a merge (a push to next, develop or main) and on manual runs (D857;
   # scripts/ci-changes.mjs `playwright_browsers`). fail-fast off: one job's failure doesn't cancel the others.
   playwright:
     name: Playwright (${{ matrix.browser }} ${{ matrix.shard }}/4)
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: needs.changes.outputs.e2e == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -476,3 +479,20 @@ jobs:
         working-directory: .
         env:
           HANA_SANDBOX_REQUIRED: '1'
+
+  # The one job to look for before a merge (D1248): a draft's run is green without the browser tests, and this job is
+  # skipped on it. Here it passes only when no other job failed or was cancelled; a job this change doesn't need is
+  # skipped, which is fine, but not `changes`, which decides that.
+  full-run:
+    name: Full run
+    needs: [changes, secrets, audit, contract, evm, typescript, packages, playwright, e2e]
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or wasn't needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")' > /dev/null

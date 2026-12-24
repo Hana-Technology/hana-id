@@ -1597,11 +1597,22 @@ export const MOVE_TEXT = Object.freeze({
   partOf: (sent: string | null) => (sent === null ? 'Part of what you send' : `Part of the ${sent}`),
 } as const);
 
-/** What a listed token's row is called: its name on this network ("Bridged USDT"), found by its id; any other row's unit. */
-const shownUnit = (m: SummaryMovement, request: TokenNetwork | null): string => (m.token.kind === 'listed' ? faceName(faceOf(m, request), m.token.symbol) : m.unit);
+/** What the card's rows are drawn with: the request's network, and whether the window has a red box (letters only). */
+interface MoveLook {
+  /** The build's `logos`: off, no row has a logo or a name of its own, whatever its network. */
+  readonly logos: boolean;
+  readonly request: TokenNetwork | null;
+  readonly letters: boolean;
+}
+
+/** The network a movement's token is on, to look its logo and name up by; null with the logos off. */
+const networkOf = (m: SummaryMovement, look: MoveLook): TokenNetwork | null => (look.logos ? movementNetwork(look.request, m) : null);
 
 /** How a movement's listed token is shown on the network it moves on; null for any other token. */
-const faceOf = (m: SummaryMovement, request: TokenNetwork | null): TokenFace | null => (m.token.kind === 'listed' ? tokenFace(movementNetwork(request, m), m.token.id) : null);
+const faceOf = (m: SummaryMovement, look: MoveLook): TokenFace | null => (m.token.kind === 'listed' ? tokenFace(networkOf(m, look), m.token.id) : null);
+
+/** What a listed token's row is called: its name on this network ("Bridged USDT"), found by its id; any other row's unit. */
+const shownUnit = (m: SummaryMovement, look: MoveLook): string => (look.logos && m.token.kind === 'listed' ? faceName(faceOf(m, look), m.token.symbol) : m.unit);
 
 /**
  * The words of one movement for screen readers: "You send 25 USDC", "You allow no limit on Bridged USDT". `unit`: the
@@ -1622,21 +1633,15 @@ export function movementName(m: SummaryMovement, unit: string = m.unit): string 
 /** The letter on a token's disc: its symbol's first letter, "?" for an unlisted token (never a name the token gives itself), "#" for a collectible. */
 const discLetter = (m: SummaryMovement): string => (m.token.kind === 'unlisted' ? '?' : m.token.kind === 'collectible' ? '#' : m.token.symbol.charAt(0).toUpperCase());
 
-/** What the card's rows are drawn with: the request's network, and whether the window has a red box (letters only). */
-interface MoveLook {
-  readonly request: TokenNetwork | null;
-  readonly letters: boolean;
-}
-
 /**
  * One movement's row: the disc, the token, the amount ("−25", "+4.9", "Up to 100", "No limit"). `named` is its name
  * for screen readers, which says who it goes to or who may take it (`movementWho`); `partOf` a fee's sub-line.
  */
 function movementRow(d: Dom, m: SummaryMovement, named: string, look: MoveLook, partOf: string | null): HTMLElement {
   const t = m.token;
-  const face = faceOf(m, look.request);
+  const face = faceOf(m, look);
   const name = t.kind === 'unlisted' ? MOVE_TEXT.unlisted : t.kind === 'collectible' ? (t.item === null ? MOVE_TEXT.allCollectibles : MOVE_TEXT.collectible) : t.kind === 'listed' ? faceName(face, t.symbol) : t.symbol;
-  const mark = look.letters ? null : t.kind === 'native' ? coinMark(movementNetwork(look.request, m), t.symbol) : (face?.mark ?? null);
+  const mark = look.letters ? null : t.kind === 'native' ? coinMark(networkOf(m, look), t.symbol) : (face?.mark ?? null);
   // Piece D: the fee row says what it is part of (the token is checked in the "You send" row above it).
   const sub: Child[] =
     m.direction === 'fee' && m.partOf !== undefined
@@ -1715,9 +1720,10 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
   const arrived = whosOf('arrive');
   const arriveSilent = sent.length === 1 && arrived.length === 1 && sent[0] === arrived[0];
   const whole = new Set<string>();
-  const unitOf = (m: SummaryMovement): string => shownUnit(m, look.request);
+  const unitOf = (m: SummaryMovement): string => shownUnit(m, look);
   // A fee is "Part of the 10 USDC": the sent row's own amount, by that row's name.
   const partOf = (m: SummaryMovement): string | null => {
+    if (!look.logos) return m.partOf ?? null;
     const of = moves.find((x) => x.direction === 'out' && x.token.kind === 'listed' && `${x.amount} ${x.unit}` === m.partOf);
     return of ? `${of.amount} ${unitOf(of)}` : (m.partOf ?? null);
   };
@@ -1757,7 +1763,7 @@ function movementsCard(d: Dom, moves: readonly SummaryMovement[], book: IdBook, 
       return [
         ...r.ms.map((m) => movementRow(d, m, m.noWho === true ? movementName(m, unitOf(m)) : movementWho(m, r.label, me, book.number(r.who), unitOf(m)), look, partOf(m))),
         // Piece 6: where it arrives, when it isn't the request's own network ("On Stellar").
-        network !== undefined ? d.h('p', { class: 'move-network' }, networkMarkEl(d, networkMark(movementNetwork(look.request, elsewhere as SummaryMovement))), MOVE_TEXT.on(network)) : null,
+        network !== undefined ? d.h('p', { class: 'move-network' }, networkMarkEl(d, networkMark(networkOf(elsewhere as SummaryMovement, look))), MOVE_TEXT.on(network)) : null,
         r.ms[0]?.noWho === true || (dir === 'arrive' && arriveSilent) ? null : whoRow(r.who, dir, r.label, r.ms[0]),
       ];
     });
@@ -1788,6 +1794,11 @@ export function detailsSection(d: Dom, body: readonly Child[]): HTMLElement {
 
 /** Everything the popup knows besides the request: the network context (D726), the user's address, the page's notes. */
 export interface ApprovalRenderContext extends NearRenderContext {
+  /**
+   * The logos of listed coins and networks, and the copies by their own name ("Bridged USDT"): only with the build's
+   * switch on (`HanaEnv.logos`). Absent: letters, and every listed token by its symbol, exactly as before them.
+   */
+  readonly logos?: true;
   /** The user's address on the request's chain (the vault's), so the summary can say "your account". */
   readonly address?: string;
   /** The build's accounts of Journear's reviewed NEAR contracts (HanaEnv.nearReviewed): their exact calls read in plain words. */
@@ -2190,9 +2201,10 @@ export function renderApproval(d: Dom, decoded: DecodedApproval, appName: string
   if (ctx.markRed && redBox) (redBox.querySelector('strong.risk-title') ?? redBox.querySelector('p.risk-lead'))?.setAttribute('id', RED_REASON_ID);
   // D974: the amber box right under the red one (both under the title, before anything a partner sizes).
   const amberBox = riskBox(d, 'warning', amber, appName, book);
-  // The logos and the names of listed tokens: by the request's own network (marks.ts), never by anything it says.
-  const onNetwork = requestNetwork(decoded);
-  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '', { request: onNetwork, letters: red.length > 0 }) : null;
+  // The logos and the names of listed tokens: by the request's own network (marks.ts), never by anything it says. None
+  // with the switch off.
+  const onNetwork = ctx.logos ? requestNetwork(decoded) : null;
+  const card = moves.length > 0 ? movementsCard(d, moves, book, ctx.address ?? '', { logos: ctx.logos === true, request: onNetwork, letters: red.length > 0 }) : null;
   // D976 phase 2: the test run's slot, after the exact card (never mixed into it), before everything else.
   const preview = previewPlace(ctx, summary);
   // The headline's rows are placed now, after the boxes and the card: only later sentences see them above.

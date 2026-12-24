@@ -117,13 +117,16 @@ export function frameNote(d: Dom, frame: FrameSite): HTMLElement {
  */
 export const appWords = (d: Dom, name: string, unnamed: string): Child => (name.trim() === '' ? unnamed : d.h('strong', {}, name));
 
+/** The mark of a box that keeps room for the app's tile at its start (css/base.css `[data-tile]`); nothing without one. */
+export const tileRoom = (tile: HTMLElement | null): { attrs?: Record<string, string> } => (tile?.classList.contains('app-tile') ? { attrs: { 'data-tile': '' } } : {});
+
 /**
  * Who is asking, as the sign-in, export and email windows say it: "{lead} at {page asking}" in one box (`.asker`), as
  * before. Framed (P11): the same paragraph, then the frame note in the same box. Not framed: exactly the one paragraph.
- * `tile`: the app's tile (logo.ts `askerTile`), at the box's start.
+ * `tile`: the app's tile, or its logo alone (logo.ts `askerTile`), at the box's start.
  */
-export function askerBox(d: Dom, lead: Child[], parentOrigin: string, frame?: FrameSite, tile?: HTMLElement): HTMLElement {
-  const attrs = tile ? { attrs: { 'data-tile': '' } } : {};
+export function askerBox(d: Dom, lead: Child[], parentOrigin: string, frame?: FrameSite, tile: HTMLElement | null = null): HTMLElement {
+  const attrs = tileRoom(tile);
   const said = [tile, ...lead, ' at ', originText(d, parentOrigin)];
   if (!frame) return d.h('p', { class: 'asker', ...attrs }, ...said);
   return d.h('div', { class: 'asker asker-framed', ...attrs }, d.h('p', {}, ...said), frameNote(d, frame));

@@ -291,8 +291,8 @@ describe('a described request that doesn’t meet its description: one line in J
     ['a claimable balance', stellar(txBytes([Operation.createClaimableBalance({ asset: Asset.native(), amount: '1', claimants: [new Claimant(STRANGER)] })]))],
     ['a payment to the till, then one to an unlisted account', stellar(txBytes([Operation.payment({ destination: OTHER, asset: Asset.native(), amount: '1' }), Operation.payment({ destination: STRANGER, asset: Asset.native(), amount: '1' })]))],
   ];
-  it.each(unlisted)('item 2: %s to an account the app hasn’t listed: the red line, announced, no partner words', (_, decoded) => {
-    const el = render(decoded, [PAYMENT]);
+  it.each(unlisted.flatMap(([name, decoded]) => [[name, decoded, {}], [`${name} (logos on)`, decoded, { logos: true as const }]] as const))('item 2: %s to an account the app hasn’t listed: the red line, announced, no partner words', (_, decoded, logos) => {
+    const el = render(decoded, [PAYMENT], logos);
     expect(el.querySelector('div.partner-label')).toBeNull();
     const red = el.querySelector('.risk-box.danger-box');
     expect(red?.getAttribute('role')).toBe('alert');
@@ -303,11 +303,11 @@ describe('a described request that doesn’t meet its description: one line in J
       expect(red!.previousElementSibling?.matches('h2.summary-headline')).toBe(true);
       // The rest is the window without labels, but for the coin logos: none beside a red box.
       expect(el.querySelector('img.tok-mark')).toBeNull();
-      expect(withoutLogos(without(el, '.risk-box.danger-box'))).toBe(withoutLogos(render(decoded).outerHTML));
+      expect(withoutLogos(without(el, '.risk-box.danger-box'))).toBe(withoutLogos(render(decoded, undefined, logos).outerHTML));
     } else {
       // Beside another red line (a merge's own danger line): its bullet, last; the lead stays Journear's.
       expect(text(line)).toBe(`Not one of the accounts ${APP} has listed for payments`);
-      expect(without(el, 'li.partner-not-listed')).toBe(render(decoded).outerHTML);
+      expect(without(el, 'li.partner-not-listed')).toBe(render(decoded, undefined, logos).outerHTML);
     }
     expect(el.outerHTML).not.toContain('Coffee Club till');
   });

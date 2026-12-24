@@ -6,7 +6,8 @@ Status: a spec. It describes what the design round found and proposed, and what 
 snapshot of `next` @ `8d8ebc8d` (2026-12-10), read from the code only: no window was run for them. Where a reference
 doc (`architecture.md`, `security.md`) and this file disagree, the reference doc and the code win. Each piece records
 what it built in its own section at the end. After the snapshot, D1244 (2026-12-23) added logos to rows 4 and 7 below,
-"Bridged USDT" and "Wrapped ETH" with "On Journear's list", and row 1's app tile to the other windows.
+"Bridged USDT" and "Wrapped ETH" with "On Journear's list", and row 1's app tile to the other windows,
+all behind a switch that is off in every env (`approvalWindow.logos`).
 
 Paths below are relative to the repo root. Two files carry almost everything:
 

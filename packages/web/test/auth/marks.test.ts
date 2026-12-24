@@ -25,8 +25,10 @@ import { lettersOnly, networkMarkEl, tokenDisc } from '../../src/auth/render-mar
 import type { HanaEnv } from '../../src/hana-env.ts';
 import { NEAR_USER, functionCall, nearTxBytes, transfer } from '../../../core/test/near-fixtures.ts';
 import { OTHER as STELLAR_OTHER, PASSPHRASE, USDC as LOOKALIKE_USDC, USER as STELLAR_USER, txBytes } from '../../../core/test/stellar-fixtures.ts';
-import { ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
+import { ENV as BASE_ENV, FakeWindow, PARTNER, type RemoteWindow, asWindow, flush, remoteWindow, resetDom } from './helpers.ts';
 
+/** The build with the logos' switch on; logos-switch.test.ts holds the pages with it off. */
+const ENV: HanaEnv = Object.freeze({ ...BASE_ENV, logos: true as const });
 const evmNet = (chainId: number): TokenNetwork => ({ kind: 'evm', chainId });
 const STELLAR_PUBLIC: TokenNetwork = { kind: 'stellar', networkPassphrase: STELLAR_MAINNET_PASSPHRASE };
 const STELLAR_TEST: TokenNetwork = { kind: 'stellar', networkPassphrase: STELLAR_TESTNET_PASSPHRASE };
@@ -201,7 +203,7 @@ const evm = (over: Record<string, string>, chainId = 84532): DecodedApproval => 
 const stellar = (ops: xdr.Operation[]) => decodeApprovalRequest({ kind: 'stellar_tx', chain: 'stellar', address: STELLAR_USER, context: { networkPassphrase: PASSPHRASE }, bytes: txBytes(ops) });
 const near = (actions: Parameters<typeof nearTxBytes>[0], receiver: string) => decodeApprovalRequest({ kind: 'near_tx', chain: 'near', address: NEAR_USER, context: { nearNetwork: 'testnet' }, bytes: nearTxBytes(actions, { receiver }) });
 const wnear = (amount: string) => near([functionCall('ft_transfer', { receiver_id: 'carol.testnet', amount }, 30_000_000_000_000n, 1n)], 'wrap.testnet');
-const windowOf = (decoded: DecodedApproval, address = ME) => renderApproval(dom(document), decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address });
+const windowOf = (decoded: DecodedApproval, address = ME) => renderApproval(dom(document), decoded, 'SwapDemo', { logos: true, envNetwork: 'testnet', testApp: false, address });
 const rowsOf = (el: Element) => [...el.querySelectorAll('.moves .move')].map((r) => ({ name: r.querySelector('.name')?.textContent, sub: r.querySelector('.move-sub')?.textContent, mark: r.querySelector('.tok > img')?.className ?? null, said: r.getAttribute('aria-label') }));
 const netMark = (el: Element) => el.querySelector('.account-facts .net-plate > img')?.className ?? null;
 const allMarks = (el: Element) => [...el.querySelectorAll('img')];
@@ -421,8 +423,8 @@ describe('the test run’s logos, in the window they are in', () => {
       ],
     } as unknown as PreviewRun;
     const d = dom(document);
-    const wp = windowPreview({ d, decoded, from: ME, appName: 'SwapDemo', chains: [8453], mainnetDemo: true, source: () => ({ name: 'scripted', run: () => Promise.resolve(run) }) as unknown as PreviewSource, now: () => 1_800_000_000_000, onAdded: () => undefined });
-    document.body.append(renderApproval(d, decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: true, address: ME, parentOrigin: PARTNER, preview: (s) => wp.place(s) }));
+    const wp = windowPreview({ logos: true, d, decoded, from: ME, appName: 'SwapDemo', chains: [8453], mainnetDemo: true, source: () => ({ name: 'scripted', run: () => Promise.resolve(run) }) as unknown as PreviewSource, now: () => 1_800_000_000_000, onAdded: () => undefined });
+    document.body.append(renderApproval(d, decoded, 'SwapDemo', { logos: true, envNetwork: 'testnet', testApp: true, address: ME, parentOrigin: PARTNER, preview: (s) => wp.place(s) }));
     wp.start();
     await vi.waitFor(() => expect(document.querySelector('.preview-row.in')).not.toBeNull());
     const row = document.querySelector('.preview-row.in');

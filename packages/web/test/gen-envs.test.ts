@@ -617,6 +617,29 @@ describe('the early-layout switch in the build (D1245)', () => {
   });
 });
 
+describe('the logos switch in the build (D1244)', () => {
+  const on = manifest({ approvalWindow: { logos: true } });
+  const explicitOff = manifest({ approvalWindow: { logos: false } });
+
+  it('off: no `logos` in any env’s page constants (sandbox-dev included, until Sodax’s testing period is over)', async () => {
+    expect(hanaEnv(sandbox)).not.toHaveProperty('logos');
+    expect(hanaEnv(checkedInSandbox)).not.toHaveProperty('logos');
+    expect(JSON.stringify(await generated(loadManifests()))).not.toContain('logos');
+  });
+
+  it('explicitly off (false): the same constants as without the block', () => {
+    expect(hanaEnv(explicitOff)).toEqual(hanaEnv(sandbox));
+  });
+
+  it('on: `logos: true`; every other constant as without it', async () => {
+    const { logos, ...rest } = hanaEnv(on)!;
+    expect(logos).toBe(true);
+    expect(rest).toEqual(hanaEnv(sandbox));
+    expect((await generated([on]))['sandbox-dev']?.logos).toBe(true);
+    expect(() => manifest({ approvalWindow: { logos: 'yes' } })).toThrow();
+  });
+});
+
 describe('the Solana switch in the build (Solana phase 1)', () => {
   const block = { network: 'devnet', rpc: 'https://api.devnet.solana.com', rpcFallback: 'https://solana-devnet.gateway.tatum.io' } as const;
   const on = manifest({ solana: block });

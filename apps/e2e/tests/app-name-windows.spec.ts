@@ -11,7 +11,7 @@
 // phone's, light.
 import type { Page } from '@playwright/test';
 import { API_URL, AUTH_ORIGIN, GOOGLE_CLIENT_ID, PARTNER_ORIGIN } from '../src/stack.ts';
-import { approve, chooseAccount, clickAction, clickLauncher, clickMayClose, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { approve, bothLogos, chooseAccount, clickAction, clickLauncher, clickMayClose, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 import { readableMarkup } from './address-leaks.ts';
 import { HOME_CORS, homeRow, routeApps, signIn } from './home-steps.ts';
 
@@ -54,7 +54,7 @@ async function shot(p: Page, name: string, browserName: string, sizes: typeof WI
   }
 }
 
-test('A: an app named like a wallet address reads “Unnamed app” beside its website in the sign-in, approval and export windows, and still works', async ({ page, google, browserName }) => {
+bothLogos('A: an app named like a wallet address reads “Unnamed app” beside its website in the sign-in, approval and export windows, and still works', async ({ page, google, browserName }) => {
   test.setTimeout(150_000);
   google.accounts = [{ sub: newSub(), label: 'Name rule user', email: `e2ename${rand()}@gmail.com`, emailVerified: true }];
   const app = await newApp({ name: ADDRESS_NAME, loginMethods: 'google,email' });

@@ -234,6 +234,21 @@ describe('auth page policies', () => {
       expect(html).toContain('<meta name="google" content="notranslate">');
     }
   });
+
+  it('the logos switch: `data-logos` on the approval page alone, and only with it on; every other page’s document is the same', () => {
+    for (const page of AUTH_PAGES) {
+      const off = pageHtml(sandbox, page, '/assets/a.js', '/assets/c.css', '0485faa1c2d3');
+      const on = pageHtml({ ...sandbox, logos: true }, page, '/assets/a.js', '/assets/c.css', '0485faa1c2d3');
+      expect(off).not.toContain('data-logos');
+      expect(on).toBe(page.name === 'approve' ? off.replace('translate="no">', 'translate="no" data-logos>') : off);
+    }
+    // The stylesheet's one rule that depends on it: amounts under their token in a very narrow window.
+    const css = readFileSync(join(import.meta.dirname, '../../src/auth/css/approval.css'), 'utf8');
+    const narrow = /@media \(max-width: 300px\) \{\n([\s\S]*?)\n\}/u.exec(css)?.[1] ?? '';
+    const selectors = [...narrow.matchAll(/^ {2}(\S.*) \{$/gmu)].map((m) => m[1] as string);
+    expect(selectors).toHaveLength(4);
+    for (const s of selectors) expect(s).toMatch(/^:where\(html\[data-logos\]\) \.move/u);
+  });
 });
 
 describe('per-env build', () => {

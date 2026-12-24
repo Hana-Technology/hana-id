@@ -54,6 +54,12 @@ export function portsFrom(base: number) {
      */
     earlyLayoutVault: base + 12,
     earlyLayoutAuth: base + 13,
+    /**
+     * The auth pages with the logos switch on (LOGOS_ENV, D1244), and with every switch a window can have beside it
+     * (LOGOS_ALL_ENV): served behind E2E_ENV's auth origin, for the specs that ask for them; every other spec keeps it off.
+     */
+    logosAuth: base + 14,
+    logosAllAuth: base + 15,
     auth: base + 20,
     liveAuth: base + 21,
     /**

@@ -16,7 +16,7 @@ import { Account, Address, Asset, Keypair, Networks, Operation, StrKey, Transact
 import { e2eRelayer } from '../src/relayer-key.ts';
 import { E2E_STAMPS, EVM_CHAIN_ID, NEAR_RPC, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { expectEvenDividers } from './divider-checks.ts';
-import { approve, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
+import { approve, bothLogos, clickLauncher, closeAnswered, expect, fontsLoaded, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
 const SIZES = { phone: { width: 390, height: 844 }, popup: { width: 420, height: 680 } } as const;
 const UNLISTED = '0x1111111111111111111111111111111111111111';
@@ -86,7 +86,7 @@ async function injectSponsored(popup: Page, subject: EvmSponsorSubject): Promise
   await expect(popup.locator('.summary-failed')).toHaveCount(0);
 }
 
-test('one divider where ruled blocks meet, on each kind of approval', async ({ page, browserName }) => {
+bothLogos('one divider where ruled blocks meet, on each kind of approval', async ({ page, browserName }) => {
   test.setTimeout(420_000);
   await openPartner(page, await newApp({ settings: { autoApprovePolicy: CONSENT_POLICY } }));
   const { stellar } = await login(page);

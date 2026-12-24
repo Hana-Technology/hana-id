@@ -172,9 +172,17 @@ describe('the switch off: byte for byte the window before piece 5 (golden HTML w
 
   for (const name of Object.keys(GOLDEN)) {
     it(name, () => {
-      expect(withoutLogos(today()[name] as string)).toBe(GOLDEN[name]);
+      expect(today()[name]).toBe(GOLDEN[name]);
     });
   }
+
+  it('with the logos on: every window the same but for the app’s tile', () => {
+    const on = goldenConsentWindows({ off: { ...GOLDEN_ENVS.off, logos: true }, 'reject-first': { ...GOLDEN_ENVS['reject-first'], logos: true } });
+    for (const [name, html] of Object.entries(on)) {
+      expect(html, name).toContain('data-tile');
+      expect(withoutLogos(html), name).toBe(GOLDEN[name]);
+    }
+  });
 
   it('the request windows don’t change with the switch on (every reject-first fixture, against its own golden file)', () => {
     const golden = JSON.parse(readFileSync(GOLDEN_PATH.replace(/consent-fold-golden\.json$/u, 'reject-first-golden.json'), 'utf8')) as Record<string, string>;
@@ -191,7 +199,7 @@ describe('the switch off: byte for byte the window before piece 5 (golden HTML w
         const m = f.make();
         m.id = 'f'.repeat(32);
         win.message(m, ENV.vaultOrigin, vault);
-        expect(withoutLogos((document.getElementById('app') as HTMLElement).innerHTML), f.name).toBe(golden[f.name]);
+        expect((document.getElementById('app') as HTMLElement).innerHTML, f.name).toBe(golden[f.name]);
         page.stop();
       }
     } finally {

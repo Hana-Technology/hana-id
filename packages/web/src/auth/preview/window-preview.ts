@@ -209,6 +209,8 @@ export interface WindowPreviewDeps {
   readonly from: string;
   /** The app's name as the window shows it (`''`: not shown). */
   readonly appName: string;
+  /** The build's `logos`: the rows' coins by their logo, and the copies by their own name. Absent: letters and symbols. */
+  readonly logos?: true;
   /** The chains the build's switch names (`previewChains(env)`; with `mainnetDemo`, `mainnetPreviewChains(env)`). */
   readonly chains: readonly number[];
   /**
@@ -331,7 +333,7 @@ export function windowPreview(deps: WindowPreviewDeps): WindowPreview {
         if (kind === null) return null;
         summary = s;
         check = kind === 'check';
-        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', tokenNetwork: { kind: 'evm', chainId: evm.chainId }, onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
+        slot = previewSlot(deps.d, { appName: deps.appName, nativeSymbol: evmChainInfo(evm.chainId)?.nativeSymbol ?? 'ETH', ...(deps.logos ? { tokenNetwork: { kind: 'evm' as const, chainId: evm.chainId } } : {}), onJump: () => deps.onAdded(), ...(kind === 'check' ? { quiet: true } : {}) });
         return { slot: slot.el, fold: slot.fold };
       } catch {
         slot = null;

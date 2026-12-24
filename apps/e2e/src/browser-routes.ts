@@ -4,7 +4,7 @@
 // definition, so a person trying the stack by hand meets exactly the routes the tests run with.
 import type { APIResponse, BrowserContext, Route } from '@playwright/test';
 import { GOOGLE_AUTH_URL, GOOGLE_CERTS_URL, GOOGLE_TOKENINFO_URL, type GoogleStub } from './google-stub.ts';
-import { API_URL, AUTH_ORIGIN, EARLY_LAYOUT_AUTH_UPSTREAM, EARLY_LAYOUT_VAULT_UPSTREAM, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_SMOKE_PREVIEW_UPSTREAM, LIVE_UPSTREAMS, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
+import { API_URL, AUTH_ORIGIN, EARLY_LAYOUT_AUTH_UPSTREAM, EARLY_LAYOUT_VAULT_UPSTREAM, EVIL_ORIGIN, EVM_RPC, ISSUER_URL, LIVE_SMOKE_PREVIEW_UPSTREAM, LIVE_UPSTREAMS, LOGOS_ALL_UPSTREAM, LOGOS_UPSTREAM, NEAR_RPC, NEAR_RPC_FALLBACK, QUEUE_LINE_UPSTREAM, REJECT_FIRST_UPSTREAM, REVIEWED_PROGRAMS_UPSTREAM, SECOND_REQUEST_UPSTREAM, SIGNIN_FIRST_UPSTREAM, SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM, SIMPLER_CONSENT_UPSTREAM, SOLSUI_API_UPSTREAM, SOLSUI_AUTH_UPSTREAM, SOLSUI_VAULT_UPSTREAM, VAULT_ORIGIN } from './stack.ts';
 
 /** The page script of a foreign site (EVIL_ORIGIN): never Hana code, served only by a route in the test's context. */
 const EVIL_HTML = `<!doctype html><meta charset="utf-8"><title>evil</title><script>
@@ -123,6 +123,17 @@ export async function routeEarlyLayout(context: RouteTarget, opts: { only?: 'vau
   };
   const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
   await context.route((url) => Object.hasOwn(upstream, url.origin), (route) => forward(route, upstream[new URL(route.request().url()).origin] as string));
+  await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
+}
+
+/**
+ * The coin and network logos, switched on (D1244), in `context` only: as `routeSimplerConsent`, to the pages of LOGOS_ENV,
+ * or, with `all`, of LOGOS_ALL_ENV (the shorter automatic-approvals window, the queue's line and the early layout on too).
+ */
+export async function routeLogos(context: RouteTarget, opts: { all?: boolean } = {}): Promise<void> {
+  const upstream = opts.all ? LOGOS_ALL_UPSTREAM : LOGOS_UPSTREAM;
+  const self = new Set([API_URL, NEAR_RPC, NEAR_RPC_FALLBACK, EVM_RPC, ISSUER_URL].map((u) => new URL(u).origin));
+  await context.route((url) => url.origin === AUTH_ORIGIN, (route) => forward(route, upstream));
   await context.route((url) => self.has(url.origin), (route) => forward(route, new URL(route.request().url()).origin));
 }
 

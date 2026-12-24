@@ -13,7 +13,7 @@
 import type { Page } from '@playwright/test';
 import { approvalContent } from '@hana-id/core';
 import { parseFunctionSignature } from '@hana-id/core/decode';
-import { routeEarlyLayout } from '../src/browser-routes.ts';
+import { routeEarlyLayout, routeLogos } from '../src/browser-routes.ts';
 import { AUTH_ORIGIN, EVM_CHAIN_ID, PARTNER_ORIGIN, VAULT_ORIGIN } from '../src/stack.ts';
 import { LOGIN_ENDPOINT, animationsDone, approve, clickAction, closeOf, errorOf, expect, fontsLoaded, newApp, okValue, openPartner, peek, reject, runAction, test } from './fixtures.ts';
 import { card, delay, googleStart, newSub } from './instant-signin-steps.ts';
@@ -190,9 +190,11 @@ test.describe('logos, the red box and narrow windows', () => {
     'a red box (no limit)': { tx: usdc('approve(address,uint256)', 2n ** 256n - 1n), red: true },
   } as const;
 
-  for (const [name, { tx, red }] of Object.entries(SENDS)) {
-    test(`${name}: only the app’s tile before the request; then ${red ? 'letters' : 'the logos'}; from 210 px up the buttons stay where they were and nothing is cut`, async ({ page }) => {
+  for (const [name, { tx, red, logos }] of Object.entries(SENDS).flatMap(([n, s]) => [[n, { ...s, logos: false }], [`${n}, logos on`, { ...s, logos: true }]] as const)) {
+    test(`${name}: only the app’s tile before the request; then ${red || !logos ? 'letters' : 'the logos'}; from 210 px up the buttons stay where they were and nothing is cut`, async ({ page }) => {
       await routeEarlyLayout(page.context());
+      // The same layout in a build with the logos on too.
+      if (logos) await routeLogos(page.context(), { all: true });
       const { bytes } = approvalContent({ v: 1, id: 'e2e', method: 'eth_signTransaction', params: { tx: { type: '0x2', nonce: '0x1', gas: '0x186a0', maxFeePerGas: '0x3b9aca00', maxPriorityFeePerGas: '0x1', value: '0x0', ...tx, chainId: '0x2105' } as never } });
       for (const width of [420, 320, 300, 210]) {
         await page.goto(`${VAULT_ORIGIN}/e2e-early-opener`);
@@ -235,8 +237,8 @@ test.describe('logos, the red box and narrow windows', () => {
         await expect(win.locator('section.moves .move').first()).toBeVisible();
         await animationsDone(win);
         await expect(win.locator('.danger-box')).toHaveCount(red ? 1 : 0);
-        await expect(win.locator('.tok > img')).toHaveCount(red ? 0 : 1);
-        await expect(win.locator('.account-facts .net-plate > img')).toHaveCount(1);
+        await expect(win.locator('.tok > img')).toHaveCount(red || !logos ? 0 : 1);
+        await expect(win.locator('.account-facts .net-plate > img')).toHaveCount(logos ? 1 : 0);
         expect(await win.locator('header.app .app-tile').boundingBox()).toEqual(tile);
         const fits = await win.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, tall: document.documentElement.scrollHeight > innerHeight }));
         expect(fits.wide, `${width} px`).toBeLessThanOrEqual(0);

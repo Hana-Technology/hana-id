@@ -243,7 +243,8 @@ export function pageHtml(
     '<!doctype html>',
     // No auto-translation (AUTH-4): a translator could reword a signing request, and would send an exported key to
     // its service.
-    '<html lang="en" translate="no">',
+    // `data-logos`: the build's logos switch, for the one rule of the stylesheet that depends on it (approval.css).
+    `<html lang="en" translate="no"${env.logos === true && page.name === 'approve' ? ' data-logos' : ''}>`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="google" content="notranslate">',

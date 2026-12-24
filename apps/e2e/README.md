@@ -353,6 +353,13 @@ message shown in it at once: `tests/approval-early-message.spec.ts`, over
 e2e origins; `routeEarlyLayout` (`src/browser-routes.ts`) sends them there in the test's browser context. Every other
 spec keeps the switch off.
 
+The coin and network logos (D1244), switched on: `test.use({ logos: true })` (`tests/fixtures.ts`) gives a test the auth
+pages of `LOGOS_ENV` (`E2E_ENV` with `logos`), and `routeLogos(context, { all: true })` those of `LOGOS_ALL_ENV` (the
+shorter automatic-approvals window, the queue's line and the early layout on too). `tests/approval-logos.spec.ts` has
+them on, and its last tests off; `bothLogos` runs one test both ways, the second time in Chromium only (the dividers, an
+app's name in every window), and `consent-fold` and `approval-early-layout` have cases of both. Every other spec keeps the
+switch off, as every env does.
+
 Solana and Sui mainnet sends in the staff mainnet demo: `tests/mainnet-demo-solsui.spec.ts` (and, on the same stack, a
 Sodax deposit from Solana: `tests/mainnet-demo-solana-deposit.spec.ts`, refused as built and held in the real window
 when its test run would fail). Its env, `SOLSUI_ENV`

@@ -8,6 +8,7 @@
 // actions are armed and then started by a real click on its #act button, so window.open runs with user activation.
 import { type BrowserContext, type Frame, type FrameLocator, type Locator, type Page, test as base, expect } from '@playwright/test';
 import { routeStubs } from '../src/browser-routes.ts';
+import { routeLogos } from '../src/browser-routes.ts';
 import { CLOCK_HEADER, e2eNow, runClockOffsetMs } from '../src/clock-offset.ts';
 import { GOOGLE_AUTH_URL, GoogleStub, stackGoogleKey } from '../src/google-stub.ts';
 import { hostNetworkNote, isHostNetworkChange } from '../src/host-network.ts';
@@ -109,7 +110,17 @@ export async function pinClock(page: Page, google: GoogleStub, atMs: number): Pr
 /** The Hana origins: none of their responses may set a cookie, and none may hold one after a test. */
 const HANA_ORIGINS: readonly string[] = [VAULT_ORIGIN, AUTH_ORIGIN, new URL(API_URL).origin, LIVE_VAULT_ORIGIN, LIVE_AUTH_ORIGIN, LIVE_API_URL];
 
-export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCookies: void; hostNetwork: void }>({
+export const test = base.extend<{ logos: boolean; logosPages: void; google: GoogleStub; requests: RequestLog; noCookies: void; hostNetwork: void }>({
+  // The coin and network logos (D1244): off, as in every env. `test.use({ logos: true })` gives a test the auth pages with
+  // the switch on, and nothing else of it changes. After the stubs' routes (`google`), so its own come first.
+  logos: [false, { option: true }],
+  logosPages: [
+    async ({ context, logos, google: _google }, use) => {
+      if (logos) await routeLogos(context);
+      await use();
+    },
+    { auto: true },
+  ],
   google: [
     async ({ context }, use) => {
       const google = new GoogleStub({ key: stackGoogleKey(API_URL) });
@@ -155,6 +166,20 @@ export const test = base.extend<{ google: GoogleStub; requests: RequestLog; noCo
     { auto: true },
   ],
 });
+
+/**
+ * One test, twice: the windows as every env has them, then with the logos switched on (`logos` above), for a test about
+ * where things are in a window. The second pass is Chromium's only (tests/approval-logos.spec.ts draws the logos in all
+ * three), and left out when pictures are being saved, whose file names say nothing of the switch.
+ */
+export function bothLogos(title: string, body: Parameters<typeof test>[2]): void {
+  test(title, body);
+  test.describe('with the logos on', () => {
+    test.use({ logos: true });
+    test.skip(({ browserName }) => browserName !== 'chromium' || Boolean(process.env.HANA_SHOTS_DIR), 'Chromium, and not while saving pictures');
+    test(title, body);
+  });
+}
 
 // ---- the mocked API's control endpoints ----
 

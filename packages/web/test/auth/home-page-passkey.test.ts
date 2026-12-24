@@ -147,7 +147,11 @@ describe('the button', () => {
     await start();
     expect(document.getElementById('home-signed-out-how')?.textContent).toBe(SIGNED_OUT_HOW);
     expect(HOME_TEXT.signedOutHow).toBe(SIGNED_OUT_HOW);
-    // The notices the logos' owners ask for (Stellar's brand policy, its own words), last on the page's card.
+    // The notices the logos' owners ask for (Stellar's brand policy, its own words), last on the page's card: only in a
+    // build that shows the logos.
+    expect(document.getElementById('home-trademarks')).toBeNull();
+    resetDom();
+    await start({ env: { ...PK_ENV, logos: true } });
     const notices = document.getElementById('home-trademarks');
     expect(notices?.textContent).toContain('This is independent software, not affiliated with, sponsored or endorsed by the Stellar Development Foundation.');
     expect(notices?.textContent).toContain('“Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.');

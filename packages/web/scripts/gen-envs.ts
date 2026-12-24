@@ -64,6 +64,8 @@ export function hanaEnv(m: Manifest): HanaEnv | null {
     ...(m.approvalWindow?.reviewedPrograms === true ? { reviewedPrograms: true as const } : {}),
     // D1245: the approval window's layout while the wallet loads, only with the manifest's switch on. Absent or false: off.
     ...(m.approvalWindow?.earlyLayout === true ? { earlyLayout: true as const } : {}),
+    // The coin and network logos and what came with them, only with the manifest's switch on. Absent or false: off.
+    ...(m.approvalWindow?.logos === true ? { logos: true as const } : {}),
     // Journear's reviewed NEAR contracts (D885): only those core records as deployed and locked on this env.
     ...nearReviewedOf(m),
     // Solana phase 1 (D1095): the switch and its devnet providers. Absent: off (solanaProblems refuses it outside dev envs).

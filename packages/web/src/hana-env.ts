@@ -120,6 +120,13 @@ export interface HanaEnv {
    */
   readonly earlyLayout?: true;
   /**
+   * The logos of listed coins and networks in the approval windows (the env manifest's `approvalWindow.logos`), and what
+   * came with them: "Bridged USDT" and "Wrapped ETH" for the copies, the app's tile on the windows that say who is asking
+   * in a sentence, amounts under their token in a very narrow window, and Passport Home's trademark notices. A build
+   * constant of the auth pages: no page, vault message or partner can change it. Absent: all of them are as before.
+   */
+  readonly logos?: true;
+  /**
    * Solana (the env manifest's `solana` block): the switch for the Solana row and the devnet providers the vault asks
    * about a transaction's recent blockhash before any popup (`rpc`, then `rpcFallback` when set; every one must
    * answer, and agree). A build constant: no page, vault message or partner can change it. Absent: the vault derives

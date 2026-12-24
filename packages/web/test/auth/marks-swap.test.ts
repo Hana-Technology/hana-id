@@ -20,9 +20,9 @@ const BASE_USDT = '0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2';
 const SONIC_WETH = '0x50c42dEAcD8Fc9773493ED674b675bE577f2634b';
 const decoded = decodeApprovalRequest({ kind: 'evm_tx', chain: 'evm', address: ME, context: { chainId: 8453 }, bytes: evmTxSigningPayload(parseEvmTxRequest({ chainId: '0x2105', nonce: '0x1', gas: '0x5208', maxFeePerGas: '0x2', maxPriorityFeePerGas: '0x1', to: PROGRAM, value: '0x1', data: '0x' })) });
 const listed = (symbol: string, id: string) => ({ kind: 'listed', symbol, id }) as const;
-const rowsFor = (movements: readonly Partial<SummaryMovement>[]) => {
+const rowsFor = (movements: readonly Partial<SummaryMovement>[], logos: { logos?: true } = { logos: true }) => {
   made.movements = movements as unknown[];
-  const el = renderApproval(dom(document), decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME });
+  const el = renderApproval(dom(document), decoded, 'SwapDemo', { envNetwork: 'testnet', testApp: false, address: ME, ...logos });
   return { el, rows: [...el.querySelectorAll('.moves .move')].map((r) => [r.getAttribute('aria-label')?.split(', ')[0], r.querySelector('.name')?.textContent, r.querySelector('.move-sub')?.textContent, r.querySelector('.tok > img')?.className]) };
 };
 const out = { direction: 'out', chain: 'evm', token: listed('USDT', BASE_USDT), amount: '10', unit: 'USDT', counterparty: PROGRAM, program: true } as unknown as SummaryMovement;
@@ -38,6 +38,17 @@ describe('a swap of a bridged coin', () => {
     ]);
     expect(el.querySelector('.move-network')?.textContent).toBe('On Sonic');
     expect(el.querySelector('.move-network img')?.className).toBe('net-mark mark-sonic');
+  });
+
+  it('with the switch off: each by its symbol and its letter, on Sonic too, and the fee part of the same words', () => {
+    const { el, rows } = rowsFor([out, { direction: 'in', chain: 'evm', token: listed('WETH', SONIC_WETH), amount: '0.003', unit: 'WETH', counterparty: ME, network: 'Sonic', bound: 'at_least' } as unknown as SummaryMovement, fee], {});
+    expect(rows).toEqual([
+      ['You send 10 USDT', 'USDT', 'Real USDT, checked by Journear', undefined],
+      ['You get at least 0.003 WETH', 'WETH', 'Real WETH, checked by Journear', undefined],
+      ['Fee 0.05 USDT', 'USDT', 'Part of the 10 USDT', undefined],
+    ]);
+    expect(el.querySelector('.move-network')?.innerHTML).toBe('On Sonic');
+    expect(el.querySelector('img')).toBeNull();
   });
 
   it('what arrives is looked up on the network it arrives on: Base’s address named on Sonic, or a network we don’t know, gets no logo', () => {

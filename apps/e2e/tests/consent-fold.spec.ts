@@ -6,7 +6,7 @@
 // links; the toggle never moves when pressed and no button ever comes under the pointer; the guard is unchanged.
 // tests/consent.spec.ts keeps the switch off (E2E_ENV's own pages).
 import { type Locator, type Page } from '@playwright/test';
-import { routeSimplerConsent } from '../src/browser-routes.ts';
+import { routeLogos, routeSimplerConsent } from '../src/browser-routes.ts';
 import { CONSENT_POLICIES, IMPOSTOR, OTHER, SODAX } from '../../../packages/web/test/auth/consent-fold-fixtures.ts';
 import { animationsDone, approve, clickLauncher, closeAnswered, expect, login, newApp, okValue, openPartner, runAction, test } from './fixtures.ts';
 
@@ -19,8 +19,9 @@ const button = (popup: Page, name: string): Locator => popup.getByRole('button',
 const toggle = (popup: Page) => popup.locator('details.request-details > summary.details-toggle');
 const fold = (popup: Page) => popup.locator('details.request-details');
 
-async function consentWindow(page: Page, policy: string, o: { rejectFirst?: boolean } = {}): Promise<Page> {
-  await routeSimplerConsent(page.context(), o);
+async function consentWindow(page: Page, policy: string, o: { rejectFirst?: boolean; logos?: boolean } = {}): Promise<Page> {
+  if (o.logos) await routeLogos(page.context(), { all: true });
+  else await routeSimplerConsent(page.context(), o);
   await openPartner(page, await newApp({ settings: { autoApprovePolicy: CONSENT_POLICIES[policy] as never } }));
   await login(page);
   await runAction(page, 'consent', 'requestAutoApprove');
@@ -216,9 +217,12 @@ test('with "Reject" first on too: a red policy shows "Don’t allow" filled and 
   expect(await okValue(page, 'consent')).toMatchObject({ granted: true });
 });
 
-for (const policy of ['multi', 'stellar-red-and-evm']) {
-  test(`at 320 px nothing scrolls sideways, closed or open: ${policy}`, async ({ page }) => {
-    const popup = await consentWindow(page, policy);
+for (const [policy, logos] of [['multi', false], ['stellar-red-and-evm', false], ['multi', true], ['stellar-red-and-evm', true]] as const) {
+  test(`at 320 px nothing scrolls sideways, closed or open: ${policy}${logos ? ', with the logos on' : ''}`, async ({ page, browserName }) => {
+    test.skip(logos && browserName !== 'chromium', 'one browser for the second pass');
+    const popup = await consentWindow(page, policy, { logos });
+    // The app's tile beside its name and website: only with the logos on.
+    await expect(popup.locator('header.app[data-tile] .app-tile')).toHaveCount(logos ? 1 : 0);
     await popup.setViewportSize({ width: 320, height: 680 });
     const sideways = () => popup.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(await sideways(), 'closed').toBe(false);

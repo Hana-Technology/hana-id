@@ -224,9 +224,13 @@ describe('switch off: byte for byte the page before piece 3 (golden HTML written
 
   for (const name of Object.keys(GOLDEN)) {
     it(name, () => {
-      expect(withoutLogos(today()[name] as string)).toBe(GOLDEN[name]);
+      expect(today()[name]).toBe(GOLDEN[name]);
     });
   }
+
+  it('with the logos on: every window the same but for the logos themselves', () => {
+    for (const [name, html] of Object.entries(goldenOffWindows({ logos: true }))) expect(withoutLogos(html), name).toBe(GOLDEN[name]);
+  });
 });
 
 describe('a fault while turning the row shows the refusal, never a blank window', () => {

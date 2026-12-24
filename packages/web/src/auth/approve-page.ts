@@ -55,7 +55,7 @@ import { BRAND } from '@hana-id/brand';
 import type { HanaEnv } from '../hana-env.ts';
 import { WINDOW_REVIEWED_PROGRAMS, WINDOW_REVIEW_NOTES } from './reviewed-list.ts';
 import { ApproveGuard, GUARD_DELAY_MS, type GuardInput, guardInputOf } from './approve-guard.ts';
-import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, spokenText } from './dom.ts';
+import { type Dom, appWords, dom, errorView, frameNote, originText, row, rows, spokenText, tileRoom } from './dom.ts';
 import { APP_IN_LINE, appAtStart, appInLine, appTitle, shownAppName } from './app-name.ts';
 import { GuardHint, coarsePointer, quietly } from './guard-hint.ts';
 import { appTile, askerTile } from './logo.ts';
@@ -581,6 +581,8 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
    * early-layout.ts). Off: the wait says its words alone, and everything after it is exactly as before.
    */
   const earlyOn = env.earlyLayout === true;
+  /** The build's switch for the logos of listed coins and networks (`HanaEnv.logos`). Off: the windows as before them. */
+  const logosOn = env.logos === true;
   /** Who is asking, as the vault said it before the wait (hana:approve-app); null: an older vault didn't. */
   let waitApp: WindowMessage<'hana:approve-app'> | null = null;
   /** The layout on show while this window waits for its request. */
@@ -956,6 +958,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
     try {
       const marks = marksFor(app, decoded, false);
       const view = renderRequest(d, decoded, appName, {
+        ...(logosOn ? { logos: true as const } : {}),
         envNetwork: env.network,
         testApp: app.testApp === true,
         testAppNoteHere: app.testApp === true && !demoOn(app),
@@ -1145,11 +1148,12 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
 
   /** The consent window's header, as before (D974's second pass changes the request window's only). */
   function header(msg: { appName: string; parentOrigin: string; logoUrl?: string; frame?: FrameSite }): HTMLElement {
+    // The app's tile: its logo (batch C11), when the vault sent one on this build's files origin, else its letter.
+    const tile = askerTile(d, env, msg.logoUrl, msg.appName);
     return d.h(
       'header',
-      { class: 'app', attrs: { 'data-tile': '' } },
-      // The app's tile: its logo (batch C11), when the vault sent one on this build's files origin, else its letter.
-      d.h('p', {}, askerTile(d, env, msg.logoUrl, msg.appName), 'From ', d.h('strong', {}, appTitle(msg.appName))),
+      { class: 'app', ...tileRoom(tile) },
+      d.h('p', {}, tile, 'From ', d.h('strong', {}, appTitle(msg.appName))),
       originText(d, msg.parentOrigin, 'p'),
       // P11 (D934): a framed page asking: a neutral line under its address, never in its place.
       msg.frame ? frameNote(d, msg.frame) : null,
@@ -1467,18 +1471,20 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
       if (stopped || current?.msg.id !== msg.id || preview !== self()) return;
       // D1049: a red line from the test run turns the buttons to the red form, in place and for good (never back,
       // whatever a later re-check shows), before the guard restarts. A preview that can't say is taken as red.
-      let red = true;
-      try {
-        red = self()?.danger() ?? true;
-      } catch {
-        red = true;
-      }
-      if (red) {
-        quietly(() => raiseToRed?.());
+      if (raiseToRed || logosOn) {
+        let red = true;
+        try {
+          red = self()?.danger() ?? true;
+        } catch {
+          red = true;
+        }
+        if (red) quietly(() => raiseToRed?.());
         // No coin logos beside a red line, from here on.
-        quietly(() => {
-          for (const el of d.doc.querySelectorAll('.request')) lettersOnly(el);
-        });
+        if (red && logosOn) {
+          quietly(() => {
+            for (const el of d.doc.querySelectorAll('.request')) lettersOnly(el);
+          });
+        }
       }
       guard.rendered();
       quietly(() => hint.rendered(primary !== null));
@@ -1527,6 +1533,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
             decoded,
             from: msg.address,
             appName: msg.appName,
+            ...(logosOn ? { logos: true as const } : {}),
             chains: mainnetPreviewChains(env),
             source: mainnetSourceFor,
             mainnetDemo: true,
@@ -1539,6 +1546,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
             decoded,
             from: msg.address,
             appName: msg.appName,
+            ...(logosOn ? { logos: true as const } : {}),
             chains: previewChains(env),
             source: sourceFor,
             now,
@@ -1581,7 +1589,7 @@ export function startApprovePage(deps: ApprovePageDeps): ApprovePage {
         msg.autoApprovePaused === true && decoded ? alert(d, 'info', { class: 'note auto-approve-paused' }, AUTO_APPROVE_PAUSED_TEXT) : null,
       ];
       const view = decoded
-        ? renderRequest(d, decoded, msg.appName, { envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn && !demoCtx?.demoSodax ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(demoCtx?.demoSodax ? { demoSodax: demoCtx.demoSodax } : {}), ...(demoCtx ? { demoSodaxSpenders: demoCtx.demoSodaxSpenders } : {}), ...(routerWalletOf(msg, decoded, demoAssessedOk) ?? {}) })
+        ? renderRequest(d, decoded, msg.appName, { ...(logosOn ? { logos: true as const } : {}), envNetwork: env.network, testApp: msg.testApp === true, testAppNoteHere: msg.testApp === true && !demo && !demoOn(msg), parentOrigin: msg.parentOrigin, address: msg.address, accountFact: accountValue(d, msg.chain, msg.address), notes, detailsExtra: [accountRow(msg.address), testAppDetails(marks.inDetails), supportId], nowMs: renderNowMs, ...(env.nearReviewed ? { reviewedNear: env.nearReviewed } : {}), ...(labels.length > 0 ? { partnerLabels: labels, ...(msg.partnerLabelFacts ? { labelFacts: msg.partnerLabelFacts } : {}) } : {}), ...(forThis ? { preview: (summary: Parameters<WindowPreview['place']>[0]) => forThis.place(summary) } : {}), ...(rejectFirst ? { markRed: true as const } : {}), ...(reviewedOn && !demoCtx?.demoSodax ? { reviewedPrograms: { own, list: WINDOW_REVIEWED_PROGRAMS, notes: WINDOW_REVIEW_NOTES } } : {}), ...(demoCtx?.demoSodax ? { demoSodax: demoCtx.demoSodax } : {}), ...(demoCtx ? { demoSodaxSpenders: demoCtx.demoSodaxSpenders } : {}), ...(routerWalletOf(msg, decoded, demoAssessedOk) ?? {}) })
         : d.h('div', { class: 'request' }, supportId, ...notes, ...unreadable(problem, msg.appName, msg.address, testAppDetails(marks.inDetails)));
       // D1049: plain only when the window read the request and its view says it has no red box.
       plain = decoded !== null && viewIsPlain(view);

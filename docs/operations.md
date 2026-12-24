@@ -6177,7 +6177,22 @@ To switch it off: remove the key (or set it to `false`) and deploy again.
 ## Coin and network logos (D1244)
 
 The approval windows' logos are in `packages/web/src/auth/marks-register.ts`; which coin or network has which is in
-`marks.ts` beside it. Both reach users with the next deploy of the pages.
+`marks.ts` beside it. **Built, off in every env** (`architecture.md` "Logos and the names of copies"): the switch is the
+manifest's `approvalWindow.logos`, independent of the others. Who turns it on: the Tech Lead, and **not before Sodax's
+testing period is over** (2026-12-24). Until then a deploy of sandbox-dev for any other reason changes nothing here: its
+manifest doesn't have the key, and `packages/env`'s tests fail if one gets it (step 1).
+
+**Switching it on for a testnet env:**
+
+1. Add `"logos": true` to the env's `approvalWindow` block in `envs/<env>.json` (`envs/README.md` "approvalWindow"), and
+   let that env have it in `packages/env/src/approval-window.test.ts` (the test that says no checked-in manifest has it
+   on) and `packages/web/test/gen-envs.test.ts`. Merge as usual.
+2. Deploy the env as usual (`pnpm deploy:all <env>`). Only the auth pages' Worker changes; no SDK update is needed.
+3. Check in Chrome: a USDC send on Base shows the coin's logo and, under "Network", Base's; a USDT one on Base says
+   "Bridged USDT" and "On Journear's list"; the sign-in window shows the app's tile.
+
+To switch all of it off: remove the key (or set it to `false`; the block needs at least one key), restore the tests, and
+deploy again.
 
 **Switch one back to its letter** (its owner objects, say): in `MARK_ART`, change its line to `null`, for example
 `usdc: null,`. Nothing else: the words stay, the picture leaves the build. Then deploy the env.

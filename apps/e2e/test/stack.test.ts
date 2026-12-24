@@ -69,6 +69,12 @@ import {
   LIVE_SCOPE_ID,
   LIVE_UPSTREAMS,
   LIVE_VAULT_ORIGIN,
+  LOGOS_ALL_ENV,
+  LOGOS_ALL_ENV_NAME,
+  LOGOS_ALL_UPSTREAM,
+  LOGOS_ENV,
+  LOGOS_ENV_NAME,
+  LOGOS_UPSTREAM,
   NEAR_RPC,
   EVM_RPC,
   PARTNER_ORIGIN,
@@ -168,7 +174,7 @@ describe('the e2e env', () => {
     }
     expect(portBase('')).toBe(DEFAULT_PORT_BASE);
     expect(portBase('4510')).toBe(4510);
-    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, previewSonicAuth: 4514, vault: 4520, liveVault: 4521, earlyLayoutVault: 4522, earlyLayoutAuth: 4523, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, solsuiVault: 4556, solsuiAuth: 4557, solsuiApi: 4558, liveSmokePreviewAuth: 4559, near: 4550, nearFallback: 4551, evm: 4560 });
+    expect(portsFrom(4510)).toEqual({ partner: 4510, siteB: 4511, demo: 4512, stamps: 4513, previewSonicAuth: 4514, vault: 4520, liveVault: 4521, earlyLayoutVault: 4522, earlyLayoutAuth: 4523, logosAuth: 4524, logosAllAuth: 4525, auth: 4530, liveAuth: 4531, previewAuth: 4532, passkeyAuth: 4533, rejectFirstAuth: 4534, secondRequestAuth: 4535, signinFirstAuth: 4536, queueLineAuth: 4537, simplerConsentAuth: 4538, simplerConsentRejectFirstAuth: 4539, api: 4540, liveApi: 4541, issuer: 4542, admin: 4543, adminChromium: 4544, adminFirefox: 4545, adminWebkit: 4546, consoleChromium: 4547, consoleFirefox: 4548, consoleWebkit: 4549, consoleAuthChromium: 4552, consoleAuthFirefox: 4553, consoleAuthWebkit: 4554, reviewedProgramsAuth: 4555, solsuiVault: 4556, solsuiAuth: 4557, solsuiApi: 4558, liveSmokePreviewAuth: 4559, near: 4550, nearFallback: 4551, evm: 4560 });
     for (const bad of ['80', '65500', '45.5', '4510x', '-1', ' 0x1000']) expect(() => portBase(bad)).toThrow(/HANA_E2E_PORT_BASE/u);
     // A base that puts a port on one browsers refuse (5010 + 50 = 5060, SIP) fails at once, not in the tests.
     expect(() => portBase('5010')).toThrow(/port 5060, which browsers refuse/u);
@@ -181,7 +187,7 @@ describe('the e2e env', () => {
     expect(Number(new URL(STAMPS_ORIGIN).port)).toBe(base + 3);
     // The admin portal's lanes (D873): the hand-test lane, then one per browser project.
     expect(Object.values(ADMIN_LANES).map((o) => Number(new URL(o).port))).toEqual([base + 33, base + 34, base + 35, base + 36]);
-    expect(new Set(Object.values(PORTS)).size).toBe(40);
+    expect(new Set(Object.values(PORTS)).size).toBe(42);
   });
 
   it('gives live mode an env of its own whose every origin is https, not loopback, and routed to the stack', () => {
@@ -281,6 +287,18 @@ describe('the e2e env', () => {
     expect([name2, s2, r2]).toEqual([SIMPLER_CONSENT_REJECT_FIRST_ENV_NAME, true, true]);
     expect(Number(new URL(SIMPLER_CONSENT_UPSTREAM).port)).toBe(PORTS.simplerConsentAuth);
     expect(Number(new URL(SIMPLER_CONSENT_REJECT_FIRST_UPSTREAM).port)).toBe(PORTS.simplerConsentRejectFirstAuth);
+  });
+
+  it('gives the coin and network logos envs of their own (D1244): E2E_ENV with the switch on (and with the other window switches too), served behind its auth origin', () => {
+    // Every other env keeps the switch off, so every other spec sees the windows without them.
+    for (const e of [E2E_ENV, LIVE_ENV, PREVIEW_ENV, PASSKEY_ENV, REJECT_FIRST_ENV, SIMPLER_CONSENT_ENV, QUEUE_LINE_ENV]) expect(e).not.toHaveProperty('logos');
+    const { name: _en, ...e2eRest } = E2E_ENV;
+    const { name, logos, ...rest } = LOGOS_ENV;
+    expect(rest).toEqual(e2eRest);
+    expect([name, logos]).toEqual([LOGOS_ENV_NAME, true]);
+    expect(LOGOS_ALL_ENV).toEqual({ ...E2E_ENV, name: LOGOS_ALL_ENV_NAME, logos: true, simplerConsent: true, queueLine: true, earlyLayout: true });
+    expect(Number(new URL(LOGOS_UPSTREAM).port)).toBe(PORTS.logosAuth);
+    expect(Number(new URL(LOGOS_ALL_UPSTREAM).port)).toBe(PORTS.logosAllAuth);
   });
 
   it('gives the fallback Google flow (second_request, D254) an env of its own: E2E_ENV under another name, served behind its auth origin', () => {

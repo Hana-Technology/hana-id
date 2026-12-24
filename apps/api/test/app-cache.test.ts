@@ -3,7 +3,7 @@
 // that bound; unknown keys and failed reads are never cached; the relay endpoints still read D1 every time.
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APP_CACHE_MAX, APP_CACHE_TTL_MS, cachedAppCount, forgetCachedApps, getAppByKeyCached } from '../src/app-cache.ts';
+import { APP_CACHE_MAX, APP_CACHE_TTL_MS, cachedAppCount, forgetCachedApps, getAppForPage, RECHECK_MAX, RECHECK_WINDOW_MS } from '../src/app-cache.ts';
 import { ORIGIN, appHeaders, call, newKey, seedApp } from './helpers.ts';
 import { act, createShare, vaultHeaders, vaultSetup } from './vault-helpers.ts';
 
@@ -26,21 +26,21 @@ function countingDb(): { db: D1Database; reads: () => number; trips: () => numbe
 
 const setStatus = (appId: string, status: string) => env.DB.prepare('UPDATE apps SET status = ?2 WHERE id = ?1').bind(appId, status).run();
 
-describe('getAppByKeyCached', () => {
+describe('the cached app', () => {
   it('serves one D1 read for APP_CACHE_TTL_MS, then reads again', async () => {
     const app = await seedApp();
     const { db, reads, trips } = countingDb();
     let t = 1_000_000;
     const now = () => t;
-    expect((await getAppByKeyCached(db, app.key, now))?.id).toBe(app.id);
+    expect((await getAppForPage(db, app.key, null, now))?.id).toBe(app.id);
     const first = reads();
     expect(first).toBe(2);
     expect(trips()).toBe(1);
     t += APP_CACHE_TTL_MS - 1;
-    expect((await getAppByKeyCached(db, app.key, now))?.id).toBe(app.id);
+    expect((await getAppForPage(db, app.key, null, now))?.id).toBe(app.id);
     expect(reads()).toBe(first);
     t += 1;
-    await getAppByKeyCached(db, app.key, now);
+    await getAppForPage(db, app.key, null, now);
     expect(reads()).toBe(2 * first);
     expect(trips()).toBe(2);
   });
@@ -48,46 +48,137 @@ describe('getAppByKeyCached', () => {
   it('a clock that went back reads again (an entry is never trusted from the future)', async () => {
     const app = await seedApp();
     const { db, reads } = countingDb();
-    await getAppByKeyCached(db, app.key, () => 2_000_000);
-    await getAppByKeyCached(db, app.key, () => 1_999_999);
+    await getAppForPage(db, app.key, null, () => 2_000_000);
+    await getAppForPage(db, app.key, null, () => 1_999_999);
     expect(reads()).toBe(4);
   });
 
   it('never caches an unknown key or a failed read', async () => {
     const key = newKey();
     const { db, reads, trips } = countingDb();
-    expect(await getAppByKeyCached(db, key)).toBeNull();
-    expect(await getAppByKeyCached(db, key)).toBeNull();
+    expect(await getAppForPage(db, key, null)).toBeNull();
+    expect(await getAppForPage(db, key, null)).toBeNull();
     // Each read is one batch of the two statements, never kept.
     expect(reads()).toBe(4);
     expect(trips()).toBe(2);
     expect(cachedAppCount()).toBe(0);
     // A D1 whose batch fails: the batch's error is thrown (a statement sent after it would answer otherwise).
     const broken = { prepare: () => ({ bind: () => ({ first: async () => null }) }), batch: async () => Promise.reject(new Error('D1 down')) } as unknown as D1Database;
-    await expect(getAppByKeyCached(broken, key)).rejects.toThrow('D1 down');
+    await expect(getAppForPage(broken, key, null)).rejects.toThrow('D1 down');
     expect(cachedAppCount()).toBe(0);
   });
 
   it(`holds at most ${APP_CACHE_MAX} apps, dropping the oldest`, async () => {
     const apps = await Promise.all(Array.from({ length: APP_CACHE_MAX + 1 }, () => seedApp()));
-    for (const a of apps) await getAppByKeyCached(env.DB, a.key);
+    for (const a of apps) await getAppForPage(env.DB, a.key, null);
     expect(cachedAppCount()).toBe(APP_CACHE_MAX);
     const { db, reads } = countingDb();
-    await getAppByKeyCached(db, apps.at(-1)!.key);
+    await getAppForPage(db, apps.at(-1)!.key, null);
     expect(reads()).toBe(0);
-    await getAppByKeyCached(db, apps[0]!.key);
+    await getAppForPage(db, apps[0]!.key, null);
     expect(reads()).toBe(2);
   });
 
   it('hands out a frozen copy (no caller can change what the next request sees)', async () => {
     const app = await seedApp();
-    const cached = (await getAppByKeyCached(env.DB, app.key))!;
+    const cached = (await getAppForPage(env.DB, app.key, null))!;
     expect(Object.isFrozen(cached)).toBe(true);
     expect(Object.isFrozen(cached.origins)).toBe(true);
   });
 });
 
+describe('a page the cached app does not list (just added)', () => {
+  const add = (appId: string, origin: string) => env.DB.prepare('INSERT INTO app_origins (app_id, origin, active_from, change_id) VALUES (?1, ?2, 1, NULL)').bind(appId, origin).run();
+  const lists = (origin: string) => (a: { origins: readonly string[] }) => a.origins.includes(origin);
+
+  it('is read from D1 once more before the refusal, and the new read serves the next requests', async () => {
+    const app = await seedApp();
+    const extra = `https://${crypto.randomUUID()}.example.com`;
+    const { db, trips } = countingDb();
+    const now = () => 1_000_000;
+    await getAppForPage(db, app.key, lists(ORIGIN), now);
+    await add(app.id, extra);
+    expect((await getAppForPage(db, app.key, lists(extra), now))!.origins).toContain(extra);
+    expect(trips()).toBe(2);
+    await getAppForPage(db, app.key, lists(extra), now);
+    expect(trips()).toBe(2);
+  });
+
+  it('a request that just read D1 itself does not read it twice', async () => {
+    const app = await seedApp();
+    const { db, trips } = countingDb();
+    await getAppForPage(db, app.key, () => false, () => 1_000_000);
+    expect(trips()).toBe(1);
+  });
+
+  it(`a bad site costs at most ${RECHECK_MAX} reads in ${RECHECK_WINDOW_MS} ms, at once or one after another`, async () => {
+    const app = await seedApp();
+    const { db, trips } = countingDb();
+    let t = 1_000_000;
+    const now = () => t;
+    await getAppForPage(db, app.key, null, now);
+    await Promise.all(Array.from({ length: 20 }, () => getAppForPage(db, app.key, () => false, now)));
+    for (let k = 0; k < 20; k++) await getAppForPage(db, app.key, () => false, now);
+    expect(trips()).toBe(1 + RECHECK_MAX);
+    t += RECHECK_WINDOW_MS;
+    for (let k = 0; k < 20; k++) await getAppForPage(db, app.key, () => false, now);
+    expect(trips()).toBe(1 + 2 * RECHECK_MAX);
+  });
+
+  it('a read that fails leaves the refusal, not an error', async () => {
+    const app = await seedApp();
+    const now = () => 1_000_000;
+    await getAppForPage(env.DB, app.key, null, now);
+    const broken = { prepare: (sql: string) => env.DB.prepare(sql), batch: async () => Promise.reject(new Error('D1 down')) } as unknown as D1Database;
+    expect((await getAppForPage(broken, app.key, () => false, now))!.id).toBe(app.id);
+  });
+
+  it('never makes a removal slower: the new read also drops what was removed, and a slow old read never replaces a newer one', async () => {
+    const gone = `https://${crypto.randomUUID()}.example.com`;
+    const app = await seedApp({ origins: [ORIGIN, gone] });
+    let t = 1_000_000;
+    const now = () => t;
+    await getAppForPage(env.DB, app.key, null, now);
+    // A read that D1 answered before the removal, and that reaches the isolate after a newer one.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let answered!: () => void;
+    const read = new Promise<void>((r) => (answered = r));
+    const slow = { prepare: (sql: string) => env.DB.prepare(sql), batch: async (s: D1PreparedStatement[]) => { const r = await env.DB.batch(s); answered(); await held; return r; } } as unknown as D1Database;
+    const old = getAppForPage(slow, app.key, () => false, now);
+    await read;
+    await env.DB.prepare('DELETE FROM app_origins WHERE app_id = ?1 AND origin = ?2').bind(app.id, gone).run();
+    t += 10;
+    expect((await getAppForPage(env.DB, app.key, () => false, now))!.origins).not.toContain(gone);
+    release();
+    expect((await old)!.origins).toContain(gone);
+    expect((await getAppForPage(env.DB, app.key, null, now))!.origins).not.toContain(gone);
+  });
+
+  it('a key revoked meanwhile answers as unknown', async () => {
+    const app = await seedApp();
+    const now = () => 1_000_000;
+    await getAppForPage(env.DB, app.key, null, now);
+    await env.DB.prepare('DELETE FROM app_keys WHERE app_id = ?1').bind(app.id).run();
+    await env.DB.prepare('UPDATE apps SET publishable_key = ?2 WHERE id = ?1').bind(app.id, newKey()).run();
+    expect(await getAppForPage(env.DB, app.key, () => false, now)).toBeNull();
+    expect(cachedAppCount()).toBe(0);
+  });
+});
+
 describe('the vault gate', () => {
+  it('a web address just added works in an isolate that cached the app before it', async () => {
+    const extra = `https://${crypto.randomUUID()}.example.com`;
+    const { app, near } = await vaultSetup({ origins: [ORIGIN] });
+    const share = await createShare(app, near);
+    const ask = (counter: number) => act(app, share, 'unlock', counter, { parent: extra });
+    expect(await (await ask(1)).json()).toMatchObject({ code: 'origin_not_allowed' });
+    await env.DB.prepare('INSERT INTO app_origins (app_id, origin, active_from, change_id) VALUES (?1, ?2, 1, NULL)').bind(app.id, extra).run();
+    // Past the gate now: the refusal is the share's own (it belongs to the other web address), if any.
+    const after = (await (await ask(2)).json()) as { code?: string };
+    expect(after.code).not.toBe('origin_not_allowed');
+  });
+
   it('a suspension reaches unlock within APP_CACHE_TTL_MS', async () => {
     const { app, near } = await vaultSetup();
     const realNow = Date.now.bind(Date);

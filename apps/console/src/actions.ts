@@ -84,6 +84,7 @@ import { issueInvite } from './invites.ts';
 import { ipPrefix } from './ip.ts';
 import type { RequestInfo } from './links.ts';
 import { log } from './log.ts';
+import { askNoticeNow } from './notice-now.ts';
 import { setMember, setOrgPolicy } from './members.ts';
 import { NearUnavailable, type ScopeView, oidcOwners, viewScope } from './near.ts';
 import { type OwnerSet, decodeChange, orgOwnerSet, scopeOfOrg, scopeSignInOf } from './scopes.ts';
@@ -348,6 +349,7 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
           add: fresh.map((o) => ({ ...originDisplay(o), ...(frameOnly.includes(o) ? { frameOnly: true } : {}) })),
           remove: remove.map(originDisplay),
           originsVersion: app.originsVersion,
+          waitMs: app.ownerAddWaitMs ?? null,
         },
         digest,
       };
@@ -870,6 +872,8 @@ export async function runStepUp(env: Env, info: RequestInfo, i: { actionId: stri
     if (CONSOLE_ONLY.has(a.kind)) return await runConsoleKind(env, w, a, act, to);
     if (!(await consume(env, a.id, now))) return to;
     const outcome = await runApiKind(env, w, a, act, ctx, i.jwt);
+    // One request, one email: any of its changes names it.
+    if (a.kind === 'origin.add' && outcome.status === 'ok') askNoticeNow(env, info, String(outcome.changeIds ?? '').split(',')[0]!);
     await finish(env, w, a, outcome, false);
     log({ event: 'step_up_run', requestId: info.requestId, orgId: a.org_id, method: a.kind, outcome: outcome.status === 'ok' ? 'ok' : 'rejected', ...(outcome.code ? { code: String(outcome.code) } : {}) });
     return to;

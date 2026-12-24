@@ -50,6 +50,7 @@ import {
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
 import { getApp, listApps, listChanges, scopeSignIn } from '../changes/apps.ts';
+import { ownerAddWaitMs } from '../guarded/config.ts';
 import { refuse } from '../changes/cas.ts';
 import { withKeyRevokeQuota, withSuspensionQuota } from '../changes/guard.ts';
 import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
@@ -188,7 +189,7 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   getApp(c: unknown) {
     return runRpc(this.env, 'getApp', getAppInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.getApp }, async ({ input, db, w }) => ({
-      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env), canAddGoogle: addGoogleOn(this.env) }),
+      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env), canAddGoogle: addGoogleOn(this.env), ownerAddWaitMs: ownerAddWaitMs(this.env) }),
     }));
   }
 
@@ -301,12 +302,12 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   /** The removal page's details (`POST /api/remove/preview`: the token is in the body, never a URL): reads only. */
   removalPreview(c: unknown) {
-    return runRpc(this.env, 'removalPreview', removeOriginByLinkInput, c, { actors: LINK, cost: CONSOLE_COSTS.removalPreview, link: true }, ({ input, db, w }) => removalPreview(db, w, input));
+    return runRpc(this.env, 'removalPreview', removeOriginByLinkInput, c, { actors: LINK, cost: CONSOLE_COSTS.removalPreview, link: true }, ({ input, db, w }) => removalPreview(db, this.env, w, input));
   }
 
   /** The confirmation notice's one-click removal link (`POST /api/remove`, 7 days, single use): the `link` actor. */
   removeOriginByLink(c: unknown) {
-    return runRpc(this.env, 'removeOriginByLink', removeOriginByLinkInput, c, { actors: LINK, cost: CONSOLE_COSTS.removeOriginByLink, link: true }, ({ input, db, w }) => removeOriginByLink(db, w, input));
+    return runRpc(this.env, 'removeOriginByLink', removeOriginByLinkInput, c, { actors: LINK, cost: CONSOLE_COSTS.removeOriginByLink, link: true }, ({ input, db, w }) => removeOriginByLink(db, this.env, w, input));
   }
 
   // ---- partner labels (D894): an on-chain owner's proposals and removals, bound to the step-up; no UI yet (piece 4) ----

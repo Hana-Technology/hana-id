@@ -230,6 +230,7 @@ Every name comes from `envs/<env>.json` (schema: `packages/env/src/schema.ts`; n
 | `consoleAudiences` | `[provider, aud]` accepted for OIDC owner actions and guarded-change step-ups | set before the first deploy; registered only in the console sink scope, never in `global` (below) |
 | `changeDelayMs` | contract timelock (0..7 days) | sandbox-dev: 60 s |
 | `appChangeDelayMs` | batch C guarded-change delay (60 s..7 days; ≥ 24 h and ≤ `changeDelayMs` on a production network) | sandbox-dev: 60 s; read by the API and CLI from batch C3 |
+| `ownerOriginAdds` | when a web address an owner adds works: `wait` (after `appChangeDelayMs`; also when missing) or `instant` (once its notice email is accepted; testnet only) | sandbox-dev: `instant`. Leave it out of a **new** env's first deploy ("Owner-added web addresses") |
 | `console`, `files`, `admin`, `usage`, `email`, `ownerGrantDelayMs` | batch C dashboard: console, files and admin Workers and origins, R2 buckets, Access, Hyperdrive names, sender (`envs/README.md`) | all or none; sandbox-dev has none yet (`docs/batch-c-build-plan.md` "Setup steps") |
 | `near.demoGuestbook` (optional) | the hackathon demo contract `hana-guestbook` (D740) | its own `.testnet` account, ≈ 2 NEAR of storage (code and at most 50 messages) + gas; `deploy-guestbook` ([below](#hackathon-demo-guestbook-near)); sandbox-dev's deployed and locked (2026-11-12) |
 | `near.demoStamps` (optional) | the Journear Passport stamps demo contract `hana-stamps` (D797), also in `near.relay.receivers` | its own `.testnet` account; hold 10 NEAR (code ≈ 1.5 NEAR, then storage grows with the passports, about 0.002–0.0074 NEAR each) + gas; `deploy-stamps` ([below](#hackathon-demo-stamps-near)); sandbox-dev's not created yet |
@@ -2031,7 +2032,7 @@ the same way.
 | gen | `corepack pnpm --filter @hana-id/<app> gen <env>` for api, console, email-issuer, watchdog, files, console-auth, admin (local config files only) | it fails, or prints a placeholder D1 id or the rehearsal database line; with a usage ledger (`usage` in the manifest), also `usage capture: off` or `feed and watcher: off`, or the admin's gen not printing `feed and watcher: on` (the lines are `@hana-id/env/gen-report`'s, which the gens print) |
 | pre-flight (changes nothing that matters) | the tree still clean; `deploy-check <env> --skip-head` (what runs now: the rollback point, information only); `wrangler d1 migrations list <db> --remote` for the API's, the issuer's, the console's and the watchdog's D1 (as `deploy-check --d1`); `usage-migrate <env>` (lists the Neon ledger's pending files; it applies only with `--yes`, which this never passes); `deploy-check <env> --only near-reviewed` | a migration is pending anywhere, or a list can't be read; a reviewed NEAR contract isn't locked or runs other code |
 | before the pages (a read; also with `--only pages` or `--from pages`, skipped when the pages aren't deployed) | `OPTIONS {apiUrl}/v1/login-relay` from the vault's origin, as a browser asks before a sign-in (D984) | the live API answers anything but 204 with `x-hana-relay-id` in `access-control-allow-headers` (an API from before D984 answers 404), after three tries over about 30 s for a network error or a 404: the pages of this checkout would break every sign-in against it, so they aren't deployed; with the API deployed in this run, wait a minute and resume with `--from pages`, otherwise deploy the API from this checkout first (`--only api,pages`) |
-| deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console, console-auth, admin, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
+| deploy (on the terminal) | files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, admin, console, console-auth, demo (`HANA_DEMO_ENV=<env>`), stamps (`HANA_STAMPS_ENV=<env>`, the manifest's key), watchdog | HEAD or the tree changed since the plan (checked before it starts); it exits non-zero (the wrapper's `Deploy refused` exits 1); or, on macOS, its log shows `Deploy refused` or `Aborting deploy`, or lacks wrangler's `Current Version ID:` (twice for pages) |
 | checks | `deploy-check <env> --d1`, `--only watchdog --d1`, `--only near-reviewed` | one fails or prints a `FAIL:` line |
 | tag (after `check` passed) | `git tag -a <env>-<yyyy-mm-dd>[b…] <commit> -m <drafted>`, then `git push --no-follow-tags origin refs/tags/<tag>:refs/tags/<tag>` (never `--force`; "Simpler deploy", D1051) | never: a failure is said with the command to run by hand, and the deploy passes |
 
@@ -2122,7 +2123,7 @@ when the new one is unset:
 
 When the manifest names `cloudflare.accountId` (sandbox-dev
 since 2026-12-09), every step on the API's account (the gens, the rollback point, the migration lists, the deploys of
-files, api, pages, email-issuer, console, console-auth, admin, demo and stamps, and `check`) gets
+files, api, pages, email-issuer, admin, console, console-auth, demo and stamps, and `check`) gets
 `CLOUDFLARE_ACCOUNT_ID=<that id>`, shown in the plan. The watchdog's steps (its gen, its D1 list, its deploy,
 `check-watchdog`) get `watchdog.cloudflare.accountId` (after PR 273's review); `usage-migrate` and the NEAR checks get
 nothing added. The pre-flight refuses a shell `CLOUDFLARE_ACCOUNT_ID` naming another account than either (its message
@@ -2167,7 +2168,7 @@ which.
 
 **Options.** `--dry-run`; `--yes` (no question); `--from <step>` (deploy from that step on); `--only <step,…>` (only
 those); `--strict` (each Worker deploy with wrangler's `--strict`, run without a terminal: "Simpler deploy" above,
-"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog, check,
+"Strict rehearsal (D1094)"). Steps: files, api, pages, email-issuer, admin, console, console-auth, demo, stamps, watchdog, check,
 check-watchdog, check-near-reviewed. Install, the gens and the pre-flight run every time (local files and reads only).
 
 #### If it stops
@@ -4154,8 +4155,8 @@ shown.
    is `EVM_RELAY_KEYS`, below.) Only a `local*` env reads the manifest's `rpc` without it. The manifest's `rpcFallback` is
    never read: it only gets copies of the same signed transactions. To change provider later, run the same command
    with the new URL; to go back to `rpc`, `wrangler secret delete EVM_SPONSOR_RPC_84532`.
-10. **Deploy** every piece in the full-deploy order (files, the API, `run deploy:pages`, the email issuer, console,
-    console-auth, admin, watchdog, then the demo sites; each with its `gen` and `run deploy`,
+10. **Deploy** every piece in the full-deploy order (files, the API, `run deploy:pages`, the email issuer, admin,
+    console, console-auth, watchdog, then the demo sites; each with its `gen` and `run deploy`,
     `go-live-after-freeze.md` phase 3's table): the API before the pages, the issuer (D434) and the admin (D784; "Hana Home billing: deploy"),
     and every stamped Worker on this one commit for `deploy-check`. The vault build carries the chain's delegate and
     relayer from the manifest.
@@ -9595,6 +9596,7 @@ twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_r
 | `cron` `ops` `catch_up` (warn) | The quarter hour's feed and watcher didn't report or failed, so this 5-minute run did them (D872) | Now and then: none. Every quarter hour: see why the quarter-hour run fails (`ops_unavailable`, Neon's allowance, the logs) |
 | `neon_wake` (warn) | A wake-up report to the API (`AdminRpc.neonWake`) failed: the month's Neon estimate is a little low | Check the API; it doesn't affect any job |
 | `feed` with `failed` > 0 | A digest wasn't accepted; its cursor waits | As `send_failed` |
+| `notice` `change_pending` `too_many_recipients` (error) | An organisation has more owners and contacts than one run can email: its notice never goes out | "Owner-added web addresses", "Too many people to email" |
 | `notice` `out_of_budget` (warn); `cron` `budget` with `count` 38–40 run after run | The run's 40 calls were spent before a step's page: a backlog (D380); it drains over the next runs, blocking notices first | Expected after a burst; if it lasts hours, see "The crons' call budget" and the plan question (`docs/mainnet-readiness.md` 7.15) |
 | `watcher` `near_unavailable` / `not_on_chain` | `get_scope` failed, or a hot-DB scope isn't on chain | NEAR RPC status; a scope row without a registered scope is a setup error |
 | `access_refused` (warn) with `code` | An `/api/*` request without a valid staff token (`not_staff`: a valid Access identity not on `admin.staffEmails`) | Expected for strangers; for staff, check the manifest list and the Access policy |
@@ -10180,7 +10182,7 @@ the people who sign in to the partner console and the few testers who must try G
 | 7 | Partner | partner console → **Apps** → the app | open it | the header's **App ID** and **Publishable key**, each with **Copy**; the Overview's **Getting started**: allow the origins (ticked once one is active), copy the key, install the SDK, create the client and log in from a click (the snippet names this env), let the page frame Hana's vault |
 | 8 | Partner (an owner; an on-chain owner for b) | partner console → the app → **Email login** | (a) **Turn email login on for this app** (**Review and confirm with Google**); (b) **Add email sign-in to your wallet settings** (**Review and confirm with Google**; the console's word for the scope, D955), then after the scope's timelock (the contract's `change_delay_ms`, 60 s on sandbox-dev) any owner clicks **Execute the change**. **Walk the partner's on-chain owner through it on a call the first time**, with `docs/integration.md` section 6 ("Setting up with Google sign-in") open: each step's fresh sign-in ends on "Done." with **Back to Email login**, and while (b) waits the tab says "You can execute this from" and the time, then re-reads itself once at that time (D711, D713) | after (a), in force at once, the status **One step left**; after (b) **Waiting period**, then **Ready to execute** at the unlock time, then after Execute **On**. The contacts get "Email login turned on for {app}" and the on-chain watcher's proposal and change notices. Staff can't do (b) for a partner: `scope:add-email-client` signs as an `Owner::Near`, and a partner's scope has only Google owners. Until both are done the app offers Google only (`login_method_unavailable` for `{ method: 'email' }`) |
 | 9 | Staff | email | Send `docs/partner-start-here.md` (the partner's first page), the partner guide (`docs/integration.md`, with `docs/sdk-release-notes.md`, which it links to) and the sample app (its own repository, `hana-id-sample-partner`); the publishable key and the app id are on the partner's app page (step 7). There is nothing to pack: the partner installs the SDK from npm | the partner has both pages and the sample |
-| 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Waiting**, announced by email at the next 5-minute run, then **Active**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s on sandbox-dev). An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
+| 10 | Partner (an on-chain owner) | partner console → the app → **Web addresses (origins)** (and, only if they want their own Google client, the scope's **Wallet settings** page's **Add your own Google client**, with its client proof) | add any origins their app runs on that step 6 didn't (**Review and confirm with Google**) | each origin **Sending the email…** until its email went out (the next 5-minute run at the latest), then **Working now**: at the announcement for a `http://localhost:<port>` origin on a test app (and for any origin while the scope is unused), else `appChangeDelayMs` after it (60 s). With `ownerOriginAdds` `instant` (sandbox-dev): **Sending the email…**, then **Working now**, normally within seconds. An owner who isn't an on-chain owner sees, instead of the form, a short note (D954): why, and either whom to ask (the organisation's owners who are on-chain owners, and the Wallet settings page to be added) or, when no owner of the organisation is one, "contact Journear with the web addresses you need: Journear adds them for this app": staff then use **Propose origins** (below) |
 | 11 | Partner (a tester) | their page with `createHana({ publishableKey, environment: 'sandbox-dev' })` | `hana.login({ method: 'email' })` from a click | Hana's popup asks for the address and mails a 6-digit code, then their wallet. `vault_unavailable` / `no_answer` = the page's origin isn't active yet (steps 6, 10). With Google instead: Google's consent (showing Hana on shared login) for a test user, "Access blocked" for anyone else (step 0) |
 | 12 | Partner (and staff) | partner console → **Users**, **Usage**, **Audit**; admin console → the organisation's **Recent app changes**, Support → **Users** | look for the tester and the changes | the tester under **Users** with a User ID and a Support ID (sandbox-dev has the screen on, `console.usersScreen`, D702); their logins under **Usage**; each change above under **Audit**, with a request ID to quote; the same app changes on the admin's organisation page |
 
@@ -10215,8 +10217,31 @@ labels) the note only says "For now, contact Journear about it": nothing more is
 **Staff "Propose origins"** on an app page is the fallback when no on-chain owner can act: it always waits the full
 period (no localhost waiver), and is refused for one `appChangeDelayMs` after the scope was moved to the organisation.
 On a shared wallet or a platform-created app it waits 24 h on every deployment unless a second person confirms it
-(D931). The partner's note and the **Add web addresses** panel say "after the security delay (up to 24 hours)", true
-for both (D955).
+(D931). The partner's note says "after the security delay (up to 24 hours)"; the **Add web addresses** panel names the env's own
+wait for an owner's address, as the API gives it (`ownerAddWaitMs`).
+
+**Owner-added web addresses (`ownerOriginAdds`, D1247; built, not deployed).** With `instant` (sandbox-dev; testnet
+only) a web address an owner adds in the partner portal works as soon as its email is accepted.
+
+- **Deploy order: API, admin, console** (`deploy:env` does it). The console's `NOTICE_NOW` binding names the admin
+  Worker's `NoticesNow` entrypoint, which must exist first. No migration. In between, an address gets the ordinary wait.
+- **A new env:** the admin Worker binds the console too, so neither could go first. Leave `ownerOriginAdds` out of the
+  manifest for the first deploy, then add it, run the gens and deploy again.
+- **At the deploy:** a web address an owner added earlier whose notice hasn't gone out yet goes live as soon as its
+  email is accepted, not 60 s later. One announced before the deploy keeps its time and its old cancel link.
+- **Roll back** in the reverse order: console, admin, API. **An older API doesn't know the emailed remove links: they
+  stop working while the web addresses stay live.** So around an API rollback, remove any address you don't
+  want in the portal (the app's Web addresses tab). To switch the rule off without a rollback:
+  `"wait"` (or no field), then deploy the API and the console; the links go on working.
+- **If an address stays on "Sending the email…"**: the send right after the add failed (admin log `notice`,
+  `change_pending_now`) or was limited (30 an hour per organisation, 300 in all). The 5-minute job sends it, at most
+  two runs later. If it doesn't, no email is being accepted: see "What to watch (Worker logs)".
+- **Somebody added an address nobody knows:** any owner or security contact opens the email's **Remove** link (7 days)
+  or an owner removes it in the portal. It stops at once (the wallet's cached check: within 30 s).
+- **Too many people to email:** a change notice reaches everyone in one 5-minute run (40 calls), so an organisation with
+  about 35 or more owners and security contacts together never gets one, and its change never comes into force. The
+  admin log says `change_pending` `too_many_recipients` (error) on every run and the System status page's Email tile
+  counts it as failed; other organisations' notices go out as ever. Have them lower the number of owners or contacts.
 
 **Deploy note.** The admin console's panel needs its Worker regenerated (`gen <env>` writes the `SCOPE_REGISTRATION`
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand
@@ -14424,7 +14449,7 @@ K_sub, `user-id-key` and `identity-sub-key` are never replaced (a new K_sub move
    only from their offline backups. The offline standbys are never uploaded. Usage capture (when the env has it):
    `usage-setup $ENV hyperdrive --yes` creates both Hyperdrive configs on the new account from the role files, then
    `gen $ENV --usage-hyperdrive-id <writer id>` and the admin's `gen --admin-hyperdrive-id <admin id>`, and redeploy.
-   Dashboard envs: `corepack pnpm --filter @hana-id/<console, then console-auth, files, admin> run deploy`, `env-secrets $ENV --worker console --yes` and
+   Dashboard envs (with `ownerOriginAdds` left out of the manifest until all four are up, "Owner-added web addresses"): `corepack pnpm --filter @hana-id/<console, then console-auth, files, admin> run deploy`, `env-secrets $ENV --worker console --yes` and
    `--worker admin --yes`, the R2 objects copied (an S3-compatible copy such as rclone between the two accounts' R2
    endpoints; `STATEMENTS`' locked objects can't be deleted from the old bucket before their 7 years).
 8. **Check the deploy:** `corepack pnpm --filter @hana-id/scripts run deploy-check $ENV --d1` (every Worker on one

@@ -499,6 +499,24 @@ describe('the confirmation’s notice (origin_confirmed)', () => {
     expect((await confirmationRow(ids[0]!))!.notice_at).not.toBeNull();
   });
 
+  it('a confirmation of an org with more owners than a run can email is noted as a failure, and the next one still goes out', async () => {
+    const [crowd, other] = [await confirmedByStaff([`https://h-${uid().toLowerCase()}.partner.example`]), await confirmedByStaff([`https://i-${uid().toLowerCase()}.partner.example`])];
+    const all = (await env.API.confirmationNotices({ actor: { kind: 'system', id: 'test' }, requestId: `rq_${uid()}`, clientIp: '127.0.0.1', limit: 50 })) as { ok: true; notices: { requestId: string; app: { orgId: string }; changes: { changeId: string }[] }[] };
+    const pick = (id: string) => all.notices.find((n) => n.changes.some((c) => c.changeId === id))!;
+    const page = [pick(crowd.ids[0]!), pick(other.ids[0]!)];
+    for (let k = 0; k < 40; k++) await seedConsoleMember(page[0]!.app.orgId, 'owner');
+    const noted: string[] = [];
+    const api = overrideBinding(env.API, {
+      confirmationNotices: async () => ({ ok: true, notices: page, stuck: 0, notSent: 0 }),
+      noteConfirmationNoticeFailure: async (c: unknown) => (noted.push((c as { requestId: string }).requestId), { ok: true, failures: 1 }),
+    });
+    const fake = new FakeEmail();
+    expect(await runConfirmationNotices(envWith({ API: api }), fake, new Budget())).toEqual({ acked: 1, failed: 1, skipped: 0 });
+    expect(noted).toEqual([page[0]!.requestId]);
+    expect((await confirmationRow(crowd.ids[0]!))!.notice_at).toBeNull();
+    expect((await confirmationRow(other.ids[0]!))!.notice_at).not.toBeNull();
+  });
+
   it('runs in the notice run beside the other steps; an API without the method fails only its own step', async () => {
     const { ids } = await confirmedByStaff([`https://g-${uid().toLowerCase()}.partner.example`]);
     const fake = new FakeEmail();

@@ -55,8 +55,8 @@ export default defineConfig(async () => {
           bindings: { TEST_MIGRATIONS: migrations, TEST_API_MIGRATIONS: apiMigrations, CONSOLE_GOOGLE_CLIENT_SECRET: 'test-console-client-secret', TEST_IDENTITY_SUB_KEY },
           // MIGRATION_DB and FRESH_DB: empty databases for the migration tests (0005's rebuild, D918).
           d1Databases: { HOT_DB: HOT_DB_ID, FAKE_UPSTREAM: UPSTREAM_DB_ID, MIGRATION_DB: 'console-migration-db', FRESH_DB: 'console-fresh-db' },
-          // ISSUER stands in for the issuer's ConsoleIssuerRpc (test/fake-upstream.js): the deployed binding is written by gen.
-          serviceBindings: { API_ADMIN: { name: TEST_MANIFEST.cloudflare.workerName, entrypoint: 'AdminRpc' }, ISSUER: { name: UPSTREAM_WORKER, entrypoint: 'ConsoleIssuerRpc' } },
+          // ISSUER and NOTICE_NOW stand in for the issuer's ConsoleIssuerRpc and the admin Worker's NoticesNow (test/fake-upstream.js): the deployed binding is written by gen.
+          serviceBindings: { API_ADMIN: { name: TEST_MANIFEST.cloudflare.workerName, entrypoint: 'AdminRpc' }, ISSUER: { name: UPSTREAM_WORKER, entrypoint: 'ConsoleIssuerRpc' }, NOTICE_NOW: { name: UPSTREAM_WORKER, entrypoint: 'NoticesNow' } },
           workers: [
             {
               name: TEST_MANIFEST.cloudflare.workerName,

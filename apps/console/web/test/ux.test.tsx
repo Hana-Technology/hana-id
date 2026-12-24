@@ -20,7 +20,7 @@ import { actionLabel, detail, detailFields, detailValue, who } from '../src/page
 import { duration, sessionSpan, when } from '../src/lib.tsx';
 import { logoProblem } from '../src/pages/app/Branding.tsx';
 import { clientSnippet } from '../src/pages/app/Overview.tsx';
-import { clockOffset, nextEffectAt, useReloadAtNextEffect } from '../src/pages/Apps.tsx';
+import { clockOffset, nextEffectAt, sendingReadIn, useReloadAtNextEffect } from '../src/pages/Apps.tsx';
 import { ErrorNote, proposer } from '../src/ui.tsx';
 
 type Answer = { status?: number; body: unknown };
@@ -620,7 +620,7 @@ describe('empty states and the app overview', () => {
     // The Origins tab shows it as active, with Remove, and nothing waiting.
     fireEvent.click(screen.getByRole('link', { name: 'Web addresses (origins)' }));
     const row = (await screen.findAllByText('http://localhost:5173')).map((e) => e.closest('tr')).find(Boolean)!;
-    expect(within(row).getByText('Active')).toBeTruthy();
+    expect(within(row).getByText('Working now')).toBeTruthy();
     expect(screen.queryByText('Web addresses waiting to take effect')).toBeNull();
     // The Tech Lead's label (D930): the tab and the page's heading say "Web addresses (origins)"; the rest says web address.
     expect(screen.getByRole('heading', { name: 'Web addresses (origins)' })).toBeTruthy();
@@ -743,6 +743,54 @@ describe('empty states and the app overview', () => {
     }
   });
 
+  it('a web address just added: “Sending the email…”, then “Working now” by itself; a re-read that fails keeps the page and goes on', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t0 = Date.now();
+      const origin = 'https://new.partner.example';
+      let reads = 0;
+      signedIn();
+      routes['/api/orgs/org_a/apps/app_1'] = () => {
+        reads++;
+        if (reads === 2) return { status: 503, body: { error: { code: 'near_unavailable', message: 'x' } } };
+        const done = reads > 3;
+        const change = { id: 'gc_9', appId: 'app_1', kind: 'origin_add', origin, display: origin, idn: false, status: 'pending', proposedByKind: 'member', proposedBy: 'usr_a', proposedAt: t0, ...(done ? { notifiedAt: t0, activeFrom: t0 } : {}) };
+        return { body: { app: { ...APP, origins: [...APP.origins, { origin, display: origin, idn: false, activeFrom: done ? t0 : null, changeId: 'gc_9' }], changes: [change] }, now: Date.now() } };
+      };
+      at('/orgs/org_a/apps/app_1/origins');
+      const row = async () => (await screen.findAllByText(origin)).map((e) => e.closest('tr')).find(Boolean)!;
+      expect(within(await row()).getByText('Sending the email…')).toBeTruthy();
+      expect(reads).toBe(1);
+      for (const n of [2, 3, 4]) {
+        await act(async () => void vi.advanceTimersByTime(3000));
+        await waitFor(() => expect(reads).toBe(n));
+        expect(within(await row())).toBeTruthy();
+      }
+      await waitFor(async () => expect(within(await row()).getByText('Working now')).toBeTruthy());
+      await act(async () => void vi.advanceTimersByTime(60_000));
+      expect(reads).toBe(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the re-reads while an email goes out: only for a member’s web address not announced yet, slower after a minute, none after 15', () => {
+    const c = { id: 'gc_9', appId: 'app_1', kind: 'origin_add', status: 'pending', proposedByKind: 'member', proposedBy: 'usr_a', proposedAt: 1_000_000 };
+    const of = (o: object, now: number) => sendingReadIn({ ...APP, changes: [{ ...c, ...o }] } as unknown as AppDetail, now);
+    expect(of({}, 1_000_000)).toBe(3000);
+    expect(of({}, 1_060_000)).toBe(30_000);
+    expect(of({}, 1_000_000 + 15 * 60_000)).toBeNull();
+    for (const o of [{ notifiedAt: 1 }, { status: 'cancelled' }, { proposedByKind: 'platform' }, { proposedByKind: 'hana' }, { kind: 'policy_set' }]) expect(of(o, 1_000_000)).toBeNull();
+  });
+
+  it('the review’s outcome says the email is going out, not that there is a wait', async () => {
+    routes['/api/me'] = { body: ME };
+    routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'ok', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://a.partner.example', display: 'https://a.partner.example', idn: false }], remove: [] }, outcome: { status: 'ok' }, expiresAt: Date.now() + 60_000 } };
+    at('/actions/act_111111111111');
+    expect(await screen.findByText(/Done\. Journear is emailing your organisation\. The app’s page shows when it works\./u)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('security delay');
+  });
+
   it('a guarded change: where it is (not announced yet), who asked, and Cancel after a confirm', async () => {
     const change = { id: 'gc_9', appId: 'app_1', kind: 'origin_add', origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false, status: 'pending', proposedByKind: 'member', proposedBy: 'usr_a', proposedAt: 0 };
     signedIn({ changes: [change] });
@@ -752,7 +800,8 @@ describe('empty states and the app overview', () => {
     const item = (await screen.findByText('Add web address https://new.partner.example')).closest('li')!;
     await waitFor(() => expect(item.textContent).toContain('Requested by me@partner.example'));
     expect(within(item).getByText('Not sent yet')).toBeTruthy();
-    expect(item.textContent).toContain('the delay starts once it is sent');
+    expect(item.textContent).toContain('Sending the email.');
+    expect(screen.getByText('Each change is emailed to your organisation’s security contacts first. Until it takes effect, any owner can cancel it here, or anyone with the email can use its link.')).toBeTruthy();
     fireEvent.click(within(item).getByRole('button', { name: 'Cancel' }));
     expect(posted('/api/orgs/org_a/changes/gc_9/cancel')).toBe(false);
     await act(async () => fireEvent.click(within(item).getByRole('button', { name: 'Cancel this change' })));
@@ -765,7 +814,7 @@ describe('the fresh sign-in page', () => {
     routes['/api/me'] = { body: ME };
     routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://a.partner.example', display: 'https://a.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 4 * 60_000 } };
     at('/actions/act_111111111111');
-    expect(await screen.findByText(/Not at once\. After you confirm, it is announced by email/u)).toBeTruthy();
+    expect(await screen.findByText('It works after we’ve emailed your organisation. An owner can remove it at any time.')).toBeTruthy();
     expect(await screen.findByText('me@partner.example', { selector: 'strong' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Back to Wallet/u }).getAttribute('href')).toBe('/orgs/org_a/apps/app_1/origins');
   });

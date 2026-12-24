@@ -209,6 +209,12 @@ export interface Env {
    */
   APP_CHANGE_DELAY_MS?: string;
   /**
+   * Manifest `ownerOriginAdds` (scripts/gen-wrangler.ts): `"instant"` puts a web address an owner adds in force once its
+   * notice was accepted for every recipient, on testnet only; anything else, a missing value included, is the wait
+   * (guarded/config.ts `ownerOriginAdds`).
+   */
+  OWNER_ORIGIN_ADDS?: string;
+  /**
    * D894 (manifest `partnerLabels.enabled`, scripts/gen-wrangler.ts): `"on"` turns partner labels' proposals and their
    * delivery in `GET /v1/app` on; anything else (absent in every deployed env until piece 3 and a go-live step) leaves
    * them off: proposals are refused and `GET /v1/app` has no `partnerLabels` field. Staff blocks and kill switches work

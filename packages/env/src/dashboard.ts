@@ -11,6 +11,10 @@ export const MAX_APP_CHANGE_DELAY_MS = 7 * DAY_MS;
 /** On a production network both are at least 24 h (D93 Q12), and the contract timelock is no shorter. */
 export const PRODUCTION_APP_CHANGE_DELAY_MS = DAY_MS;
 
+/** How a web address an owner adds comes into force: after `appChangeDelayMs`, or once its notice email was accepted. */
+export const OWNER_ORIGIN_ADDS = ['wait', 'instant'] as const;
+export type OwnerOriginAdds = (typeof OWNER_ORIGIN_ADDS)[number];
+
 export const delayMs = z.number().int().min(MIN_APP_CHANGE_DELAY_MS).max(MAX_APP_CHANGE_DELAY_MS);
 
 const workerName = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u, 'A Worker name is 1-63 lowercase letters, digits and inner hyphens');
@@ -139,6 +143,7 @@ interface DashboardFields {
   authOrigin?: string | undefined;
   changeDelayMs: number;
   appChangeDelayMs: number;
+  ownerOriginAdds?: OwnerOriginAdds | undefined;
   ownerGrantDelayMs?: number | undefined;
   cloudflare: { workerName: string; d1Name: string };
   watchdog?: { cloudflare: { workerName: string; d1Name: string } } | undefined;
@@ -183,6 +188,12 @@ export function appChangeDelayProblems(m: Pick<DashboardFields, 'network' | 'cha
   return out;
 }
 
+/** Why this env's `ownerOriginAdds` isn't allowed, or null: `instant` on testnet only (the API refuses it elsewhere too). */
+export function ownerOriginAddsProblem(m: { network: string; ownerOriginAdds?: OwnerOriginAdds | undefined }): string | null {
+  if (m.ownerOriginAdds !== 'instant' || m.network === 'testnet') return null;
+  return `ownerOriginAdds "instant" is for testnet only: on ${m.network} a web address an owner adds waits appChangeDelayMs`;
+}
+
 /**
  * The partner Users screen is confirmed for testnet only (D702): `console.usersScreen: true` on any other network is
  * refused until a decision for that network says otherwise.
@@ -196,6 +207,8 @@ export function usersScreenProblem(m: Pick<DashboardFields, 'network' | 'console
 export function dashboardRules(m: DashboardFields, ctx: z.RefinementCtx): void {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
   for (const p of appChangeDelayProblems(m)) issue([p.path], p.message);
+  const adds = ownerOriginAddsProblem(m);
+  if (adds) issue(['ownerOriginAdds'], adds);
   const users = usersScreenProblem(m);
   if (users) issue(['console', 'usersScreen'], users);
 

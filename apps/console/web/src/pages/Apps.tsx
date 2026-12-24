@@ -197,6 +197,34 @@ export function useReloadAtNextEffect(a: AppDetail | undefined, reload: () => vo
   useReloadAt(a ? nextEffectAt(a, Date.now() + offsetMs) : null, reload, offsetMs);
 }
 
+/** The re-reads while a web address's email goes out: every 3 s for the first minute, then every 30 s, for 15 minutes. */
+const SENDING = { fastMs: 3_000, fastForMs: 60_000, slowMs: 30_000, forMs: 15 * 60_000 };
+
+/**
+ * How long until the app is read again because a web address a member added still waits for its email (it may work as
+ * soon as that is sent, which no known time tells), or null: none does, or the newest has waited too long.
+ */
+export function sendingReadIn(a: AppDetail, now: number): number | null {
+  const at = a.changes.filter((c) => c.kind === 'origin_add' && c.proposedByKind === 'member' && c.status === 'pending' && c.notifiedAt === undefined).map((c) => c.proposedAt);
+  if (at.length === 0) return null;
+  const age = now - Math.max(...at);
+  return age >= SENDING.forMs ? null : age < SENDING.fastForMs ? SENDING.fastMs : SENDING.slowMs;
+}
+
+/** Re-reads the app by `sendingReadIn` while the page is visible, so "Sending the email…" turns to "Working now" by itself. */
+export function useRefreshWhileSending(a: AppDetail | undefined, refresh: () => void, offsetMs = 0): void {
+  useEffect(() => {
+    if (!a) return;
+    const wait = sendingReadIn(a, Date.now() + offsetMs);
+    if (wait === null) return;
+    // One timer for as long as this answer stands: a read that fails leaves it running.
+    const t = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, wait);
+    return () => clearInterval(t);
+  }, [a, refresh, offsetMs]);
+}
+
 /** The server's clock minus the reader's, from an app read's `now` (taken when the answer arrives); 0 without one. */
 export function clockOffset(serverNow: unknown, readerNow: number): number {
   return typeof serverNow === 'number' && Number.isFinite(serverNow) ? serverNow - readerNow : 0;
@@ -210,6 +238,7 @@ export function AppLayout() {
   // Measured once per answer: the answer's server time against the reader's clock as it arrives.
   const offset = useMemo(() => clockOffset(r.data?.now, Date.now()), [r.data]);
   useReloadAtNextEffect(r.data?.app, r.reload, offset);
+  useRefreshWhileSending(r.data?.app, r.refresh, offset);
   const back = { to: `/orgs/${org}`, label: 'Apps' };
   if (r.error)
     return (

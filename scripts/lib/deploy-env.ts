@@ -10,8 +10,9 @@
 //                 rollback point, `deploy-check <env> --skip-head`); every D1's migrations (`wrangler d1 migrations list
 //                 <db> --remote`, as `deploy-check --d1`); the Neon ledger's (`usage-migrate <env>`, which lists
 //                 without --yes); the reviewed NEAR contracts (`deploy-check <env> --only near-reviewed`)
-//   3. deploy     files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, console,
-//                 console-auth, admin, demo, stamps, watchdog. Just before the pages (also with `--only pages` or
+//   3. deploy     files, api (`run deploy`), pages (`run deploy:pages`: vault, then sign-in), email-issuer, admin,
+//                 console, console-auth, demo, stamps, watchdog (the admin before the console, which binds the
+//                 admin's `NoticesNow` entrypoint where `ownerOriginAdds` is `instant`). Just before the pages (also with `--only pages` or
 //                 `--from pages`), a read: the live API must answer the login relay's fixed route (D984), or the
 //                 pages of this checkout would break every sign-in
 //   4. checks     deploy-check <env> --d1; --only watchdog --d1; --only near-reviewed
@@ -68,10 +69,10 @@ export const DEPLOY_ENV_USAGE = `Usage: pnpm deploy:env <env> [--dry-run] [--yes
               deploy, or a gradual rollout, stops its step, nothing uploaded
   After a pass whose check of every piece ran, it tags the commit <env>-<yyyy-mm-dd> (b, c… for the day's next) and
   pushes the tag to origin (never --force).
-  Steps: ${['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
+  Steps: ${['files', 'api', 'pages', 'email-issuer', 'admin', 'console', 'console-auth', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'].join(', ')}`;
 
 /** The deploy steps, in the runbook's order (D950). */
-export const DEPLOY_STEPS = ['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog'] as const;
+export const DEPLOY_STEPS = ['files', 'api', 'pages', 'email-issuer', 'admin', 'console', 'console-auth', 'demo', 'stamps', 'watchdog'] as const;
 /** The checks after them. */
 export const CHECK_STEPS = ['check', 'check-watchdog', 'check-near-reviewed'] as const;
 /** What `--from` and `--only` name. Install, gen and the pre-flight always run (local files and reads only). */
@@ -686,9 +687,10 @@ export function planSteps(m: Manifest, o: { treeClean: () => boolean; fetch?: ty
   });
   add('pages', 'deploy pages (vault, then sign-in)', 'deploy', cmd(deploy('api', 'deploy:pages'), main), pagesSkip, strict ? (r) => judgeStrictDeploy(r, 2, 'the vault Worker') : (r) => judgeDeploy(r, 2));
   add('email-issuer', 'deploy email-issuer', 'deploy', cmd(deploy('email-issuer'), main), genSkip['email-issuer']);
+  // Before the console: its NOTICE_NOW binding names an entrypoint of the admin Worker, which must exist by then.
+  add('admin', 'deploy admin', 'deploy', cmd(deploy('admin'), main), genSkip.admin);
   add('console', 'deploy console', 'deploy', cmd(deploy('console'), main), genSkip.console);
   add('console-auth', 'deploy console-auth', 'deploy', cmd(deploy('console-auth'), main), genSkip['console-auth']);
-  add('admin', 'deploy admin', 'deploy', cmd(deploy('admin'), main), genSkip.admin);
   const devOnly = isDevEnv(env) ? null : `${env} is not a sandbox*/local* env: the demo sites run on those only`;
   add('demo', 'deploy demo', 'deploy', cmd(deploy('demo'), { HANA_DEMO_ENV: env, ...main }), devOnly);
   const key = m.near?.demoStampsPublishableKey;

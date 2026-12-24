@@ -299,6 +299,14 @@ describe('the removal link’s page', () => {
     expect(screen.queryByRole('button', { name: CONFIRM_WORDS.removeButton })).toBeNull();
   });
 
+  it('one an owner added: “Added by”, not “Confirmed by”', async () => {
+    routes['/api/remove/preview'] = { body: { ...PREVIEW, added: true } };
+    at(`/remove/gc_1#t=${token}`);
+    expect(await screen.findByText('Added by')).toBeTruthy();
+    expect(screen.queryByText('Confirmed by')).toBeNull();
+    expect(posts().map((c) => c.url)).toEqual(['/api/remove/preview']);
+  });
+
   it('a former member as the confirmer', async () => {
     routes['/api/remove/preview'] = { body: { ...PREVIEW, confirmedBy: null } };
     at(`/remove/gc_1#t=${token}`);

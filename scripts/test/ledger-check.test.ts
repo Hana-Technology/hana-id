@@ -221,6 +221,11 @@ describe('ledger-check: snapshot and compare around migration 0027', () => {
     expect(lifecycleProblem(t, announced, row({ status: 'active', notified_at: 'n', active_from: 'a', cancel_token_hash: 'h' }))).toBe('activated without activated_recorded_at');
     expect(lifecycleProblem(t, announced, row({ status: 'pending', notified_at: 'n', active_from: 'a', cancel_token_hash: 'h', ended_at: 'e' }))).toBe('ended_at set with status pending');
     expect(lifecycleProblem(t, pending, row({ status: 'pending', waiver: 'w' }))).toBe('announced without notified_at');
+    // The remove link of an owner's web address is stored before its email goes out, then the ack as ever.
+    const armed = row({ status: 'pending', cancel_token_hash: 'h' });
+    expect(lifecycleProblem(t, pending, armed)).toBeNull();
+    expect(lifecycleProblem(t, armed, announced)).toBeNull();
+    expect(lifecycleProblem(t, pending, row({ status: 'pending', cancel_token_hash: 'h', active_from: 'a' }))).toBe('announced without notified_at');
     expect(lifecycleProblem(t, row({ status: 'ended', ended_at: 'e' }), row({ status: 'cancelled', ended_at: 'e', cancelled_at: 'c', cancelled_by: 'b' }))).toBe('status ended → cancelled');
     const se = LEDGER_TABLES.find((x) => x.name === 'security_events')!;
     expect(lifecycleProblem(se, [null], ['x'])).toBeNull();

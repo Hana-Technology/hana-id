@@ -79,6 +79,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 41 * D,
       orgId: ORG_ID,
       originsVersion: 7,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 12,
       origins: [
         { origin: 'https://app.lumenpay.io', display: 'https://app.lumenpay.io', idn: false, activeFrom: now - 40 * D },
@@ -147,6 +148,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 52 * D,
       orgId: ORG_ID,
       originsVersion: 4,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 4,
       origins: [
         { origin: 'https://staging.lumenpay.io', display: 'https://staging.lumenpay.io', idn: false, activeFrom: now - 50 * D },
@@ -186,6 +188,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 3 * H,
       orgId: ORG_ID,
       originsVersion: 2,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 0,
       origins: [
         { origin: 'https://beta.rewards.example', display: 'https://beta.rewards.example', idn: false, activeFrom: now - D - 20 * H, changeId: 'gc_Hs6Cn2Wd9' },
@@ -219,6 +222,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 2 * D,
       orgId: ORG_ID,
       originsVersion: 6,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 0,
       origins: [
         { origin: 'https://coffeeclub.example', display: 'https://coffeeclub.example', idn: false, activeFrom: now - D, changeId: 'gc_Pk1Hd3Vc8' },
@@ -260,6 +264,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 6 * D,
       orgId: ORG_ID,
       originsVersion: 1,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 0,
       origins: [{ origin: 'https://stamprally.example', display: 'https://stamprally.example', idn: false, activeFrom: now - 5 * D, changeId: 'gc_Pk8Lm2Qs4' }],
       settings: { persistence: 'session', sessionTtlMs: DEFAULT_SESSION_TTL_MS, idleTtlMs: DEFAULT_IDLE_TTL_MS, googleWebClientId: null, rawSign: 'off', policy: null },
@@ -284,6 +289,7 @@ export function appDetails(now: number): AppDetail[] {
       createdAt: now - 120 * D,
       orgId: ORG_ID,
       originsVersion: 2,
+      ownerAddWaitMs: 24 * H,
       settingsVersion: 6,
       origins: [{ origin: 'https://widget.lumenpay.io', display: 'https://widget.lumenpay.io', idn: false, activeFrom: now - 118 * D }],
       settings: { persistence: 'none', sessionTtlMs: 4 * H, idleTtlMs: 30 * 60_000, googleWebClientId: '204871935513-k2v9mq8d0w7hj1n3s6e4c5t0b8a2f9xg.apps.googleusercontent.com', rawSign: 'approval', policy: null },

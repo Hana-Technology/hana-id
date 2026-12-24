@@ -31,7 +31,7 @@ import {
   identitySub,
   isIdentityEmailSetting,
 } from '@hana-id/core/identity';
-import { getAppByKeyCached } from '../app-cache.ts';
+import { getAppForPage } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { base64Decode, concatBytes, hex } from '../bytes.ts';
 import type { Env } from '../env.ts';
@@ -286,9 +286,10 @@ async function authApp(request: Request, env: Env, ctx: Ctx): Promise<Gate> {
   const key = request.headers.get('x-hana-key');
   if (!key) return fail(401, 'missing_key', 'x-hana-key header is required');
   if (!PUBLISHABLE_KEY_RE.test(key)) return fail(401, 'unknown_app', 'Unknown publishable key');
+  const parentOrigin = request.headers.get('x-hana-parent-origin');
   let app: App | null;
   try {
-    app = await getAppByKeyCached(env.DB, key);
+    app = await getAppForPage(env.DB, key, fromAuth && parentOrigin ? (a) => parentOriginAllowed(env.ENV_NAME, a, parentOrigin) : null);
   } catch {
     return fail(503, 'config_unavailable', 'App config is unavailable, try again');
   }
@@ -297,7 +298,6 @@ async function authApp(request: Request, env: Env, ctx: Ctx): Promise<Gate> {
   ctx.appId = app.id;
   if (appSuspended(app)) return fail(403, 'app_suspended', 'This app is suspended');
   if (!fromAuth) return fail(403, 'origin_not_allowed', 'Origin not allowed for this endpoint');
-  const parentOrigin = request.headers.get('x-hana-parent-origin');
   if (!parentOrigin || !parentOriginAllowed(env.ENV_NAME, app, parentOrigin)) return fail(403, 'origin_not_allowed', 'Parent origin not allowed for this app');
   if (app.scope_conflict) return fail(403, 'scope_conflict', 'This key’s environment is not its scope’s');
   return { ok: true, app, parentOrigin };

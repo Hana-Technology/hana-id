@@ -207,7 +207,8 @@ is the first design note, kept as it was written; where they differ, the guide a
 - A partner changes its apps in our partner portal as a person: a Google sign-in, and for adding a web address a fresh
   Google sign-in by an on-chain owner of the scope (the console's step-up), checked by the API.
 - Adding a web address waits after it is announced by email to the security contacts and to Journear: at least 24
-  hours on a production network, 60 s on sandbox-dev. The "nobody has signed in yet" exception ends as soon as any
+  hours on a production network. On sandbox-dev one an owner adds works as soon as that email is accepted (built, not
+  deployed; until then, and for any other addition, 60 s). The "nobody has signed in yet" exception ends as soon as any
   origin of the scope has been in force (or a user has a session in it), and for a staff-created app it applies only
   when that create made the scope. So on a shared scope every later partner's addresses wait the full delay.
 

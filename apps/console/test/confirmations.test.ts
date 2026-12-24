@@ -195,6 +195,29 @@ describe('the confirmation notice’s removal link', () => {
     expect(JSON.stringify(audit)).not.toContain(token);
   });
 
+  it('of a web address an owner added: works once it is live, names who added it, and the page itself removes nothing', async () => {
+    const { m, app } = await ownerOfSharedApp();
+    const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://mine.partner.example'] });
+    await stepUp(google, m, a.id);
+    const changeId = (await hot.prepare("SELECT id FROM guarded_changes WHERE app_id = ?1 AND proposed_by_kind = 'member'").bind(app.id).first<{ id: string }>())!.id;
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const token = b64url(raw);
+    const hash = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)));
+    expect(await admin().startOwnerNotice({ ...system(), removals: [{ changeId, removalTokenHash: hash }] })).toMatchObject({ ok: true });
+    expect(await admin().ackNotice({ ...system(), changeId, cancelTokenHash: hash })).toMatchObject({ ok: true });
+    // Announced and past its time.
+    await hot.prepare('UPDATE guarded_changes SET active_from = ?2 WHERE id = ?1').bind(changeId, Date.now() - 1).run();
+    await hot.prepare('UPDATE app_origins SET active_from = ?2 WHERE change_id = ?1').bind(changeId, Date.now() - 1).run();
+    const there = () => hot.prepare('SELECT COUNT(*) AS n FROM app_origins WHERE change_id = ?1').bind(changeId).first<number>('n');
+    expect((await request(`/remove/${changeId}`)).status).toBe(200);
+    for (const path of ['/api/remove', '/api/remove/preview']) expect((await request(path)).status).toBeGreaterThanOrEqual(400);
+    const pv = await post('/api/remove/preview', { changeId, token });
+    expect(await pv.json()).toMatchObject({ changeId, origin: 'https://mine.partner.example', added: true, confirmedBy: m.email, removable: true });
+    expect(await there()).toBe(1);
+    expect((await post('/api/remove', { changeId, token })).status).toBe(200);
+    expect(await there()).toBe(0);
+  });
+
   it('a platform key’s web address too: the owner confirms it with the same step-up, and the removal link removes it', async () => {
     const { m, app } = await ownerOfSharedApp();
     // A platform-created app, a key in force and the switch on, written as the API writes them.

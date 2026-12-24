@@ -153,8 +153,8 @@ import {
   setPlatformOrgFrozen,
 } from '../platform/keys.ts';
 import { platformCalls, platformQueue } from '../platform/activity.ts';
-import { ackConfirmationNotice, armConfirmationLinks, confirmStaffOrigins, confirmationNotices, noteConfirmationNoticeFailure } from '../changes/confirm.ts';
-import { ackConfirmationNoticeInput, armConfirmationLinksInput, confirmStaffOriginsInput, confirmationNoticesInput, noteConfirmationNoticeFailureInput } from '@hana-id/console-core';
+import { ackConfirmationNotice, armConfirmationLinks, confirmStaffOrigins, confirmationNotices, noteConfirmationNoticeFailure, startOwnerNotice } from '../changes/confirm.ts';
+import { ackConfirmationNoticeInput, armConfirmationLinksInput, confirmStaffOriginsInput, confirmationNoticesInput, noteConfirmationNoticeFailureInput, startOwnerNoticeInput } from '@hana-id/console-core';
 import { adminRun, noteNeonWake, storeAdminRuns } from '../usage/neon-compute.ts';
 import { mainnetDemoEnv } from '../mainnet-demo-setting.ts';
 
@@ -302,10 +302,15 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   }
 
   pendingNotices(c: unknown) {
-    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit, this.env) }));
+    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit, this.env, input.changeId, input.exceptOrgs) }));
   }
 
-  /** Called only by the admin Worker's notice cron, after the email provider accepted every send; starts the clock. */
+  /** Only the admin Worker, before the first email of web addresses an owner added: claims the send, stores the remove links' hashes. */
+  startOwnerNotice(c: unknown) {
+    return runRpc(this.env, 'admin.startOwnerNotice', startOwnerNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => startOwnerNotice(db, this.env, w, input));
+  }
+
+  /** Called only by the admin Worker (its notice cron, or a notice sent right after an add), after the email provider accepted every send; starts the clock. */
   ackNotice(c: unknown) {
     return runRpc(this.env, 'admin.ackNotice', ackNoticeInput, c, { actors: SYSTEM }, ({ input, db, w }) => ackNotice(db, this.env, w, input));
   }

@@ -9,6 +9,7 @@ import { relative, sessionSpan, useApi, useNow, useWrite, when } from '../lib.ts
 import { explain } from '../messages.ts';
 import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
+import { OWNER_CAN_REMOVE, worksWhen } from '../origin-words.ts';
 import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHeader, Panel, WriteNote } from '../ui.tsx';
 import { identityEmailLabel } from './app/Sessions.tsx';
 import { clientName, googleRemovalText } from './app/ChainOwner.tsx';
@@ -162,7 +163,7 @@ export function Decoded({ kind, d }: { kind: string; d: Record<string, unknown> 
       return (
         <>
           <p>
-            App <strong className="app-name">{str(d.appName)}</strong>. The new web addresses are announced to your security contacts and become active after the delay; any owner can cancel them until then.
+            App <strong className="app-name">{str(d.appName)}</strong>. Journear emails your organisation about the new web addresses. An owner can remove them at any time.
           </p>
           <ul className="decoded-list">
             {add.map((o) => (
@@ -321,6 +322,7 @@ function takesEffect(kind: string, d: Record<string, unknown>): string {
   if (kind === 'platform.key_accept') return 'It starts working once Journear has emailed your security contacts and owners about it, usually within a few minutes. Any owner can stop it at once afterwards.';
   if (kind === 'platform.key_confirm') return 'At once, when you confirm. Journear then emails your security contacts and owners, with a link that stops the key.';
   if (kind === 'origin.confirm') return 'At once: they start working as soon as you confirm. Journear then emails your security contacts and owners, with a link to remove each one that works for 7 days. Any owner can also remove them on the app’s Web addresses (origins) tab.';
+  if (kind === 'origin.add') return `${worksWhen(d.waitMs as number | null | undefined)} ${OWNER_CAN_REMOVE}`;
   if (GUARDED.has(kind))
     return 'Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.';
   if (kind === 'member.invite') return 'The invite email goes out after every owner and your security contacts have been told. The link works once, for that address only.';
@@ -449,7 +451,8 @@ export function ActionPage({ me }: { me?: MeAnswer | undefined }) {
           {a.kind === 'origin.confirm' ? confirmedLine(typeof a.outcome?.confirmed === 'number' ? a.outcome.confirmed : Array.isArray(a.decoded.changes) ? a.decoded.changes.length : 0, str(a.decoded.appName)) : 'Done.'}
           {a.outcome?.nearTx ? ` NEAR transaction ${a.outcome.nearTx}.` : ''}
           {a.outcome?.noChange === true ? ' It was already so: nothing changed.' : ''}
-          {GUARDED.has(a.kind) && a.outcome?.noChange !== true ? ' It is now announced and takes effect after the security delay; you can follow it, or cancel it, on the app’s page.' : ''}
+          {a.kind === 'origin.add' && a.outcome?.noChange !== true ? ' Journear is emailing your organisation. The app’s page shows when it works.' : ''}
+          {GUARDED.has(a.kind) && a.kind !== 'origin.add' && a.outcome?.noChange !== true ? ' It is now announced and takes effect after the security delay; you can follow it, or cancel it, on the app’s page.' : ''}
           {a.kind === 'labels.set' && a.outcome?.noChange !== true ? ` Proposed. Journear emails your security contacts; ${a.decoded.reviewRequired === true ? `it goes live only after Journear allows it, at the earliest ${afterEmail(a.decoded.delayMs as number | null)}` : `it goes live ${afterEmail(a.decoded.delayMs as number | null)} unless someone cancels it`}. You can follow it, or cancel it, on the Request labels tab.` : ''}
           {a.kind === 'labels.remove' ? ' Removed: your users see the plain approval window for these requests.' : ''}
           {a.kind === 'platform.key_add' ? ' Registered. Journear emails your security contacts and owners; it starts working when an owner confirms it after that email, or 24 hours after it.' : ''}

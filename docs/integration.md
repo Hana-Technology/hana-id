@@ -254,14 +254,15 @@ compared exactly: scheme, host and port, no path (`http://localhost:5173` and `h
 and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per app. On the **Web addresses (origins)** tab:
 
 - **Add**: on-chain owners ([above](#on-chain-owners)) type one origin per line, then **Review and confirm with Google**, review the change and
-  **Confirm with Google**. Journear Passport then announces the change by email to your security contacts and to Journear (the notices
-  go out within about 5 minutes), and the origin takes effect a fixed delay after that announcement: 60 s on
-  sandbox-dev, 24 hours on a production network. The page shows each step ("Requested", "Announced by email", "Takes
-  effect"). Two kinds of addition take effect as soon as they are announced, without the delay: a loopback origin
-  (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or the `http://localhost:*` wildcard, which allows every
-  port) on a test app in a sandbox environment, and any origin while nobody has yet signed in to your app's scope.
-- **Cancel** a waiting addition from **Web addresses waiting to take effect** (or the Overview), or with the cancel link in
-  the announcement email (no sign-in needed). Cancelling is immediate, and Journear and your owners keep a record of it.
+  **Confirm with Google**. Journear Passport then emails your owners, your security contacts and Journear. On
+  sandbox-dev the origin works as soon as that email is accepted, normally within seconds; the page shows "Sending the
+  email…", then "Working now". On a production network the email goes to your security contacts and the origin works 24
+  hours after it, or at once while nobody has yet signed in to your app's scope. A test app also takes a loopback origin
+  (`http://localhost:<port>`, `http://127.0.0.1:<port>`, or the `http://localhost:*` wildcard, which allows every port).
+- **Cancel** a waiting addition from **Web addresses waiting to take effect** (or the Overview), or, on a
+  production network, with the cancel link in the email (no sign-in needed). On sandbox-dev the email has a **Remove**
+  link instead: it works for 7 days, also once the origin is live, and asks you to confirm. Both are immediate, and
+  Journear and your owners keep a record.
 - **Remove** takes effect at once and signs out the users who signed in on that origin; a tab of theirs already open
   there can't sign after a minute or two and then shows signed out.
 - **Only inside your other web addresses**: tick it when adding a widget's address (a page of yours shown in an
@@ -269,7 +270,7 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
   other web addresses frames it, never when someone opens the widget's address on its own, in a window of its own, or
   inside a page you don't list. The tick goes through the same Google confirmation, email and delay as the address.
   **Use only inside your pages** sets it on an address you already have, at once; to let such an address work on its
-  own again, remove it and add it again (that waits like any new address). Ticking, or adding only ticked addresses,
+  own again, remove it and add it again. Ticking, or adding only ticked addresses,
   is refused when your app would have no working (not waiting) address without the tick; removing or cancelling an
   address never is, and can leave none. Journear's windows still name the widget's address as the site asking and
   add "Shown inside a page at {your page}." In a browser that doesn't say which page is around a frame (older Firefox

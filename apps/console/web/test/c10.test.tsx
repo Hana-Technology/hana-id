@@ -709,15 +709,22 @@ describe('D955: the wallet settings page by one name, from every page that links
     expect(await screen.findByRole('link', { name: 'wallet settings page' })).toBeTruthy();
   });
 
-  it('Web addresses: the wait is “up to 24 hours”, true for your own and for Journear’s additions', async () => {
+  it.each([
+    ['at once', 0, 'It works as soon as we’ve emailed your organisation. An owner can remove it at any time.'],
+    ['a minute', 60_000, 'It works 1 minute after we’ve emailed your organisation. An owner can remove it at any time.'],
+    ['a day', 86_400_000, 'It works 1 day after we’ve emailed your organisation. An owner can remove it at any time.'],
+    ['an API that doesn’t say', undefined, 'It works after we’ve emailed your organisation. An owner can remove it at any time.'],
+    ['a wait not configured', null, 'It works after we’ve emailed your organisation. An owner can remove it at any time.'],
+  ])('Web addresses: the tab and the review page name the wait the API gives, and only that one (%s)', async (_n, waitMs, words) => {
     signedIn();
+    routes['/api/orgs/org_a/apps/app_1'] = { body: { app: { ...APP, ...(waitMs === undefined ? {} : { ownerAddWaitMs: waitMs }) } } };
     at('/orgs/org_a/apps/app_1/origins');
-    expect(await screen.findByText('A new web address is announced by email to your organisation’s security contacts and becomes active after the security delay (up to 24 hours). Any owner can cancel it until then.')).toBeTruthy();
-    expect(document.body.textContent).not.toContain('production deployments');
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('24 hours');
     cleanup();
-    routes['/api/actions/act_888888888888'] = { body: { id: 'act_888888888888', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 60_000 } };
+    routes['/api/actions/act_888888888888'] = { body: { id: 'act_888888888888', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [], ...(waitMs === undefined ? {} : { waitMs }) }, expiresAt: Date.now() + 60_000 } };
     at('/actions/act_888888888888');
-    expect(await screen.findByText('Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.')).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
   });
 
   it('the Apps list and a shared wallet’s overview say “wallet settings”, the ID a labelled value; the error texts too', async () => {

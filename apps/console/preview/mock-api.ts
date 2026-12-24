@@ -55,7 +55,7 @@ export class PreviewState {
 function demoAction(id: string, now: number): ActionRecord | undefined {
   const app = F.appDetails(now)[0]!;
   const policy = F.livePolicy();
-  const originDecoded = { appId: app.id, appName: app.name, environment: 'live', add: [{ origin: 'https://checkout.lumenpay.io', display: 'https://checkout.lumenpay.io', idn: false }, { origin: new URL('https://lumènpay.io').origin, display: 'https://lumènpay.io', idn: true }], remove: [], originsVersion: 7 };
+  const originDecoded = { appId: app.id, appName: app.name, environment: 'live', add: [{ origin: 'https://checkout.lumenpay.io', display: 'https://checkout.lumenpay.io', idn: false }, { origin: new URL('https://lumènpay.io').origin, display: 'https://lumènpay.io', idn: true }], remove: [], originsVersion: 7, waitMs: 86_400_000 };
   const expiresAt = now + 4 * 60_000 + 20_000;
   switch (id) {
     case 'act_demoaddorigin':

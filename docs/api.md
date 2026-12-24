@@ -3205,6 +3205,9 @@ to now when the change is a member's `origin_add` and its remove link was stored
 same hash; else (an older admin Worker) the ordinary wait applies. The `change.announced` ledger row says
 `waiver: owner_instant`; the change's own `waiver` column stays NULL (its CHECK allows only the two below).
 
+`ConsoleRpc.getApp` answers `ownerAddWaitMs`, how long after its email such an address works (0: at once; null: the delay
+isn't configured), and the `origin.add` review's `decoded` carries it as `waitMs`: the portal names only that one.
+
 **Waivers at `ackNotice`.** `loopback`: a member's loopback origin (or `http://localhost:*`) on a test scope in a dev
 env on a non-production network. `no_session`: a candidate is a member proposal with an API-verified step-up
 (`proposer_sub` set, only by `changeOrigins` / `proposeChange` after the verification above) or one of `createApp`'s
@@ -5069,8 +5072,10 @@ and the run's `cron` `budget` log line:
    `<CONSOLE_ORIGIN>/cancel-owner/<id>#t=<T>` (key `CANCEL_LINK_KEY`) → `ackMemberNotice({grantId, tokenHash})`. **An
    ack only after every send was accepted** (SendGrid `202`, D401); a missing key or sender acks nothing.
    On testnet, web addresses an owner added go out one email per request, to every owner, the contacts and the alias,
-   with a remove link for each (`<CONSOLE_ORIGIN>/remove/<id>#t=<T>`, the same T) in place of the cancel link:
-   `startOwnerNotice` before the first send, `ackNotice` after the last. The **`NoticesNow`** entrypoint
+   with a remove link for each (`<CONSOLE_ORIGIN>/remove/<id>#t=<T>`, T = HMAC(`CANCEL_LINK_KEY`, origin-remove layout)) in place of the cancel link:
+   `startOwnerNotice` before the first send, `ackNotice` after the last. A change notice that
+   doesn't fit what is left of a run is skipped and the run goes on with the others; one that wouldn't fit a whole run
+   (about 35 recipients) is never sent: `too_many_recipients`, an error. The **`NoticesNow`** entrypoint
    (`src/notices-now.ts`, `sendNow({changeId})`, bound only by the console) sends one such notice right after the add; it
    takes the id only, reads everything else itself, answers nothing and never throws. The job stays the backup.
 2. **The feed** (`src/feed.ts`; D281): `securityEvents({unnotifiedOnly})` → the alias and the org's contacts →

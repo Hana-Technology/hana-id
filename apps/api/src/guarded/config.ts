@@ -99,3 +99,10 @@ export function changeConfig(env: { APP_CHANGE_DELAY_MS?: string; NETWORK?: stri
   if (!Array.isArray(refused) || !refused.every((o) => typeof o === 'string' && o.length > 0)) return fail('REFUSED_ORIGINS is not an array of origins');
   return { ok: true, config: { delayMs, network, refusedOrigins: Object.freeze([...(refused as string[])]) } };
 }
+
+/** How long after its notice email a web address an owner adds works (0: at once), for the portal's words; null when the env's delay isn't configured. */
+export function ownerAddWaitMs(env: { APP_CHANGE_DELAY_MS?: string; NETWORK?: string; REFUSED_ORIGINS?: string; OWNER_ORIGIN_ADDS?: string }): number | null {
+  const c = changeConfig(env);
+  if (!c.ok) return null;
+  return ownerOriginAdds(env) === 'instant' ? 0 : c.config.delayMs;
+}

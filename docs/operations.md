@@ -9581,6 +9581,7 @@ twice. A run that left changes waiting is recorded as not ok (`issuer_key_sync_r
 | `cron` `ops` `catch_up` (warn) | The quarter hour's feed and watcher didn't report or failed, so this 5-minute run did them (D872) | Now and then: none. Every quarter hour: see why the quarter-hour run fails (`ops_unavailable`, Neon's allowance, the logs) |
 | `neon_wake` (warn) | A wake-up report to the API (`AdminRpc.neonWake`) failed: the month's Neon estimate is a little low | Check the API; it doesn't affect any job |
 | `feed` with `failed` > 0 | A digest wasn't accepted; its cursor waits | As `send_failed` |
+| `notice` `change_pending` `too_many_recipients` (error) | An organisation has more owners and contacts than one run can email: its notice never goes out | "Owner-added web addresses", "Too many people to email" |
 | `notice` `out_of_budget` (warn); `cron` `budget` with `count` 38–40 run after run | The run's 40 calls were spent before a step's page: a backlog (D380); it drains over the next runs, blocking notices first | Expected after a burst; if it lasts hours, see "The crons' call budget" and the plan question (`docs/mainnet-readiness.md` 7.15) |
 | `watcher` `near_unavailable` / `not_on_chain` | `get_scope` failed, or a hot-DB scope isn't on chain | NEAR RPC status; a scope row without a registered scope is a setup error |
 | `access_refused` (warn) with `code` | An `/api/*` request without a valid staff token (`not_staff`: a valid Access identity not on `admin.staffEmails`) | Expected for strangers; for staff, check the manifest list and the Access policy |
@@ -10201,8 +10202,8 @@ labels) the note only says "For now, contact Journear about it": nothing more is
 **Staff "Propose origins"** on an app page is the fallback when no on-chain owner can act: it always waits the full
 period (no localhost waiver), and is refused for one `appChangeDelayMs` after the scope was moved to the organisation.
 On a shared wallet or a platform-created app it waits 24 h on every deployment unless a second person confirms it
-(D931). The partner's note says "after the security delay (up to 24 hours)"; the **Add web addresses** panel says "at once,
-or within 24 hours", true for both settings of `ownerOriginAdds`.
+(D931). The partner's note says "after the security delay (up to 24 hours)"; the **Add web addresses** panel names the env's own
+wait for an owner's address, as the API gives it (`ownerAddWaitMs`).
 
 **Owner-added web addresses (`ownerOriginAdds`, D1247; built, not deployed).** With `instant` (sandbox-dev; testnet
 only) a web address an owner adds in the partner portal works as soon as its email is accepted.
@@ -10211,13 +10212,21 @@ only) a web address an owner adds in the partner portal works as soon as its ema
   Worker's `NoticesNow` entrypoint, which must exist first. No migration. In between, an address gets the ordinary wait.
 - **A new env:** the admin Worker binds the console too, so neither could go first. Leave `ownerOriginAdds` out of the
   manifest for the first deploy, then add it, run the gens and deploy again.
-- **Roll back** in the reverse order: console, admin, API. To switch it off: `"wait"` (or no field), then deploy the
-  API and the console.
+- **At the deploy:** a web address an owner added earlier whose notice hasn't gone out yet goes live as soon as its
+  email is accepted, not 60 s later. One announced before the deploy keeps its time and its old cancel link.
+- **Roll back** in the reverse order: console, admin, API. **An older API doesn't know the emailed remove links: they
+  stop working while the web addresses stay live.** So around an API rollback, remove any address you don't
+  want in the portal (the app's Web addresses tab). To switch the rule off without a rollback:
+  `"wait"` (or no field), then deploy the API and the console; the links go on working.
 - **If an address stays on "Sending the email…"**: the send right after the add failed (admin log `notice`,
   `change_pending_now`) or was limited (30 an hour per organisation, 300 in all). The 5-minute job sends it, at most
   two runs later. If it doesn't, no email is being accepted: see "What to watch (Worker logs)".
 - **Somebody added an address nobody knows:** any owner or security contact opens the email's **Remove** link (7 days)
   or an owner removes it in the portal. It stops at once (the wallet's cached check: within 30 s).
+- **Too many people to email:** a change notice reaches everyone in one 5-minute run (40 calls), so an organisation with
+  about 35 or more owners and security contacts together never gets one, and its change never comes into force. The
+  admin log says `change_pending` `too_many_recipients` (error) on every run and the System status page's Email tile
+  counts it as failed; other organisations' notices go out as ever. Have them lower the number of owners or contacts.
 
 **Deploy note.** The admin console's panel needs its Worker regenerated (`gen <env>` writes the `SCOPE_REGISTRATION`
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand

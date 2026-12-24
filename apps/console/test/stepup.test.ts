@@ -122,7 +122,7 @@ describe('origin.add: build, confirm with Google, the API verifies and proposes'
   it('the nonce is the origin-change layout at the app’s version; the step-up asks for openid with the session’s sub', async () => {
     const { m, app } = await ownerWithApp();
     const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://New.Partner.example/'] });
-    expect(a.decoded).toMatchObject({ appId: app.id, add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [] });
+    expect(a.decoded).toMatchObject({ appId: app.id, add: [{ origin: 'https://new.partner.example', display: 'https://new.partner.example', idn: false }], remove: [], waitMs: 60_000 });
     const version = (await env.HOT_DB.prepare('SELECT origins_version AS v FROM apps WHERE id = ?').bind(app.id).first<number>('v'))!;
     const expected = nonceOf(await originChangeDigest({ signer: 'signer.test.near', appId: app.id, add: ['https://new.partner.example'], remove: [], originsVersion: version }));
     const s = await stepUp(google, m, a.id);

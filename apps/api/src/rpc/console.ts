@@ -50,6 +50,7 @@ import {
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import type { Env } from '../env.ts';
 import { getApp, listApps, listChanges, scopeSignIn } from '../changes/apps.ts';
+import { ownerAddWaitMs } from '../guarded/config.ts';
 import { refuse } from '../changes/cas.ts';
 import { withKeyRevokeQuota, withSuspensionQuota } from '../changes/guard.ts';
 import { createKey, revokeKey, rotateKey } from '../changes/keys.ts';
@@ -188,7 +189,7 @@ export class ConsoleRpc extends WorkerEntrypoint<Env> {
 
   getApp(c: unknown) {
     return runRpc(this.env, 'getApp', getAppInput, c, { actors: MEMBER, cost: CONSOLE_COSTS.getApp }, async ({ input, db, w }) => ({
-      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env), canAddGoogle: addGoogleOn(this.env) }),
+      app: await getApp(db, input.appId, input.orgId, w.now, this.env.FILES_ORIGIN, { sessionTtlMaxMs: sessionTtlMaxMs(this.env), canAddGoogle: addGoogleOn(this.env), ownerAddWaitMs: ownerAddWaitMs(this.env) }),
     }));
   }
 

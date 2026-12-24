@@ -349,6 +349,7 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
           add: fresh.map((o) => ({ ...originDisplay(o), ...(frameOnly.includes(o) ? { frameOnly: true } : {}) })),
           remove: remove.map(originDisplay),
           originsVersion: app.originsVersion,
+          waitMs: app.ownerAddWaitMs ?? null,
         },
         digest,
       };

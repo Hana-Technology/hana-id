@@ -61,7 +61,7 @@ const DETAIL_EXTRA = raw(`a.partner_bit_by AS partner_bit_by,
   EXISTS (SELECT 1 FROM apps oa WHERE oa.scope_id = a.scope_id AND oa.id != a.id AND oa.deleted_at IS NULL) AS other_apps`);
 
 /** An app's detail: one batch of four indexed reads (the app, its origins, its open changes, its keys). */
-export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number; canAddGoogle?: boolean } = {}): Promise<AppDetail> {
+export async function getApp(db: HotDb, appId: string, orgId: string | null, now: number, filesOrigin?: string, opts: { mainnetDemo?: boolean; sessionTtlMaxMs?: number; canAddGoogle?: boolean; ownerAddWaitMs?: number | null } = {}): Promise<AppDetail> {
   const [app, origins, changes, keys] = await db.batch([
     q`SELECT ${raw(APP_COLUMNS)}, ${COUNTS(now)}, ${DETAIL_EXTRA} FROM apps a JOIN scopes s ON s.scope_id = a.scope_id WHERE a.id = ${appId} AND ${orgFilter(orgId)}`,
     q`SELECT o.origin, o.active_from, o.change_id, o.frame_only FROM app_origins o JOIN apps a ON a.id = o.app_id WHERE o.app_id = ${appId} AND ${orgFilter(orgId)} ORDER BY o.origin`,
@@ -79,7 +79,7 @@ export async function getApp(db: HotDb, appId: string, orgId: string | null, now
   // staff console's forms check and name the limit the API will apply. `sessionTtlMs` is the stored value as it is.
   // An email-only app's view also says whether Google can be added to it here, so the console refuses it before a sign-in.
   const adds = opts.canAddGoogle !== undefined && detail.settings.loginMethods === 'email' ? { canAddGoogle: opts.canAddGoogle } : {};
-  const withMax = { ...detail, settings: { ...detail.settings, ...(opts.sessionTtlMaxMs === undefined ? {} : { sessionTtlMaxMs: opts.sessionTtlMaxMs }), ...adds } };
+  const withMax = { ...detail, ...(opts.ownerAddWaitMs === undefined ? {} : { ownerAddWaitMs: opts.ownerAddWaitMs }), settings: { ...detail.settings, ...(opts.sessionTtlMaxMs === undefined ? {} : { sessionTtlMaxMs: opts.sessionTtlMaxMs }), ...adds } };
   return opts.mainnetDemo ? { ...withMax, settings: { ...withMax.settings, mainnetDemo: await storedMainnetDemo(db, appId) } } : withMax;
 }
 

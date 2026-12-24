@@ -7,5 +7,5 @@
 - `docs/operations.md`: the manifest row, the deploy order with the admin before the console, "Owner-added web addresses", the portal's words in the onboarding table (not merged, not deployed)
 - `docs/security.md`: the remove link's row and the no-wait rule's limits and accepted risk, against the code and its tests (not merged, not deployed)
 - `envs/README.md`: `ownerOriginAdds`, against the schema and both gens (not merged, not deployed)
-- `docs/integration.md`: the way back from "only inside your pages" no longer promises a wait (not merged, not deployed)
+- `docs/integration.md`: "Add", "Cancel" and the way back from "only inside your pages", against the API and the emails (not merged, not deployed)
 - `docs/sodax-sdk-integration.md`: when an owner's web address works on sandbox-dev (not merged, not deployed)

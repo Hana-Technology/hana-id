@@ -814,7 +814,7 @@ describe('the fresh sign-in page', () => {
     routes['/api/me'] = { body: ME };
     routes['/api/actions/act_111111111111'] = { body: { id: 'act_111111111111', kind: 'origin.add', status: 'pending', decoded: { appId: 'app_1', appName: 'Wallet', add: [{ origin: 'https://a.partner.example', display: 'https://a.partner.example', idn: false }], remove: [] }, expiresAt: Date.now() + 4 * 60_000 } };
     at('/actions/act_111111111111');
-    expect(await screen.findByText('Once Journear has emailed your organisation: at once, or within 24 hours. An owner can remove it at any time.')).toBeTruthy();
+    expect(await screen.findByText('It works after we’ve emailed your organisation. An owner can remove it at any time.')).toBeTruthy();
     expect(await screen.findByText('me@partner.example', { selector: 'strong' })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Back to Wallet/u }).getAttribute('href')).toBe('/orgs/org_a/apps/app_1/origins');
   });

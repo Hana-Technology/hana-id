@@ -46,6 +46,26 @@ async function added(s: Setup, n = 1): Promise<{ id: string; origin: string }[]>
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
+/** A web address staff proposed, waiting for its notice. */
+async function staffAdd(s: Setup): Promise<string> {
+  const id = newId('guardedChange');
+  await env.HOT_DB.prepare("INSERT INTO guarded_changes (id, app_id, kind, origin, status, proposed_by_kind, proposed_by, proposed_at, request_id) VALUES (?1, ?2, 'origin_add', ?3, 'pending', 'hana', 'staff-1', ?4, ?5)")
+    .bind(id, s.app.id, `https://${uid().toLowerCase()}.example`, Date.now(), `req_${uid()}`)
+    .run();
+  return id;
+}
+/** The same under four eyes (a wallet partners share), a minute ago: its notice goes to every owner too. */
+async function secondPersonAdd(s: Setup): Promise<string> {
+  const id = newId('guardedChange');
+  const origin = `https://${uid().toLowerCase()}.example`;
+  await env.HOT_DB.prepare('INSERT INTO staff_origin_waits (change_id, app_id, origin, proposed_by, proposer_email_key, min_delay_ms, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)').bind(id, s.app.id, origin, 'staff-1', 'staff@hana.example', 86_400_000, Date.now()).run();
+  await env.HOT_DB.prepare("INSERT INTO guarded_changes (id, app_id, kind, origin, status, proposed_by_kind, proposed_by, proposed_at, request_id) VALUES (?1, ?2, 'origin_add', ?3, 'pending', 'hana', 'staff-1', ?4, ?5)")
+    .bind(id, s.app.id, origin, Date.now() - 60_000, `req_${uid()}`)
+    .run();
+  return id;
+}
+/** Proposed a minute before the others: first on the job's page. */
+const first = (...ids: string[]) => Promise.all(ids.map((id) => env.HOT_DB.prepare('UPDATE guarded_changes SET proposed_at = proposed_at - 60000 WHERE id = ?1').bind(id).run()));
 const live = async (id: string): Promise<boolean> => ((await env.HOT_DB.prepare('SELECT active_from AS a FROM app_origins WHERE change_id = ?1').bind(id).first<{ a: number | null }>())?.a ?? Infinity) <= Date.now();
 const hashOf = (id: string) => env.HOT_DB.prepare('SELECT hex(cancel_token_hash) AS h FROM guarded_changes WHERE id = ?1').bind(id).first<string>('h');
 
@@ -118,6 +138,45 @@ describe('the email', () => {
     // The page, the members, the start, 4 emails, 3 acks.
     expect(await runChangeNotices(env, fake, new Budget(10))).toMatchObject({ acked: 3, skipped: 2 });
     expect((await Promise.all(cs.map((c) => live(c.id)))).filter(Boolean)).toHaveLength(3);
+  });
+
+  it('an org with too many owners for a run: an error for staff, and every other org’s notices go out in the same run', async () => {
+    const crowd = await setup();
+    for (let k = 0; k < 40; k++) await seedConsoleMember(crowd.app.org, 'owner');
+    const [stuck] = await added(crowd);
+    const second = await secondPersonAdd(crowd);
+    const contacts = { ...crowd, app: await seedHotApp(undefined, { contacts: Array.from({ length: 40 }, (_, k) => `c${k}@${uid().toLowerCase()}.example`) }) };
+    const single = await staffAdd(contacts);
+    await first(stuck!.id, single);
+    const next = await setup();
+    const [c] = await added(next);
+    const staff = await staffAdd(next);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fake = new FakeEmail();
+    const r = await runChangeNotices(env, fake, new Budget());
+    expect(r).toMatchObject({ acked: 2, failed: 3, skipped: 0 });
+    expect(await live(c!.id)).toBe(true);
+    expect(fake.about(staff).length).toBeGreaterThan(0);
+    // Nobody of the crowded org got a part of it, and its address is not live.
+    expect([stuck!.id, second, single].flatMap((x) => fake.about(x))).toEqual([]);
+    expect(await live(stuck!.id)).toBe(false);
+    const errors = logged.mock.calls.map((x) => String(x[0]));
+    for (const [org, n] of [[crowd.app.org, 2], [contacts.app.org, 1]] as const) expect(errors.filter((l) => l.includes('too_many_recipients') && l.includes(org))).toHaveLength(n);
+  });
+
+  it('one that only doesn’t fit what is left waits for a later run, and smaller ones after it still go', async () => {
+    const wide = await setup();
+    for (let k = 0; k < 8; k++) await seedConsoleMember(wide.app.org, 'owner');
+    const [w] = await added(wide);
+    await first(w!.id);
+    const small = await setup();
+    const id = await staffAdd(small);
+    const fake = new FakeEmail();
+    expect(await runChangeNotices(env, fake, new Budget(10))).toMatchObject({ acked: 1, failed: 0, skipped: 1 });
+    expect(fake.about(id).length).toBeGreaterThan(0);
+    expect(await live(w!.id)).toBe(false);
+    expect(await runChangeNotices(env, fake, new Budget())).toMatchObject({ acked: 1 });
+    expect(await live(w!.id)).toBe(true);
   });
 
   it('a staff proposal keeps its email, its people and its wait', async () => {

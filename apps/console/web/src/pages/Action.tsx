@@ -9,6 +9,7 @@ import { relative, sessionSpan, useApi, useNow, useWrite, when } from '../lib.ts
 import { explain } from '../messages.ts';
 import { CONFIRM_WORDS, confirmedLine } from '../confirm-words.ts';
 import { FRAME_WORDS } from '../frame-words.ts';
+import { OWNER_CAN_REMOVE, worksWhen } from '../origin-words.ts';
 import { Callout, ErrorNote, IconShield, IdnWarning, Loading, OriginText, PageHeader, Panel, WriteNote } from '../ui.tsx';
 import { identityEmailLabel } from './app/Sessions.tsx';
 import { clientName, googleRemovalText } from './app/ChainOwner.tsx';
@@ -321,7 +322,7 @@ function takesEffect(kind: string, d: Record<string, unknown>): string {
   if (kind === 'platform.key_accept') return 'It starts working once Journear has emailed your security contacts and owners about it, usually within a few minutes. Any owner can stop it at once afterwards.';
   if (kind === 'platform.key_confirm') return 'At once, when you confirm. Journear then emails your security contacts and owners, with a link that stops the key.';
   if (kind === 'origin.confirm') return 'At once: they start working as soon as you confirm. Journear then emails your security contacts and owners, with a link to remove each one that works for 7 days. Any owner can also remove them on the app’s Web addresses (origins) tab.';
-  if (kind === 'origin.add') return 'Once Journear has emailed your organisation: at once, or within 24 hours. An owner can remove it at any time.';
+  if (kind === 'origin.add') return `${worksWhen(d.waitMs as number | null | undefined)} ${OWNER_CAN_REMOVE}`;
   if (GUARDED.has(kind))
     return 'Not at once. After you confirm, it is announced by email to your organisation’s security contacts and takes effect after the security delay (up to 24 hours). Any owner can cancel it until then, from the app’s page or the email.';
   if (kind === 'member.invite') return 'The invite email goes out after every owner and your security contacts have been told. The link works once, for that address only.';

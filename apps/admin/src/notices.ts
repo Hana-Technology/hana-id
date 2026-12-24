@@ -49,7 +49,7 @@ import type { ConfirmationNotice, MemberView, PlatformKeyNotice } from '@hana-id
 import { consoleLink } from './email/render.ts';
 import type { EmailSender } from './email/sender.ts';
 import { errorName, log } from './log.ts';
-import { type Budget, linkKey, meteredEnv, recipients, sendToAll } from './mail.ts';
+import { type Budget, RPC_BUDGET, RUN_BUDGET, linkKey, meteredEnv, recipients, sendToAll } from './mail.ts';
 import { systemCtx } from './rpc.ts';
 
 /** Notices read per run and kind (the budget usually ends a run first). */
@@ -72,6 +72,18 @@ const mailContext = (env: Env): MailContext => ({ env: env.ENV_NAME, consoleOrig
 
 /** A page read is worth it only with room for one notice after it: the page (RPC), one email and the ack (RPC). */
 const PAGE_AND_ONE = 3;
+
+/**
+ * A change notice that doesn't fit what is left of the run: skipped, and the run goes on with the ones that do fit, so
+ * one org's many recipients never hold up the others. `need` counts all its calls, `rpc` the service-binding ones among
+ * them. One that wouldn't fit even a run of its own (whose page read takes one call) is never sent, so its change never
+ * comes into force: an error, counted as failed (the System status page's Email tile), until people are removed.
+ */
+function noFit(target: string, orgId: string, count: number, need: number, rpc: number): Pick<StepResult, 'failed' | 'skipped'> {
+  const never = need > RUN_BUDGET - 1 || rpc > RPC_BUDGET - 1;
+  log({ event: 'notice', step: 'change_pending', target, orgId, outcome: never ? 'rejected' : 'skipped', code: never ? 'too_many_recipients' : 'out_of_budget', count }, never ? 'error' : 'warn');
+  return never ? { failed: count, skipped: 0 } : { failed: 0, skipped: count };
+}
 
 /** The step's page read didn't fit the budget: nothing done, the whole step waits for the next run. */
 const noRoom = (step: string): void => log({ event: 'notice', step, outcome: 'skipped', code: 'out_of_budget' }, 'warn');
@@ -129,8 +141,10 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
     const to = recipients(env.SECURITY_ALIAS, n.contacts);
     // Every recipient's email and the ack, or the notice waits whole for the next run (D280, D380).
     if (!budget.fits(to.length + 1, 1)) {
-      out.skipped++;
-      break;
+      const r = noFit(id, n.app.orgId, 1, to.length + 1, 1);
+      out.failed += r.failed;
+      out.skipped += r.skipped;
+      continue;
     }
     const message = changePending(mailContext(env), n, { cancelUrl: consoleLink(env.CONSOLE_ORIGIN, `/cancel/${encodeURIComponent(id)}#t=${b64url(token)}`), delayMs });
     const sent = await sendToAll(sender, budget, to, message, `change_pending:${id}`);
@@ -204,7 +218,8 @@ const ownerEmails = (members: readonly MemberView[]): string[] => members.filter
  * One request's email (D930; D931): every recipient once (the alias, every security contact, every owner), then each
  * change's ack with its own link's hash. Fails closed as the single notice does: no ack unless every send was accepted
  * (and the owners were read); an ack refused leaves that change for the next run (whose email then lists only what is
- * still unannounced). `stop`: the budget ran out, the run ends here.
+ * still unannounced). One that doesn't fit is left out and the run goes on (`noFit`). `stop`: not even the smallest fits,
+ * the run ends here.
  */
 async function sendRequestGroup(env: Env, sender: EmailSender, budget: Budget, key: Uint8Array, orgs: OrgLookups, group: ChangeNotice[]): Promise<StepResult & { stop: boolean }> {
   const out = { acked: 0, failed: 0, skipped: 0, stop: false };
@@ -221,7 +236,7 @@ async function sendRequestGroup(env: Env, sender: EmailSender, budget: Budget, k
     return { ...out, failed: group.length };
   }
   const to = recipients(env.SECURITY_ALIAS, first.contacts, ownerEmails(members));
-  if (!budget.fits(to.length + group.length, group.length)) return { ...out, skipped: group.length, stop: true };
+  if (!budget.fits(to.length + group.length, group.length)) return { ...out, ...noFit(target, orgId, group.length, 1 + to.length + group.length, 1 + group.length) };
   const tokens = await Promise.all(group.map((n) => linkToken('cancelLink', key, n.change.id)));
   const lines = group.map((n, k) => ({
     changeId: n.change.id,
@@ -295,7 +310,8 @@ async function sendOwnerGroup(env: Env, sender: EmailSender, budget: Budget, key
   }
   const to = recipients(env.SECURITY_ALIAS, first.contacts, ownerEmails(members));
   const room = Math.min(all.length, budget.remaining - to.length - 1, budget.rpcRemaining - 1);
-  if (room < 1) return { ...out, skipped: all.length, stop: true };
+  // Its members, its start, every email and one ack.
+  if (room < 1) return { ...out, ...noFit(target, orgId, all.length, to.length + 3, 3) };
   const group = all.slice(0, room);
   out.skipped = all.length - group.length;
   const tokens = await Promise.all(group.map((n) => linkToken('originRemove', key, n.change.id)));

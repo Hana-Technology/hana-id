@@ -139,16 +139,19 @@ describe('a page the cached app does not list (just added)', () => {
     let t = 1_000_000;
     const now = () => t;
     await getAppForPage(env.DB, app.key, null, now);
-    // A read that started before the removal and answers after a newer one.
+    // A read that D1 answered before the removal, and that reaches the isolate after a newer one.
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const slow = { prepare: (sql: string) => env.DB.prepare(sql), batch: async (s: D1PreparedStatement[]) => { const r = await env.DB.batch(s); await held; return r; } } as unknown as D1Database;
+    let answered!: () => void;
+    const read = new Promise<void>((r) => (answered = r));
+    const slow = { prepare: (sql: string) => env.DB.prepare(sql), batch: async (s: D1PreparedStatement[]) => { const r = await env.DB.batch(s); answered(); await held; return r; } } as unknown as D1Database;
     const old = getAppForPage(slow, app.key, () => false, now);
+    await read;
     await env.DB.prepare('DELETE FROM app_origins WHERE app_id = ?1 AND origin = ?2').bind(app.id, gone).run();
     t += 10;
     expect((await getAppForPage(env.DB, app.key, () => false, now))!.origins).not.toContain(gone);
     release();
-    await old;
+    expect((await old)!.origins).toContain(gone);
     expect((await getAppForPage(env.DB, app.key, null, now))!.origins).not.toContain(gone);
   });
 

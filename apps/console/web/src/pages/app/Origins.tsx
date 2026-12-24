@@ -10,6 +10,7 @@
 // sign-in, open in a frozen org); the way back is a removal and a new add, which waits like any.
 import type { GuardedChange } from '@hana-id/console-core';
 import { FRAME_WORDS } from '../../frame-words.ts';
+import { OWNER_CAN_REMOVE, worksWhen } from '../../origin-words.ts';
 import { useState } from 'react';
 import { postJson, apiPath } from '../../api.ts';
 import { useNow, useStepUp, useTouched, useWrite, when } from '../../lib.tsx';
@@ -154,7 +155,7 @@ export function Origins() {
         <PendingChanges ctl={ctl} kinds={['origin_add']} title="Web addresses waiting to take effect" />
       </Panel>
 
-      <Panel title="Add web addresses" description="Journear emails your organisation, then the web address works: at once, or within 24 hours. An owner can remove it at any time.">
+      <Panel title="Add web addresses" description={`${worksWhen(app.ownerAddWaitMs)} ${OWNER_CAN_REMOVE}`}>
         {!owner ? (
           <Why>Only owners can add or remove web addresses.</Why>
         ) : frozen ? (

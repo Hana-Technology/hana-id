@@ -274,6 +274,8 @@ export const appDetail = appSummary
     orgId: id,
     originsVersion: z.number().int().nonnegative(),
     settingsVersion: z.number().int().nonnegative(),
+    /** The partner's view only: how long after its notice email a web address an owner adds works (0: at once); null when not configured. An older API omits it. */
+    ownerAddWaitMs: ms.nullable().optional(),
     origins: z.array(z.object({ origin: z.string(), display: z.string(), idn: z.boolean(), activeFrom: ms.nullable(), changeId: id.optional(), frameOnly: z.literal(true).optional() }).strict()),
     settings: z
       .object({

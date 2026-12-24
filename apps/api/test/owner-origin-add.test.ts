@@ -12,11 +12,11 @@ import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HotDb } from '../src/changes/db.ts';
 import { ackNotice } from '../src/changes/lifecycle.ts';
-import { ownerOriginAdds } from '../src/guarded/config.ts';
+import { ownerAddWaitMs, ownerOriginAdds } from '../src/guarded/config.ts';
 import { AdminRpc } from '../src/rpc/admin.ts';
 import { ConsoleRpc } from '../src/rpc/console.ts';
 import { seedKey } from './platform-helpers.ts';
-import { DELAY, type OrgApp, hana, link, linkToken, memberProposal, orgApp, ownClock, rid, rows, system } from './rpc-helpers.ts';
+import { DELAY, type OrgApp, hana, link, linkToken, member, memberProposal, orgApp, ownClock, rid, rows, system } from './rpc-helpers.ts';
 import { autoApprovePolicy } from './vault-helpers.ts';
 
 const HOUR = 3_600_000;
@@ -36,6 +36,19 @@ const site = () => `https://${newId('guardedChange').slice(3, 13).toLowerCase()}
 const change = async (id: string) => (await rows<{ status: string; notified_at: number | null; active_from: number | null; waiver: string | null }>('SELECT status, notified_at, active_from, waiver FROM guarded_changes WHERE id = ?1', id))[0]!;
 const row = async (id: string) => (await rows<{ active_from: number | null }>('SELECT active_from FROM app_origins WHERE change_id = ?1', id))[0];
 const announced = async (id: string) => JSON.parse((await rows<{ d: string }>("SELECT detail_json AS d FROM app_changes WHERE kind = 'change.announced' AND json_extract(detail_json, '$.changeId') = ?1", id))[0]!.d) as { waiver: string | null; activeFrom: number };
+
+/** The database, with `f` done once just before the call's batch (another request between a call's reads and its write). */
+function beforeBatch(f: () => Promise<unknown>): D1Database {
+  let done = false;
+  return {
+    prepare: (sql: string) => env.DB.prepare(sql),
+    batch: async (s: D1PreparedStatement[]) => {
+      if (!done) await f();
+      done = true;
+      return env.DB.batch(s);
+    },
+  } as unknown as D1Database;
+}
 
 async function ownerAdd(app?: OrgApp, requestId?: string): Promise<{ app: OrgApp; id: string; origin: string }> {
   const a = app ?? (await orgApp());
@@ -60,6 +73,29 @@ describe('the setting', () => {
     expect(ownerOriginAdds({ OWNER_ORIGIN_ADDS: 'instant', NETWORK: 'testnet' })).toBe('instant');
     for (const v of [undefined, '', 'wait', 'Instant', 'on', 'true', 'passkey']) expect(ownerOriginAdds({ ...(v === undefined ? {} : { OWNER_ORIGIN_ADDS: v }), NETWORK: 'testnet' })).toBe('wait');
     for (const n of [undefined, '', 'mainnet', 'Testnet', 'sandbox']) expect(ownerOriginAdds({ OWNER_ORIGIN_ADDS: 'instant', ...(n === undefined ? {} : { NETWORK: n }) })).toBe('wait');
+  });
+});
+
+describe('the wait the portal names', () => {
+  it('none for instant, else the env’s delay; instant never counts off testnet; null when the delay is not configured', () => {
+    const e = { APP_CHANGE_DELAY_MS: '60000', NETWORK: 'testnet', REFUSED_ORIGINS: '[]' };
+    expect(ownerAddWaitMs({ ...e, OWNER_ORIGIN_ADDS: 'instant' })).toBe(0);
+    for (const v of ['wait', 'passkey']) expect(ownerAddWaitMs({ ...e, OWNER_ORIGIN_ADDS: v })).toBe(60_000);
+    expect(ownerAddWaitMs(e)).toBe(60_000);
+    expect(ownerAddWaitMs({ ...e, NETWORK: 'mainnet', APP_CHANGE_DELAY_MS: String(DAY), OWNER_ORIGIN_ADDS: 'instant' })).toBe(DAY);
+    expect(ownerAddWaitMs({ ...e, APP_CHANGE_DELAY_MS: 'x', OWNER_ORIGIN_ADDS: 'instant' })).toBeNull();
+  });
+
+  it('is in the partner’s view of an app, not in staff’s', async () => {
+    const app = await orgApp();
+    const get = async (e: Partial<Env>) => {
+      const r = await consoleOn(e).getApp({ ...member(), orgId: app.org, appId: app.id });
+      return r.ok ? r.app.ownerAddWaitMs : 'refused';
+    };
+    expect(await get(INSTANT)).toBe(0);
+    expect(await get({})).toBe(DELAY);
+    const staff = await adminOn(INSTANT).getApp({ ...hana(), orgId: app.org, appId: app.id });
+    expect(staff.ok && 'ownerAddWaitMs' in staff.app).toBe(false);
   });
 });
 
@@ -251,6 +287,28 @@ describe('startOwnerNotice', () => {
     expect((await start(more.id, INSTANT)).r.ok).toBe(true);
   });
 
+  it(`sent now at most ${OWNER_NOTICE_NOW_LIMITS.allPerHour} times an hour in all, whatever the org; the job still sends the rest`, async () => {
+    // The object of the total, under a name of this test's own, so the other tests' hour isn't used up.
+    const ns = env.RATE_LIMITER;
+    const own = `test-${rid()}`;
+    const e = { ...INSTANT, RATE_LIMITER: { idFromName: (n: string) => ns.idFromName(n.endsWith('owner-notices') ? own : n), get: ns.get.bind(ns) } as unknown as Env['RATE_LIMITER'] };
+    const total = ns.get(ns.idFromName(own));
+    for (let k = 0; k < OWNER_NOTICE_NOW_LIMITS.allPerHour - 1; k++) await total.hit([{ name: 'now:hour', windowMs: HOUR, max: OWNER_NOTICE_NOW_LIMITS.allPerHour }], Date.now());
+    expect((await start((await ownerAdd()).id, e, { now: true })).r).toEqual({ ok: true });
+    const more = await ownerAdd();
+    expect((await start(more.id, e, { now: true })).r).toMatchObject({ ok: false, code: 'rate_limited' });
+    expect((await start(more.id, e)).r).toEqual({ ok: true });
+  });
+
+  it('one cancelled between the check and the write: refused, so nothing is sent for the request', async () => {
+    const app = await orgApp();
+    const request = `r_${rid()}`;
+    const [a, b] = [await ownerAdd(app, request), await ownerAdd(app, request)];
+    const e = { ...INSTANT, DB: beforeBatch(() => env.DB.prepare("UPDATE guarded_changes SET status = 'cancelled', cancelled_at = ?2, cancelled_by = 'usr_member' WHERE id = ?1").bind(b.id, Date.now()).run()) };
+    const removals = await Promise.all([a, b].map(async (x) => ({ changeId: x.id, removalTokenHash: await linkToken().hash })));
+    expect(await adminOn(e).startOwnerNotice({ ...system(), removals })).toMatchObject({ ok: false, code: 'not_pending' });
+  });
+
   it('a limiter that can’t answer: the job goes on, the notice sent now waits for it', async () => {
     const down = { ...INSTANT, RATE_LIMITER: { idFromName: () => { throw new Error('down'); } } as unknown as Env['RATE_LIMITER'] };
     const a = await ownerAdd();
@@ -292,6 +350,15 @@ describe('the emailed remove link', () => {
     clock.advance(5000);
     expect(await remove(b.id, token, {})).toMatchObject({ ok: true });
     expect((await change(b.id)).status).toBe('cancelled');
+  });
+
+  it('a link replaced between the check and the write removes nothing', async () => {
+    const { id } = await ownerAdd();
+    const s = await start(id, INSTANT);
+    const e = { ...INSTANT, DB: beforeBatch(() => env.DB.prepare("UPDATE guarded_changes SET cancel_token_hash = zeroblob(32) WHERE id = ?1").bind(id).run()) };
+    expect((await remove(id, s.token, e)).ok).toBe(false);
+    expect(await row(id)).toBeDefined();
+    expect((await change(id)).status).toBe('pending');
   });
 
   it('works until 7 days after the notice, not after', async () => {

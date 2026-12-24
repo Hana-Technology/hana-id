@@ -55,6 +55,20 @@ export function platformMinDelayMs(env: { ENV_NAME?: string; NETWORK?: string; A
   return isLocalTestEnv(env) ? 0 : PLATFORM_MIN_DELAY_MS;
 }
 
+/** How a web address an owner adds comes into force: after the env's delay, or once its notice was accepted. */
+export type OwnerOriginAdds = 'wait' | 'instant';
+
+/** The network owner adds can be instant on, and whose owner-add notice reaches every owner with a 7-day remove link. */
+export const ownerAddNetwork = (network: string | undefined): boolean => network === 'testnet';
+
+/**
+ * The env's rule for a web address an owner adds. Fails closed to `wait`: a missing or unknown value, and `instant` on
+ * any network but testnet (the manifest refuses that too, packages/env `ownerOriginAddsProblem`).
+ */
+export function ownerOriginAdds(env: { OWNER_ORIGIN_ADDS?: string; NETWORK?: string }): OwnerOriginAdds {
+  return env.OWNER_ORIGIN_ADDS === 'instant' && ownerAddNetwork(env.NETWORK) ? 'instant' : 'wait';
+}
+
 export interface ChangeConfig {
   delayMs: number;
   network: string;

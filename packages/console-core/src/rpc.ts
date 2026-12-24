@@ -134,7 +134,8 @@ export const adminProposeChangeInput = ctx
 /** The reason names the security contact, other than the proposer, who confirmed the change out of band, and how. */
 export const EXPEDITE_REASON_MIN = 20;
 export const expediteChangeInput = ctx.extend({ changeId: guardedChangeIdInput, reason: z.string().trim().min(EXPEDITE_REASON_MIN).max(1000) }).strict();
-export const pendingNoticesInput = ctx.extend({ limit: limit(100) }).strict();
+/** `changeId`: only that change's own request, and only while it is an owner's unannounced web addresses (the notice sent now). */
+export const pendingNoticesInput = ctx.extend({ limit: limit(100), changeId: guardedChangeIdInput.optional() }).strict();
 export const ackNoticeInput = ctx.extend({ changeId: guardedChangeIdInput, cancelTokenHash: b64url32 }).strict();
 export const SECURITY_CONTACTS_MAX = 10;
 export const setSecurityContactsInput = ctx

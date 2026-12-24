@@ -6,7 +6,7 @@
 // unlock, wake and touch read the floor from D1, and read the chain themselves only when that row is stale. After an
 // unlock or wake has answered, the share's session is read on the chain behind the answer at most once per 15 minutes,
 // and a session the chain no longer has ends the share (D1162 part B, vault/session-check.ts).
-import { getAppByKeyCached } from '../app-cache.ts';
+import { getAppForPage } from '../app-cache.ts';
 import { type App, PUBLISHABLE_KEY_RE, appSuspended } from '../apps.ts';
 import { hex, sha256 } from '../bytes.ts';
 import type { Env } from '../env.ts';
@@ -87,9 +87,11 @@ export async function vaultApp(request: Request, env: Env, ctx: Ctx, opts: { par
   const key = request.headers.get('x-hana-key');
   if (!key) return fail(401, 'missing_key', 'x-hana-key header is required');
   if (!PUBLISHABLE_KEY_RE.test(key)) return fail(401, 'unknown_app', 'Unknown publishable key');
+  const parentOrigin = request.headers.get('x-hana-parent-origin') ?? '';
   let app: App | null;
   try {
-    app = await getAppByKeyCached(env.DB, key);
+    // A page the cached app doesn't list may have been added since: D1 is asked again before the refusal (app-cache.ts).
+    app = await getAppForPage(env.DB, key, fromVault && opts.parent === 'allowed' && parentOrigin ? (a) => parentOriginAllowed(env.ENV_NAME, a, parentOrigin) : null);
   } catch {
     return fail(503, 'config_unavailable', 'App config is unavailable, try again');
   }
@@ -98,7 +100,6 @@ export async function vaultApp(request: Request, env: Env, ctx: Ctx, opts: { par
   ctx.appId = app.id;
   if (appSuspended(app)) return fail(403, 'app_suspended', 'This app is suspended');
   if (!fromVault) return fail(403, 'origin_not_allowed', 'Origin not allowed for this endpoint');
-  const parentOrigin = request.headers.get('x-hana-parent-origin') ?? '';
   // `any` (POST /v1/vault/share-status, D690): its answer depends on the share's own recorded origin, not on the caller's.
   if (opts.parent === 'allowed' && (!parentOrigin || !parentOriginAllowed(env.ENV_NAME, app, parentOrigin))) return fail(403, 'origin_not_allowed', 'Parent origin not allowed for this app');
   if (app.scope_conflict) return fail(403, 'scope_conflict', 'This key’s environment is not its scope’s');

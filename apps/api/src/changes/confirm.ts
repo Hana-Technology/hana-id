@@ -30,6 +30,8 @@ import {
   CONFIRM_OTHER_APPS_SHOWN,
   ORIGIN_CONFIRM_LIMITS,
   ORIGIN_REMOVAL_LINK_MS,
+  OWNER_NOTICE_CLAIM_MS,
+  OWNER_NOTICE_NOW_LIMITS,
   bytesEqual,
   fromB64url,
   hex,
@@ -40,11 +42,13 @@ import {
   sha256,
 } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
+import { ownerAddNetwork } from '../guarded/config.ts';
 import { log } from '../log.ts';
 import { placedStub } from '../placement.ts';
 import { KEY_IN_FORCE } from '../platform/keys.ts';
 import { type Writer, actorId, closeChanges, commitOnApp, committed, expectReplay, refuse, refuseReplay, replayRow, runWrite, RpcRefusal } from './cas.ts';
 import type { HotDb } from './db.ts';
+import { OWNER_ADD } from './lifecycle.ts';
 import { type Q, q, raw } from './sql.ts';
 import { confirmStepUp, releaseStepUp, verifyStepUpToken } from './step-up.ts';
 
@@ -508,8 +512,64 @@ export async function noteConfirmationNoticeFailure(db: HotDb, w: Writer, i: { r
   return { failures: row.notice_failures };
 }
 
+// ---- the notice of web addresses an owner added ----
+
+/**
+ * AdminRpc.startOwnerNotice (`system` only), before the first email of web addresses an owner added (one request's, on
+ * one app, none announced yet), on testnet: claims the send for OWNER_NOTICE_CLAIM_MS, so the notice job and the notice
+ * sent right after the add (`now`) never both email it, then stores each remove link's sha256, so a link that reached
+ * anyone works and the ack can put the web address in force at once (lifecycle.ts `ackNotice`). `now` is sent at most
+ * once a request, and within OWNER_NOTICE_NOW_LIMITS; what it can't send waits for the job. A limiter that can't answer
+ * refuses `now` and lets the job through (at worst one email twice, never a web address nobody is told of).
+ */
+export async function startOwnerNotice(db: HotDb, env: Env, w: Writer, i: { removals: readonly { changeId: string; removalTokenHash: string }[]; now?: true | undefined }) {
+  if (w.actor.kind !== 'system') return refuse('forbidden', 'Only the notice job starts a notice');
+  if (!ownerAddNetwork(env.NETWORK)) return refuse('forbidden', 'This notice is for testnet only');
+  const ids = JSON.stringify(i.removals.map((x) => x.changeId));
+  const waiting = q`g.status = 'pending' AND g.notified_at IS NULL AND ${OWNER_ADD('g')}`;
+  const rows = await db.all<{ id: string; request_id: string; app_id: string; org_id: string }>(
+    q`SELECT g.id, g.request_id, g.app_id, a.org_id FROM guarded_changes g JOIN apps a ON a.id = g.app_id
+       WHERE g.id IN (SELECT value FROM json_each(${ids})) AND a.deleted_at IS NULL AND ${waiting}`,
+  );
+  const first = rows[0];
+  if (!first || rows.length !== i.removals.length) return refuse('not_pending', 'A web address is no longer waiting for its notice');
+  if (rows.some((r) => r.request_id !== first.request_id || r.app_id !== first.app_id)) return refuse('bad_request', 'The web addresses must be of one request on one app');
+  await claimOwnerNotice(env, w, { orgId: first.org_id, requestId: first.request_id, now: i.now === true });
+  const done = await db.batch(
+    i.removals.map((x) => q`UPDATE guarded_changes AS g SET cancel_token_hash = ${blob(x.removalTokenHash)} WHERE g.id = ${x.changeId} AND ${waiting}`),
+  );
+  // One cancelled in between: nothing is sent; its request's others wait for the next run.
+  if (done.some((d) => d.meta.changes !== 1)) return refuse('not_pending', 'A web address is no longer waiting for its notice');
+  return {};
+}
+
+const HOUR = 3_600_000;
+
+async function claimOwnerNotice(env: Env, w: Writer, i: { orgId: string; requestId: string; now: boolean }): Promise<void> {
+  const claim = `owner-notice:${i.requestId}`;
+  try {
+    const org = placedStub(env, env.RATE_LIMITER, `owner-notices:${i.orgId}`);
+    if (i.now) {
+      const mine = await org.hit([{ name: 'now:hour', windowMs: HOUR, max: OWNER_NOTICE_NOW_LIMITS.orgPerHour }], w.now);
+      const all = mine.ok ? await placedStub(env, env.RATE_LIMITER, 'owner-notices').hit([{ name: 'now:hour', windowMs: HOUR, max: OWNER_NOTICE_NOW_LIMITS.allPerHour }], w.now) : mine;
+      if (!all.ok) return refuse('rate_limited', 'Too many notices sent at once: the notice job sends this one');
+      if (!(await org.reserve(`${claim}:now`, w.now + 24 * HOUR, w.now))) return refuse('conflict', 'This notice was already sent once right after the add');
+    }
+    if (!(await org.reserve(claim, w.now + OWNER_NOTICE_CLAIM_MS, w.now))) return refuse('conflict', 'This notice is being sent');
+  } catch (err) {
+    if (err instanceof RpcRefusal) throw err;
+    log({ event: 'rpc_admit', method: 'admin.startOwnerNotice', requestId: w.requestId, orgId: i.orgId, outcome: 'error', code: 'notice_limiter_failed' }, 'error');
+    if (i.now) return refuse('rate_limited', 'This notice waits for the notice job');
+  }
+}
+
 // ---- the removal link ----
 
+/**
+ * The two notices with a remove link per web address: a confirmation's (its own row, `origin_confirmations`), and on
+ * testnet the one of a web address an owner added, whose link's sha256 `startOwnerNotice` stored on the change itself:
+ * it works from before the first email until 7 days after the notice, also once the web address is live.
+ */
 interface RemovalPlan {
   replay: string | null;
   change_id: string | null;
@@ -527,18 +587,30 @@ interface RemovalPlan {
   removal_until: number | null;
   hash_hex: string | null;
   row_present: number;
+  /** 1: an owner's add (its own link); 0: a confirmation. */
+  owner_add: number;
 }
 
 const REMOVAL_REFUSED = 'This link is not valid for this web address';
 
-/** The link's plan read: the confirmation, its change, app and gate row; the token against the stored sha256 (constant time). */
-async function planRemoval(db: HotDb, w: Writer, i: { changeId: string; token: string }): Promise<{ r: RemovalPlan; hashHex: string }> {
+/** An owner's add whose own link removes it (`g`): testnet only, never one with a confirmation. */
+const OWNER_LINK = (env: Env): Q =>
+  ownerAddNetwork(env.NETWORK) ? q`(${OWNER_ADD('g')} AND NOT EXISTS (SELECT 1 FROM origin_confirmations x WHERE x.change_id = g.id))` : raw('0');
+
+/** The link's plan read: the confirmation or the owner's add, its change, app and gate row; the token against the stored sha256 (constant time). */
+async function planRemoval(db: HotDb, env: Env, w: Writer, i: { changeId: string; token: string }): Promise<{ r: RemovalPlan; hashHex: string }> {
   const r = await db.first<RemovalPlan>(
-    q`SELECT ${replayRow(w.requestId)} AS replay, oc.change_id, a.id AS app_id, a.name AS app_name, a.org_id, oc.origin, g.status, g.active_from, a.deleted_at, a.origins_version,
-             oc.confirmed_at, oc.confirmed_by_kind, oc.confirmed_by, oc.removal_until, hex(oc.removal_token_hash) AS hash_hex,
-             EXISTS (SELECT 1 FROM app_origins ao WHERE ao.app_id = oc.app_id AND ao.change_id = oc.change_id) AS row_present
-        FROM (SELECT 1) LEFT JOIN origin_confirmations oc ON oc.change_id = ${i.changeId}
-        LEFT JOIN guarded_changes g ON g.id = oc.change_id LEFT JOIN apps a ON a.id = oc.app_id`,
+    q`SELECT ${replayRow(w.requestId)} AS replay, p.*, a.id AS app_id, a.name AS app_name, a.org_id, a.deleted_at, a.origins_version,
+             EXISTS (SELECT 1 FROM app_origins ao WHERE ao.app_id = p.on_app AND ao.change_id = p.change_id) AS row_present
+        FROM (SELECT 1) LEFT JOIN (
+          SELECT oc.change_id, oc.app_id AS on_app, oc.origin, g.status, g.active_from, oc.confirmed_at, oc.confirmed_by_kind, oc.confirmed_by,
+                 oc.removal_until, hex(oc.removal_token_hash) AS hash_hex, 0 AS owner_add
+            FROM origin_confirmations oc JOIN guarded_changes g ON g.id = oc.change_id WHERE oc.change_id = ${i.changeId}
+          UNION ALL
+          SELECT g.id, g.app_id, g.origin, g.status, g.active_from, g.proposed_at, 'member', g.proposed_by,
+                 COALESCE(g.notified_at, ${w.now}) + ${ORIGIN_REMOVAL_LINK_MS}, hex(g.cancel_token_hash), 1
+            FROM guarded_changes g WHERE g.id = ${i.changeId} AND ${OWNER_LINK(env)}
+        ) p ON 1 LEFT JOIN apps a ON a.id = p.on_app`,
   );
   if (w.expect) w.expect.appId = r?.app_id ?? null;
   refuseReplay(r?.replay, w);
@@ -558,8 +630,8 @@ async function planRemoval(db: HotDb, w: Writer, i: { changeId: string; token: s
 const stillThere = (r: RemovalPlan): boolean => (r.status === 'pending' || r.status === 'active') && r.row_present === 1;
 
 /** ConsoleRpc.removalPreview: what the removal page shows (the app, the web address, who confirmed and when). Reads only. */
-export async function removalPreview(db: HotDb, w: Writer, i: { changeId: string; token: string }) {
-  const { r } = await planRemoval(db, w, i);
+export async function removalPreview(db: HotDb, env: Env, w: Writer, i: { changeId: string; token: string }) {
+  const { r } = await planRemoval(db, env, w, i);
   return {
     removal: {
       changeId: r.change_id!,
@@ -572,6 +644,8 @@ export async function removalPreview(db: HotDb, w: Writer, i: { changeId: string
       orgId: r.org_id,
       until: r.removal_until!,
       removable: stillThere(r),
+      /** An owner added it (nobody confirmed it): `confirmedAt` and `confirmedBy` are then when and who added it. */
+      ...(r.owner_add === 1 ? { added: true as const } : {}),
     },
   };
 }
@@ -581,12 +655,16 @@ export async function removalPreview(db: HotDb, w: Writer, i: { changeId: string
  * at once (as `removeOrigins`: its gate row goes, its change ends, one `origin.removed` ledger row with the `link`
  * actor). Single use (a web address already removed answers `not_pending`); the token is held in the commit predicate.
  */
-export async function removeOriginByLink(db: HotDb, w: Writer, i: { changeId: string; token: string }) {
+export async function removeOriginByLink(db: HotDb, env: Env, w: Writer, i: { changeId: string; token: string }) {
   expectReplay(w, ['origin.removed'], undefined, { kind: 'link', id: i.changeId });
-  const { r, hashHex } = await planRemoval(db, w, i);
+  const { r, hashHex } = await planRemoval(db, env, w, i);
   if (!stillThere(r)) refuse('not_pending', 'This web address was already removed');
   const list = JSON.stringify([r.origin]);
-  const detail = { origins: [{ origin: r.origin, wasInForce: r.active_from !== null && r.active_from <= w.now }], changeId: r.change_id, byLink: 'confirmation_notice' };
+  const detail = { origins: [{ origin: r.origin, wasInForce: r.active_from !== null && r.active_from <= w.now }], changeId: r.change_id, byLink: r.owner_add === 1 ? 'owner_notice' : 'confirmation_notice' };
+  const link =
+    r.owner_add === 1
+      ? q`EXISTS (SELECT 1 FROM guarded_changes g WHERE g.id = ${r.change_id} AND g.app_id = a.id AND ${OWNER_LINK(env)} AND hex(g.cancel_token_hash) = ${hashHex} AND COALESCE(g.notified_at, ${w.now}) + ${ORIGIN_REMOVAL_LINK_MS} > ${w.now})`
+      : q`EXISTS (SELECT 1 FROM origin_confirmations oc WHERE oc.change_id = ${r.change_id} AND oc.app_id = a.id AND hex(oc.removal_token_hash) = ${hashHex} AND oc.removal_until > ${w.now})`;
   await runWrite(db, w, [
     commitOnApp(
       w,
@@ -594,7 +672,7 @@ export async function removeOriginByLink(db: HotDb, w: Writer, i: { changeId: st
       r.app_id,
       null,
       q`a.origins_version = ${r.origins_version} AND a.deleted_at IS NULL
-        AND EXISTS (SELECT 1 FROM origin_confirmations oc WHERE oc.change_id = ${r.change_id} AND oc.app_id = a.id AND hex(oc.removal_token_hash) = ${hashHex} AND oc.removal_until > ${w.now})
+        AND ${link}
         AND EXISTS (SELECT 1 FROM app_origins ao WHERE ao.app_id = a.id AND ao.change_id = ${r.change_id})`,
     ),
     q`UPDATE apps SET origins_version = origins_version + 1 WHERE id = ${r.app_id} AND ${committed(w.requestId)}`,

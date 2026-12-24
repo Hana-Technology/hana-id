@@ -1,6 +1,6 @@
 import { isDisplaySafeLine } from '@hana-id/core/display-safe';
 import { urlString, z } from './zod.ts';
-import { adminSchema, consoleSchema, dashboardRules, delayMs, emailSchema, filesSchema, usageSchema } from './dashboard.ts';
+import { adminSchema, consoleSchema, dashboardRules, delayMs, emailSchema, filesSchema, OWNER_ORIGIN_ADDS, usageSchema } from './dashboard.ts';
 import { CLOUDFLARE_ACCOUNT_ID_RE } from './cloudflare.ts';
 import { emailIssuerRules, emailIssuerSchema } from './email-issuer.ts';
 import { evmSponsorRules } from './evm-sponsor.ts';
@@ -726,6 +726,14 @@ export const manifestSchema = z
      * "Manifest"). It replaces batch B's raw-sign/policy delay rule for the API and the CLI (from batch C3).
      */
     appChangeDelayMs: delayMs,
+    /**
+     * A web address (origin) an owner adds in the partner portal, apart from `appChangeDelayMs`: `wait` (it waits
+     * `appChangeDelayMs` after its notice email) or `instant` (it works once every email of its notice was accepted).
+     * Absent: `wait`. `instant` is for testnet only (`ownerOriginAddsProblem`) and writes the API var
+     * `OWNER_ORIGIN_ADDS = "instant"` and the console's `NOTICE_NOW` binding to the admin Worker, which must be deployed
+     * already: a new env leaves this out until its first deploy is done (envs/README.md).
+     */
+    ownerOriginAdds: z.enum(OWNER_ORIGIN_ADDS).optional(),
     /**
      * D894: partner labels (D892). `enabled: true` writes the API var `PARTNER_LABELS = "on"`: owners may propose label
      * documents and `GET /v1/app` delivers the ones in force to the vault. Absent or false (every env until piece 3 and

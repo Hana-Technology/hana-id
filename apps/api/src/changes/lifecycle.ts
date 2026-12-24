@@ -8,7 +8,7 @@
 import { bytesEqual, fromB64url, hex, sha256 } from '@hana-id/console-core';
 import type { Env } from '../env.ts';
 import { LOCALHOST_WILDCARD, isDevEnv, isLoopbackOrigin } from '../origins.ts';
-import { PLATFORM_MIN_DELAY_MS, PRODUCTION_NETWORK, platformMinDelayMs } from '../guarded/config.ts';
+import { PLATFORM_MIN_DELAY_MS, PRODUCTION_NETWORK, ownerAddNetwork, ownerOriginAdds, platformMinDelayMs } from '../guarded/config.ts';
 import { type Writer, actorId, commitOnChange, committed, refuseReplay, refuse, replayRow, runWrite, expectReplay } from './cas.ts';
 import type { HotDb } from './db.ts';
 import { requireChangeConfig } from './origins.ts';
@@ -157,17 +157,33 @@ export interface Notice {
    * every owner too, with the Confirm link.
    */
   secondPerson?: { requestId: string; waitMs: number };
+  /**
+   * A web address an owner added with a fresh sign-in, on testnet: one email per request, to every owner too, with a
+   * remove link (armed by `startOwnerNotice` before the first send). `instant`: it works once the notice is acked;
+   * otherwise `waitMs` later.
+   */
+  ownerAdd?: { requestId: string; instant: boolean; waitMs: number };
 }
 
+/** A web address an owner added with a fresh Google sign-in (`g`): the only change that can be `instant`. */
+export const OWNER_ADD = (g: string): Q => q`(${raw(g)}.kind = 'origin_add' AND ${raw(g)}.proposed_by_kind = 'member' AND ${raw(g)}.proposer_sub IS NOT NULL)`;
+
 /** The rows `pendingNotices` reads: the change, its app and scope, the org's contacts, and a platform proposal's wait and key. */
-type NoticeRow = ChangeRow & { app_name: string; org_id: string; scope_id: string; environment: 'test' | 'live'; contacts: string; pw_min_delay_ms: number | null; pk_label: string | null; sw_min_delay_ms: number | null };
+type NoticeRow = ChangeRow & { app_name: string; org_id: string; scope_id: string; environment: 'test' | 'live'; contacts: string; pw_min_delay_ms: number | null; pk_label: string | null; sw_min_delay_ms: number | null; owner_add: number };
 
 /**
  * AdminRpc.pendingNotices: every pending change not yet announced (oldest first, one request's changes together), with
  * its org's security contacts; a platform proposal also with its wait and its key (D930). `env` gives the wait the ack
  * applies; without it (a config that can't be read) a platform proposal says the platform minimum, the least it waits.
+ * `changeId`: only the unannounced web addresses of that change's own request on its app, if an owner added them.
  */
-export async function pendingNotices(db: HotDb, limit: number, env?: Env): Promise<Notice[]> {
+export async function pendingNotices(db: HotDb, limit: number, env?: Env, changeId?: string): Promise<Notice[]> {
+  const testnet = ownerAddNetwork(env?.NETWORK);
+  if (changeId !== undefined && !testnet) return [];
+  const only =
+    changeId === undefined
+      ? raw('1')
+      : q`${OWNER_ADD('g')} AND EXISTS (SELECT 1 FROM guarded_changes one WHERE one.id = ${changeId} AND one.request_id = g.request_id AND one.app_id = g.app_id)`;
   const cols = CHANGE_COLUMNS.split(', ').map((c) => `g.${c}`).join(', ');
   const rows = await db.all<NoticeRow>(
     q`SELECT ${raw(cols)}, a.name AS app_name, a.org_id, a.scope_id, s.environment,
@@ -175,15 +191,17 @@ export async function pendingNotices(db: HotDb, limit: number, env?: Env): Promi
              (SELECT pw.min_delay_ms FROM platform_origin_waits pw WHERE pw.change_id = g.id) AS pw_min_delay_ms,
              (SELECT sw.min_delay_ms FROM staff_origin_waits sw WHERE sw.change_id = g.id) AS sw_min_delay_ms,
              CASE WHEN g.proposed_by_kind = 'platform' THEN (SELECT pk.label FROM platform_keys pk WHERE pk.id = g.proposed_by AND pk.org_id = a.org_id) END AS pk_label,
-             ${raw(FRAME_ONLY_OF('g'))}
+             ${OWNER_ADD('g')} AS owner_add, ${raw(FRAME_ONLY_OF('g'))}
         FROM guarded_changes g JOIN apps a ON a.id = g.app_id JOIN scopes s ON s.scope_id = a.scope_id
-       WHERE g.status = 'pending' AND g.notified_at IS NULL AND a.deleted_at IS NULL
+       WHERE g.status = 'pending' AND g.notified_at IS NULL AND a.deleted_at IS NULL AND ${only}
        ORDER BY g.proposed_at, g.request_id, g.id LIMIT ${limit}`,
   );
   let envWait = PLATFORM_MIN_DELAY_MS;
+  let ownerWait: number | null = null;
   if (env) {
     try {
-      envWait = Math.max(requireChangeConfig(env).delayMs, platformMinDelayMs(env));
+      ownerWait = requireChangeConfig(env).delayMs;
+      envWait = Math.max(ownerWait, platformMinDelayMs(env));
     } catch {
       // The ack refuses without a config anyway; the notice then names the least a platform proposal waits.
     }
@@ -201,6 +219,9 @@ export async function pendingNotices(db: HotDb, limit: number, env?: Env): Promi
     } else if (r.proposed_by_kind === 'hana' && r.sw_min_delay_ms !== null) {
       // D931: as ackNotice gives it: MAX(the env's delay, the platform minimum, the recorded wait).
       n.secondPerson = { requestId: r.request_id, waitMs: Math.max(envWait, r.sw_min_delay_ms) };
+    } else if (testnet && r.owner_add === 1 && ownerWait !== null) {
+      const instant = ownerOriginAdds(env!) === 'instant';
+      n.ownerAdd = { requestId: r.request_id, instant, waitMs: instant ? 0 : ownerWait };
     }
     return n;
   });
@@ -259,6 +280,11 @@ export function loopbackWaiver(env: Env, network: string, c: Pick<ChangeRow, 'ki
  * the change's effect in the hot DB: the origin row's `active_from`, or the app's pending policy or raw signing with
  * `*_effective_at = active_from` (a matured pending value is first kept as the stored one, so an ack never takes a
  * value in force away). No version bump.
+ *
+ * Where the env's `OWNER_ORIGIN_ADDS` is `instant` (testnet only), a web address an owner added with a fresh sign-in is
+ * in force at the ack, and the `change.announced` row says so (`waiver: 'owner_instant'`; the change's own `waiver`
+ * column stays null, as its CHECK takes only the two waivers). Only when this very link was stored before the first
+ * email (`startOwnerNotice`): an admin Worker that sends the old email, with no remove link, gets the old wait.
  */
 export async function ackNotice(db: HotDb, env: Env, w: Writer, i: { changeId: string; cancelTokenHash: string }) {
   expectReplay(w, ['change.announced']);
@@ -281,20 +307,23 @@ export async function ackNotice(db: HotDb, env: Env, w: Writer, i: { changeId: s
   const platformWait = Math.max(config.delayMs, platformMinDelayMs(env));
   const waitTable = raw(second ? 'staff_origin_waits' : 'platform_origin_waits');
   const recordedWait = (t: string): Q => q`COALESCE((SELECT pw.min_delay_ms FROM ${waitTable} pw WHERE pw.change_id = ${raw(t)}.id), ${PLATFORM_MIN_DELAY_MS})`;
+  const instant = ownerOriginAdds(env) === 'instant';
+  const ownerInstant = (t: string): Q => (instant ? q`(${OWNER_ADD(t)} AND ${raw(t)}.cancel_token_hash = ${blob})` : raw('0'));
   const at = (t: string): Q =>
     platform || second
       ? q`(${w.now} + MAX(${platformWait}, ${recordedWait(t)}))`
       : loopback
         ? q`${w.now}`
-        : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN ${w.now} ELSE ${later} END`;
+        : q`CASE WHEN ${noSessionWaiver(t, w.now)} OR ${ownerInstant(t)} THEN ${w.now} ELSE ${later} END`;
   const waiver = (t: string): Q => (platform || second ? raw('NULL') : loopback ? q`'loopback'` : q`CASE WHEN ${noSessionWaiver(t, w.now)} THEN 'no_session' END`);
+  const reason = (t: string): Q => q`COALESCE(${waiver(t)}, CASE WHEN ${platform || second ? raw('0') : ownerInstant(t)} THEN 'owner_instant' END)`;
   const activeFrom = q`(SELECT active_from FROM guarded_changes WHERE id = ${c.id})`;
   const stmts: Q[] = [
     commitOnChange(
       w,
       {
         kind: 'change.announced',
-        detail: q`json_object('changeId', g.id, 'kind', g.kind, 'origin', g.origin, 'policyId', g.policy_id, 'activeFrom', ${at('g')}, 'waiver', ${waiver('g')}, 'channel', 'email')`,
+        detail: q`json_object('changeId', g.id, 'kind', g.kind, 'origin', g.origin, 'policyId', g.policy_id, 'activeFrom', ${at('g')}, 'waiver', ${reason('g')}, 'channel', 'email')`,
       },
       c.id,
       null,

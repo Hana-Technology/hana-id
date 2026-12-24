@@ -56,6 +56,18 @@ export const confirmationNoticesInput = ctx.extend({ limit: z.number().int().min
 export const armConfirmationLinksInput = ctx
   .extend({ requestId, removals: z.array(z.object({ changeId: guardedChangeIdInput, removalTokenHash: b64url32 }).strict()).min(1).max(ORIGIN_CONFIRM_MAX) })
   .strict();
+/**
+ * AdminRpc.startOwnerNotice (`system` only): before the first email of web addresses an owner added (one request's, of
+ * one app): claims the send, so the notice job and the notice sent now never both email it, and stores each remove
+ * link's sha256. `now`: the notice sent right after the add, which has limits of its own.
+ */
+export const startOwnerNoticeInput = ctx
+  .extend({ removals: z.array(z.object({ changeId: guardedChangeIdInput, removalTokenHash: b64url32 }).strict()).min(1).max(ORIGIN_CONFIRM_MAX), now: z.literal(true).optional() })
+  .strict();
+/** How long one send of an owner's notice is claimed: under the notice job's 5 minutes, so its next run can retry. */
+export const OWNER_NOTICE_CLAIM_MS = 4 * 60_000;
+/** Notices sent right after an add, per org and in all, in a clock hour; past it the 5-minute job sends them. */
+export const OWNER_NOTICE_NOW_LIMITS = { orgPerHour: 30, allPerHour: 300 } as const;
 /** AdminRpc.ackConfirmationNotice (`system` only): every recipient accepted the notice (its links armed before). */
 export const ackConfirmationNoticeInput = ctx.extend({ requestId }).strict();
 /** AdminRpc.noteConfirmationNoticeFailure (`system` only): a run failed; the notice is retried later, within CONFIRM_NOTICE_RETRY_MS. */

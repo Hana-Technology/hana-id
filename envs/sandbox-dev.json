@@ -104,6 +104,7 @@
   "passkey": { "rpId": "hana-id-auth-sandbox-dev.tingtc.workers.dev" },
   "changeDelayMs": 60000,
   "appChangeDelayMs": 60000,
+  "ownerOriginAdds": "instant",
   "issuerKeyDelayMs": 120000,
   "governanceDelayMs": 60000,
   "removalAlarm": { "requests": { "warn": { "hour": 10, "day": 30 }, "alarm": { "hour": 30, "day": 100 } }, "disputedCancels": { "warn": 3, "alarm": 10 } },

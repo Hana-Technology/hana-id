@@ -276,6 +276,9 @@ export function wranglerConfig(m: Manifest, d1Id: string, opts: { usageHyperdriv
       // Batch C (docs/batch-c-spec.md "Bindings"): the guarded-change delay, the network for the production origin
       // rules, and every Hana origin, which no app may list as its own. Read from batch C3 on.
       APP_CHANGE_DELAY_MS: String(m.appChangeDelayMs),
+      // A web address an owner adds works once its notice was accepted, only when the manifest says so (testnet only);
+      // absent, it waits APP_CHANGE_DELAY_MS.
+      ...(m.ownerOriginAdds === 'instant' ? { OWNER_ORIGIN_ADDS: 'instant' } : {}),
       // Hana Home's daily ceiling, only when the manifest sets one (0 is a real value: no derive at all).
       ...(m.homeDerivesPerDay !== undefined ? { HOME_DERIVES_PER_DAY: String(m.homeDerivesPerDay) } : {}),
       // Hana's own org for the Home derives no partner pays for, only when the manifest names one.

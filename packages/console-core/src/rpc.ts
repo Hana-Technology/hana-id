@@ -135,7 +135,9 @@ export const adminProposeChangeInput = ctx
 export const EXPEDITE_REASON_MIN = 20;
 export const expediteChangeInput = ctx.extend({ changeId: guardedChangeIdInput, reason: z.string().trim().min(EXPEDITE_REASON_MIN).max(1000) }).strict();
 /** `changeId`: only that change's own request, and only while it is an owner's unannounced web addresses (the notice sent now). */
-export const pendingNoticesInput = ctx.extend({ limit: limit(100), changeId: guardedChangeIdInput.optional() }).strict();
+export const NOTICE_EXCEPT_ORGS_MAX = 50;
+/** `exceptOrgs`: every org's but these (the ones the notice job couldn't send this run, so that they don't fill the page). */
+export const pendingNoticesInput = ctx.extend({ limit: limit(100), changeId: guardedChangeIdInput.optional(), exceptOrgs: z.array(orgIdInput).max(NOTICE_EXCEPT_ORGS_MAX).optional() }).strict();
 export const ackNoticeInput = ctx.extend({ changeId: guardedChangeIdInput, cancelTokenHash: b64url32 }).strict();
 export const SECURITY_CONTACTS_MAX = 10;
 export const setSecurityContactsInput = ctx

@@ -269,6 +269,20 @@ describe('after PR 149’s review (admin)', () => {
     expect((await page()).notices.map((n) => n.key.id)).not.toContain(ka.id);
   });
 
+  it('a key whose org has more owners than a run can email is recorded as a failure, and the run goes on to the next key', async () => {
+    const a = await orgWithApp();
+    for (let k = 0; k < 40; k++) await seedConsoleMember(a.org, 'owner');
+    const ka = await memberKey(a.org, a.app.scope, a.owner);
+    const b = await orgWithApp();
+    const kb = await memberKey(b.org, b.app.scope, b.owner);
+    await hot().prepare('UPDATE platform_keys SET notice_failed_at = ?1, notice_failures = 12 WHERE id NOT IN (?2, ?3)').bind(Date.now() + 86_400_000, ka.id, kb.id).run();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fake = new FakeEmail();
+    expect(await runPlatformKeyNotices(env, fake, new Budget())).toMatchObject({ acked: 1, failed: 1, skipped: 0 });
+    expect(await hot().prepare('SELECT notice_failures FROM platform_keys WHERE id = ?1').bind(ka.id).first('notice_failures')).toBe(1);
+    expect((await keyRow(kb.id))!.notified_at).not.toBeNull();
+  });
+
   it('freezing writes the mirror, the console, the mirror again; unfreezing frees the console, reads it, then the mirror (inside the grace: held, and said)', async () => {
     const { org } = await orgWithApp();
     const order: string[] = [];

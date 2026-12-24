@@ -39,7 +39,7 @@
 // Budget (D280, D380): every RPC (the page, an org's name and contacts, the ack) and every email is one call of the
 // run's budget. A notice is started only when its lookups, every email and its ack fit what is left; otherwise it and
 // the rest of the page wait whole for the next run, so a notice is never sent without the room to ack it.
-import { CONFIRM_NOTICE_STUCK_FAILURES, b64url, linkToken, linkTokenHash } from '@hana-id/console-core';
+import { CONFIRM_NOTICE_STUCK_FAILURES, NOTICE_EXCEPT_ORGS_MAX, b64url, linkToken, linkTokenHash } from '@hana-id/console-core';
 import type { MemberNotice } from '@hana-id/console-core';
 import type { ChangeNotice, Env } from './env.ts';
 import { mailLabel } from './env.ts';
@@ -73,6 +73,9 @@ const mailContext = (env: Env): MailContext => ({ env: env.ENV_NAME, consoleOrig
 /** A page read is worth it only with room for one notice after it: the page (RPC), one email and the ack (RPC). */
 const PAGE_AND_ONE = 3;
 
+/** Whether a notice needs more calls (`rpc` of them service-binding ones) than a run of its own has after its page read. */
+const neverFits = (need: number, rpc: number): boolean => need > RUN_BUDGET - 1 || rpc > RPC_BUDGET - 1;
+
 /**
  * A change notice that doesn't fit what is left of the run: skipped, and the run goes on with the ones that do fit, so
  * one org's many recipients never hold up the others. `need` counts all its calls, `rpc` the service-binding ones among
@@ -80,7 +83,7 @@ const PAGE_AND_ONE = 3;
  * comes into force: an error, counted as failed (the System status page's Email tile), until people are removed.
  */
 function noFit(target: string, orgId: string, count: number, need: number, rpc: number): Pick<StepResult, 'failed' | 'skipped'> {
-  const never = need > RUN_BUDGET - 1 || rpc > RPC_BUDGET - 1;
+  const never = neverFits(need, rpc);
   log({ event: 'notice', step: 'change_pending', target, orgId, outcome: never ? 'rejected' : 'skipped', code: never ? 'too_many_recipients' : 'out_of_budget', count }, never ? 'error' : 'warn');
   return never ? { failed: count, skipped: 0 } : { failed: 0, skipped: count };
 }
@@ -100,14 +103,44 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
     noRoom('change_pending');
     return out;
   }
-  const page = await env.API.pendingNotices({ ...systemCtx(), limit: NOTICE_PAGE });
-  if (!page.ok) {
-    log({ event: 'notice', step: 'change_pending', outcome: 'error', code: page.code }, 'error');
-    return out;
-  }
-  const delayMs = delay(env.APP_CHANGE_DELAY_MS, 86_400_000);
-  const notices = page.notices as ChangeNotice[];
   const orgs = new OrgLookups(env);
+  // The page holds the oldest changes, so the ones of an org whose notice can't go out (too many people, a recipient
+  // that always refuses) stay at its start and, from a page's worth on, would keep every other org's out of it for
+  // ever. So a full page with such an org on it is followed by another without those orgs, while the budget has room, and
+  // the rest of such an org's notices are tried last, with what the others left of the budget.
+  const held = new Set<string>();
+  const later: ChangeNotice[] = [];
+  for (;;) {
+    const except = [...held].slice(0, NOTICE_EXCEPT_ORGS_MAX);
+    const page = await env.API.pendingNotices({ ...systemCtx(), limit: NOTICE_PAGE, ...(except.length ? { exceptOrgs: except } : {}) });
+    if (!page.ok) {
+      log({ event: 'notice', step: 'change_pending', outcome: 'error', code: page.code }, 'error');
+      return out;
+    }
+    const notices = page.notices as ChangeNotice[];
+    const stop = await sendChangePage(env, sender, budget, key, orgs, notices, { held, except, later }, out);
+    if (stop) return out;
+    if (notices.length < NOTICE_PAGE || held.size === except.length || !budget.fits(PAGE_AND_ONE, 2)) break;
+  }
+  await sendChangePage(env, sender, budget, key, orgs, later, { held, except: [], later: null }, out);
+  return out;
+}
+
+/**
+ * One page's notices (runChangeNotices), counted in `out`. An org one of whose notices didn't go out is added to `held`,
+ * and its other ones to `later`; `later` null: `notices` are those, whole requests only. True: the budget ran out.
+ */
+async function sendChangePage(
+  env: Env,
+  sender: EmailSender,
+  budget: Budget,
+  key: Uint8Array,
+  orgs: OrgLookups,
+  notices: readonly ChangeNotice[],
+  { held, except, later }: { held: Set<string>; except: readonly string[]; later: ChangeNotice[] | null },
+  out: StepResult,
+): Promise<boolean> {
+  const delayMs = delay(env.APP_CHANGE_DELAY_MS, 86_400_000);
   for (let i = 0; i < notices.length; ) {
     const n = notices[i]!;
     if (requestKey(n)) {
@@ -118,8 +151,8 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
       // ahead of a 20-address request held it back on every run). Only a request still cut off after that, or no room
       // for the read, waits; each such skip is logged.
       let group = requestGroup(notices, i);
-      if (i + group.length === notices.length && notices.length >= NOTICE_PAGE && i > 0) {
-        const whole = await wholeRequest(env, budget, n);
+      if (later && i + group.length === notices.length && notices.length >= NOTICE_PAGE && i > 0) {
+        const whole = await wholeRequest(env, budget, n, except);
         if (!whole) {
           out.skipped += group.length;
           log({ event: 'notice', step: 'change_pending', target: groupRequestId(n), orgId: n.app.orgId, outcome: 'skipped', code: 'request_cut', count: group.length }, 'warn');
@@ -128,14 +161,23 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
         group = whole;
       }
       i += group.length;
+      if (later && held.has(n.app.orgId)) {
+        later.push(...group);
+        continue;
+      }
       const r = n.ownerAdd ? await sendOwnerGroup(env, sender, budget, key, orgs, group) : await sendRequestGroup(env, sender, budget, key, orgs, group);
       out.acked += r.acked;
       out.failed += r.failed;
       out.skipped += r.skipped;
-      if (r.stop) break;
+      if (r.acked < group.length) held.add(n.app.orgId);
+      if (r.stop) return true;
       continue;
     }
     i++;
+    if (later && held.has(n.app.orgId)) {
+      later.push(n);
+      continue;
+    }
     const id = n.change.id;
     const token = await linkToken('cancelLink', key, id);
     const to = recipients(env.SECURITY_ALIAS, n.contacts);
@@ -144,16 +186,18 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
       const r = noFit(id, n.app.orgId, 1, to.length + 1, 1);
       out.failed += r.failed;
       out.skipped += r.skipped;
+      held.add(n.app.orgId);
       continue;
     }
     const message = changePending(mailContext(env), n, { cancelUrl: consoleLink(env.CONSOLE_ORIGIN, `/cancel/${encodeURIComponent(id)}#t=${b64url(token)}`), delayMs });
     const sent = await sendToAll(sender, budget, to, message, `change_pending:${id}`);
     if (sent.outOfBudget) {
       out.skipped++;
-      break;
+      return true;
     }
     if (!sent.allAccepted) {
       out.failed++;
+      held.add(n.app.orgId);
       log({ event: 'notice', step: 'change_pending', target: id, orgId: n.app.orgId, outcome: 'rejected', code: 'send_failed', sent: sent.sent, failed: sent.failed }, 'warn');
       continue;
     }
@@ -163,10 +207,11 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
       log({ event: 'notice', step: 'change_pending', target: id, orgId: n.app.orgId, outcome: 'ok', sent: sent.sent });
     } else {
       out.failed++;
+      held.add(n.app.orgId);
       log({ event: 'notice', step: 'change_pending', target: id, orgId: n.app.orgId, outcome: 'rejected', code: ack.code }, 'warn');
     }
   }
-  return out;
+  return false;
 }
 
 /** The most web addresses one platform or staff request names (a create or a proposal: at most 20, `MAX_APP_ORIGINS`). */
@@ -182,10 +227,10 @@ const groupRequestId = (n: ChangeNotice): string => n.platform?.requestId ?? n.s
  * orders by proposal time, then request: rows ahead of the request can only have left it), or null when there is no
  * room for the read, it fails, or the request still reaches the end of the wider page.
  */
-async function wholeRequest(env: Env, budget: Budget, first: ChangeNotice): Promise<ChangeNotice[] | null> {
+async function wholeRequest(env: Env, budget: Budget, first: ChangeNotice, except: readonly string[]): Promise<ChangeNotice[] | null> {
   if (!budget.fits(1, 1)) return null;
   const limit = NOTICE_PAGE + MAX_ORIGINS_PER_REQUEST;
-  const page = await env.API.pendingNotices({ ...systemCtx(), limit }).catch(() => null);
+  const page = await env.API.pendingNotices({ ...systemCtx(), limit, ...(except.length ? { exceptOrgs: except } : {}) }).catch(() => null);
   if (!page?.ok) return null;
   const wide = page.notices as ChangeNotice[];
   const at = wide.findIndex((x) => x.change.id === first.change.id);
@@ -556,7 +601,14 @@ export async function runMemberNotices(rawEnv: Env, sender: EmailSender, budget:
     }
     const orgName = await orgs.name(orgId);
     const to = recipients(n.owners.map((o) => o.email), contacts, env.SECURITY_ALIAS);
-    if (!budget.fits(to.length + (n.kind === 'invite' ? 1 : 0) + 1, 1)) {
+    const need = to.length + (n.kind === 'invite' ? 1 : 0) + 1;
+    if (!budget.fits(need, 1)) {
+      // More people than a run can email: never sent, so it mustn't end the run for the others.
+      if (neverFits(2 + need, 3)) {
+        out.failed++;
+        log({ event: 'notice', step: n.kind, target, ...(orgId ? { orgId } : {}), outcome: 'rejected', code: 'too_many_recipients' }, 'error');
+        continue;
+      }
       out.skipped++;
       break;
     }
@@ -683,6 +735,11 @@ export async function runPlatformKeyNotices(rawEnv: Env, sender: EmailSender, bu
     const owners = list.filter((m) => m.role === 'owner' && !m.disabled).map((m) => m.email);
     const to = recipients(env.SECURITY_ALIAS, n.contacts, owners);
     if (!budget.fits(to.length + 1, 1)) {
+      if (neverFits(2 + to.length + 1, 3)) {
+        // More people than a run can email: noted, so it backs off and comes after every other notice.
+        await noteFailure(n, 'too_many_recipients', {}, 'error');
+        continue;
+      }
       out.skipped++;
       break;
     }
@@ -807,7 +864,12 @@ export async function runConfirmationNotices(rawEnv: Env, sender: EmailSender, b
       continue;
     }
     const to = recipients(env.SECURITY_ALIAS, n.contacts, ownerEmails(members));
-    if (!budget.fits(to.length + 1, 1)) {
+    if (!budget.fits(to.length + 2, 2)) {
+      if (neverFits(1 + to.length + 2, 3)) {
+        // More people than a run can email: noted, so it backs off and comes after every other notice.
+        await failed(target, orgId, 'too_many_recipients');
+        continue;
+      }
       out.skipped++;
       break;
     }
@@ -828,10 +890,6 @@ export async function runConfirmationNotices(rawEnv: Env, sender: EmailSender, b
     // After PR 159's review: the removal links are armed before the first send (written once; the same deterministic
     // hashes again on a retry change nothing), so a link that reached anyone works even if another recipient refuses.
     const removals = await Promise.all(n.changes.map(async (ch, k) => ({ changeId: ch.changeId, removalTokenHash: b64url(await linkTokenHash(tokens[k]!)) })));
-    if (!budget.fits(to.length + 2, 2)) {
-      out.skipped++;
-      break;
-    }
     const armed = await env.API.armConfirmationLinks({ ...systemCtx(), requestId: target, removals }).catch(() => null);
     if (!armed?.ok) {
       await failed(target, orgId, armed?.code ?? 'upstream_unavailable', { method: 'armConfirmationLinks' });

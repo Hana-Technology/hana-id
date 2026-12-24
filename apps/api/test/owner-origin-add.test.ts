@@ -125,6 +125,20 @@ describe('an owner’s web address', () => {
     expect((await announced(id)).waiver).toBeNull();
   });
 
+  it('`exceptOrgs` leaves those orgs’ notices out of the page, and nobody else’s', async () => {
+    const { id } = await ownerAdd();
+    const all = await adminOn(INSTANT).pendingNotices({ ...system(), limit: 100 });
+    const orgId = all.ok ? all.notices.find((n) => n.change.id === id)!.app.orgId : '';
+    const ids = async (exceptOrgs: string[]) => {
+      const r = await adminOn(INSTANT).pendingNotices({ ...system(), limit: 100, exceptOrgs });
+      return r.ok ? r.notices.map((n) => n.change.id) : r.code;
+    };
+    expect(await ids([orgId])).not.toContain(id);
+    expect(await ids([`org_${'1'.repeat(17)}`])).toContain(id);
+    expect(await ids([])).toContain(id);
+    expect(await ids(Array.from({ length: 51 }, () => orgId))).toBe('bad_request');
+  });
+
   it('mainnet: a day’s wait on both settings, no owner-add notice, no start, no link', async () => {
     for (const e of [MAINNET, { ...MAINNET, ...INSTANT }]) {
       const { id } = await ownerAdd();

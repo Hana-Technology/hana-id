@@ -302,7 +302,7 @@ export class AdminRpc extends WorkerEntrypoint<Env> {
   }
 
   pendingNotices(c: unknown) {
-    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit, this.env, input.changeId) }));
+    return runRpc(this.env, 'admin.pendingNotices', pendingNoticesInput, c, { actors: HANA_OR_SYSTEM }, async ({ input, db }) => ({ notices: await pendingNotices(db, input.limit, this.env, input.changeId, input.exceptOrgs) }));
   }
 
   /** Only the admin Worker, before the first email of web addresses an owner added: claims the send, stores the remove links' hashes. */

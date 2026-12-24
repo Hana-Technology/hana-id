@@ -13,7 +13,7 @@ import { ALIAS, FakeEmail, type HotApp, type SeededMember, downBinding, envWith,
 beforeEach(async () => {
   await stubNetwork();
   // Every test starts with nothing waiting, so a run of the job is about its own web addresses only.
-  await env.HOT_DB.prepare("UPDATE guarded_changes SET status = 'cancelled' WHERE status = 'pending' AND proposed_by_kind IN ('member', 'hana')").run();
+  await env.HOT_DB.prepare("UPDATE guarded_changes SET status = 'cancelled' WHERE status = 'pending' AND proposed_by_kind IN ('member', 'hana', 'platform')").run();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -55,12 +55,23 @@ async function staffAdd(s: Setup): Promise<string> {
   return id;
 }
 /** The same under four eyes (a wallet partners share), a minute ago: its notice goes to every owner too. */
-async function secondPersonAdd(s: Setup): Promise<string> {
+async function secondPersonAdd(s: Setup, ago = 60_000): Promise<string> {
   const id = newId('guardedChange');
   const origin = `https://${uid().toLowerCase()}.example`;
   await env.HOT_DB.prepare('INSERT INTO staff_origin_waits (change_id, app_id, origin, proposed_by, proposer_email_key, min_delay_ms, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)').bind(id, s.app.id, origin, 'staff-1', 'staff@hana.example', 86_400_000, Date.now()).run();
   await env.HOT_DB.prepare("INSERT INTO guarded_changes (id, app_id, kind, origin, status, proposed_by_kind, proposed_by, proposed_at, request_id) VALUES (?1, ?2, 'origin_add', ?3, 'pending', 'hana', 'staff-1', ?4, ?5)")
-    .bind(id, s.app.id, origin, Date.now() - 60_000, `req_${uid()}`)
+    .bind(id, s.app.id, origin, Date.now() - ago, `req_${uid()}`)
+    .run();
+  return id;
+}
+/** A web address a platform key asked for: its notice goes to every owner too. */
+async function platformAdd(s: Setup): Promise<string> {
+  const id = newId('guardedChange');
+  const origin = `https://${uid().toLowerCase()}.example`;
+  const keyId = newId('platformKey');
+  await env.HOT_DB.prepare('INSERT INTO platform_origin_waits (change_id, app_id, origin, key_id, min_delay_ms, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)').bind(id, s.app.id, origin, keyId, 86_400_000, Date.now()).run();
+  await env.HOT_DB.prepare("INSERT INTO guarded_changes (id, app_id, kind, origin, status, proposed_by_kind, proposed_by, proposed_at, request_id) VALUES (?1, ?2, 'origin_add', ?3, 'pending', 'platform', ?4, ?5, ?6)")
+    .bind(id, s.app.id, origin, keyId, Date.now() - 180_000, `req_${uid()}`)
     .run();
   return id;
 }
@@ -162,6 +173,59 @@ describe('the email', () => {
     expect(await live(stuck!.id)).toBe(false);
     const errors = logged.mock.calls.map((x) => String(x[0]));
     for (const [org, n] of [[crowd.app.org, 2], [contacts.app.org, 1]] as const) expect(errors.filter((l) => l.includes('too_many_recipients') && l.includes(org))).toHaveLength(n);
+  });
+
+  it.each([
+    ['web addresses its owners added', async (s: Setup) => (await added(s))[0]!.id],
+    ['staff proposals under four eyes', (s: Setup) => secondPersonAdd(s, 180_000)],
+    ['platform key proposals', (s: Setup) => platformAdd(s)],
+  ])('more than a page of %s of a crowded org, older than everything: other orgs’ notices still go out, run after run', async (what, add) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const crowd = await setup();
+    for (let k = 0; k < 40; k++) await seedConsoleMember(crowd.app.org, 'owner');
+    const stuck: string[] = [];
+    for (let k = 0; k < 25; k++) stuck.push(await add(crowd));
+    // Four-eyes and platform rows can't be moved (a trigger): they are written as older already.
+    if (what.startsWith('web')) for (let k = 0; k < 3; k++) await first(...stuck);
+    const fake = new FakeEmail();
+    for (let run = 0; run < 3; run++) {
+      const other = await setup();
+      const ids = [await staffAdd(other), (await added(other))[0]!.id, await secondPersonAdd(other)];
+      await runChangeNotices(env, fake, new Budget());
+      for (const id of ids) expect(await hashOf(id), id).toMatch(/^[0-9A-F]{64}$/u);
+    }
+    expect(stuck.flatMap((x) => fake.about(x))).toEqual([]);
+    expect(await Promise.all(stuck.map(live))).not.toContain(true);
+  });
+
+  it('more than a page of an org with a recipient that always refuses: other orgs’ notices still go out; its own once accepted', async () => {
+    const bad = await setup();
+    const stuck: string[] = [];
+    for (let k = 0; k < 25; k++) stuck.push(await staffAdd(bad));
+    await first(...stuck);
+    const fake = new FakeEmail();
+    fake.failFor.add(bad.app.contact);
+    for (let run = 0; run < 3; run++) {
+      forgetAccepted();
+      const id = await staffAdd(await setup());
+      await runChangeNotices(env, fake, new Budget());
+      expect(await hashOf(id)).toMatch(/^[0-9A-F]{64}$/u);
+    }
+    fake.failFor.clear();
+    for (let run = 0; run < 3; run++) await runChangeNotices(env, fake, new Budget());
+    expect(await Promise.all(stuck.map(hashOf))).not.toContain('');
+  });
+
+  it('a notice of an org whose earlier one can’t go out is still sent, after the others', async () => {
+    const s = await setup();
+    const [refused] = await added(s);
+    await first(refused!.id);
+    const fine = await staffAdd(s);
+    const fake = new FakeEmail();
+    fake.failFor.add(s.owner2.email);
+    expect(await runChangeNotices(env, fake, new Budget())).toMatchObject({ acked: 1, failed: 1 });
+    expect(await hashOf(fine)).toMatch(/^[0-9A-F]{64}$/u);
+    expect(await live(refused!.id)).toBe(false);
   });
 
   it('one that only doesn’t fit what is left waits for a later run, and smaller ones after it still go', async () => {

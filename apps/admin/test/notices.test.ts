@@ -202,6 +202,21 @@ describe('member_invite and owner_grant', () => {
     expect((await inviteRow(fresh.invite.id))!.h).not.toBeNull();
   });
 
+  it('an org with more owners than a run can email: its invite waits with an error, another org’s goes out in the same run', async () => {
+    await env.CONSOLE_TEST_DB.prepare('UPDATE invites SET revoked_at = 1 WHERE notified_at IS NULL AND revoked_at IS NULL').run();
+    const crowd = await orgWithOwner();
+    for (let k = 0; k < 40; k++) await seedConsoleMember(crowd.org, 'owner');
+    const other = await orgWithOwner();
+    const ids: string[] = [];
+    for (const org of [crowd.org, other.org]) ids.push((await json<{ invite: { id: string } }>(await adminRequest('/api/invites', { body: { email: `inv-${uid()}@partner.example`, role: 'viewer', orgId: org } }))).invite.id);
+    await env.CONSOLE_TEST_DB.prepare('UPDATE invites SET created_at = created_at - 60000 WHERE id = ?').bind(ids[0]!).run();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runMemberNotices(env, new FakeEmail(), new Budget());
+    expect((await inviteRow(ids[0]!))!.h).toBeNull();
+    expect((await inviteRow(ids[1]!))!.h).not.toBeNull();
+    expect(errors.mock.calls.some((c) => String(c[0]).includes('too_many_recipients') && String(c[0]).includes(ids[0]!))).toBe(true);
+  });
+
   it('a promotion: the grant notice with its cancel link to every owner, the contacts and the alias; acked with sha256(T)', async () => {
     const { org, owner, contact } = await orgWithOwner();
     const viewer = await seedConsoleMember(org, 'viewer');

@@ -175,9 +175,9 @@ type NoticeRow = ChangeRow & { app_name: string; org_id: string; scope_id: strin
  * AdminRpc.pendingNotices: every pending change not yet announced (oldest first, one request's changes together), with
  * its org's security contacts; a platform proposal also with its wait and its key (D930). `env` gives the wait the ack
  * applies; without it (a config that can't be read) a platform proposal says the platform minimum, the least it waits.
- * `changeId`: only the unannounced web addresses of that change's own request on its app, if an owner added them.
+ * `exceptOrgs`: without these orgs' changes. `changeId`: only the unannounced web addresses of that change's own request on its app, if an owner added them.
  */
-export async function pendingNotices(db: HotDb, limit: number, env?: Env, changeId?: string): Promise<Notice[]> {
+export async function pendingNotices(db: HotDb, limit: number, env?: Env, changeId?: string, exceptOrgs: readonly string[] = []): Promise<Notice[]> {
   const testnet = ownerAddNetwork(env?.NETWORK);
   if (changeId !== undefined && !testnet) return [];
   const only =
@@ -194,6 +194,7 @@ export async function pendingNotices(db: HotDb, limit: number, env?: Env, change
              ${OWNER_ADD('g')} AS owner_add, ${raw(FRAME_ONLY_OF('g'))}
         FROM guarded_changes g JOIN apps a ON a.id = g.app_id JOIN scopes s ON s.scope_id = a.scope_id
        WHERE g.status = 'pending' AND g.notified_at IS NULL AND a.deleted_at IS NULL AND ${only}
+         AND a.org_id NOT IN (SELECT value FROM json_each(${JSON.stringify(exceptOrgs)}))
        ORDER BY g.proposed_at, g.request_id, g.id LIMIT ${limit}`,
   );
   let envWait = PLATFORM_MIN_DELAY_MS;

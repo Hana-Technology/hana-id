@@ -64,6 +64,8 @@ export interface ChangeNotice {
    * request) and the wait the ack gives it unless a second person confirms it; no waiver.
    */
   secondPerson?: { requestId: string; waitMs: number };
+  /** A web address an owner added, on testnet: its request (one email per request) and the wait the ack gives it (0: none). */
+  ownerAdd?: { requestId: string; instant: boolean; waitMs: number };
 }
 
 /** One app's origins as `AdminRpc.getApp` describes them (the fields the watcher's SetAllowShared notice reads). */
@@ -102,6 +104,8 @@ export interface AdminRpcClient {
   proposeChange(c: unknown): Loose;
   expediteChange(c: unknown): Loose;
   pendingNotices(c: unknown): Answer<{ notices: ChangeNotice[] }>;
+  /** System only, before the first email of web addresses an owner added: claims the send, stores the remove links' sha256. */
+  startOwnerNotice(c: unknown): Answer<object>;
   ackNotice(c: unknown): Answer<{ change: GuardedChange }>;
   setSecurityContacts(c: unknown): Answer<{ emails: string[] }>;
   getSecurityContacts(c: unknown): Answer<{ emails: string[] }>;

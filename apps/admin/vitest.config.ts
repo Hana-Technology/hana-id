@@ -116,6 +116,8 @@ export default defineConfig(async () => {
                 MPC_ACCOUNT: TEST_MANIFEST.mpc,
                 APP_CHANGE_DELAY_MS: String(TEST_MANIFEST.appChangeDelayMs),
                 NETWORK: TEST_MANIFEST.network,
+                // An owner's web address works once its notice was accepted (test/owner-notice.test.ts); nothing else reads it.
+                OWNER_ORIGIN_ADDS: 'instant',
                 REFUSED_ORIGINS: JSON.stringify(['https://api.test', 'https://vault.test', 'https://auth.test', 'https://console.test', 'https://console-auth.test', 'https://files.test', 'https://admin.test']),
                 FILES_ORIGIN: TEST_MANIFEST.files!.origin,
                 RELAYER_KEYS: '[]',

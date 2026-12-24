@@ -5,7 +5,8 @@
 // the RPC actor. Everything else is the SPA (public/). The 5-minute cron sends the blocking notices, the security feed
 // and the on-chain watcher's emails (cron.ts); the 15-minute cron runs the ledger's work, with the daily checks at 00:30
 // UTC and the monthly retention job from the 1st 01:00 UTC (ledger-cron.ts, retention.ts).
-// Nothing calls into this Worker: it has no entrypoint.
+// The one thing another Worker may call here is `NoticesNow` (notices-now.ts): the console, after an owner added a web
+// address, asks for that notice to be sent now.
 import { checkStaff } from './access.ts';
 import { everyFiveMinutes } from './cron.ts';
 import { FIFTEEN_MINUTES } from './crons.ts';
@@ -18,6 +19,7 @@ import { errorName, log } from './log.ts';
 import { handleApi } from './routes.ts';
 
 export type { Env } from './env.ts';
+export { NoticesNow } from './notices-now.ts';
 
 const RAY_RE = /^[A-Za-z0-9_-]{8,128}$/u;
 

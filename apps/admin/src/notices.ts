@@ -9,6 +9,11 @@
 //                   email, and the one for a staff request under four eyes (`secondPerson`, grouped the same way), also
 //                   go to every owner of the org (StaffRpc.listMembers) and carry the Confirm link (it only opens the
 //                   partner portal's page: `/confirm/<the request's first change>`).
+//                   On testnet a web address an owner added (`ownerAdd`, grouped the same way) also goes to every owner,
+//                   and its link removes it instead (`/remove/<id>`, token as origin_confirmed's), from before the first
+//                   send (AdminRpc.startOwnerNotice: claims the send, stores the links' sha256) until 7 days after the
+//                   ack. The console asks for it to be sent right after the add (`runOwnerNoticeNow`, notices-now.ts);
+//                   this cron is the backup.
 //   origin_confirmed AdminRpc.confirmationNotices (D931) → AdminRpc.armConfirmationLinks with each removal link's
 //                   sha256 (valid 7 days, from before the first send) → the alias, every security contact and every
 //                   owner, naming who confirmed (and, for a staff proposal, that staff added them) →
@@ -39,7 +44,7 @@ import type { MemberNotice } from '@hana-id/console-core';
 import type { ChangeNotice, Env } from './env.ts';
 import { mailLabel } from './env.ts';
 import { changePending, inviteLink, inviteNotice, labelsProposed, ownerGrantNotice, type MailContext } from './email/messages.ts';
-import { type KeyPeople, originsConfirmed, platformKeyConfirmed, platformKeyExpiring, platformKeyRegistered, platformKeyStopped, platformOriginsProposed, secondPersonOriginsProposed } from './email/platform-messages.ts';
+import { type KeyPeople, originsConfirmed, ownerOriginsAdded, platformKeyConfirmed, platformKeyExpiring, platformKeyRegistered, platformKeyStopped, platformOriginsProposed, secondPersonOriginsProposed } from './email/platform-messages.ts';
 import type { ConfirmationNotice, MemberView, PlatformKeyNotice } from '@hana-id/console-core';
 import { consoleLink } from './email/render.ts';
 import type { EmailSender } from './email/sender.ts';
@@ -111,7 +116,7 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
         group = whole;
       }
       i += group.length;
-      const r = await sendRequestGroup(env, sender, budget, key, orgs, group);
+      const r = n.ownerAdd ? await sendOwnerGroup(env, sender, budget, key, orgs, group) : await sendRequestGroup(env, sender, budget, key, orgs, group);
       out.acked += r.acked;
       out.failed += r.failed;
       out.skipped += r.skipped;
@@ -153,9 +158,10 @@ export async function runChangeNotices(rawEnv: Env, sender: EmailSender, budget:
 /** The most web addresses one platform or staff request names (a create or a proposal: at most 20, `MAX_APP_ORIGINS`). */
 export const MAX_ORIGINS_PER_REQUEST = 20;
 
-/** The request a notice is emailed with (a platform proposal, or a staff one under four eyes), or null for one alone. */
-const requestKey = (n: ChangeNotice): string | null => (n.platform ? `platform:${n.platform.requestId}` : n.secondPerson ? `staff:${n.secondPerson.requestId}` : null);
-const groupRequestId = (n: ChangeNotice): string => n.platform?.requestId ?? n.secondPerson?.requestId ?? n.change.id;
+/** The request a notice is emailed with (a platform proposal, a staff one under four eyes, an owner's add on testnet), or null for one alone. */
+const requestKey = (n: ChangeNotice): string | null =>
+  n.platform ? `platform:${n.platform.requestId}` : n.secondPerson ? `staff:${n.secondPerson.requestId}` : n.ownerAdd ? `owner:${n.ownerAdd.requestId}` : null;
+const groupRequestId = (n: ChangeNotice): string => n.platform?.requestId ?? n.secondPerson?.requestId ?? n.ownerAdd?.requestId ?? n.change.id;
 
 /**
  * The whole of `first`'s request, from a page read again wider by one request's most from the same start (the page
@@ -176,7 +182,7 @@ async function wholeRequest(env: Env, budget: Budget, first: ChangeNotice): Prom
 
 /**
  * The proposals from `i` on that one request made on one app (consecutive on the page: it orders by request): a
- * platform request's (D930), or a staff request's under four eyes (D931), never the two mixed.
+ * platform request's (D930), a staff request's under four eyes (D931) or an owner's add, never two kinds mixed.
  */
 export function requestGroup(notices: readonly ChangeNotice[], i: number): ChangeNotice[] {
   const first = notices[i]!;
@@ -265,6 +271,107 @@ async function sendRequestGroup(env: Env, sender: EmailSender, budget: Budget, k
     }
   }
   return out;
+}
+
+/**
+ * One request's web addresses an owner added (testnet): one email to the alias, every security contact and every owner,
+ * with a remove link per web address, started (AdminRpc.startOwnerNotice: this send claimed, the links stored) before
+ * the first send and acked, one by one, only once every send was accepted. Refused a start, nothing is sent: another run
+ * is sending it, or it is no longer waiting. More addresses than the budget has acks for: the first ones now, the rest
+ * by a later run. `now`: the notice sent right after the add.
+ */
+async function sendOwnerGroup(env: Env, sender: EmailSender, budget: Budget, key: Uint8Array, orgs: OrgLookups, all: ChangeNotice[], now = false): Promise<StepResult & { stop: boolean }> {
+  const out = { acked: 0, failed: 0, skipped: 0, stop: false };
+  const first = all[0]!;
+  const target = groupRequestId(first);
+  const orgId = first.app.orgId;
+  const lookup = orgs.membersUncached(orgId) ? 1 : 0;
+  // The members, the start, at least one email and one ack.
+  if (!budget.fits(lookup + 3, lookup + 2)) return { ...out, skipped: all.length, stop: true };
+  const members = await orgs.members(orgId);
+  if (!members) {
+    log({ event: 'notice', step: 'change_pending', target, orgId, outcome: 'rejected', code: 'owners_unavailable', count: all.length }, 'warn');
+    return { ...out, failed: all.length };
+  }
+  const to = recipients(env.SECURITY_ALIAS, first.contacts, ownerEmails(members));
+  const room = Math.min(all.length, budget.remaining - to.length - 1, budget.rpcRemaining - 1);
+  if (room < 1) return { ...out, skipped: all.length, stop: true };
+  const group = all.slice(0, room);
+  out.skipped = all.length - group.length;
+  const tokens = await Promise.all(group.map((n) => linkToken('originRemove', key, n.change.id)));
+  const hashes = await Promise.all(tokens.map(async (t) => b64url(await linkTokenHash(t))));
+  let message;
+  try {
+    message = ownerOriginsAdded(
+      mailContext(env),
+      {
+        app: first.app,
+        addedBy: members.find((m) => m.userId === first.change.proposedBy)?.email ?? 'a former member',
+        addedAt: first.change.proposedAt,
+        requestCountry: first.change.requestCountry,
+        waitMs: first.ownerAdd!.waitMs,
+      },
+      group.map((n, k) => ({
+        changeId: n.change.id,
+        origin: n.change.origin ?? '',
+        display: n.change.display,
+        idn: n.change.idn,
+        ...(n.change.frameOnly === true ? { frameOnly: true } : {}),
+        removeUrl: consoleLink(env.CONSOLE_ORIGIN, `/remove/${encodeURIComponent(n.change.id)}#t=${b64url(tokens[k]!)}`),
+      })),
+    );
+  } catch (err) {
+    log({ event: 'notice', step: 'change_pending', target, orgId, outcome: 'error', code: 'render_failed', error: errorName(err) }, 'error');
+    return { ...out, failed: group.length };
+  }
+  const started = await env.API.startOwnerNotice({ ...systemCtx(), removals: group.map((n, k) => ({ changeId: n.change.id, removalTokenHash: hashes[k]! })), ...(now ? { now: true } : {}) }).catch(() => null);
+  if (!started?.ok) {
+    const code = started?.code ?? 'upstream_unavailable';
+    // Being sent by the other sender, cancelled or announced meanwhile, or left to the cron: nothing went wrong.
+    const expected = code === 'conflict' || code === 'not_pending' || code === 'rate_limited';
+    log({ event: 'notice', step: 'change_pending', target, orgId, outcome: expected ? 'skipped' : 'rejected', code, method: 'startOwnerNotice', count: group.length }, expected ? 'info' : 'warn');
+    return expected ? { ...out, skipped: all.length } : { ...out, failed: group.length };
+  }
+  const sent = await sendToAll(sender, budget, to, message, `change_pending:${target}:${group.map((n) => n.change.id).join(',')}`);
+  if (sent.outOfBudget) return { ...out, skipped: all.length, stop: true };
+  if (!sent.allAccepted) {
+    log({ event: 'notice', step: 'change_pending', target, orgId, outcome: 'rejected', code: 'send_failed', sent: sent.sent, failed: sent.failed, count: group.length }, 'warn');
+    return { ...out, failed: group.length };
+  }
+  for (const [k, n] of group.entries()) {
+    const ack = await env.API.ackNotice({ ...systemCtx(), changeId: n.change.id, cancelTokenHash: hashes[k]! }).catch(() => null);
+    if (ack?.ok) {
+      out.acked++;
+      log({ event: 'notice', step: 'change_pending', target: n.change.id, orgId: n.app.orgId, outcome: 'ok', sent: sent.sent });
+    } else {
+      out.failed++;
+      log({ event: 'notice', step: 'change_pending', target: n.change.id, orgId: n.app.orgId, outcome: 'rejected', code: ack?.code ?? 'upstream_unavailable' }, 'warn');
+    }
+  }
+  return out;
+}
+
+/**
+ * The notice of one add, sent right after it (notices-now.ts) instead of at the next 5-minute run: everything but the
+ * change's id is read from the API again, which answers only an owner's unannounced web addresses on testnet. Whatever
+ * it can't do (a limit, a failure, no room) is left for the cron, which runs as ever.
+ */
+export async function runOwnerNoticeNow(rawEnv: Env, sender: EmailSender, budget: Budget, changeId: string): Promise<StepResult> {
+  const none: StepResult = { acked: 0, failed: 0, skipped: 0 };
+  const env = meteredEnv(rawEnv, budget);
+  const key = linkKey(env.CANCEL_LINK_KEY);
+  // The cron reports both missing secrets on every run.
+  if (!key || !sender.configured) return none;
+  const page = await env.API.pendingNotices({ ...systemCtx(), limit: MAX_ORIGINS_PER_REQUEST, changeId });
+  if (!page.ok) {
+    log({ event: 'notice', step: 'change_pending_now', outcome: 'error', code: page.code }, 'warn');
+    return none;
+  }
+  const group = (page.notices as ChangeNotice[]).filter((n) => n.ownerAdd);
+  // An API that ignored the id (an older one) could answer other notices: only this change's own request is sent.
+  if (!group.some((n) => n.change.id === changeId) || group.some((n) => requestKey(n) !== requestKey(group[0]!) || n.app.id !== group[0]!.app.id)) return none;
+  const { acked, failed, skipped } = await sendOwnerGroup(env, sender, budget, key, new OrgLookups(env), group, true);
+  return { acked, failed, skipped };
 }
 
 /**

@@ -328,3 +328,39 @@ export function originsConfirmed(
   const title = many ? 'Web addresses confirmed' : 'Web address confirmed';
   return render(c.env, `${title} for ${oneLine(n.app.name, 60)}`, blocks, c.consoleOrigin, c.label, design(c, title, `${many ? 'New web addresses for one of your apps work' : 'A new web address for one of your apps works'} now. You can remove ${them} at once.`));
 }
+
+/**
+ * Web addresses an owner added in the partner portal, on testnet: one email per request to the alias, every security
+ * contact and every owner, naming who added them, with one remove link per web address. The link works from this email
+ * until 7 days after it, also once the web address is live. `waitMs` 0: live once this email was accepted for everyone.
+ */
+export function ownerOriginsAdded(
+  c: MailContext,
+  n: { app: { id: string; name: string; orgId: string; scopeId: string }; addedBy: string; addedAt: number; requestCountry?: string | undefined; waitMs: number },
+  lines: readonly ConfirmedOriginLine[],
+): Rendered {
+  if (lines.length === 0) throw new Error('an owner’s add needs at least one web address');
+  const many = lines.length > 1;
+  const app = oneLine(n.app.name, 80);
+  const them = many ? 'them' : 'it';
+  const rows: [string, string][] = [
+    ['App', `${app} (${n.app.id})`],
+    ['Organisation', n.app.orgId],
+    ['Added by', n.addedBy],
+    ['Added at', readableTime(n.addedAt)],
+  ];
+  if (n.requestCountry) rows.push(['Request country', n.requestCountry]);
+  const when = n.waitMs === 0 ? `${many ? 'They work' : 'It works'} now, or in a few minutes` : `${many ? 'They start' : 'It starts'} working ${waitWords(n.waitMs)} after this email, or sooner`;
+  const blocks: Block[] = [
+    { kind: 'p', text: `An owner of your organisation added ${many ? `${lines.length} web addresses` : 'a web address'} to ${app}. ${when}.` },
+    { kind: 'p', text: `Don’t know ${them}? Remove ${them} here: ${many ? 'each stops' : 'it stops'} at once.` },
+    { kind: 'kv', rows },
+  ];
+  for (const l of lines) blocks.push(...originBlocks(l, { one: 'Remove this web address', many: (x) => `Remove ${x}`, url: l.removeUrl }, many));
+  blocks.push({
+    kind: 'p',
+    text: `${many ? 'Each link works' : 'The link works'} for ${durationWords(ORIGIN_REMOVAL_LINK_MS)}. The page asks you to confirm; opening the link alone changes nothing. After that, an owner can remove ${them} in the partner portal.`,
+  });
+  const title = many ? 'New web addresses added' : 'New web address added';
+  return render(c.env, `${title} for ${oneLine(n.app.name, 60)}`, blocks, c.consoleOrigin, c.label, design(c, title, `An owner added ${many ? 'web addresses' : 'a web address'} to one of your apps. You can remove ${them} at once.`));
+}

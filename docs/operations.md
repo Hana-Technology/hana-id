@@ -10242,6 +10242,10 @@ only) a web address an owner adds in the partner portal works as soon as its ema
   about 35 or more owners and security contacts together never gets one, and its change never comes into force. The
   admin log says `change_pending` `too_many_recipients` (error) on every run and the System status page's Email tile
   counts it as failed; other organisations' notices go out as ever. Have them lower the number of owners or contacts.
+  Since D1249 an organisation has at most 20 owners and 10 contacts, so this is one that was above 20 before, or a
+  platform or staff request of more than 7 web addresses in an organisation that full.
+- **"An organisation can have up to 20 owners"** (`owner_limit`): open owner invites and waiting owners count too, and
+  so do disabled owners. Remove an owner, revoke an invite, or add the person as a viewer.
 
 **Deploy note.** The admin console's panel needs its Worker regenerated (`gen <env>` writes the `SCOPE_REGISTRATION`
 var) and deployed; until then the panel says it can't prepare the command, and step 5's command can be written by hand

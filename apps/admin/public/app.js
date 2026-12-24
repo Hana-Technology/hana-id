@@ -415,6 +415,8 @@ const ERRORS = {
   not_pending: ['This is no longer pending', 'It was applied, cancelled or expired. Reload the page to see it.'],
   conflict: ['That clashes with the current state', 'The details say what clashes. Reload the page and try again if it still applies.'],
   key_limit: ['This app has as many keys as it can have', 'Revoke an old key first.'],
+  // The server's message says the limit and what to do.
+  owner_limit: ['No room for another owner', 'Nothing was changed.'],
   no_security_contact: ['This organisation has no security contact', 'Add at least one security contact on the organisation’s page first.'],
   env_mismatch: ['Test and live don’t match', 'The scope is registered for the other environment: choose that environment.'],
   origin_refused: ['That origin isn’t accepted', 'Use a full https:// origin with no path, for example https://app.partner.example.'],

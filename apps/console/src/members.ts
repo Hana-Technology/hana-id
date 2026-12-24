@@ -3,10 +3,10 @@
 // on every request, and removing a member, changing a role, disabling a user or freezing their only org revokes the
 // user's sessions at once. The last owner of an org can't be removed or demoted; a pending owner (inside the grant's
 // wait) counts as a viewer, and a disabled owner doesn't count (D243).
-import { LEGACY_ORG_ID, type OrgView, type Role, newId } from '@hana-id/console-core';
+import { LEGACY_ORG_ID, OWNER_LIMIT_TEXT, type OrgView, type Role, newId } from '@hana-id/console-core';
 import { type AuditAction, type Writer, auditInsert, entry, replayOf } from './audit.ts';
 import { refuse } from './errors.ts';
-import { type Frag, applied, frag, gate, gated, lit, orgHasOwner, ownerNow, runBatch } from './sql.ts';
+import { type Frag, applied, frag, gate, gated, hasOwnerRoom, lit, orgHasOwner, ownerNow, ownerRoom, runBatch } from './sql.ts';
 import { ORG_COLUMNS, type OrgRow, orgView } from './views.ts';
 
 /** Revokes every live session of a user (gated on the write's commit row). */
@@ -63,7 +63,8 @@ function stateGuard(orgId: string, userId: string, s: MemberState, now: number, 
  * - `owner` adds or promotes: through a grant (a viewer until its notice is acked and `ownerGrantDelayMs` passes)
  *   when the org has another owner, at once when it has none (the first-owner exception).
  * Refusals: `forbidden` (`org_legacy`), `not_found` (org, user, or removing a non-member), `conflict` (the last
- * owner, a pending grant, a disabled user added or promoted, or the membership changed meanwhile). A change to the role
+ * owner, a pending grant, a disabled user added or promoted, or the membership changed meanwhile), `owner_limit` (one
+ * owner more than MAX_OWNERS). A change to the role
  * already in force writes nothing.
  */
 export interface SetMemberInput {
@@ -142,26 +143,32 @@ export async function setMember(db: D1Database, w: Writer, i: SetMemberInput): P
     // Adding or promoting: a disabled user can't sign in and doesn't count as an owner, so making one an owner would
     // leave an ownerless org looking owned (and give the first-owner exception to the next invite).
     if (s.disabled) return refuse('conflict', 'The user is disabled');
+    // Whether another usable owner is there still holds, and there is room for one more owner (MAX_OWNERS).
+    const room = ownerRoom(i.orgId, now);
+    const mayAdd = frag(`${s.otherOwner ? '' : 'NOT '}${keepsOwner} AND ${room.sql}`, i.orgId, i.userId, ...room.binds);
     if (s.otherOwner) {
       grantId = newId('ownerGrant');
       if (s.role === null) {
-        p = plan('member.added', { role: 'viewer', grantId }, frag(keepsOwner, i.orgId, i.userId));
+        p = plan('member.added', { role: 'viewer', grantId }, mayAdd);
         stmts.push(p.first, insertMember('viewer', p.g), insertGrant(grantId, p.g));
       } else {
-        p = plan('owner_grant.created', { userId: i.userId }, frag(keepsOwner, i.orgId, i.userId));
+        p = plan('owner_grant.created', { userId: i.userId }, mayAdd);
         stmts.push(p.first, insertGrant(grantId, p.g));
       }
     } else if (s.role === null) {
-      p = plan('member.added', { role: 'owner' }, frag(`NOT ${keepsOwner}`, i.orgId, i.userId));
+      p = plan('member.added', { role: 'owner' }, mayAdd);
       stmts.push(p.first, insertMember('owner', p.g));
     } else {
-      p = plan('member.role', { from: 'viewer', to: 'owner' }, frag(`NOT ${keepsOwner}`, i.orgId, i.userId));
+      p = plan('member.role', { from: 'viewer', to: 'owner' }, mayAdd);
       stmts.push(p.first, setRole('owner', p.g), revokeSessions(db, i.userId, now, p.g));
     }
   }
   stmts.push(...p.consume);
   const results = await runBatch(db, stmts, replayOf(w, p.action, i.userId));
-  if (!applied(results)) refuse('conflict', 'The membership changed meanwhile, or this confirmation was already used; read it again and retry');
+  if (!applied(results)) {
+    if (i.role === 'owner' && !(await hasOwnerRoom(db, i.orgId, now))) refuse('owner_limit', OWNER_LIMIT_TEXT);
+    refuse('conflict', 'The membership changed meanwhile, or this confirmation was already used; read it again and retry');
+  }
   return grantId ? { grantId } : {};
 }
 

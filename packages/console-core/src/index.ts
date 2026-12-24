@@ -33,6 +33,7 @@ export * from './rpc.ts';
 export * from './shared-scope.ts';
 export * from './sign-in-methods.ts';
 export * from './staff.ts';
+export * from './owner-limit.ts';
 export * from './support.ts';
 export * from './types.ts';
 export * from './usage-event.ts';

@@ -10,6 +10,7 @@
 //
 // Statements use bare `?` placeholders in text order (SQLite numbers each one after the largest so far), and the
 // clock as an integer literal (`lit`), so a fragment such as `ownerNow` can appear anywhere without renumbering.
+import { MAX_OWNERS } from '@hana-id/console-core';
 import { RpcRefusal } from './errors.ts';
 
 /** A SQL fragment and its binds, in text order. */
@@ -41,6 +42,30 @@ export function ownerNow(m: string, now: number): string {
  */
 export function orgHasOwner(orgExpr: string, now: number, exceptUser?: string): string {
   return `EXISTS (SELECT 1 FROM members om JOIN console_users ou ON ou.id = om.user_id WHERE om.org_id = ${orgExpr} AND ou.disabled_at IS NULL${exceptUser ? ` AND om.user_id <> ${exceptUser}` : ''} AND ${ownerNow('om', now)})`;
+}
+
+/**
+ * Whether org `orgId` has room for one more owner (MAX_OWNERS), as a guard of the write that adds one: D1 runs each
+ * batch as one transaction, so two adds at once can't both take the last place. Counted: every owner (a disabled one
+ * too: enabling them again must not pass the limit), and every owner on their way, that is each live grant of a member
+ * or of an open owner invite. The place is taken when the invite or the grant is made, so accepting it, or its coming
+ * into force, never adds to the count.
+ */
+export function ownerRoom(orgId: string, now: number): Frag {
+  return frag(
+    `(SELECT COUNT(*) FROM members lm WHERE lm.org_id = ? AND lm.role = 'owner')
+     + (SELECT COUNT(*) FROM owner_grants lg LEFT JOIN invites li ON li.id = lg.invite_id
+         WHERE lg.org_id = ? AND lg.cancelled_at IS NULL AND lg.applied_at IS NULL
+           AND (lg.user_id IS NOT NULL OR (li.accepted_at IS NULL AND li.revoked_at IS NULL AND li.expires_at > ${lit(now)}))) < ${MAX_OWNERS}`,
+    orgId,
+    orgId,
+  );
+}
+
+/** `ownerRoom` read on its own: to say why a write was refused, or before a sign-in that would only be refused. */
+export async function hasOwnerRoom(db: D1Database, orgId: string, now: number): Promise<boolean> {
+  const room = ownerRoom(orgId, now);
+  return (await db.prepare(`SELECT ${room.sql} AS room`).bind(...room.binds).first<number>('room')) === 1;
 }
 
 /** The commit gate every later statement of a write ends with. */

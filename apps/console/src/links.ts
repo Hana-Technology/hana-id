@@ -18,6 +18,8 @@ export interface RequestInfo {
   requestId: string;
   clientIp: string;
   country: string | null;
+  /** Hands work to the runtime that goes on after the answer (the entrypoint's `ctx.waitUntil`); only the auth origin sets it. */
+  waitUntil?: (p: Promise<unknown>) => void;
 }
 
 /** The per-IP flood limit of the link routes (limits.ts), or null when within it. */

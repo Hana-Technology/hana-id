@@ -8,10 +8,10 @@
 import { SHARED_WALLET_NO_AUTO_APPROVE, hex, labelChangeDigest, originChangeDigest, ownerActionNonce, nonceOf, sha256, stepUpDigest, utf8 } from '@hana-id/console-core';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askNoticeNow, background } from '../src/notice-now.ts';
+import { askNoticeNow } from '../src/notice-now.ts';
 import { actionOf, breathe, createAction, getAs, member, postAs, stepUp } from './c10.ts';
 import { installChain, oidc, setChain, setScope, uninstallChain } from './chain.ts';
-import { MockGoogle, account, signIn } from './google.ts';
+import { authContext, MockGoogle, account, signIn } from './google.ts';
 import { auditRows, db, linkPair, post, seedHotApp, shiftClock, system } from './helpers.ts';
 
 /** An auto-approve policy the validator accepts (apps/api/test/vault-helpers.ts autoApprovePolicy's shape). */
@@ -83,9 +83,7 @@ describe('origin.add: its notice is asked to go out now', () => {
     const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example'] });
     const caught: Promise<unknown>[] = [];
     let settled = false;
-    vi.spyOn(background, 'run').mockImplementation((p) => {
-      caught.push(p.then(() => (settled = true)));
-    });
+    vi.spyOn(authContext, 'make').mockReturnValue({ waitUntil: (p: Promise<unknown>) => void caught.push(p.then(() => (settled = true))), passThroughOnException: () => undefined } as unknown as ExecutionContext);
     const s = await stepUp(google, m, a.id);
     expect(s.callback!.status).toBe(303);
     expect((await actionOf(m, a.id)).body).toMatchObject({ status: 'ok' });
@@ -96,7 +94,8 @@ describe('origin.add: its notice is asked to go out now', () => {
   });
 
   it('nothing is asked for a refused add, a policy, or where the binding is absent', async () => {
-    const run = vi.spyOn(background, 'run');
+    const run = vi.fn();
+    vi.spyOn(authContext, 'make').mockReturnValue({ waitUntil: run, passThroughOnException: () => undefined } as unknown as ExecutionContext);
     const { m, app } = await ownerWithApp();
     const a = await createAction(m, 'origin.add', { appId: app.id, add: ['https://one.partner.example'] });
     await env.HOT_DB.prepare('UPDATE apps SET origins_version = origins_version + 1 WHERE id = ?').bind(app.id).run();
@@ -105,15 +104,17 @@ describe('origin.add: its notice is asked to go out now', () => {
     const p = await createAction(m, 'policy.set', { appId: app.id, policy: policyJson() });
     await stepUp(google, m, p.id);
     expect((await actionOf(m, p.id)).body).toMatchObject({ status: 'ok' });
-    askNoticeNow({ ...env, NOTICE_NOW: undefined }, 'gc_1', 'req_1');
+    askNoticeNow({ ...env, NOTICE_NOW: undefined }, { requestId: 'req_1', waitUntil: run }, 'gc_1');
+    askNoticeNow(env, { requestId: 'req_1', waitUntil: run }, '');
     expect(run).not.toHaveBeenCalled();
   });
 
   it('a runtime that takes no background work: still nothing thrown', () => {
-    vi.spyOn(background, 'run').mockImplementation(() => {
+    const waitUntil = () => {
       throw new Error('no context');
-    });
-    expect(() => askNoticeNow(env, 'gc_1', 'req_1')).not.toThrow();
+    };
+    expect(() => askNoticeNow(env, { requestId: 'req_1', waitUntil }, 'gc_1')).not.toThrow();
+    expect(() => askNoticeNow(env, { requestId: 'req_1' }, 'gc_1')).not.toThrow();
   });
 });
 

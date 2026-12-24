@@ -871,6 +871,8 @@ export async function runStepUp(env: Env, info: RequestInfo, i: { actionId: stri
     if (CONSOLE_ONLY.has(a.kind)) return await runConsoleKind(env, w, a, act, to);
     if (!(await consume(env, a.id, now))) return to;
     const outcome = await runApiKind(env, w, a, act, ctx, i.jwt);
+    // One request, one email: any of its changes names it.
+    if (a.kind === 'origin.add' && outcome.status === 'ok') askNoticeNow(env, info, String(outcome.changeIds ?? '').split(',')[0]!);
     await finish(env, w, a, outcome, false);
     log({ event: 'step_up_run', requestId: info.requestId, orgId: a.org_id, method: a.kind, outcome: outcome.status === 'ok' ? 'ok' : 'rejected', ...(outcome.code ? { code: String(outcome.code) } : {}) });
     return to;
@@ -929,8 +931,6 @@ async function runApiKind(env: Env, w: Writer, a: LiveAction, act: Record<string
         ok: r.ok,
         details: r.ok ? { version: r.version, added: (act.add as string[]).length, removed: (act.remove as string[]).length, ...(frameOnly.length ? { frameOnly: frameOnly.length } : {}) } : { code: r.code },
       });
-      // One request, one email: any of its changes names it.
-      if (r.ok && r.changes[0]) askNoticeNow(env, r.changes[0].id, ctx.requestId);
       return r.ok ? { status: 'ok', version: r.version, changeIds: r.changes.map((x) => x.id).join(',') } : failed(r.code, r.error);
     }
     case 'policy.set':

@@ -138,11 +138,14 @@ export class MockGoogle {
   }
 }
 
+/** Makes the auth origin's execution context (a test may stand in for it, to hold its background work). */
+export const authContext = { make: (): ExecutionContext => createExecutionContext() };
+
 /** A request to the auth origin, through the console's `AuthHandler` entrypoint (as console-auth forwards it). */
 export function authOrigin(path: string, init: { cookie?: string; ip?: string } = {}): Promise<Response> {
   const headers = new Headers({ 'cf-connecting-ip': init.ip ?? `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
   if (init.cookie) headers.set('cookie', init.cookie);
-  return new AuthHandler(createExecutionContext(), env).fetch(new Request(`${AUTH}${path}`, { headers }));
+  return new AuthHandler(authContext.make(), env).fetch(new Request(`${AUTH}${path}`, { headers }));
 }
 
 /** The value a response's `Set-Cookie` gives `name`, or null. */

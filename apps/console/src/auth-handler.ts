@@ -6,6 +6,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { authOriginHeaders, callback, startFlow, staticPage } from './auth-flow.ts';
 import type { Env } from './env.ts';
+import type { RequestInfo } from './links.ts';
 import { log } from './log.ts';
 import { requestInfo } from './request-info.ts';
 
@@ -16,12 +17,12 @@ function withAuthHeaders(res: Response): Response {
   return out;
 }
 
-export async function handleAuthOrigin(request: Request, env: Env): Promise<Response> {
+export async function handleAuthOrigin(request: Request, env: Env, waitUntil?: RequestInfo['waitUntil']): Promise<Response> {
   const url = new URL(request.url);
   if (url.origin !== env.CONSOLE_AUTH_ORIGIN || request.method !== 'GET' || (url.pathname !== '/start' && url.pathname !== '/callback')) {
     return withAuthHeaders(new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } }));
   }
-  const info = requestInfo(request);
+  const info: RequestInfo = { ...requestInfo(request), ...(waitUntil ? { waitUntil } : {}) };
   try {
     return withAuthHeaders(url.pathname === '/start' ? await startFlow(request, env, info) : await callback(request, env, info));
   } catch (err) {
@@ -32,6 +33,6 @@ export async function handleAuthOrigin(request: Request, env: Env): Promise<Resp
 
 export class AuthHandler extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Promise<Response> {
-    return handleAuthOrigin(request, this.env);
+    return handleAuthOrigin(request, this.env, (p) => this.ctx.waitUntil(p));
   }
 }

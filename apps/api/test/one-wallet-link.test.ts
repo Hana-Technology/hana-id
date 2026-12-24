@@ -64,9 +64,12 @@ async function token(s: Setup, who: { provider: string; sub: string }, nonce: st
   if (who.provider === 'email') return emailToken({ aud: emailAud(s.app.scope), sub: who.sub, nonce });
   return google.sign({ iss: GOOGLE_ISS, aud: s.aud, sub: who.sub, nonce, exp: Math.floor(Date.now() / 1000) + END });
 }
-/** The two proofs of one add. A new salt makes new ones. */
+/**
+ * The two proofs of one add. A new salt makes new ones: 16 random bytes, never one of a few, since the same salt in the
+ * same second makes the very same tokens, and the API takes those for the first request sent again (`link_in_flight`).
+ */
 async function request(s: Setup, extra: Json = {}): Promise<Json> {
-  const salt = bytes(16, Math.floor(Math.random() * 256));
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))];
   const ik = (x: { provider: string; sub: string }): Uint8Array => fromHex(ikSync(s.app.scope, x.provider, x.sub));
   const [accountNonce, newNonce] = await Promise.all([
     linkAccountNonce(env.SIGNER_ACCOUNT, s.app.scope, ik(s.root), ik(s.added), 0, Uint8Array.from(salt)),

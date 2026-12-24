@@ -3,6 +3,7 @@
 // action pinned to a commit, no `pull_request_target` (a fork's PR would run with secrets and a write token), read-only
 // permissions at the top of each workflow and no write grant in CI, every artifact small-lived (at most 3 days), a
 // timeout on every job. Parsed with a real YAML parser, so a flow-style or quoted value can't slip past.
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { repoRoot } from '@hana-id/env';
@@ -157,8 +158,10 @@ describe('ci.yml', () => {
   const jobs = Object.entries(w.jobs ?? {});
 
   it('runs on PRs, after a merge into next, develop or main, and by hand; no schedule (D857)', () => {
-    const on = w.on as Record<string, { branches?: string[] } | null>;
+    const on = w.on as Record<string, { branches?: string[]; types?: string[] } | null>;
     expect(Object.keys(on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
+    // GitHub's three defaults, and the moment a draft is marked ready (its browser tests run then; D1248).
+    expect(on.pull_request).toEqual({ types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] });
     expect(on.push?.branches).toEqual(['develop', 'next', 'main']);
   });
 
@@ -192,7 +195,7 @@ describe('ci.yml', () => {
   it('runs Playwright as one job per browser and quarter, side by side, none cancelling the others (D1203, D1224)', () => {
     const pw = w.jobs?.playwright;
     expect(pw?.needs).toBe('changes');
-    expect(pw?.if).toBe("needs.changes.outputs.e2e == 'true'");
+    expect(pw?.if).toBe("needs.changes.outputs.e2e == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.draft)");
     expect(pw?.strategy?.['fail-fast']).toBe(false);
     expect(pw?.strategy?.matrix).toEqual({ browser: '${{ fromJSON(needs.changes.outputs.playwright_browsers) }}', shard: [1, 2, 3, 4] });
     expect(pw?.['timeout-minutes']).toBe(40);
@@ -205,6 +208,26 @@ describe('ci.yml', () => {
     // upload-artifact refuses a name another job of the run already used: one per browser, quarter and attempt.
     const upload = (pw?.steps ?? []).find((s) => s.uses?.startsWith('actions/upload-artifact@'));
     expect(upload?.with?.name).toBe('playwright-report-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.run_attempt }}');
+  });
+
+  it('skips only the browser tests on a draft PR, and says so: “Full run” needs every other job and is skipped there (D1248)', () => {
+    const notDraft = "!(github.event_name == 'pull_request' && github.event.pull_request.draft)";
+    expect(jobs.filter(([, j]) => j.if?.includes('draft')).map(([id]) => id)).toEqual(['playwright', 'full-run']);
+    const full = w.jobs?.['full-run'];
+    expect((full as { name?: string }).name).toBe('Full run');
+    expect(full?.if).toBe(`\${{ !cancelled() && ${notDraft} }}`);
+    // Every job of the file, one added tomorrow too.
+    expect([...(full?.needs as string[])].sort()).toEqual(jobs.map(([id]) => id).filter((id) => id !== 'full-run').sort());
+    expect(full?.steps).toHaveLength(1);
+    const step = full!.steps![0]!;
+    expect(step.env).toEqual({ RESULTS: '${{ toJSON(needs) }}' });
+    const run = (r: Record<string, string>) =>
+      spawnSync('bash', ['-e', '-o', 'pipefail', '-c', step.run!], { env: { PATH: process.env.PATH, RESULTS: JSON.stringify(Object.fromEntries(Object.entries(r).map(([k, result]) => [k, { result, outputs: {} }]))) } }).status;
+    const ok = { changes: 'success', typescript: 'success', playwright: 'success' };
+    expect(run(ok)).toBe(0);
+    expect(run({ ...ok, playwright: 'skipped' })).toBe(0);
+    for (const bad of ['failure', 'cancelled']) for (const job of Object.keys(ok)) expect(run({ ...ok, [job]: bad }), `${job} ${bad}`).not.toBe(0);
+    expect(run({ ...ok, changes: 'skipped' })).not.toBe(0);
   });
 
   /** The TypeScript job's matrix: one part without `packages` (the typecheck and the anvil lanes), then the test groups. */

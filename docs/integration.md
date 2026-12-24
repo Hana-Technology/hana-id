@@ -269,7 +269,7 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
   other web addresses frames it, never when someone opens the widget's address on its own, in a window of its own, or
   inside a page you don't list. The tick goes through the same Google confirmation, email and delay as the address.
   **Use only inside your pages** sets it on an address you already have, at once; to let such an address work on its
-  own again, remove it and add it again (that waits like any new address). Ticking, or adding only ticked addresses,
+  own again, remove it and add it again. Ticking, or adding only ticked addresses,
   is refused when your app would have no working (not waiting) address without the tick; removing or cancelling an
   address never is, and can leave none. Journear's windows still name the widget's address as the site asking and
   add "Shown inside a page at {your page}." In a browser that doesn't say which page is around a frame (older Firefox

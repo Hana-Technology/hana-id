@@ -1,5 +1,5 @@
 ### D1247. A web address an owner adds has no wait: on mainnet with a passkey or a second owner (amends D34)
-- Date 2026-12-24 · Status: **decided by the Tech Lead 2026-12-24.** Testnet: being built. Mainnet: decided, to be built during mainnet preparation, before the first mainnet partner · Branch: `feat/origins-no-wait` · Amends D34 (the 24 h delay on web addresses; second-owner approval no longer deferred for them)
+- Date 2026-12-24 · Status: **decided by the Tech Lead 2026-12-24.** Testnet: built, not deployed. Mainnet: decided, to be built during mainnet preparation, before the first mainnet partner · Branch: `feat/origins-no-wait` · Amends D34 (the 24 h delay on web addresses; second-owner approval no longer deferred for them)
 - **Decision, for a web address (origin) an owner of the organisation adds to their app.** The wait counts from the notice email being accepted, as before; an address never works before that.
 
   | Network | How it is approved | Wait |

@@ -45,6 +45,11 @@ Batch C fields (`docs/batch-c-spec.md` "Manifest", `packages/env/src/dashboard.t
   raw-signing enable) waits after its notice. At least 24 h on a production network, where `changeDelayMs` must be no
   shorter. sandbox-dev: 60 000 (its `changeDelayMs`). `gen` passes it to the API as `APP_CHANGE_DELAY_MS`; nothing
   reads it until batch C3.
+- `ownerOriginAdds` (optional, `wait` or `instant`): when a web address an owner adds in the partner portal works.
+  `wait`, or no field: after `appChangeDelayMs`, as every other guarded change. `instant`: as soon as its notice email
+  is accepted; testnet only. sandbox-dev: `instant`. `gen` writes the API's `OWNER_ORIGIN_ADDS` and the console's
+  `NOTICE_NOW` binding only for `instant`. A new env leaves it out for its first deploy (`docs/operations.md`
+  "Owner-added web addresses").
 - `console`, `files`, `admin`, `usage`, `email`, `ownerGrantDelayMs` (optional, all or none): the dashboard. Without
   them the env runs the API only. sandbox-dev has them since 2026-11-05 (milestone M4; its Workers named
   `hana-id-<x>-sandbox-dev` on `tingtc.workers.dev`, `admin.accessAud` still `UNSET`, `admin.accessTeamDomain` a

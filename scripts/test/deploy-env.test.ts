@@ -110,9 +110,9 @@ const MANUAL = [
   `${ON}corepack pnpm --filter @hana-id/api run deploy`,
   `${ON}corepack pnpm --filter @hana-id/api run deploy:pages`,
   `${ON}corepack pnpm --filter @hana-id/email-issuer run deploy`,
+  `${ON}corepack pnpm --filter @hana-id/admin run deploy`,
   `${ON}corepack pnpm --filter @hana-id/console run deploy`,
   `${ON}corepack pnpm --filter @hana-id/console-auth run deploy`,
-  `${ON}corepack pnpm --filter @hana-id/admin run deploy`,
   `HANA_DEMO_ENV=${ENV} ${ON}corepack pnpm --filter @hana-id/demo run deploy`,
   `HANA_STAMPS_ENV=${ENV} HANA_STAMPS_PUBLISHABLE_KEY=${KEY.slice(0, 12)}… ${ON}corepack pnpm --filter @hana-id/stamps run deploy`,
   `${ON}corepack pnpm --filter @hana-id/watchdog run deploy`,
@@ -386,9 +386,9 @@ describe('deploy:env: the order', () => {
       'api deploy',
       'api deploy:pages',
       'email-issuer deploy',
+      'admin deploy',
       'console deploy',
       'console-auth deploy',
-      'admin deploy',
       'demo deploy',
       'stamps deploy',
       'watchdog deploy',
@@ -420,13 +420,13 @@ describe('deploy:env: a failure', () => {
   it('stops at the first failure, names what was deployed and how to resume or roll back', async () => {
     const h = await harness([ENV, '--yes'], { respond: (c, s) => (s.includes('@hana-id/console run deploy') ? { code: 1, output: 'boom\n' } : undefined) });
     expect(h.code).toBe(1);
-    expect(deploysOf(h.ran)).toEqual(MANUAL.slice(8, 13));
+    expect(deploysOf(h.ran)).toEqual(MANUAL.slice(8, 14));
     expect(h.ran.at(-1)).toBe(`${ON}corepack pnpm --filter @hana-id/console run deploy`);
     expect(h.out).toContain('FAILED at console: exit 1');
-    expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api, pages, email-issuer.');
+    expect(h.out).toContain('Deployed by this run, on 6576104a9541: files, api, pages, email-issuer, admin.');
     expect(h.out).toContain('May be partly deployed: console. Treat it as deployed when rolling back.');
     expect(h.out).toContain('The env is now on mixed commits: those on 6576104a9541, the rest on what they ran before (0db0232781b3).');
-    expect(h.out).toContain('Or roll back these, newest first: console, email-issuer, pages, api, files, to 0db0232781b3');
+    expect(h.out).toContain('Or roll back these, newest first: console, admin, email-issuer, pages, api, files, to 0db0232781b3');
     expect(h.out).toMatch(/^console\s+FAIL \(may be partly deployed\)/mu);
     expect(h.out).toContain('  corepack pnpm deploy:env sandbox-dev --from console');
     expect(h.out).toContain('"One-command deploy", "If it stops"');
@@ -557,7 +557,7 @@ describe('deploy:env: a deploy counts only with wrangler\'s "Current Version ID:
     const h = await harness([ENV, '--yes'], { respond: (c, s) => (/ run deploy(?::pages)?$/u.test(s) ? { code: 0, output: '', unseen: true } : undefined) });
     expect(h.code).toBe(0);
     expect(h.out).toMatch(/^files\s+pass \(output not read \(no script\(1\) here\)/mu);
-    expect(h.out).toContain('!!! Not checked: files, api, pages, email-issuer, console, console-auth, admin, demo, stamps, watchdog ran without script(1)');
+    expect(h.out).toContain('!!! Not checked: files, api, pages, email-issuer, admin, console, console-auth, demo, stamps, watchdog ran without script(1)');
     expect(h.out).toContain('A wrangler question answered "no" there ends the deploy with exit 0 and shows here as pass');
   });
 
@@ -1367,7 +1367,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   it('--from: install, the gens and the pre-flight still run; the deploys before it don\'t', async () => {
     const h = await harness([ENV, '--yes', '--from', 'admin']);
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([...MANUAL.slice(0, 8), ...PREFLIGHT, ...MANUAL.slice(14)]);
+    expect(h.ran).toEqual([...MANUAL.slice(0, 8), ...PREFLIGHT, ...MANUAL.slice(12)]);
     expect(h.out).toMatch(/^files\s+skip: before --from admin$/mu);
   });
 
@@ -1380,7 +1380,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   it('--only: just those deploys (in the runbook\'s order, whatever order given), and the checks listed', async () => {
     const h = await harness([ENV, '--yes', '--only', 'admin', '--only', 'files,check']);
     expect(h.code).toBe(0);
-    expect(h.ran).toEqual([...MANUAL.slice(0, 8), ...PREFLIGHT.filter((c) => !c.includes('apps/watchdog')), MANUAL[8], MANUAL[14], MANUAL[18]]);
+    expect(h.ran).toEqual([...MANUAL.slice(0, 8), ...PREFLIGHT.filter((c) => !c.includes('apps/watchdog')), MANUAL[8], MANUAL[12], MANUAL[18]]);
   });
 
   it('leaves the watchdog\'s D1 out of the pre-flight when neither its deploy nor its check runs (its own login, D86)', async () => {
@@ -1667,7 +1667,7 @@ describe('deploy:env: --from, --only, --dry-run, the question, --skip-verify-che
   });
 
   it('every deploy step is selectable', () => {
-    expect(DEPLOY_STEPS).toEqual(['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog']);
+    expect(DEPLOY_STEPS).toEqual(['files', 'api', 'pages', 'email-issuer', 'admin', 'console', 'console-auth', 'demo', 'stamps', 'watchdog']);
   });
 });
 

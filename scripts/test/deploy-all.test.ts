@@ -1205,7 +1205,7 @@ describe("deploy:all as the deploy console runs it (strictWorkers): the same ste
       override: (c) => (c.endsWith('@hana-id/console run deploy --strict') ? { code: 1, output: '▲ [WARNING] You are about to upload a Worker that was last updated via the script API.\n✘ [ERROR] Aborting the upload operation because of conflicts. To override and upload anyway, remove the `--strict` flag\n' } : undefined),
     });
     expect(r.code).toBe(1);
-    expect(strictDeploys(r.envRan).map((c) => /@hana-id\/([\w-]+) run/u.exec(c)![1])).toEqual(['files', 'api', 'api', 'email-issuer', 'console']);
+    expect(strictDeploys(r.envRan).map((c) => /@hana-id\/([\w-]+) run/u.exec(c)![1])).toEqual(['files', 'api', 'api', 'email-issuer', 'admin', 'console']);
     expect(r.out).toContain('What wrangler found: it was last updated through the script API, not by wrangler deploy.');
     expect(r.events.at(-1)).toMatchObject({ type: 'run-ended', verdict: 'fail', failedAt: 'console', resume: 'corepack pnpm deploy:env sandbox-dev --from console', stop: { worker: 'the console Worker' } });
   });

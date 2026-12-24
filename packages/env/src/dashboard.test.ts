@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { dashboardRules } from './dashboard.ts';
-import { accessSessionDurationOf, accessSessionDurationProblem, appChangeDelayProblems, DASHBOARD_BLOCKS, DEFAULT_ACCESS_SESSION_DURATION, DEFAULT_OPS_EVERY_MINUTES, emailFromProblem, hanaOwnOrigins, loadEnv, manifestPath, manifestSchema, opsEveryMinutesOf, opsEveryMinutesProblem, usersScreenProblem } from './index.ts';
+import { accessSessionDurationOf, accessSessionDurationProblem, appChangeDelayProblems, ownerOriginAddsProblem, DASHBOARD_BLOCKS, DEFAULT_ACCESS_SESSION_DURATION, DEFAULT_OPS_EVERY_MINUTES, emailFromProblem, hanaOwnOrigins, loadEnv, manifestPath, manifestSchema, opsEveryMinutesOf, opsEveryMinutesProblem, usersScreenProblem } from './index.ts';
 
 type Raw = Record<string, unknown>;
 // Without identityToken: these tests move apiUrl, and the identity issuer must follow it (tested in identity.test.ts).
@@ -54,6 +54,27 @@ const messages = (m: Raw): string[] => {
   const r = manifestSchema.safeParse(m);
   return r.success ? [] : r.error.issues.map((i) => i.message);
 };
+
+describe('ownerOriginAdds', () => {
+  it('sandbox-dev sets instant; optional; only the two values', () => {
+    expect(loadEnv('sandbox-dev').ownerOriginAdds).toBe('instant');
+    const { ownerOriginAdds: _, ...rest } = raw();
+    expect(manifestSchema.parse(rest).ownerOriginAdds).toBeUndefined();
+    expect(manifestSchema.safeParse({ ...rest, ownerOriginAdds: 'wait' }).success).toBe(true);
+    for (const bad of ['passkey', 'Instant', '', true, null, 0]) expect(manifestSchema.safeParse({ ...rest, ownerOriginAdds: bad }).success, String(bad)).toBe(false);
+  });
+
+  it('instant is refused on any network but testnet', () => {
+    expect(ownerOriginAddsProblem({ network: 'testnet', ownerOriginAdds: 'instant' })).toBeNull();
+    expect(ownerOriginAddsProblem({ network: 'mainnet', ownerOriginAdds: 'wait' })).toBeNull();
+    expect(ownerOriginAddsProblem({ network: 'mainnet' })).toBeNull();
+    for (const network of ['mainnet', 'x']) expect(ownerOriginAddsProblem({ network, ownerOriginAdds: 'instant' })).toMatch(/testnet only/u);
+    // The manifest's own check reports it, at its field (the schema admits testnet only today, so the rules are run by themselves).
+    const paths: string[] = [];
+    dashboardRules({ ...manifestSchema.parse(raw()), network: 'mainnet' } as never, { addIssue: (i: { path: unknown[] }) => paths.push(i.path.join('.')) } as never);
+    expect(paths).toContain('ownerOriginAdds');
+  });
+});
 
 describe('appChangeDelayMs', () => {
   it('is required, sandbox-dev sets 60 s', () => {

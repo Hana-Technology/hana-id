@@ -35,11 +35,11 @@ const all = (flags: string[] = ['console']): RunEvent => ({ type: 'run-started',
 const leg = (l: 'install' | 'prepare' | 'confirm' | 'migrate' | 'workers', v?: 'pass' | 'fail'): RunEvent => (v ? { type: 'leg-ended', leg: l, verdict: v } : { type: 'leg-started', leg: l });
 const confirmed: RunEvent[] = [all(), leg('install'), leg('install', 'pass'), leg('prepare'), leg('prepare', 'pass'), leg('confirm'), { type: 'waiting', for: 'confirm' }, leg('confirm', 'pass')];
 const toWorkers: RunEvent[] = [...confirmed, leg('migrate'), leg('migrate', 'pass'), leg('workers'), ...step('install', 'prep'), ...step('gen-api', 'gen'), ...step('tree-clean', 'preflight'), ...step('rollback-point', 'preflight')];
-const DEPLOYS = ['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog'];
+const DEPLOYS = ['files', 'api', 'pages', 'email-issuer', 'admin', 'console', 'console-auth', 'demo', 'stamps', 'watchdog'];
 
 describe('lostPoint: where a lost deploy goes on from', () => {
   it('lost mid-Worker: from the Worker that started without an end (inclusive)', () => {
-    expect(lostPoint(read([...toWorkers, ...step('files', 'deploy'), ...step('api', 'deploy'), ...step('relay-route', 'preflight'), ...step('pages', 'deploy'), ...step('email-issuer', 'deploy'), begin('console', 'deploy')]))).toEqual({ from: 'console' });
+    expect(lostPoint(read([...toWorkers, ...step('files', 'deploy'), ...step('api', 'deploy'), ...step('relay-route', 'preflight'), ...step('pages', 'deploy'), ...step('email-issuer', 'deploy'), ...step('admin', 'deploy'), begin('console', 'deploy')]))).toEqual({ from: 'console' });
   });
   it('lost between steps: from the next step, never a later one', () => {
     expect(lostPoint(read([...toWorkers, ...step('files', 'deploy'), ...step('api', 'deploy')]))).toEqual({ from: 'pages' });
@@ -53,7 +53,7 @@ describe('lostPoint: where a lost deploy goes on from', () => {
     expect(lostPoint(read([...toWorkers, ...workers, ...step('check', 'check'), begin('check-watchdog', 'check')]))).toEqual({ from: 'check-watchdog' });
   });
   it('a step the plan skipped counts as done; one with no record does not', () => {
-    const ev = [...toWorkers, ...step('files', 'deploy'), ...step('api', 'deploy'), ...step('pages', 'deploy'), end('email-issuer', 'deploy', 'skip'), ...step('console', 'deploy')];
+    const ev = [...toWorkers, ...step('files', 'deploy'), ...step('api', 'deploy'), ...step('pages', 'deploy'), end('email-issuer', 'deploy', 'skip'), ...step('admin', 'deploy'), ...step('console', 'deploy')];
     expect(lostPoint(read(ev))).toEqual({ from: 'console-auth' });
   });
   it('a lost resume (deploy:env --strict --from): from its own --from on', () => {

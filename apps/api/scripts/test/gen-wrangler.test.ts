@@ -214,6 +214,7 @@ describe('wrangler.jsonc', () => {
       BLS_PRECHECK: '0',
       ...(manifest.cloudflare.durableObjectLocation ? { DO_LOCATION_HINT: manifest.cloudflare.durableObjectLocation } : {}),
       APP_CHANGE_DELAY_MS: String(manifest.appChangeDelayMs),
+      OWNER_ORIGIN_ADDS: 'instant',
       NETWORK: 'testnet',
       REFUSED_ORIGINS: JSON.stringify([new URL(manifest.apiUrl).origin, manifest.vaultOrigin, manifest.authOrigin].sort()),
       // D1060: always written.
@@ -462,6 +463,12 @@ describe('wrangler.jsonc', () => {
     const { vaultOrigin: _v, authOrigin: _a, ...bare } = manifest;
     expect(() => wranglerConfig(bare, LOCAL_D1_ID)).toThrow(/needs vaultOrigin and authOrigin/u);
     expect(() => wranglerConfig({ ...manifest, authOrigin: undefined }, LOCAL_D1_ID)).toThrow(/needs vaultOrigin and authOrigin/u);
+  });
+
+  it('OWNER_ORIGIN_ADDS only for an env whose manifest says instant (absent, the API waits)', () => {
+    const vars = (m: typeof manifest) => wranglerConfig(m, LOCAL_D1_ID).vars as Record<string, string>;
+    expect(vars({ ...manifest, ownerOriginAdds: 'instant' }).OWNER_ORIGIN_ADDS).toBe('instant');
+    for (const ownerOriginAdds of ['wait', undefined] as const) expect(vars({ ...manifest, ownerOriginAdds })).not.toHaveProperty('OWNER_ORIGIN_ADDS');
   });
 
   it('passes batch C’s delay, network and refused origins; FILES_ORIGIN only with the dashboard blocks', () => {

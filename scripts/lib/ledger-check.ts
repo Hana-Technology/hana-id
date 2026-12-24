@@ -320,6 +320,7 @@ const STATUS_MOVES: ReadonlySet<string> = new Set(['pending>active', 'pending>ca
  * scripts/lib/admin-sql.ts):
  * - the notice's ack (`ackNotice`, the CLI's announce): `notified_at` and `active_from` NULL → set, `waiver` NULL →
  *   set or left NULL, `cancel_token_hash` NULL → set (the API's only); the status stays pending;
+ * - before the first email of a web address an owner added (`startOwnerNotice`): `cancel_token_hash` alone, NULL → set;
  * - expedite: `active_from` changed, `expedited_by` and `expedite_reason` NULL → set;
  * - activation: pending → active, `activated_recorded_at` NULL → set;
  * - an end (a replaced policy, a close of one in force): active or pending → ended, `ended_at` NULL → set;
@@ -345,7 +346,7 @@ export function lifecycleProblem(t: LedgerTable, before: readonly (string | null
   if (t.name === 'guarded_changes') {
     const set = (c: string): boolean => at(before, c) === null && at(after, c) !== null;
     const status = at(after, 'status');
-    if ((set('active_from') || set('waiver') || set('cancel_token_hash')) && !set('notified_at')) problems.push('announced without notified_at');
+    if ((set('active_from') || set('waiver')) && !set('notified_at')) problems.push('announced without notified_at');
     if (set('notified_at') && !set('active_from')) problems.push('notified_at set without active_from');
     if (set('expedited_by') !== set('expedite_reason')) problems.push('expedited_by and expedite_reason apart');
     if (set('activated_recorded_at') && status !== 'active' && status !== 'ended') problems.push(`activated_recorded_at set with status ${status}`);

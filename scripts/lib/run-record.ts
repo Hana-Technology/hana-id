@@ -199,7 +199,7 @@ export function isSecretName(name: string): boolean {
  * deploy:env's step ids (`console-auth`, `gen-console-auth`) and the run's status words (`passed`, `FAILED`, …).
  */
 const NOT_SECRET_NAMES = new Set([
-  ...['files', 'api', 'pages', 'email-issuer', 'console', 'console-auth', 'admin', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'],
+  ...['files', 'api', 'pages', 'email-issuer', 'admin', 'console', 'console-auth', 'demo', 'stamps', 'watchdog', 'check', 'check-watchdog', 'check-near-reviewed'],
   ...['install', 'tree-clean', 'rollback-point', 'migrations-ledger', 'reviewed-near-before'],
   // This repo's command that uploads secrets (`pnpm env-secrets sandbox-dev`): an env name follows, not a secret.
   'env-secrets',

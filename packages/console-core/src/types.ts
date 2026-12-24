@@ -91,6 +91,8 @@ export const RPC_CODES = [
   'near_unavailable',
   'rate_limited',
   'key_limit',
+  /** One more owner than an organisation may have (owner-limit.ts). */
+  'owner_limit',
   'env_mismatch',
   'scope_conflict',
   'not_pending',
@@ -126,6 +128,7 @@ export const RPC_HTTP_STATUS: Record<RpcCode, number> = {
   not_pending: 409,
   conflict: 409,
   key_limit: 409,
+  owner_limit: 409,
   ambiguous: 409,
   no_security_contact: 409,
   owner_nonce_mismatch: 409,

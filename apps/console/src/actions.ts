@@ -68,6 +68,7 @@ import {
   platformKeyDigest,
   platformKeyIdInput,
   platformKeyLabel,
+  OWNER_LIMIT_TEXT,
 } from '@hana-id/console-core';
 import { durationWords } from '@hana-id/console-core/duration-words';
 import { abilityFor, fourEyesProblem } from './platform-keys.ts';
@@ -89,7 +90,7 @@ import { setMember, setOrgPolicy } from './members.ts';
 import { NearUnavailable, type ScopeView, oidcOwners, viewScope } from './near.ts';
 import { type OwnerSet, decodeChange, orgOwnerSet, scopeOfOrg, scopeSignInOf } from './scopes.ts';
 import { type Session } from './sessions.ts';
-import { lit, ownerNow } from './sql.ts';
+import { hasOwnerRoom, lit, ownerNow } from './sql.ts';
 import { validatePolicy } from './policy.ts';
 
 export type StepUpKind = (typeof STEP_UP_KINDS)[number];
@@ -504,12 +505,14 @@ async function build(env: Env, c: OrgCaller, ctx: RpcCtx, kind: StepUpKind, raw:
     case 'member.invite': {
       const open = await env.CONSOLE_DB.prepare(`SELECT COUNT(*) AS n FROM invites WHERE org_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ${lit(now)}`).bind(c.orgId).first<number>('n');
       if ((open ?? 0) >= 10) no('conflict', 'The organisation has 10 open invites: revoke one first');
+      if (p.role === 'owner' && !(await hasOwnerRoom(env.CONSOLE_DB, c.orgId, now))) no('owner_limit', OWNER_LIMIT_TEXT);
       return generic({ email: p.email, role: p.role }, { email: p.email, role: p.role, ownerWait: p.role === 'owner' });
     }
     case 'member.role':
     case 'member.remove': {
-      const m = await env.CONSOLE_DB.prepare('SELECT u.email FROM members m JOIN console_users u ON u.id = m.user_id WHERE m.org_id = ? AND m.user_id = ?').bind(c.orgId, p.userId).first<{ email: string }>();
+      const m = await env.CONSOLE_DB.prepare(`SELECT u.email, ${ownerNow('m', now)} AS is_owner FROM members m JOIN console_users u ON u.id = m.user_id WHERE m.org_id = ? AND m.user_id = ?`).bind(c.orgId, p.userId).first<{ email: string; is_owner: number }>();
       if (!m) return no('not_found', 'Not a member of this organisation');
+      if (kind === 'member.role' && p.role === 'owner' && !m.is_owner && !(await hasOwnerRoom(env.CONSOLE_DB, c.orgId, now))) no('owner_limit', OWNER_LIMIT_TEXT);
       return kind === 'member.role' ? generic({ user_id: p.userId, role: p.role }, { userId: p.userId, email: m.email, role: p.role }) : generic({ user_id: p.userId }, { userId: p.userId, email: m.email });
     }
     case 'org.policy': {

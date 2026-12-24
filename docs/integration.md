@@ -283,7 +283,8 @@ and so are `http://localhost:5173` and `http://127.0.0.1:5173`). At most 20 per 
 invite email goes out after Journear Passport has notified every owner and your security contacts, and a new owner in an
 organisation that has one already stays a viewer for a delay first (60 s on sandbox-dev, 24 hours on a production
 network; **Cancel** under "Pending owners" keeps them a viewer). There is no link to copy: invites travel by email
-only. At most 10 open invites; **Revoke** stops one at once. **Make owner**, **Make viewer** and **Remove** need a
+only. At most 10 open invites; **Revoke** stops one at once. An organisation can have up to 20 owners, counting open
+owner invites and new owners still waiting; viewers don't count. **Make owner**, **Make viewer** and **Remove** need a
 Google confirmation, and the last owner can't be removed. An owner can also require every member to sign in with an
 address of your Google Workspace domain. Your security contacts are set by Journear: ask Journear to change them.
 

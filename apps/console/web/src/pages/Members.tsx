@@ -2,9 +2,10 @@
 // invite a viewer or an owner, change a role, remove a member and require a Workspace domain, each a fresh sign-in;
 // revoke an open invite and cancel a pending owner grant at once (cancels work in a frozen org too). Controls the
 // console would refuse aren't offered (the last owner's demotion or removal, promoting a disabled member, an 11th
-// invite); one line says why. The invite's address is checked once the field is left; its role is a choice card (an
+// invite, one owner too many); one line says why. The invite's address is checked once the field is left; its role is a choice card (an
 // owner can change everything); the Workspace domain is a setting row with the save bar.
 import type { MembersAnswer, OrgAnswer } from '@hana-id/console-core';
+import { MAX_OWNERS, OWNER_LIMIT_TEXT } from '@hana-id/console-core/owner-limit';
 import { useState } from 'react';
 import { postJson, apiPath, type ApiPath } from '../api.ts';
 import { relative, useApi, useOrg, useStepUp, useTouched, useWrite, when } from '../lib.tsx';
@@ -61,6 +62,10 @@ export function Members() {
   const hdNow = hd ?? savedHd;
   const hdChanged = hdNow.trim() !== savedHd;
   const full = invites.length >= MAX_OPEN_INVITES;
+  // As the server counts (apps/console/src/sql.ts ownerRoom): every owner, disabled ones too, plus those on their way.
+  const isOwner = new Set(members.filter((m) => m.role === 'owner').map((m) => m.userId));
+  const comingOwners = grants.filter((g) => (g.userId ? !isOwner.has(g.userId) : invites.some((i) => i.id === g.inviteId))).length;
+  const ownersFull = isOwner.size + comingOwners >= MAX_OWNERS;
   return (
     <>
       {head}
@@ -119,7 +124,7 @@ export function Members() {
                           <span className="muted small">The last owner: make someone else an owner first</span>
                         ) : (
                           <>
-                            {m.role === 'viewer' && m.pendingOwnerFrom === undefined && (
+                            {m.role === 'viewer' && m.pendingOwnerFrom === undefined && !ownersFull && (
                               <button type="button" className="jp-btn jp-btn-secondary jp-btn-sm" disabled={step.busy} onClick={() => void step.start('member.role', { userId: m.userId, role: 'owner' })}>
                                 Make owner
                               </button>
@@ -144,6 +149,7 @@ export function Members() {
             </tbody>
           </table>
           </div>
+          {writes && ownersFull && members.some((m) => m.role === 'viewer' && !m.disabled && m.pendingOwnerFrom === undefined) && <Why>{OWNER_LIMIT_TEXT}</Why>}
           {writes && <StepUpHint email={ctx?.email} />}
           <WriteNote error={step.error} />
         </Panel>
@@ -197,7 +203,7 @@ export function Members() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   touched.all();
-                  if (emailOk) void step.start('member.invite', { email: email.trim(), role });
+                  if (emailOk && !(role === 'owner' && ownersFull)) void step.start('member.invite', { email: email.trim(), role });
                 }}
               >
                 <h3>Invite someone</h3>
@@ -205,8 +211,9 @@ export function Members() {
                   {(c) => <input {...c} className="jp-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={touched.blur('email')} placeholder="name@company.com" autoComplete="off" />}
                 </Field>
                 <ChoiceCards legend="Role" name="invite-role" value={role} options={ROLES} onChange={setRole} />
+                {role === 'owner' && ownersFull && <Why>{OWNER_LIMIT_TEXT}</Why>}
                 <div className="form-actions">
-                  <button type="submit" className="jp-btn jp-btn-primary" disabled={step.busy || !emailOk}>
+                  <button type="submit" className="jp-btn jp-btn-primary" disabled={step.busy || !emailOk || (role === 'owner' && ownersFull)}>
                     Review and confirm with Google
                   </button>
                 </div>

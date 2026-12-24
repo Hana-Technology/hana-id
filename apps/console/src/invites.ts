@@ -12,12 +12,12 @@
 // `ownerGrantDelayMs` after acceptance, cancellable by any owner, staff or the grant notice's link. The grant's own notice
 // (with that cancel link) must be accepted before the invite can be accepted. If the org has no usable owner at
 // acceptance (the first-owner exception), the grant is applied at once.
-import { type InviteView, LEGACY_ORG_ID, type MemberNotice, type OwnerGrantView, type Role, INVITE_TTL_MS, MAX_OPEN_INVITES, NEW_ORG_INVITES_WINDOW_MS, fromB64url, hex, newId, normaliseAppName } from '@hana-id/console-core';
+import { type InviteView, LEGACY_ORG_ID, type MemberNotice, type OwnerGrantView, type Role, INVITE_TTL_MS, MAX_OPEN_INVITES, NEW_ORG_INVITES_WINDOW_MS, OWNER_LIMIT_TEXT, fromB64url, hex, newId, normaliseAppName } from '@hana-id/console-core';
 import { type Writer, auditInsert, entry, replayOf } from './audit.ts';
 import { onePartnerGate } from './config.ts';
 import { refuse } from './errors.ts';
 import { consumeGuard, consumeStmt } from './members.ts';
-import { applied, frag, gate, gated, isReplay, lit, orgHasOwner, ownerNow, runBatch } from './sql.ts';
+import { applied, frag, gate, gated, hasOwnerRoom, isReplay, lit, orgHasOwner, ownerNow, ownerRoom, runBatch } from './sql.ts';
 import { GRANT_COLUMNS, type GrantRow, INVITE_COLUMNS, type InviteRow, grantView, inviteView } from './views.ts';
 
 /** An invite is open while unaccepted, unrevoked and unexpired. */
@@ -52,7 +52,7 @@ export interface IssueInvite {
 /**
  * Issues an invite (unusable until its notice is acked). Refusals: `forbidden` for `org_legacy`; `not_found` for an
  * unknown org; `conflict` for a frozen org, the 11th open invite of an org, or a second open invite of the same address
- * to it; `passkeys_required` for a second partner org while passkeys haven't shipped (an open new-partner-org invite
+ * to it; `owner_limit` for one owner more than MAX_OWNERS (ownerRoom); `passkeys_required` for a second partner org while passkeys haven't shipped (an open new-partner-org invite
  * counts), on every network but testnet (`onePartnerGate`, D698); `bad_request` for an unusable org name.
  */
 export async function issueInvite(db: D1Database, w: Writer, i: IssueInvite): Promise<InviteView> {
@@ -80,6 +80,11 @@ export async function issueInvite(db: D1Database, w: Writer, i: IssueInvite): Pr
       `NOT EXISTS (SELECT 1 FROM invites i WHERE i.org_id = ? AND i.email_norm = ? AND ${openInvite('i', now)})`,
     );
     binds.push(i.orgId, i.orgId, i.orgId, i.email);
+    if (i.role === 'owner') {
+      const room = ownerRoom(i.orgId, now);
+      guards.push(room.sql);
+      binds.push(...room.binds);
+    }
   }
   if (i.consume) {
     const c = consumeGuard(i.consume.actionId, now);
@@ -138,6 +143,7 @@ async function whyNotIssued(db: D1Database, i: IssueInvite, partnerGate: boolean
       .first<{ n: number; same: number | null }>();
     if ((open?.same ?? 0) > 0) refuse('conflict', 'This address already has an open invite to the org');
     if ((open?.n ?? 0) >= MAX_OPEN_INVITES) refuse('conflict', `The org has ${MAX_OPEN_INVITES} open invites`);
+    if (i.role === 'owner' && !(await hasOwnerRoom(db, i.orgId, now))) refuse('owner_limit', OWNER_LIMIT_TEXT);
   }
   // Only where the gate was in the guard: on testnet (D698) a refused new-partner invite is never `passkeys_required`.
   if (partnerGate) refuse('passkeys_required', 'A second partner org needs member passkeys first');

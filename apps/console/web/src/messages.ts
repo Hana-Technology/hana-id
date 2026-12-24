@@ -3,6 +3,8 @@
 // for support. The server's message is shown under it when it says something the code doesn't (an origin's reason,
 // a validator's problems, a limit); it is the console's own text, never an upstream one (apps/console/src/http.ts).
 
+import { OWNER_LIMIT_TEXT } from '@hana-id/console-core/owner-limit';
+
 export const ERROR_TEXT: Record<string, string> = {
   // The session and the request
   unauthenticated: 'Your session ended. Sign in again to continue.',
@@ -33,6 +35,7 @@ export const ERROR_TEXT: Record<string, string> = {
   token_used: 'That confirmation was already used. Start the change again.',
   owner_nonce_mismatch: 'These wallet settings changed meanwhile. Reload the page and start again.',
   key_limit: 'An app can have at most 5 active keys. Revoke one you no longer ship, then create the new one.',
+  owner_limit: OWNER_LIMIT_TEXT,
   origin_refused: 'Journear can’t accept that origin.',
   policy_invalid: 'The policy has problems. Fix them, then check it again.',
   label_invalid: 'The request labels have problems. Fix them, then check them again.',

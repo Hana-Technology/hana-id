@@ -1470,6 +1470,10 @@ actor only, its input can't even name a platform actor), and staff never confirm
   (`system` actor only) after every notice send was accepted; an owner invite to an existing org also needs its
   grant's notice (with the cancel link) acked before acceptance. The console never holds `INVITE_LINK_KEY` or
   `CANCEL_LINK_KEY` and no answer carries a token or a token hash (source check and tests).
+- **At most 20 owners** (D1249): every owner is emailed about each important change, so an organisation with too many
+  could make a notice too big for one run of the email job. The count (owners, disabled ones too, open owner invites,
+  waiting grants) is a guard of the write itself, so concurrent adds can't race past it (`owner_limit`, nothing
+  written). An organisation already above it keeps its owners and can't add one.
 - **The passkey gate** (spec §Deferred, D242; testnet exception D698): a second partner org is refused
   (`passkeys_required`) while passkeys haven't shipped, counting open new-partner-org invites; checked inside the
   insert, so concurrent issues can't race past it. On testnet only (the console's `NETWORK`, from the manifest's

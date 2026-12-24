@@ -220,6 +220,44 @@ describe('no control that can’t work: one line says why', () => {
     expect(screen.getByText(/10 open invites, the most it can have/u)).toBeTruthy();
   });
 
+  it('members: at 20 owners, those on their way included, nobody is offered as one more, and the form says what to do', async () => {
+    const person = (i: number, role: 'owner' | 'viewer', disabled = false) => ({ userId: `usr_${role}${i}`, email: `${role}${i}@partner.example`, role, roleSince: 0, addedBy: 'hana', addedAt: 0, disabled });
+    const page = (owners: number) => ({
+      body: {
+        // A disabled owner counts; so do a waiting grant and an open owner invite, but not a grant whose invite ended.
+        members: [...Array.from({ length: owners }, (_, i) => person(i, 'owner', i === 1)), person(1, 'viewer'), { ...person(2, 'viewer'), pendingOwnerFrom: Date.now() + H }],
+        invites: [{ id: 'inv_open', email: 'soon@partner.example', role: 'owner', createdByKind: 'hana', createdBy: 'hana', notified: true, createdAt: 0, expiresAt: 1 }],
+        grants: [
+          { id: 'og_1', orgId: 'org_a', userId: 'usr_viewer2', grantedByKind: 'hana', createdAt: 0 },
+          { id: 'og_2', orgId: 'org_a', inviteId: 'inv_open', grantedByKind: 'hana', createdAt: 0 },
+          { id: 'og_3', orgId: 'org_a', inviteId: 'inv_ended', grantedByKind: 'hana', createdAt: 0 },
+        ],
+      },
+    });
+    const LIMIT = 'An organisation can have up to 20 owners. Remove one first, or add this person as a viewer.';
+    routes['/api/me'] = { body: ME };
+    routes['/api/orgs/org_a'] = { body: { org: { id: 'org_a', name: 'Acme', status: 'active' }, role: 'owner' } };
+    routes['/api/orgs/org_a/members'] = page(17);
+    at('/orgs/org_a/members');
+    // 19: one more fits.
+    expect(await screen.findByRole('button', { name: 'Make owner' })).toBeTruthy();
+    expect(screen.queryByText(LIMIT)).toBeNull();
+    cleanup();
+    routes['/api/orgs/org_a/members'] = page(18);
+    at('/orgs/org_a/members');
+    await screen.findByText('viewer1@partner.example');
+    expect(screen.queryByRole('button', { name: 'Make owner' })).toBeNull();
+    expect(screen.getAllByText(LIMIT)).toHaveLength(1);
+    fireEvent.change(screen.getByPlaceholderText('name@company.com'), { target: { value: 'new@partner.example' } });
+    const send = screen.getByRole('button', { name: 'Review and confirm with Google' });
+    // A viewer can still be invited.
+    expect(send).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByRole('radio', { name: /^Owner/u }));
+    expect(send).toHaveProperty('disabled', true);
+    expect(screen.getAllByText(LIMIT)).toHaveLength(2);
+    expect(explain('owner_limit', LIMIT)).toEqual({ text: LIMIT, detail: undefined });
+  });
+
   it('session settings: values outside the limits are flagged on blur and not sent; a valid change sends only what changed', async () => {
     signedIn();
     routes['/api/orgs/org_a/actions'] = { body: { id: 'act_ssssssssssss', kind: 'app.settings', decoded: {}, expiresAt: Date.now() + 300_000 } };
